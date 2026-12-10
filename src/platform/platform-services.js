@@ -190,8 +190,12 @@ export class PlatformServices {
         return path.join(this.homeDir, id === 'codex' ? '.codex' : '.claude') + p.slice(dir.length);
       }
     }
-    const claudeHome = path.join(this.homeDir, '.claude');
-    if (p.startsWith(`${claudeHome}-`)) {
+    if (!this.claudeHomePath) {
+      this.claudeHomePath = path.join(this.homeDir, '.claude');
+      this.claudeSiblingPrefix = `${this.claudeHomePath}-`;
+    }
+    const claudeHome = this.claudeHomePath;
+    if (p.startsWith(this.claudeSiblingPrefix)) {
       for (const dir of this.claudeConfigHomes()) {
         if (dir !== claudeHome && p.startsWith(dir + path.sep)) {
           return claudeHome + p.slice(dir.length);
@@ -634,6 +638,8 @@ export class PlatformServices {
    * (directory, or gitfile for worktrees/submodules), or null. Uses lstat only.
    */
   findGitRepositoryRoot(startDir, cache = null) {
+    // A cache key is a resolved path, so a folder found as it is needs no resolving
+    if (cache && cache.has(startDir)) return cache.get(startDir);
     const visited = [];
     let current = path.resolve(startDir);
     let found = null;
@@ -644,11 +650,13 @@ export class PlatformServices {
       }
       visited.push(current);
       try {
-        fs.lstatSync(path.join(current, '.git'));
-        found = current;
-        break;
+        // Nothing here comes back as undefined instead of an error, which costs far less
+        if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false })) {
+          found = current;
+          break;
+        }
       } catch {
-        // No .git here; keep walking up
+        // Not readable here; keep walking up
       }
       const parent = path.dirname(current);
       if (parent === current) {

@@ -16,6 +16,9 @@ export const REMADE_FOLDERS = new Set([
 export const AI_APP_HOMES = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'windsurf', 'codeium', 'continue', 'kiro', 'trae', 'aider'];
 
 const homeSegment = `/\\.(?:${AI_APP_HOMES.join('|')})/`;
+// Built once: the classifier asks for every file (no 'g' flag, so they keep no state)
+const KEPT_FOLDER_RX = new RegExp(`${homeSegment}([^/]+)/`);
+const APP_HOME_TOP_LEVEL_RX = new RegExp(`${homeSegment}[^/]+$`);
 
 /** What a folder that people keep things in holds, by its name. */
 const KEPT_DESCRIPTIONS = {
@@ -34,7 +37,7 @@ const KEPT_DESCRIPTIONS = {
  * (`~/.claude/skills/...` gives 'skills'), or null.
  */
 export function keptFolderInAppHome(lowerPath) {
-  const m = new RegExp(`${homeSegment}([^/]+)/`).exec(lowerPath);
+  const m = KEPT_FOLDER_RX.exec(lowerPath);
   return m && KEPT_DESCRIPTIONS[m[1]] ? m[1] : null;
 }
 
@@ -44,5 +47,5 @@ export function keptFolderDescription(name) {
 
 /** True for a file directly in an AI app's home folder (`~/.claude/x.json`): its settings and state. */
 export function isAppHomeTopLevelFile(lowerPath) {
-  return new RegExp(`${homeSegment}[^/]+$`).test(lowerPath);
+  return APP_HOME_TOP_LEVEL_RX.test(lowerPath);
 }

@@ -122,11 +122,16 @@ export function originForRisk(artifact) {
 }
 
 export function isAppContainerCachePath(lowerPath) {
-  const container = APP_CONTAINER_MARKERS.map((m) => lowerPath.indexOf(m)).filter((i) => i >= 0);
-  if (container.length === 0) {
+  // The first place any container marker appears (a loop: this runs for many files)
+  let first = -1;
+  for (const marker of APP_CONTAINER_MARKERS) {
+    const at = lowerPath.indexOf(marker);
+    if (at >= 0 && (first < 0 || at < first)) first = at;
+  }
+  if (first < 0) {
     return false;
   }
-  const insideContainer = lowerPath.slice(Math.min(...container));
+  const insideContainer = lowerPath.slice(first);
   return APP_CONTAINER_CACHE_DIRS.some((dir) => insideContainer.includes(dir));
 }
 
