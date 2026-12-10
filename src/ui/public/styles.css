@@ -1341,6 +1341,28 @@ button.crumb:hover {
 .app-icon {
   position: relative;
 }
+
+/* Logos of languages, tools and code hosts next to their names (brand-logos.js): one ink,
+   the text color, never a brand color. Color stays reserved for cleanup risk. */
+.brand-logo {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+  background: currentColor;
+  -webkit-mask: center / contain no-repeat;
+  mask: center / contain no-repeat;
+}
+.viz-legend-item .brand-logo {
+  margin-right: -1px;
+}
+.inspector-title .brand-logo {
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+}
 .app-icon:not(.has-image) .app-icon-image {
   position: absolute;
   inset: 0;

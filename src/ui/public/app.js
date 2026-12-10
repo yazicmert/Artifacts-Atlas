@@ -83,6 +83,18 @@ function iconSvg(name, size = 16) {
   return Icons ? Icons.svg(name, size) : '';
 }
 
+/* Logos of languages, tools and code hosts, from brand-logos.js: chosen by an exact name only,
+   drawn in one ink and always next to the name written out. '' when there is none. */
+const Logos = window.AtlasLogos;
+
+function brandLogo(slug) {
+  return Logos && slug ? Logos.html(slug) : '';
+}
+
+function logoFor(kind, value) {
+  return Logos && typeof Logos[kind] === 'function' ? Logos[kind](value) : null;
+}
+
 function appIconUrl(bundlePath) {
   return `/api/app/icon?bundlePath=${encodeURIComponent(bundlePath)}`;
 }
@@ -96,7 +108,7 @@ function fillAppIcon(el, app) {
   if (logo) {
     el.innerHTML = `<i class="app-logo" style="-webkit-mask-image:url(/logos/${logo}.svg);mask-image:url(/logos/${logo}.svg)"></i>`;
   } else {
-    el.innerHTML = iconSvg(app ? Icons.forApp(app) : 'folder', 16);
+    el.innerHTML = iconSvg(app && !app.dataOnly ? Icons.forApp(app) : 'folder', 16);
   }
   if (app && app.bundlePath && !app.isDemoFixture) {
     // The image sits in the page from the start so the browser loads it when its row is
@@ -646,6 +658,12 @@ function dockTag(b) {
   return '';
 }
 
+// A known app that left data but is not installed: its logo when it has one (there is no
+// bundle to read an icon from), else a folder.
+function dataOnlyApp(b) {
+  return { name: b.name, bundleId: b.bundleId, dataOnly: true };
+}
+
 function renderDraggableBundles(bundles) {
   const dockList = document.getElementById('draggable-bundles-list');
   const modalList = document.getElementById('modal-bundles-list');
@@ -676,7 +694,7 @@ function renderDraggableBundles(bundles) {
       <span class="bundle-pill-name">${escapeHtml(b.name)}</span>
       ${dockTag(b)}
     `;
-    fillAppIcon(pill.querySelector('.app-icon'), b.dataOnly ? null : b);
+    fillAppIcon(pill.querySelector('.app-icon'), b.dataOnly ? dataOnlyApp(b) : b);
 
     pill.addEventListener('dragstart', (e) => {
       e.dataTransfer.setData('text/plain', b.bundlePath);
@@ -700,7 +718,7 @@ function renderDraggableBundles(bundles) {
       <span class="bundle-pill-name">${escapeHtml(b.name)}</span>
       <span class="bundle-pill-meta">${escapeHtml(bundleMeta(b))}</span>
     `;
-    fillAppIcon(item.querySelector('.app-icon'), b.dataOnly ? null : b);
+    fillAppIcon(item.querySelector('.app-icon'), b.dataOnly ? dataOnlyApp(b) : b);
     item.addEventListener('click', async () => {
       document.getElementById('custom-bundle-path-input').value = b.bundlePath;
       await previewIdentifiedBundleInModal(b.bundlePath);
@@ -1397,6 +1415,42 @@ function loadGraphAppIcon(app) {
   img.src = appIconUrl(app.bundlePath);
 }
 
+// A dependency or Git folder measured as a whole, by its exact folder name (node_modules,
+// .git, .venv, …): the logo of its tool. Only those marks; nothing in them is listed.
+function mapNodeLogo(node) {
+  if (!node || !node.metadata?.measuredOnly || !String(node.id || '').startsWith('measured-folder:')) return null;
+  const folder = String(node.metadata.path || node.label || '').split(/[\\/]/).filter(Boolean).pop();
+  return logoFor('forFolderName', folder);
+}
+
+// Logos drawn on the map, tinted in one color. Loaded once per logo and color; the map is
+// drawn again when one arrives.
+const mapLogoImages = new Map();
+
+function mapLogoImage(slug, color) {
+  const src = Logos?.url(slug);
+  if (!src) return null;
+  const key = `${slug}|${color}`;
+  const hit = mapLogoImages.get(key);
+  if (hit !== undefined) return hit;
+  mapLogoImages.set(key, null);
+  const img = new Image();
+  img.addEventListener('load', () => {
+    const tinted = document.createElement('canvas');
+    tinted.width = 96;
+    tinted.height = 96;
+    const tctx = tinted.getContext('2d');
+    tctx.drawImage(img, 0, 0, 96, 96);
+    tctx.globalCompositeOperation = 'source-in';
+    tctx.fillStyle = color;
+    tctx.fillRect(0, 0, 96, 96);
+    mapLogoImages.set(key, tinted);
+    uiState.lastDrawnSignature = null;
+  });
+  img.src = src;
+  return null;
+}
+
 // Glyph color on a risk-colored file mark: dark on amber, light on the others.
 function glyphColorOnRisk(risk) {
   return risk === 'REVIEW' ? '#1b1b1a' : '#ffffff';
@@ -1761,12 +1815,17 @@ function drawGraph() {
     // Glyph inside the mark. Skipped when the mark is too small on screen to read.
     if (Icons && r * uiState.camera.scale >= 6) {
       const isApp = node.nodeType === 'AI_APPLICATION';
+      // A measured dependency or Git folder shows its tool's logo, in the color its glyph would have
+      const logoImage = !isApp && !isFile ? mapLogoImage(mapNodeLogo(node), isHollow ? colors.ink2 : colors.surface) : null;
       if (isApp && uiState.appIconImage) {
         const side = r * 2.1;
         ctx.drawImage(uiState.appIconImage, node.x - side / 2, node.y - side / 2, side, side);
       } else if (isApp && uiState.appLogoImage) {
         const side = r * 1.15;
         ctx.drawImage(uiState.appLogoImage, node.x - side / 2, node.y - side / 2, side, side);
+      } else if (logoImage) {
+        const side = r * 0.8;
+        ctx.drawImage(logoImage, node.x - side / 2, node.y - side / 2, side, side);
       } else {
         const glyphColor = isFile
           ? glyphColorOnRisk(node.riskCategory)
@@ -2435,7 +2494,7 @@ function renderNodeInspector(node, trace) {
             ? sentenceCase(meta.artifactType)
             : NODE_TYPE_LABELS[node.nodeType] || sentenceCase(node.nodeType)
         )}</div>
-        <h3 class="inspector-title">${escapeHtml(node.label)}</h3>
+        <h3 class="inspector-title">${brandLogo(mapNodeLogo(node))}${escapeHtml(node.label)}</h3>
       </div>
       ${
         isArtifact
@@ -2759,7 +2818,11 @@ function buildOutputsCardHtml(data) {
     .map(
       (b) => `<div class="leftover-row">
         <div class="leftover-head"><span class="leftover-name">${escapeHtml(b.name)}</span><span class="insight-num">${formatBytes(b.bytes)}</span></div>
-        <div class="leftover-facts">${escapeHtml(`${pluralize(b.count, 'file')}. ${b.manifest ? `${b.manifest} next to it: usually rebuilt with ${b.rebuild}.` : 'No build file next to it; check how it was made first.'}`)}</div>
+        <div class="leftover-facts">${escapeHtml(`${pluralize(b.count, 'file')}.`)} ${
+          b.manifest
+            ? `${brandLogo(logoFor('forBuildFile', b.manifest))}${escapeHtml(`${b.manifest} next to it: usually rebuilt with ${b.rebuild}.`)}`
+            : escapeHtml('No build file next to it; check how it was made first.')
+        }</div>
         <div class="leftover-actions">
           <button class="link-btn" type="button" data-reveal="${escapeHtml(b.id)}" data-label="${escapeHtml(b.name)}">Show in ${fileManagerName()}</button>
           <button class="link-btn" type="button" data-select-build="${escapeHtml(b.id)}">Select for review</button>
@@ -2917,7 +2980,7 @@ function wrappedHeroHtml(w) {
   const models = Object.entries(n.models || {})
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
-    .map(([m, c]) => `${escapeHtml(m)} (${c})`)
+    .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return insightCard(
     `${app} in ${period}`,
@@ -3015,7 +3078,7 @@ function segmentedBarHtml(parts, { label, unit }) {
     })
     .join('');
   const legend = parts
-    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : p.slot ?? i + 1}"></span>${escapeHtml(p.name)}</span>`)
+    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : p.slot ?? i + 1}"></span>${brandLogo(p.logo)}${escapeHtml(p.name)}</span>`)
     .join('');
   return `<div class="viz-segbar" role="img" aria-label="${escapeHtml(label)}">${blocks}</div><div class="viz-legend">${legend}</div>`;
 }
@@ -3026,7 +3089,7 @@ function rankedBarsHtml(rows, { unit, max = null, stacked = false }) {
     .map((r) => {
       const tip = `${r.name}: ${r.figure ?? `${formatCount(r.value)} ${unit}`}${r.note ? ` · ${r.note}` : ''}`;
       return `<div class="viz-ranked-row" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
-        <span class="viz-ranked-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
+        <span class="viz-ranked-name" title="${escapeHtml(r.name)}">${brandLogo(r.logo)}${escapeHtml(r.name)}</span>
         <span class="viz-ranked-track"><span class="viz-ranked-bar" style="width:${Math.max(1, Math.round((r.value / top) * 100))}%"></span></span>
         <span class="insight-num">${escapeHtml(r.figure ?? formatCount(r.value))}</span>
         ${r.sub ? `<span class="viz-ranked-sub">${r.sub}</span>` : ''}
@@ -3035,9 +3098,12 @@ function rankedBarsHtml(rows, { unit, max = null, stacked = false }) {
     .join('')}</div>`;
 }
 
-function vizTableHtml(headers, rows, summary = 'Show as a table') {
+// `logos`: a logo for the first cell of each row, or null.
+function vizTableHtml(headers, rows, summary = 'Show as a table', { logos = null } = {}) {
   const head = headers.map((h, i) => `<th${i ? ' class="num"' : ''}>${escapeHtml(h)}</th>`).join('');
-  const body = rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${escapeHtml(String(c))}</td>`).join('')}</tr>`).join('');
+  const body = rows
+    .map((r, ri) => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${i === 0 && logos ? brandLogo(logos[ri]) : ''}${escapeHtml(String(c))}</td>`).join('')}</tr>`)
+    .join('');
   return `<details class="viz-table"><summary>${escapeHtml(summary)}</summary><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></details>`;
 }
 
@@ -3047,11 +3113,12 @@ function wrappedLanguagesHtml(w) {
   const totalLines = langs.reduce((n, l) => n + l.lines, 0);
   const totalFiles = langs.reduce((n, l) => n + l.files, 0);
   const parts = foldParts(langs, (l) => l.lines, (l) => l.language);
+  for (const p of parts) p.logo = p.other ? null : logoFor('forLanguage', p.name);
   return insightCard(
     'Languages written',
     `<div class="insight-meta">${formatCount(totalLines)} lines in ${pluralize(totalFiles, 'file')}, by language</div>
      ${segmentedBarHtml(parts, { label: `Lines written by language: ${parts.map((p) => `${p.name} ${Math.round((p.value / totalLines) * 100)}%`).join(', ')}`, unit: 'lines' })}
-     ${vizTableHtml(['Language', 'Files', 'Writes', 'Lines'], langs.map((l) => [l.language, l.files, l.writes, l.lines]))}
+     ${vizTableHtml(['Language', 'Files', 'Writes', 'Lines'], langs.map((l) => [l.language, l.files, l.writes, l.lines]), undefined, { logos: langs.map((l) => logoFor('forLanguage', l.language)) })}
      <p class="insight-quiet">Lines carried by the app's write and edit tool calls, by file name; a file rewritten counts again. Files made by commands are not counted.</p>`
   );
 }
@@ -3126,6 +3193,7 @@ function wrappedSkillsHtml(w) {
   if (!sources.length && !used.length) return '';
   const sourceRows = sources.map((s) => ({
     name: s.label,
+    logo: logoFor('forSkillSource', s),
     value: s.skills || s.calls,
     figure: s.kind === 'none' ? `used ${s.calls}×` : `${pluralize(s.skills, 'skill')}${s.calls ? ` · used ${s.calls}×` : ''}`,
     note: [SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins ? pluralize(s.plugins, 'plugin') : ''].filter(Boolean).join(' · '),
@@ -3148,7 +3216,7 @@ function wrappedSkillsHtml(w) {
      ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}` : '<p class="insight-quiet">No skill was used in this period.</p>'}
      ${sources.length ? `<div class="insight-subtitle">Where they came from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
      ${vizTableHtml(['Skill', 'Uses', 'Sessions', ...SKILL_HOW.map(([, name]) => name)], used.map((u) => [u.name, u.calls, u.sessions || 1, ...SKILL_HOW.map(([key]) => u.via?.[key] || 0)]), 'Show uses as a table')}
-     ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table')}
+     ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table', { logos: sources.map((s) => logoFor('forSkillSource', s)) })}
      <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command, or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address and the path the app loaded a skill from; nothing is fetched.</p>`
   );
 }
@@ -3161,6 +3229,7 @@ function wrappedDocsHtml(w) {
   const howTotal = how.reduce((n, p) => n + p.value, 0);
   const rows = files.map((d) => ({
     name: d.name,
+    logo: logoFor('forInstructionFile', d.name),
     value: d.sessions,
     figure: pluralize(d.sessions, 'session'),
     note: d.kind,
@@ -3181,7 +3250,7 @@ function wrappedDocsHtml(w) {
      ${how.length ? `${segmentedBarHtml(how, { label: `Markdown files by how they were used, counted once per session: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'session files' })}` : ''}
      <div class="insight-subtitle">In the most sessions</div>
      ${rankedBarsHtml(rows, { unit: 'sessions', stacked: true })}
-     ${vizTableHtml(['File', 'Kind', 'Sessions', 'Loaded', 'Read', 'By command', 'Written'], files.map((d) => [d.name, d.kind, d.sessions, d.loaded, d.read, d.shell, d.written]))}
+     ${vizTableHtml(['File', 'Kind', 'Sessions', 'Loaded', 'Read', 'By command', 'Written'], files.map((d) => [d.name, d.kind, d.sessions, d.loaded, d.read, d.shell, d.written]), undefined, { logos: files.map((d) => logoFor('forInstructionFile', d.name)) })}
      <p class="insight-quiet">From the paths in the session records: instructions the app put in context, files its tools read or wrote, and files a command names (inferred). Each way counts once per session. What the files say is never read.</p>`
   );
 }
@@ -3385,12 +3454,13 @@ function sharedCachesCardHtml(shared) {
     return insightCard('Caches AI tools share', `${intro}<p class="insight-quiet">None of these caches is on this computer.</p>`);
   }
   const largest = Math.max(...shared.caches.map((c) => c.bytes), 1);
+  // A row's id is `<cache id>:<folder>`; the cache id picks the tool's logo
   const rows = shared.caches
     .map(
       (c) => `
       <div class="suggestion-row shared-row">
         <span class="suggestion-main">
-          <span class="suggestion-folder"><strong>${escapeHtml(c.name)}</strong> <span class="mono">${escapeHtml(shortPath(c.path))}</span></span>
+          <span class="suggestion-folder"><strong>${brandLogo(logoFor('forSharedCache', String(c.id).split(':')[0]))}${escapeHtml(c.name)}</strong> <span class="mono">${escapeHtml(shortPath(c.path))}</span></span>
           <span class="suggestion-meta">${c.truncated ? 'at least ' : ''}${pluralize(c.files, 'file')} · ${escapeHtml(c.usedBy)}${c.newestChange ? ` · last changed ${escapeHtml(formatDate(c.newestChange))}` : ''}</span>
           ${c.clearWith ? `<span class="suggestion-meta">Cleared with <code>${escapeHtml(c.clearWith)}</code></span>` : ''}
           <span class="suggestion-bar"><span style="width:${Math.max(2, Math.round((c.bytes / largest) * 100))}%"></span></span>
