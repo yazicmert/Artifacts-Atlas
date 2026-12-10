@@ -383,8 +383,11 @@ export class Scanner {
 
         const lstat = childCheck.lstat;
         if (lstat.isDirectory()) {
-          // Do not descend into .app bundles found inside a workspace
-          if (dirent.name.endsWith('.app')) {
+          // An .app bundle inside a project folder is the user's build and is not entered. In
+          // the application's own folders a bundle is part of what it keeps (an update it
+          // downloaded, a tool it installed, a build in its temp folder), so its files are
+          // listed like any others: by lstat only, never run.
+          if (dirent.name.endsWith('.app') && isInsideProject(dirRealPath)) {
             continue;
           }
           if (PROJECT_BULK_DIRECTORIES.has(dirent.name) && isInsideProject(dirRealPath)) {
