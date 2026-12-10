@@ -82,6 +82,7 @@
           <button id="tab-graph-btn" class="view-tab active" role="tab" aria-selected="true" type="button">Map</button>
           <button id="tab-treemap-btn" class="view-tab" role="tab" aria-selected="false" type="button">Sizes</button>
           <button id="tab-insights-btn" class="view-tab" role="tab" aria-selected="false" type="button">Insights</button>
+          <button id="tab-wrapped-btn" class="view-tab" role="tab" aria-selected="false" type="button">Wrapped</button>
           <button id="tab-quarantine-btn" class="view-tab" role="tab" aria-selected="false" type="button">
             Quarantine <span id="quarantine-count-pill" class="tab-pill">0</span>
           </button>
@@ -160,6 +161,22 @@
                 <button id="insights-report-btn" class="secondary-btn" type="button">Export Report</button>
               </div>
               <div id="insights-body" class="insights-grid"></div>
+            </div>
+          </div>
+
+          <div id="panel-wrapped" class="stage-panel hidden">
+            <div class="insights-wrap">
+              <div class="insights-head">
+                <div>
+                  <h2 class="panel-heading">Wrapped</h2>
+                  <p class="panel-subheading">How the work went: how many prompts each step took, where it got stuck, and the words you added after a first prompt. Prompts are read from this app's records now and shown only here; nothing of them is kept.</p>
+                </div>
+                <div class="wrapped-filters">
+                  <select id="wrapped-days" class="filter-select" aria-label="Period"></select>
+                  <select id="wrapped-project" class="filter-select" aria-label="Project"></select>
+                </div>
+              </div>
+              <div id="wrapped-body" class="insights-grid"></div>
             </div>
           </div>
 

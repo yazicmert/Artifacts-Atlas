@@ -192,3 +192,32 @@ test('wrapped for a scan: sessions of the scan only, by project, nothing kept on
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('the Wrapped endpoint: sample sessions, a project by id only, and the token', async () => {
+  const { createAtlasServer } = await import('../src/ui/server.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-api-'));
+  const { server, sessionToken, shutdown } = createAtlasServer({ sandboxRoot: path.join(root, 'sandbox'), platform: 'darwin', dataDir: path.join(root, 'data') });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
+  try {
+    assert.equal((await fetch(`${url}/api/wrapped`, { headers })).status, 409, 'no scan yet');
+    await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Claude.app') }) });
+    const { wrapped } = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    assert.equal(wrapped.numbers.sessionCount, 2);
+    assert.equal(wrapped.numbers.corrections, 2, 'the sample has a session that was corrected twice');
+    assert.equal(wrapped.hardestSteps[0].numbers.interrupts, 1);
+    assert.match(wrapped.hardestSteps[0].firstPrompt, /SIMD/);
+    assert.ok(wrapped.addedWords.some((x) => x.word === 'fallback'));
+    assert.equal(JSON.stringify(wrapped).includes(root), false, 'no full paths go to the window');
+    const projectId = wrapped.projects[0].id;
+    const one = await (await fetch(`${url}/api/wrapped?project=${encodeURIComponent(projectId)}&days=7`, { headers })).json();
+    assert.equal(one.wrapped.projectId, projectId);
+    assert.equal(one.wrapped.days, 7);
+    assert.equal((await fetch(`${url}/api/wrapped?project=${encodeURIComponent(root)}`, { headers })).status, 404, 'a path is not a project id');
+    assert.equal((await fetch(`${url}/api/wrapped`)).status, 401);
+  } finally {
+    await shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

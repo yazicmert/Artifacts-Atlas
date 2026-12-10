@@ -254,6 +254,41 @@ export function createDeterministicDemoEnvironment(rootDir) {
           }
         ]
       }
+    }),
+    // A correction, a stop and a second try on the same file, for the Wrapped view
+    JSON.stringify({
+      type: 'user',
+      sessionId: 'sess_beta_02',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T11:52:00.000Z',
+      message: { role: 'user', content: 'Still slow on large indexes. Keep the SIMD path but add a scalar fallback for older CPUs.' }
+    }),
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: 'sess_beta_02',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T11:55:00.000Z',
+      message: {
+        id: 'msg_beta_2',
+        role: 'assistant',
+        model: 'demo-model',
+        usage: { input_tokens: 5200, output_tokens: 900 },
+        content: [{ type: 'tool_use', id: 'tu_beta_2', name: 'Edit', input: { file_path: sharedSourceFile } }]
+      }
+    }),
+    JSON.stringify({
+      type: 'user',
+      sessionId: 'sess_beta_02',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T11:56:00.000Z',
+      message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] }
+    }),
+    JSON.stringify({
+      type: 'user',
+      sessionId: 'sess_beta_02',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T11:57:00.000Z',
+      message: { role: 'user', content: 'That is not what I meant: the fallback must also cover the batch search benchmark.' }
     })
   ];
   fs.writeFileSync(sessionBetaJsonl, sessionBetaLines.join('\n') + '\n', 'utf8');

@@ -2817,6 +2817,165 @@ async function renderInsightsView() {
   }
 }
 
+/* Wrapped: how the work in the scanned sessions went (src/insights/prompt-flow.js). Prompts
+   and words arrive with the response and are only shown here. */
+const WRAPPED_STATUS_LABELS = { kept: 'as left', 'changed-later': 'changed later', gone: 'gone', unknown: 'not checked' };
+
+function formatDuration(ms) {
+  const minutes = Math.round(Number(ms || 0) / 60000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} h ${minutes % 60} min`;
+}
+
+function formatCount(n) {
+  const v = Number(n || 0);
+  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1e4) return `${(v / 1e3).toFixed(0)}K`;
+  return v.toLocaleString();
+}
+
+function formatShare(x) {
+  return x === null || x === undefined ? '–' : `${Math.round(x * 100)}%`;
+}
+
+function wrappedStat(value, label) {
+  return `<div class="wrapped-stat"><div class="insight-figure">${escapeHtml(String(value))}</div><div class="insight-meta">${escapeHtml(label)}</div></div>`;
+}
+
+function wrappedHeroHtml(w) {
+  const n = w.numbers;
+  const app = w.application?.name || 'the app';
+  const tokens = n.tokens.input + n.tokens.output + n.tokens.cacheRead + n.tokens.cacheWrite;
+  const period = w.days ? `the last ${w.days} days` : 'all recorded time';
+  const stats = [
+    wrappedStat(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
+    wrappedStat(n.promptCount, 'prompts'),
+    wrappedStat(n.stepCount, 'steps'),
+    wrappedStat(n.promptsPerStep ? n.promptsPerStep.toFixed(1) : '–', 'prompts per step'),
+    wrappedStat(formatShare(n.correctedStepShare), 'steps you had to correct'),
+    wrappedStat(formatDuration(n.activeMs), 'active time'),
+    wrappedStat(`${n.filesKept}/${n.filesWritten}`, 'files written still as left'),
+    wrappedStat(formatCount(tokens), 'tokens')
+  ].join('');
+  const models = Object.entries(n.models || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([m, c]) => `${escapeHtml(m)} (${c})`)
+    .join(', ');
+  return insightCard(
+    `${app} in ${period}`,
+    `<div class="wrapped-stats">${stats}</div>
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the files written, ${n.filesChangedLater} were changed later and ${n.filesGone} are gone.${models ? ` Replies by ${models}.` : ''}</p>
+     <p class="insight-quiet">Steps, corrections and added words are read from the wording of your prompts and the files each one touched: signals, not verdicts. Files made by commands are not counted.</p>`,
+    { wide: true }
+  );
+}
+
+function wrappedStepHtml(step) {
+  const n = step.numbers;
+  const files = step.files
+    .map((f) => `<span class="wrapped-file" title="${escapeHtml(f.name)}">${escapeHtml(f.name)} <span class="insight-tag">${escapeHtml(WRAPPED_STATUS_LABELS[f.status] || f.status)}${f.edits > 1 ? ` · ${f.edits}×` : ''}</span></span>`)
+    .join('');
+  const corrections = (step.correctionPrompts || []).map((p) => `<li>${escapeHtml(p)}</li>`).join('');
+  const words = (step.addedWords || []).map((w) => `<span class="word-chip">${escapeHtml(w)}</span>`).join('');
+  return `<div class="wrapped-step">
+    <div class="insight-row"><span class="insight-ellipsis"><strong>${escapeHtml(step.sessionLabel)}</strong>${step.project ? ` · ${escapeHtml(step.project)}` : ''} · step ${step.index + 1}</span>
+      <span class="insight-num">${pluralize(n.prompts, 'prompt')} · ${pluralize(n.corrections, 'correction')} · ${pluralize(n.interrupts, 'stop')} · ${pluralize(n.toolErrors, 'failed call')}</span></div>
+    <div class="wrapped-ask-did">
+      <div><div class="insight-subtitle">You asked</div><p class="wrapped-prompt">${escapeHtml(step.firstPrompt || '')}</p></div>
+      <div><div class="insight-subtitle">What happened</div>
+        <p class="insight-quiet">${pluralize(n.filesWritten, 'file')} written${n.repeatEdits ? `, ${pluralize(n.repeatEdits, 'rewrite')} of the same files` : ''}${n.shellCalls ? `, ${pluralize(n.shellCalls, 'command')} run` : ''}.</p>
+        <div class="wrapped-files">${files}${step.moreFiles ? `<span class="insight-quiet">and ${step.moreFiles} more</span>` : ''}</div>
+      </div>
+    </div>
+    ${corrections ? `<details class="wrapped-details"><summary>Your corrections</summary><ul>${corrections}</ul></details>` : ''}
+    ${words ? `<div class="insight-subtitle">Added after the first prompt</div><div class="word-chips">${words}</div>` : ''}
+  </div>`;
+}
+
+function wrappedStuckHtml(w) {
+  if (!w.hardestSteps.length) {
+    return insightCard('Where it got stuck', '<p class="insight-quiet">No step needed a correction, a stop or a second try.</p>', { wide: true });
+  }
+  return insightCard(
+    'Where it got stuck',
+    `<p class="insight-quiet">The steps that took the most going back and forth: prompts after the first, corrections and stops weigh most, then failed tool calls and files rewritten.</p>${w.hardestSteps.map(wrappedStepHtml).join('')}`,
+    { wide: true }
+  );
+}
+
+function wrappedWordsHtml(w) {
+  if (!w.addedWords.length) return '';
+  const chips = w.addedWords.map((x) => `<span class="word-chip">${escapeHtml(x.word)} <span class="insight-num">${x.steps}</span></span>`).join('');
+  return insightCard(
+    'Words you added later',
+    `<p class="insight-quiet">Words that were not in a step's first prompt but came in the prompts after it, by the number of steps. Saying them up front may save a round.</p><div class="word-chips">${chips}</div>`
+  );
+}
+
+function wrappedProjectsHtml(w) {
+  if (!w.projects.length) return '';
+  const rows = w.projects
+    .map((p) => `<div class="insight-row"><span class="insight-ellipsis">${escapeHtml(p.name || 'No project')}</span><span class="insight-num">${p.sessions} sessions · ${p.prompts} prompts · ${p.steps ? (p.prompts / p.steps).toFixed(1) : '–'} per step · ${p.corrections} corrections · ${p.filesKept}/${p.filesWritten} kept · ${formatDuration(p.activeMs)}</span></div>`)
+    .join('');
+  return insightCard('By project', rows);
+}
+
+function wrappedSessionsHtml(w) {
+  if (!w.sessions.length) return '';
+  const rows = w.sessions
+    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}</span><span class="insight-num">${s.prompts} prompts · ${s.steps} steps · ${s.corrections} corrections · ${s.filesKept}/${s.filesWritten} kept · ${formatCount(s.tokens)} tokens</span></div>`)
+    .join('');
+  const more = w.sessionCount > w.sessions.length ? `<p class="insight-quiet">The ${w.sessions.length} sessions with the most prompts of ${w.sessionCount}.</p>` : '';
+  return insightCard('Sessions', rows + more, { wide: true });
+}
+
+function fillWrappedFilters(w) {
+  const days = document.getElementById('wrapped-days');
+  const project = document.getElementById('wrapped-project');
+  days.innerHTML = [`<option value="all"${w.days ? '' : ' selected'}>All time</option>`]
+    .concat((w.dayChoices || []).map((d) => `<option value="${d}"${w.days === d ? ' selected' : ''}>Last ${d} days</option>`))
+    .join('');
+  // The project list comes from the whole period, so a chosen project can be changed back
+  if (!w.projectId) uiState.wrappedProjects = w.projects.filter((p) => p.id);
+  project.innerHTML = ['<option value="">All projects</option>']
+    .concat((uiState.wrappedProjects || []).map((p) => `<option value="${escapeHtml(p.id)}"${w.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
+    .join('');
+}
+
+async function renderWrappedView() {
+  const body = document.getElementById('wrapped-body');
+  if (!body || !uiState.activeState?.scan) return;
+  const params = new URLSearchParams();
+  if (uiState.wrappedDays) params.set('days', String(uiState.wrappedDays));
+  if (uiState.wrappedProject) params.set('project', uiState.wrappedProject);
+  const ticket = (uiState.wrappedTicket = (uiState.wrappedTicket || 0) + 1);
+  body.innerHTML = '<p class="insight-quiet">Reading the session records…</p>';
+  let w;
+  try {
+    w = (await apiRequest(`/api/wrapped?${params}`, 'GET')).wrapped;
+  } catch (err) {
+    if (ticket !== uiState.wrappedTicket) return;
+    // A newer request took over, or the chosen project belongs to an earlier scan
+    if (err.message === 'WRAPPED_CANCELLED') return;
+    if (err.message === 'UNKNOWN_PROJECT') {
+      uiState.wrappedProject = null;
+      return renderWrappedView();
+    }
+    body.innerHTML = '<p class="insight-quiet">The session records could not be read.</p>';
+    return;
+  }
+  if (ticket !== uiState.wrappedTicket) return;
+  fillWrappedFilters(w);
+  if (!w.numbers.sessionCount) {
+    body.innerHTML = '<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor).</p>';
+    return;
+  }
+  body.innerHTML = [wrappedHeroHtml(w), wrappedStuckHtml(w), wrappedWordsHtml(w), wrappedProjectsHtml(w), wrappedSessionsHtml(w)].filter(Boolean).join('');
+}
+
 /* Suggested cleanups: the app's own folders it has left untouched, each ticked by default and
    cleared in one step. Unticking a folder leaves it out. */
 function suggestionsCardHtml(plan) {
@@ -3299,9 +3458,11 @@ function bindExplorerControls() {
     document.getElementById('tab-treemap-btn').classList.toggle('active', tab === 'treemap');
     document.getElementById('tab-quarantine-btn').classList.toggle('active', tab === 'quarantine');
     document.getElementById('tab-insights-btn').classList.toggle('active', tab === 'insights');
+    document.getElementById('tab-wrapped-btn').classList.toggle('active', tab === 'wrapped');
 
     document.getElementById('panel-graph').classList.toggle('hidden', tab !== 'graph');
     document.getElementById('panel-insights').classList.toggle('hidden', tab !== 'insights');
+    document.getElementById('panel-wrapped').classList.toggle('hidden', tab !== 'wrapped');
     document.getElementById('panel-treemap').classList.toggle('hidden', tab !== 'treemap');
     document.getElementById('panel-quarantine').classList.toggle('hidden', tab !== 'quarantine');
 
@@ -3309,6 +3470,7 @@ function bindExplorerControls() {
     if (tab === 'treemap') renderTreemapView();
     if (tab === 'quarantine') renderQuarantineVaultView();
     if (tab === 'insights') renderInsightsView();
+    if (tab === 'wrapped') renderWrappedView();
   };
   uiState.switchTab = switchTab;
 
@@ -3316,6 +3478,15 @@ function bindExplorerControls() {
   document.getElementById('tab-treemap-btn').addEventListener('click', () => switchTab('treemap'));
   document.getElementById('tab-quarantine-btn').addEventListener('click', () => switchTab('quarantine'));
   document.getElementById('tab-insights-btn').addEventListener('click', () => switchTab('insights'));
+  document.getElementById('tab-wrapped-btn').addEventListener('click', () => switchTab('wrapped'));
+  document.getElementById('wrapped-days').addEventListener('change', (e) => {
+    uiState.wrappedDays = e.target.value === 'all' ? null : Number(e.target.value);
+    renderWrappedView();
+  });
+  document.getElementById('wrapped-project').addEventListener('change', (e) => {
+    uiState.wrappedProject = e.target.value || null;
+    renderWrappedView();
+  });
   document.getElementById('insights-report-btn').addEventListener('click', exportReport);
 
   document.getElementById('graph-search-input').addEventListener('input', (e) => {

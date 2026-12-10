@@ -87,7 +87,8 @@ const STOPWORDS = new Set(
     'how where you your yours me my mine we our they their them it its is are was were be been being do does did ' +
     'done have has had can could should would will shall may might must not no yes please just also only some any ' +
     'all each every more most other such own same so too very about above after again against before below ' +
-    'between both during out over under until while use using make made need needs want like now new get got let '
+    'between both during out over under until while use using make made need needs want like now new get got let ' +
+    'add added keep put set change try see show thing things way ekle ekledim koy gozuksun olsun sey '
   )
     .split(/\s+/)
     .filter(Boolean)

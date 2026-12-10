@@ -991,7 +991,7 @@ export class ArtifactAtlasService {
       const ws = workspaces.get(flow.workspaceId);
       flow.project = ws ? { name: ws.name, path: ws.canonicalPath } : null;
       const key = ws ? ws.canonicalPath : '';
-      const p = byProject.get(key) || { name: ws ? ws.name : null, path: ws ? ws.canonicalPath : null, sessions: 0, prompts: 0, steps: 0, corrections: 0, filesWritten: 0, filesKept: 0, activeMs: 0 };
+      const p = byProject.get(key) || { id: ws ? ws.id : null, name: ws ? ws.name : null, path: ws ? ws.canonicalPath : null, sessions: 0, prompts: 0, steps: 0, corrections: 0, filesWritten: 0, filesKept: 0, activeMs: 0 };
       p.sessions += 1;
       p.prompts += flow.numbers.promptCount;
       p.steps += flow.numbers.stepCount;
