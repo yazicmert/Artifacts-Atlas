@@ -145,14 +145,54 @@ export class PlatformServices {
   }
 
   /**
-   * A path as the classification rules read it: inside a moved app folder, the same path
-   * under ~/.claude or ~/.codex, so a moved transcript is still a session record.
+   * Every Claude Code config folder in the home folder being read: its own (appHome) first,
+   * then ~/.claude when CLAUDE_CONFIG_DIR moved it, then `~/.claude-<name>` folders people make
+   * for another account (`CLAUDE_CONFIG_DIR=~/.claude-work claude`). The Mac app never sees a
+   * shell's variables, so the others are found by name and layout: a real folder (not a link,
+   * not protected) with a real `projects` folder, which other tools named `.claude-…`
+   * (claude-code-router) do not have. Listed again after two seconds, so a new one is seen.
+   */
+  claudeConfigHomes() {
+    const now = Date.now();
+    if (this.claudeHomesCache && now - this.claudeHomesAt < 2000) return this.claudeHomesCache;
+    const homes = [this.appHome('claude')];
+    let names = [];
+    try {
+      names = fs.readdirSync(this.homeDir).sort();
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      if (name !== '.claude' && !/^\.claude-./.test(name)) continue;
+      const dir = path.join(this.homeDir, name);
+      if (homes.includes(dir) || this.isProtectedSystemPath(dir)) continue;
+      const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+      const projects = st && st.isDirectory() ? fs.lstatSync(path.join(dir, 'projects'), { throwIfNoEntry: false }) : null;
+      if (projects && projects.isDirectory()) homes.push(dir);
+    }
+    this.claudeHomesCache = homes;
+    this.claudeHomesAt = now;
+    return homes;
+  }
+
+  /**
+   * A path as the classification rules read it: inside a moved app folder or another Claude
+   * Code config folder, the same path under ~/.claude or ~/.codex, so a transcript there is
+   * still a session record and a skill there is still kept.
    */
   logicalPath(p) {
     const overrides = this.appHomeOverrides();
     for (const [id, dir] of Object.entries(overrides)) {
       if (p === dir || p.startsWith(dir + path.sep)) {
         return path.join(this.homeDir, id === 'codex' ? '.codex' : '.claude') + p.slice(dir.length);
+      }
+    }
+    const claudeHome = path.join(this.homeDir, '.claude');
+    if (p.startsWith(`${claudeHome}-`)) {
+      for (const dir of this.claudeConfigHomes()) {
+        if (dir !== claudeHome && p.startsWith(dir + path.sep)) {
+          return claudeHome + p.slice(dir.length);
+        }
       }
     }
     return p;

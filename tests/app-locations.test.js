@@ -280,3 +280,118 @@ test('LC8. Antigravity and Gemini CLI: conversations, plans and saved chats are 
       assert.deepEqual([a.artifactType, a.cleanupClassification], [kind, risk], f);
     }
   }));
+
+/** A Claude Code transcript with one Write, for a config folder's projects/. */
+function writeTranscript(file, sessionId, cwd, target) {
+  const base = { sessionId, cwd, timestamp: '2026-11-03T10:00:00.000Z' };
+  write(
+    file,
+    [
+      JSON.stringify({ ...base, type: 'user', message: { role: 'user', content: 'Write the notes file.' } }),
+      JSON.stringify({ ...base, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Write', input: { file_path: target } }] } })
+    ].join('\n') + '\n'
+  );
+}
+
+test('LC9. Other accounts\' Claude Code folders (~/.claude-<name>) are read like ~/.claude; other .claude-… folders and links are not', () =>
+  sandbox(async (dir, make) => {
+    const demo = createDeterministicDemoEnvironment(path.join(dir, 'demo'));
+    const h = demo.homeDir;
+    const second = path.join(h, '.claude-acct2');
+    const project = path.join(h, 'Projects', 'second-account');
+    const transcript = path.join(second, 'projects', '-Users-demo-Projects-second-account', 'acct2-session-0001.jsonl');
+    writeTranscript(transcript, 'acct2-session-0001', project, path.join(project, 'notes.txt'));
+    write(path.join(project, 'notes.txt'), 'notes');
+    const skill = path.join(second, 'skills', 'mine', 'assets', 'diagram.png');
+    write(skill, 'png');
+    const settings = path.join(second, 'launcher-settings.json');
+    write(settings, '{}');
+    write(path.join(second, '.credentials.json'), '{}');
+    // Another tool's folder named like one: no projects/ folder, so not Claude Code's
+    write(path.join(h, '.claude-code-router', 'config.json'), '{}');
+    // A link named like one is never followed
+    const outside = path.join(dir, 'outside-account');
+    writeTranscript(path.join(outside, 'projects', 'p', 'linked-session-0001.jsonl'), 'linked-session-0001', project, path.join(project, 'x.txt'));
+    if (process.platform !== 'win32') fs.symlinkSync(outside, path.join(h, '.claude-linked'));
+
+    const ps = new PlatformServices({ homeDir: h, platform: 'darwin' });
+    assert.deepEqual(ps.claudeConfigHomes(), [path.join(h, '.claude'), second]);
+
+    const service = make({ homeDir: h });
+    const state = await service.scanAndAnalyze({ bundlePath: 'atlas-known:claude' });
+    const dirs = state.application.knownDataDirectories.map((d) => d.path);
+    assert.ok(dirs.includes(second), 'the second account\'s folder is a data folder');
+    assert.ok(!dirs.some((d) => d.includes('.claude-code-router') || d.includes('.claude-linked')));
+    assert.ok(!state.artifacts.some((a) => a.canonicalPath.includes('.claude-code-router') || a.canonicalPath.includes('outside-account')));
+    assert.ok(!state.sessions.some((s) => s.externalSessionId === 'linked-session-0001'));
+
+    const session = state.sessions.find((s) => s.externalSessionId === 'acct2-session-0001');
+    assert.ok(session, 'the second account\'s session is read');
+    assert.equal(session.sourcePath, transcript, 'its record shows which folder it came from');
+    assert.ok(state.sessions.some((s) => s.externalSessionId === 'sess_alpha_01'), '~/.claude is still read');
+    // Its transcript is inside the scan, so its first prompt can be shown
+    assert.equal(service.readPromptOf(session).available, true);
+
+    const byPath = (p) => state.artifacts.find((a) => a.canonicalPath === p);
+    assert.deepEqual([byPath(transcript).artifactType, byPath(transcript).cleanupClassification], ['SESSION_HISTORY', 'HIGH']);
+    assert.equal(byPath(skill).cleanupClassification, 'PROTECTED', 'a skill in the second folder is kept like one in ~/.claude');
+    assert.equal(byPath(settings).cleanupClassification, 'HIGH', 'so are its settings');
+    assert.equal(byPath(path.join(second, '.credentials.json')).cleanupClassification, 'PROTECTED');
+    const written = byPath(path.join(project, 'notes.txt'));
+    assert.ok(written && written.sessionIds.includes(session.id), 'the file it wrote is linked to it');
+
+    // The same folder named by CLAUDE_CONFIG_DIR is read once, and ~/.claude stays read
+    const live = make({ homeDir: h, liveHome: true, tempBases: [], env: { CLAUDE_CONFIG_DIR: second } });
+    const liveState = await live.scanAndAnalyze({ bundlePath: 'atlas-known:claude' });
+    const liveDirs = liveState.application.knownDataDirectories.map((d) => d.path);
+    assert.equal(liveDirs.filter((d) => d === second).length, 1);
+    assert.ok(liveDirs.includes(path.join(h, '.claude')));
+    assert.equal(liveState.artifacts.filter((a) => a.canonicalPath === transcript).length, 1);
+    assert.ok(liveState.sessions.some((s) => s.externalSessionId === 'acct2-session-0001'));
+    assert.ok(liveState.sessions.some((s) => s.externalSessionId === 'sess_alpha_01'));
+  }));
+
+test('LC10. Copies Claude Code leaves of ~/.claude.json are listed and never safe to remove', () =>
+  sandbox(async (dir, make) => {
+    const demo = createDeterministicDemoEnvironment(path.join(dir, 'demo'));
+    const h = demo.homeDir;
+    write(path.join(h, '.claude.json'), '{}');
+    const copies = ['.claude.json.backup', '.claude.json.tmp.53848.6a8e461f9d17'].map((n) => path.join(h, n));
+    for (const f of copies) write(f, '{"mcpServers":{}}');
+    // Not named like a copy, or a link: not taken
+    write(path.join(h, '.claude.json.tmp.notapid'), '{}');
+    write(path.join(dir, 'elsewhere.json'), '{}');
+    if (process.platform !== 'win32') fs.symlinkSync(path.join(dir, 'elsewhere.json'), path.join(h, '.claude.json.tmp.1.abc'));
+
+    const service = make({ homeDir: h });
+    const state = await service.scanAndAnalyze({ bundlePath: 'atlas-known:claude' });
+    for (const f of copies) {
+      const a = state.artifacts.find((x) => x.canonicalPath === f);
+      assert.ok(a, f);
+      assert.equal(a.cleanupClassification, 'PROTECTED', f);
+    }
+    assert.ok(!state.artifacts.some((a) => a.name === '.claude.json.tmp.notapid' || a.name === '.claude.json.tmp.1.abc'));
+    assert.ok(!state.artifacts.some((a) => a.canonicalPath.endsWith('elsewhere.json')));
+    // A bulk move never takes them
+    const review = service.prepareCleanupReview(state.artifacts.filter((a) => copies.includes(a.canonicalPath)).map((a) => a.id));
+    assert.equal(review.totalEligibleCount, 0);
+  }));
+
+test('LC11. Windows layout: %USERPROFILE%\\.claude-<name> folders and .claude.json copies are read too', () =>
+  sandbox(async (dir, make) => {
+    const home = path.join(dir, 'Users', 'me');
+    const project = path.join(home, 'source', 'shop');
+    writeTranscript(path.join(home, '.claude', 'projects', 'shop', 'win-main-0001.jsonl'), 'win-main-0001', project, path.join(project, 'a.txt'));
+    const transcript = path.join(home, '.claude-work', 'projects', 'shop', 'win-work-0001.jsonl');
+    writeTranscript(transcript, 'win-work-0001', project, path.join(project, 'b.txt'));
+    write(path.join(home, '.claude-code-router', 'config.json'), '{}');
+    const backup = path.join(home, '.claude.json.backup');
+    write(backup, '{}');
+    const service = make({ homeDir: home, platform: 'win32' });
+    const state = await service.scanAndAnalyze({ bundlePath: 'atlas-known:claude' });
+    assert.ok(state.sessions.some((s) => s.externalSessionId === 'win-main-0001'));
+    assert.ok(state.sessions.some((s) => s.externalSessionId === 'win-work-0001'));
+    assert.equal(state.artifacts.find((a) => a.canonicalPath === transcript).cleanupClassification, 'HIGH');
+    assert.equal(state.artifacts.find((a) => a.canonicalPath === backup).cleanupClassification, 'PROTECTED');
+    assert.ok(!state.artifacts.some((a) => a.canonicalPath.includes('.claude-code-router')));
+  }));

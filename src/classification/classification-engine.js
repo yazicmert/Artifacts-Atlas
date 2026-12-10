@@ -1,4 +1,5 @@
 import { keptFolderInAppHome, keptFolderDescription, isAppHomeTopLevelFile } from './app-folders.js';
+import { CLAUDE_JSON_COPY } from '../discovery/claude-config.js';
 import {
   ArtifactType,
   RiskCategory,
@@ -268,6 +269,18 @@ export class ClassificationEngine {
         explanation:
           'Credential, environment secret, or cryptographic key material detected by path and naming policy.',
         consequences: 'Removing credentials can break authentication or permanently lose cryptographic keys.'
+      };
+    }
+
+    // 2b. Copies Claude Code leaves of ~/.claude.json (a backup, a half-finished save) hold the
+    // same MCP server keys and account details as the file itself -> PROTECTED like it
+    if (CLAUDE_JSON_COPY.test(fileName)) {
+      return {
+        artifactType: ArtifactType.USER_CONTENT,
+        riskCategory: RiskCategory.PROTECTED,
+        explanation:
+          'A copy Claude Code made of its settings file (.claude.json): it can hold MCP server keys and your account details.',
+        consequences: 'Removing it loses that copy of your settings and of the keys in it.'
       };
     }
 
