@@ -319,7 +319,9 @@ export class ArtifactAtlasService {
       application,
       workspaces,
       sessions: parsedRecords.sessions,
-      operations: parsedRecords.operations
+      operations: parsedRecords.operations,
+      // Measured dependency and Git folders a command's output covers get its session IDs
+      bulkFolders: scan.bulkFolders || []
     });
 
     await enterPhase('classifying');
@@ -339,7 +341,8 @@ export class ArtifactAtlasService {
       artifacts: classificationResult.artifacts,
       artifactGroups: classificationResult.artifactGroups,
       provenanceEdges: provenanceResult.provenanceEdges,
-      unknownOriginNodeId: provenanceResult.unknownOriginNodeId
+      unknownOriginNodeId: provenanceResult.unknownOriginNodeId,
+      bulkFolders: scan.bulkFolders || []
     });
 
     await enterPhase('saving');
@@ -980,7 +983,8 @@ export class ArtifactAtlasService {
       artifacts: this.activeState.artifacts,
       artifactGroups: this.activeState.artifactGroups,
       provenanceEdges: this.activeState.provenanceEdges,
-      unknownOriginNodeId: this.activeState.unknownOriginNodeId
+      unknownOriginNodeId: this.activeState.unknownOriginNodeId,
+      bulkFolders: this.activeState.scan?.bulkFolders || []
     });
   }
 }

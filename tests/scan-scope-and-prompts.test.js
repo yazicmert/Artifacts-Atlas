@@ -405,7 +405,7 @@ test('C1. What a prompt cost: output, scratch, files kept for it and its record,
     assert.ok(!state.artifacts.some((a) => a.name === 'plan.md'), 'a file the session only read is not part of the scan');
     assert.deepEqual(
       Object.fromEntries(Object.entries(cost.parts).map(([k, v]) => [k, v.count])),
-      { output: 2, scratch: 1, kept: 1, record: 2 },
+      { output: 2, likely: 0, scratch: 1, kept: 1, record: 2 },
       'importer.js and the edited .zshrc; the screenshot; the tool result; the transcript and the subagent transcript'
     );
     assert.equal(cost.parts.scratch.bytes, 2000);

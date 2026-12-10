@@ -68,7 +68,8 @@ export function suggestionCandidates(state, { minDays = SUGGESTION_DEFAULT_DAYS,
       return false;
     }
     if (a.workspaceId || NEVER_SUGGESTED.has(a.artifactType)) return false;
-    if (a.provenanceConfidence === 'UNKNOWN') return false;
+    // A link from a command a session ran is not a known origin for cleanup (AGENTS.md rule 3)
+    if (a.provenanceConfidence === 'UNKNOWN' || a.provenanceBasis === 'SHELL_OUTPUT') return false;
     if ((a.sessionIds || []).length > 1 || running(a)) return false;
     const changed = Date.parse(a.modifiedAt || '');
     if (!Number.isFinite(changed) || changed > cutoff) return false;

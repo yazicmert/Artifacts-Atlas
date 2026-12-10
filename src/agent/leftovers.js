@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { computePromptCosts } from '../graph/prompt-costs.js';
 import { sessionLabel } from '../graph/report.js';
+import { madeWithTotals } from '../graph/graph-engine.js';
 
 export const LEFTOVER_APPS = ['claude', 'codex', 'cursor'];
 const RISKS = ['LOW', 'REVIEW', 'HIGH', 'PROTECTED'];
@@ -127,6 +128,9 @@ export function summarizeLeftovers(state, { sessionId = null, projectDir = null,
         leftBehindCount: c.costCount || 0,
         leftBehindBytes: c.costBytes || 0,
         outputCount: c.parts?.output?.count || 0,
+        // Named as output by commands it ran (inferred): listed files plus measured folders
+        likelyCount: (c.parts?.likely?.count || 0) + (c.likelyMeasured?.count || 0),
+        likelyBytes: (c.parts?.likely?.bytes || 0) + (c.likelyMeasured?.bytes || 0),
         lastActiveAt: c.lastActiveAt || s.endedAt || null,
         possiblyRunning: Boolean(c.possiblyRunning)
       };
@@ -134,6 +138,11 @@ export function summarizeLeftovers(state, { sessionId = null, projectDir = null,
     .sort((a, b) => b.leftBehindBytes - a.leftBehindBytes);
 
   const scan = state.scan || {};
+  // Made with the app: recorded by write tool calls, or likely from commands (numbers only)
+  const bulk = (scan.bulkFolders || []).filter(
+    (f) => !focusIds || (f.sessionIds || []).some((sid) => focusIds.has(sid))
+  );
+  const made = madeWithTotals(live, bulk);
   return {
     app: state.application?.name || 'Unknown',
     scope,
@@ -148,6 +157,10 @@ export function summarizeLeftovers(state, { sessionId = null, projectDir = null,
       sessionCount: sessions.length
     },
     total,
+    madeWith: {
+      recorded: { count: made.recorded.count, bytes: made.recorded.bytes },
+      likely: { count: made.likely.count + made.likely.measuredFileCount, bytes: made.likely.bytes + made.likely.measuredBytes }
+    },
     byRisk: RISKS.map((r) => ({ risk: r, label: RISK_LABELS[r], ...(byRisk.get(r) || { count: 0, bytes: 0 }) })),
     byKind: rows(byKind, 'kind').slice(0, MAX_ROWS),
     byOrigin: rows(byOrigin, 'confidence'),
@@ -232,6 +245,11 @@ export function formatLeftovers(s, { ascii = false } = {}) {
     ...s.byOrigin.map((o) => kindName(o.confidence).length)
   );
   const shares = { ascii, labelWidth };
+  if (s.madeWith && (s.madeWith.recorded.count > 0 || s.madeWith.likely.count > 0)) {
+    out.push(
+      `Made with the app (at least): ${formatBytes(s.madeWith.recorded.bytes)} recorded (${plural(s.madeWith.recorded.count, 'file')}) + ${formatBytes(s.madeWith.likely.bytes)} likely from commands it ran (${plural(s.madeWith.likely.count, 'file')})`
+    );
+  }
   out.push('');
   out.push('Cleanup risk');
   out.push(...barRows(s.byRisk, { label: (r) => r.label, ...shares }));
@@ -250,7 +268,7 @@ export function formatLeftovers(s, { ascii = false } = {}) {
     const most = Math.max(...s.sessions.map((r) => r.leftBehindBytes));
     const width = Math.max(...s.sessions.map((r) => r.label.length), 8);
     for (const r of s.sessions) {
-      const flags = r.possiblyRunning ? ' · may still be running' : '';
+      const flags = `${r.likelyCount > 0 ? ` · ${formatBytes(r.likelyBytes)} likely from its commands` : ''}${r.possiblyRunning ? ' · may still be running' : ''}`;
       out.push(
         `  ${r.label.padEnd(width)}  ${bar(r.leftBehindBytes, most, { ascii })}  ${formatBytes(r.leftBehindBytes).padStart(8)} · ${plural(r.leftBehindCount, 'file')}${flags}`
       );
@@ -264,7 +282,7 @@ export function formatLeftovers(s, { ascii = false } = {}) {
     for (const f of s.folders) out.push(`  ${bar(f.bytes, most, { ascii, width: 12 })}  ${formatBytes(f.bytes).padStart(8)}  ${f.folder}`);
   }
   out.push('');
-  out.push('Counts are lower bounds: files made by commands a session ran are not in its record.');
+  out.push('Counts are lower bounds: a file made by a command counts only as "likely", and only when the command names it.');
   if (!s.scan.projectFoldersRead) out.push('Project folders were not walked; only files a session wrote there are counted.');
   out.push('Nothing was moved or deleted. To clean up, open Artifact Atlas: files go to its Quarantine first and can be put back.');
   return out.join('\n');

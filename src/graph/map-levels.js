@@ -302,7 +302,8 @@ function indexState(state) {
   const sessionLinks = new Map(sessions.map((s) => [s.id, new Map()]));
   for (const art of live) {
     for (const sid of art.sessionIds || []) {
-      sessionLinks.get(sid)?.set(art.id, ProvenanceConfidence.VERIFIED);
+      // As known: a write tool call or the session's record (VERIFIED), else INFERRED
+      sessionLinks.get(sid)?.set(art.id, art.provenanceConfidence === ProvenanceConfidence.VERIFIED ? ProvenanceConfidence.VERIFIED : ProvenanceConfidence.INFERRED);
     }
   }
   for (const edge of state.provenanceEdges || []) {
@@ -408,6 +409,9 @@ export function buildMapLevel(state, levelId = 'root') {
   const rootCrumb = { id: 'root', title: app ? app.name : 'All files' };
 
   if (parsed.kind === 'root') {
+    // The root carries what was measured as a whole too, so it reads like the header:
+    // listed files and their size, plus the size of measured folders
+    const rootSummary = { ...summarize(ix.live), ...measuredTotals(state) };
     const center = app
       ? {
           id: app.id,
@@ -418,9 +422,9 @@ export function buildMapLevel(state, levelId = 'root') {
           confidence: ProvenanceConfidence.VERIFIED,
           riskCategory: RiskCategory.PROTECTED,
           radius: 30,
-          metadata: { ...app, summary: summarize(ix.live) }
+          metadata: { ...app, summary: rootSummary }
         }
-      : summaryNode({ id: 'all', nodeType: NodeType.FOLDER, label: 'All files', summary: summarize(ix.live) });
+      : summaryNode({ id: 'all', nodeType: NodeType.FOLDER, label: 'All files', summary: rootSummary });
     const children = [];
     for (const group of state.artifactGroups || []) {
       const files = group.artifactIds.map((id) => ix.byId.get(id)).filter(Boolean);
@@ -677,6 +681,15 @@ export function buildMapLevel(state, levelId = 'root') {
     note: notes.join(' ') || null,
     path: fromPathKey(level.prefix)
   });
+}
+
+/** Files measured but not listed (dependency and Git folders, files past the file limit). */
+function measuredTotals(state) {
+  const scan = state.scan || {};
+  return {
+    measuredFileCount: scan.measuredFileCount || 0,
+    measuredBytes: scan.measuredPhysicalBytes || 0
+  };
 }
 
 /* Dependency and Git folders measured as a whole. They are marks with a size and a file
