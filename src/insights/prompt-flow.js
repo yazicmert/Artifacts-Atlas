@@ -61,19 +61,25 @@ export function fold(text) {
 
 /**
  * Wording that says the previous reply did not do what was asked. Only clear markers: words
- * like "fix" or "error" also start new work, so they do not count.
+ * like "fix" or "error" also start new work, so they do not count on their own.
  */
 const CORRECTION_PHRASES = [
   // Turkish (folded)
-  'olmadi', 'olmamis', 'olmuyor', 'calismiyor', 'calismadi', 'calismiyo', 'hala', 'yine', 'gene',
-  'tekrar dene', 'hayir', 'yanlis', 'geri al', 'bozuldu', 'bozdun', 'bozulmus', 'istemedim',
-  'boyle degil', 'oyle degil', 'ayni hata', 'duzelmedi', 'degismedi', 'gorunmuyor', 'kayboldu',
-  'hic olmamis', 'eskisi gibi',
+  'olmadi', 'olmamis', 'olmuyor', 'calismiyor', 'calismadi', 'calismiyo', 'tekrar dene', 'yanlis',
+  'geri al', 'bozuldu', 'bozdun', 'bozulmus', 'istemedim', 'boyle degil', 'oyle degil', 'ayni hata',
+  'duzelmedi', 'degismedi', 'gorunmuyor', 'kayboldu', 'hic olmamis', 'eskisi gibi',
   // English
-  'still', 'again', "doesn't work", 'does not work', "didn't work", 'did not work', 'not working',
-  "isn't working", 'broken', 'wrong', 'revert', 'undo', "that's not", 'that is not', "didn't",
-  'did not', 'same error', 'no change', 'nothing changed', 'not what i'
+  "doesn't work", 'does not work', "didn't work", 'did not work', 'not working', "isn't working",
+  'broken', 'wrong', 'revert', 'undo', "that's not", 'that is not', 'same error', 'no change',
+  'nothing changed', 'not what i'
 ];
+/**
+ * Words that say it only next to a failure: "still crashes", "yine hata veriyor" are
+ * corrections; "run the tests again", "yine şunu da ekle", "still need a dark mode" are not.
+ */
+const WEAK_CORRECTION_MARKERS = ['hala', 'yine', 'gene', 'hayir', 'still', 'again', "didn't", 'did not'];
+const FAILURE_CUE =
+  /(^|[^a-z0-9])([a-z]+(miyor|muyor|miyo|muyo|madi|medi|mamis|memis)[a-z]*|degil|yok|hata[a-z]*|sorun[a-z]*|ayni|not|no|never|nothing|fail[a-z]*|crash[a-z]*|error[a-z]*|broke[a-z]*|wrong|same|bug[a-z]*|blank|empty|slow[a-z]*|yavas[a-z]*|missing|eksik[a-z]*|ignor[a-z]*|stuck|takil[a-z]*|hangs|hanging|hung|bozuk[a-z]*|kotu)([^a-z0-9]|$)|n't([^a-z0-9]|$)/;
 
 /** Short replies that carry on with the same work. */
 const CONTINUE_PHRASES = new Set([
@@ -104,7 +110,7 @@ const STOPWORDS = new Set(
     .map(fold)
 );
 
-for (const phrase of CORRECTION_PHRASES) {
+for (const phrase of [...CORRECTION_PHRASES, ...WEAK_CORRECTION_MARKERS]) {
   if (!phrase.includes(' ')) STOPWORDS.add(fold(phrase));
 }
 
@@ -121,7 +127,8 @@ function hasPhrase(foldedText, phrase) {
 /** Whether a prompt says the previous reply missed. */
 export function isCorrectionPrompt(text) {
   const folded = ` ${fold(text)} `;
-  return CORRECTION_PHRASES.some((p) => hasPhrase(folded, fold(p)));
+  if (CORRECTION_PHRASES.some((p) => hasPhrase(folded, fold(p)))) return true;
+  return WEAK_CORRECTION_MARKERS.some((p) => hasPhrase(folded, fold(p))) && FAILURE_CUE.test(folded);
 }
 
 function isContinuePrompt(text) {
@@ -546,41 +553,131 @@ function touchedFiles(turn) {
   return set;
 }
 
+/** After a pause this long, a prompt starts a new request unless it corrects the last reply. */
+export const STEP_GAP_MS = 30 * 60 * 1000;
+
+function turnEnd(turn) {
+  let end = turn.time;
+  for (const t of turn.tools) if (t.time !== null && t.time !== undefined && (end === null || t.time > end)) end = t.time;
+  return end;
+}
+
 /**
- * Groups turns into steps. A prompt continues the current step when it corrects the last
- * reply, follows an interruption, is a short "go on", or works on a file the step touched;
- * otherwise it starts a new step.
+ * Groups turns into steps (requests). A prompt continues the current step when it corrects the
+ * last reply or follows an interruption; or, within half an hour of the last reply, when it is
+ * a short "go on" or its reply works on a file the step's latest reply worked on. A file most
+ * of the session works on (one in nearly every request, such as a main stylesheet) says
+ * nothing about which request a prompt belongs to and is left out of that check.
  */
 export function groupSteps(turns) {
+  const touched = turns.map(touchedFiles);
+  const turnsPerFile = new Map();
+  for (const files of touched) for (const f of files) turnsPerFile.set(f, (turnsPerFile.get(f) || 0) + 1);
+  const hub = new Set([...turnsPerFile].filter(([, n]) => n >= 4 && n >= turns.length * 0.3).map(([f]) => f));
   const steps = [];
   let step = null;
-  for (const turn of turns) {
+  turns.forEach((turn, i) => {
     turn.isCorrection = isCorrectionPrompt(turn.text);
-    const files = touchedFiles(turn);
+    const files = touched[i];
     const previous = step ? step.turns[step.turns.length - 1] : null;
-    const overlaps = step && [...files].some((f) => step.files.has(f));
+    const end = previous ? turnEnd(previous) : null;
+    const recent = !previous || turn.time === null || end === null || turn.time - end <= STEP_GAP_MS;
+    const overlaps = Boolean(step && recent && [...files].some((f) => !hub.has(f) && step.lastFiles.has(f)));
     const continues =
-      step && (turn.isCorrection || (previous && previous.interrupted) || isContinuePrompt(turn.text) || overlaps);
+      step && (turn.isCorrection || (previous && previous.interrupted) || (recent && isContinuePrompt(turn.text)) || overlaps);
     if (!continues) {
-      step = { turns: [], files: new Set() };
+      step = { turns: [], files: new Set(), lastFiles: new Set() };
       steps.push(step);
     }
     step.turns.push(turn);
     for (const f of files) step.files.add(f);
-  }
+    const own = [...files].filter((f) => !hub.has(f));
+    if (own.length) step.lastFiles = new Set(own);
+  });
   return steps;
 }
 
-function fileStatus(filePath, lastWriteAt, platformServices) {
+/**
+ * What became of a file after a session last wrote it. Only the file's last save time is known
+ * (no earlier ones), so this compares that time with the writes every session of the scan
+ * recorded and with the hours each session ran (`history`, writeHistory()):
+ *   kept                       its time is the session's last write: as the session left it
+ *   rewritten-later            a later session wrote it again (recorded)
+ *   changed-in-session         saved again while this session still ran, by no write it
+ *                              recorded: a command it ran (a formatter, a build), or you
+ *   changed-in-other-session   saved again while another session ran, which recorded no write
+ *   changed-outside            saved again when no session ran: by you or another program
+ *   changed-later              saved again, with no history to tell when
+ *   gone, unknown
+ */
+export function fileStatus(filePath, lastWriteAt, platformServices, { history = null, sessionKey = null } = {}) {
   if (platformServices && platformServices.isProtectedSystemPath(filePath)) return 'unknown';
   const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
   if (!st) return 'gone';
   if (!st.isFile()) return 'unknown';
-  if (lastWriteAt !== null && st.mtimeMs > lastWriteAt + CHANGED_LATER_SLACK_MS) return 'changed-later';
-  return 'kept';
+  if (lastWriteAt === null) return 'kept';
+  if (history && history.writtenLaterBy(filePath, lastWriteAt + CHANGED_LATER_SLACK_MS, sessionKey)) return 'rewritten-later';
+  if (st.mtimeMs <= lastWriteAt + CHANGED_LATER_SLACK_MS) return 'kept';
+  if (!history) return 'changed-later';
+  const running = history.sessionsAt(st.mtimeMs);
+  if (running.includes(sessionKey)) return 'changed-in-session';
+  return running.length ? 'changed-in-other-session' : 'changed-outside';
 }
 
-function summarizeStep(step, index, { platformServices, fileOutcome }) {
+export const CHANGED_STATUSES = new Set(['changed-later', 'changed-in-session', 'changed-in-other-session', 'changed-outside']);
+
+/**
+ * The writes every session of a scan recorded (WRITE / EDIT / PATCH operations with a time)
+ * and the hours each ran, for fileStatus(). `operations` and `sessions` are the scan's models:
+ * numbers, paths and times only.
+ */
+export function writeHistory(operations, sessions, { writeTypes = new Set(['WRITE', 'EDIT', 'PATCH']) } = {}) {
+  const byPath = new Map();
+  for (const op of operations || []) {
+    if (!op || !writeTypes.has(op.operationType) || !op.targetPath) continue;
+    const time = Date.parse(op.timestamp || '');
+    if (!Number.isFinite(time)) continue;
+    const list = byPath.get(op.targetPath) || [];
+    list.push({ sessionKey: op.sessionId, time });
+    byPath.set(op.targetPath, list);
+  }
+  const windows = [];
+  for (const s of sessions || []) {
+    const from = Date.parse(s.startedAt || '');
+    const to = Date.parse(s.endedAt || s.startedAt || '');
+    if (Number.isFinite(from) && Number.isFinite(to)) windows.push({ sessionKey: s.id, from: from - 60000, to: to + CHANGED_LATER_SLACK_MS });
+  }
+  const writesOf = (filePath) => {
+    const direct = byPath.get(filePath);
+    if (direct) return direct;
+    try {
+      return byPath.get(fs.realpathSync(filePath)) || [];
+    } catch {
+      return [];
+    }
+  };
+  return {
+    writtenLaterBy: (filePath, after, sessionKey) => writesOf(filePath).some((w) => w.sessionKey !== sessionKey && w.time > after),
+    sessionsWriting: (filePath) => new Set(writesOf(filePath).map((w) => w.sessionKey)),
+    sessionsAt: (time) => windows.filter((w) => time >= w.from && time <= w.to).map((w) => w.sessionKey)
+  };
+}
+
+function countOutcomes(files) {
+  const is = (status) => files.filter((f) => f.status === status).length;
+  return {
+    filesWritten: files.length,
+    filesKept: is('kept'),
+    filesRewrittenLater: is('rewritten-later'),
+    filesChangedLater: files.filter((f) => CHANGED_STATUSES.has(f.status)).length,
+    filesChangedInSession: is('changed-in-session'),
+    filesChangedInOtherSession: is('changed-in-other-session'),
+    filesChangedOutside: is('changed-outside'),
+    filesGone: is('gone')
+  };
+}
+
+function summarizeStep(step, index) {
   const first = step.turns[0];
   const tools = step.turns.flatMap((t) => t.tools);
   const writes = tools.filter((t) => t.kind === 'write' || t.kind === 'edit');
@@ -596,10 +693,8 @@ function summarizeStep(step, index, { platformServices, fileOutcome }) {
   const corrections = step.turns.slice(1).filter((t) => t.isCorrection).length;
   const interrupts = step.turns.filter((t) => t.interrupted).length;
   const toolErrors = tools.filter((t) => t.isError).length;
-  const files = [...editsByFile.keys()].map((p) => {
-    const status = fileOutcome(p, lastWrite.has(p) ? lastWrite.get(p) : null, platformServices);
-    return { path: p, edits: editsByFile.get(p), status };
-  });
+  // What became of each file is worked out for the whole session (analyzeSessionFlow)
+  const files = [...editsByFile.keys()].map((p) => ({ path: p, edits: editsByFile.get(p), lastWrite: lastWrite.has(p) ? lastWrite.get(p) : null, status: 'unknown' }));
   const times = step.turns.map((t) => t.time).concat(tools.map((t) => t.time)).filter((t) => t !== null);
 
   // Words that came only after the step's first prompt: what had to be said again or added
@@ -622,9 +717,6 @@ function summarizeStep(step, index, { platformServices, fileOutcome }) {
       shellCalls: tools.filter((t) => t.kind === 'shell').length,
       filesWritten: files.length,
       repeatEdits,
-      filesKept: files.filter((f) => f.status === 'kept').length,
-      filesChangedLater: files.filter((f) => f.status === 'changed-later').length,
-      filesGone: files.filter((f) => f.status === 'gone').length,
       startedAt: times.length ? Math.min(...times) : null,
       endedAt: times.length ? Math.max(...times) : null,
       // Where it was hard going: prompts beyond the first, corrections and interruptions
@@ -645,9 +737,22 @@ function summarizeStep(step, index, { platformServices, fileOutcome }) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null } = {}) {
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null } = {}) {
   const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd });
-  const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i, { platformServices, fileOutcome }));
+  const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i));
+  // Each file once for the session: what became of it after the session's last write
+  const lastWrites = new Map();
+  for (const st of steps) for (const f of st.files) if (!lastWrites.has(f.path) || (f.lastWrite ?? -Infinity) > (lastWrites.get(f.path) ?? -Infinity)) lastWrites.set(f.path, f.lastWrite);
+  const files = [...lastWrites].map(([p, lastWrite]) => ({ path: p, lastWrite, status: fileOutcome(p, lastWrite, platformServices, { history, sessionKey }) }));
+  const statusOf = new Map(files.map((f) => [f.path, f.status]));
+  // In a request, a file a later request of the same session wrote again was reworked
+  steps.forEach((st, i) => {
+    for (const f of st.files) {
+      f.status = steps.slice(i + 1).some((later) => later.files.some((g) => g.path === f.path)) ? 'reworked' : statusOf.get(f.path);
+    }
+    const outcome = countOutcomes(st.files);
+    st.numbers.filesKept = outcome.filesKept;
+  });
   const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
   // Writes and skill and document events count in the period they happened in
   const inPeriod = (e) => e.time === null || e.time === undefined || ((from === null || e.time >= from) && (to === null || e.time <= to));
@@ -664,10 +769,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformS
       interrupts: sum('interrupts'),
       toolCalls: read.toolCalls,
       toolErrors: sum('toolErrors'),
-      filesWritten: sum('filesWritten'),
-      filesKept: sum('filesKept'),
-      filesChangedLater: sum('filesChangedLater'),
-      filesGone: sum('filesGone'),
+      ...countOutcomes(files),
       repeatEdits: sum('repeatEdits'),
       startedAt: read.startedAt,
       endedAt: read.endedAt,
@@ -679,6 +781,8 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformS
       docs: summarizeDocs(events, writes)
     },
     written: written.files,
+    // Each file the session wrote, once, with what became of it
+    files,
     display: { headings: written.headings },
     steps
   };
@@ -768,6 +872,7 @@ export function numbersOnly(flow) {
   return {
     numbers: flow.numbers,
     written: flow.written,
+    files: flow.files,
     steps: flow.steps.map((s) => ({ index: s.index, numbers: s.numbers, files: s.files }))
   };
 }
@@ -787,7 +892,7 @@ function withSessionDates(flow, session) {
   if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
 }
 
-export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome } = {}) {
+export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null } = {}) {
   const flows = [];
   // Cursor's chats share one database: opened read-only once, closed at the end
   const cursorStores = new Map();
@@ -800,7 +905,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, platformServices, from, to, ...(fileOutcome ? { fileOutcome } : {}) };
+      const common = { sessionId, sessionKey: session.id, history, platformServices, from, to, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript
@@ -853,6 +958,24 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
     for (const [m, n] of Object.entries(f.numbers.models)) models[m] = (models[m] || 0) + n;
   }
   const stepCount = total('stepCount');
+  // Files across sessions: each once, as the last session that wrote it left it; and those
+  // more than one session wrote (the scan's recorded writes, else these sessions')
+  const lastFile = new Map();
+  const writers = new Map();
+  for (const f of flows) {
+    for (const file of f.files || []) {
+      const prev = lastFile.get(file.path);
+      if (!prev || (file.lastWrite ?? -Infinity) > (prev.lastWrite ?? -Infinity)) lastFile.set(file.path, file);
+      const set = writers.get(file.path) || new Set();
+      set.add(f.sessionId);
+      writers.set(file.path, set);
+    }
+  }
+  const fileOutcomes = countOutcomes([...lastFile.values()]);
+  const filesInManySessions = [...writers].filter(([p, set]) => {
+    const all = history ? new Set([...set, ...history.sessionsWriting(p)]) : set;
+    return all.size > 1;
+  }).length;
 
   const addedCounts = new Map();
   for (const f of flows) {
@@ -946,10 +1069,8 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       interrupts: total('interrupts'),
       toolCalls: total('toolCalls'),
       toolErrors: total('toolErrors'),
-      filesWritten: total('filesWritten'),
-      filesKept: total('filesKept'),
-      filesChangedLater: total('filesChangedLater'),
-      filesGone: total('filesGone'),
+      ...fileOutcomes,
+      filesInManySessions,
       activeMs: total('activeMs'),
       tokens,
       models,

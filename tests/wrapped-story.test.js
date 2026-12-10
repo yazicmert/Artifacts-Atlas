@@ -13,7 +13,7 @@ test('wrapped story: nothing to say without sessions', () => {
 test('wrapped story: sentences come from the numbers', () => {
   const story = wrappedStory(
     base(
-      { stepCount: 5, promptsPerStep: 2.4, stepsWithCorrections: 2, filesWritten: 10, filesKept: 8, filesChangedLater: 1, filesGone: 1, toolCalls: 40, toolErrors: 8, tokens: { input: 1000, output: 1000, cacheRead: 8000, cacheWrite: 0 } },
+      { stepCount: 5, promptsPerStep: 2.4, stepsWithCorrections: 2, filesWritten: 10, filesKept: 6, filesRewrittenLater: 2, filesChangedLater: 1, filesChangedOutside: 1, filesGone: 1, filesInManySessions: 3, toolCalls: 40, toolErrors: 8, tokens: { input: 1000, output: 1000, cacheRead: 8000, cacheWrite: 0 } },
       {
         hardestSteps: [{ firstPrompt: 'make the   login page work', numbers: { prompts: 4, corrections: 2, interrupts: 1, toolErrors: 0 } }],
         addedWords: [{ word: 'tests', steps: 3 }, { word: 'once', steps: 1 }],
@@ -26,7 +26,10 @@ test('wrapped story: sentences come from the numbers', () => {
   assert.equal(t.overall, 'You worked with Claude Code in 3 sessions: 12 prompts over about 1.6 hours of active time.');
   assert.match(t.requests, /about 2 prompts/);
   assert.match(t.requests, /In 2 of 5 requests \(40%\)/);
-  assert.equal(t.files, 'Of the 10 files it wrote, 8 are still as it left them, 1 was changed later and 1 is gone. Most of its work stayed as written.');
+  assert.equal(
+    t.files,
+    'Of the 10 files it wrote, 6 are still as they were last left, 2 were rewritten in a later session, 1 was changed by you or another program while no session ran and 1 is gone. 3 files were worked on in more than one session.'
+  );
   assert.match(t.stuck, /“make the login page work”: 4 prompts, 2 corrections, 1 stop\./);
   assert.match(t.words, /“tests” only after your first prompt\. Saying it/);
   assert.doesNotMatch(t.words, /once/);
@@ -40,7 +43,7 @@ test('wrapped story: sentences come from the numbers', () => {
 test('wrapped story: none kept, first-prompt requests, few errors', () => {
   const t = byId(wrappedStory(base({ stepCount: 4, promptsPerStep: 1, stepsWithCorrections: 0, filesWritten: 3, filesKept: 0, filesChangedLater: 0, filesGone: 3, toolCalls: 40, toolErrors: 1 })));
   assert.equal(t.requests, 'Most requests went through on the first prompt. None seems to have needed a correction.');
-  assert.match(t.files, /^Of the 3 files it wrote, none is still as it left it and 3 are gone\. Most of it was changed or removed/);
+  assert.equal(t.files, 'Of the 3 files it wrote, none is still as it was last left and 3 are gone.');
   assert.equal(t.errors, undefined);
   assert.equal(t.tokens, undefined);
   assert.equal(t.stuck, undefined);
@@ -48,7 +51,7 @@ test('wrapped story: none kept, first-prompt requests, few errors', () => {
 
 test('wrapped story: the glossary names every term it uses', () => {
   const terms = WRAPPED_GLOSSARY.map((g) => g.term);
-  for (const term of ['Request', 'Correction', 'Stop', 'Still as it left it', 'Active time']) assert.ok(terms.includes(term));
+  for (const term of ['Request', 'Correction', 'Stop', 'Still as it was last left', 'Rewritten in a later session', 'Changed while a session ran', 'Changed when no session ran', 'Active time']) assert.ok(terms.includes(term));
 });
 
 import { sessionTimeline, TIMELINE_NAMED_PROJECTS } from '../src/insights/wrapped-timeline.js';

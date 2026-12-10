@@ -2937,7 +2937,17 @@ async function renderInsightsView() {
 
 /* Wrapped: how the work in the scanned sessions went (src/insights/prompt-flow.js). Prompts
    and words arrive with the response and are only shown here. */
-const WRAPPED_STATUS_LABELS = { kept: 'as left', 'changed-later': 'changed later', gone: 'gone', unknown: 'not checked' };
+const WRAPPED_STATUS_LABELS = {
+  kept: 'as left',
+  reworked: 'rewritten in a later request',
+  'rewritten-later': 'rewritten in a later session',
+  'changed-in-session': 'changed while the session ran',
+  'changed-in-other-session': 'changed during another session',
+  'changed-outside': 'changed outside sessions',
+  'changed-later': 'changed later',
+  gone: 'gone',
+  unknown: 'not checked'
+};
 
 function formatDuration(ms) {
   const minutes = Math.round(Number(ms || 0) / 60000);
@@ -3074,8 +3084,11 @@ function wrappedStoryVizHtml(item, w) {
     case 'files':
       return segmentedBarHtml(
         [
-          { name: 'Still as it left it', value: n.filesKept, slot: 3 },
-          { name: 'Changed later', value: n.filesChangedLater, slot: 4 },
+          { name: 'Still as last left', value: n.filesKept, slot: 3 },
+          { name: 'Rewritten in a later session', value: n.filesRewrittenLater, slot: 1 },
+          { name: 'Changed while a session ran', value: (n.filesChangedInSession || 0) + (n.filesChangedInOtherSession || 0), slot: 5 },
+          { name: 'Changed outside sessions', value: n.filesChangedOutside, slot: 4 },
+          { name: 'Changed later', value: n.filesChangedLater - (n.filesChangedInSession || 0) - (n.filesChangedInOtherSession || 0) - (n.filesChangedOutside || 0), slot: 4 },
           { name: 'Gone', value: n.filesGone, slot: 2 }
         ].filter((p) => p.value > 0),
         { label: 'Files it wrote by what became of them', unit: 'files' }
@@ -3125,7 +3138,7 @@ function wrappedSummaryHtml(w) {
     wrappedStatCount(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
     wrappedStatCount(n.promptCount, n.promptCount === 1 ? 'prompt' : 'prompts'),
     wrappedStatCount(n.activeMs, 'active time', { format: formatDuration }),
-    n.filesWritten ? wrappedStatCount(n.keptShare, 'of the files it wrote still as it left them', { format: formatShare }) : wrappedStat('–', 'of the files it wrote still as it left them')
+    n.filesWritten ? wrappedStatCount(n.keptShare, 'of the files it wrote still as last left', { format: formatShare }) : wrappedStat('–', 'of the files it wrote still as last left')
   ].join('');
   const overall = (w.story || []).find((s) => s.id === 'overall');
   const glossary = (w.glossary || []).map((g) => `<dt>${escapeHtml(g.term)}</dt><dd>${escapeHtml(g.text)}</dd>`).join('');
@@ -3201,7 +3214,7 @@ function wrappedAllNumbersHtml(w) {
     wrappedStat(n.promptCount, 'prompts'),
     wrappedStat(n.stepCount, 'steps'),
     wrappedStat(n.promptsPerStep ? n.promptsPerStep.toFixed(1) : '–', 'prompts per step'),
-    wrappedStat(formatShare(n.correctedStepShare), 'steps you had to correct'),
+    wrappedStat(formatShare(n.correctedStepShare), 'steps with a correction (estimated)'),
     wrappedStat(formatDuration(n.activeMs), 'active time'),
     wrappedStat(`${n.filesKept}/${n.filesWritten}`, 'files written still as left'),
     wrappedStat(formatCount(tokens), 'tokens')
@@ -3212,7 +3225,7 @@ function wrappedAllNumbersHtml(w) {
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the files written, ${n.filesChangedLater} were changed later and ${n.filesGone} are gone.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session, ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
 }
 
 function wrappedStepHtml(step) {

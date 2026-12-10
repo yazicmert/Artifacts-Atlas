@@ -82,26 +82,28 @@ export function wrappedStory(w) {
           : `A request usually took about ${Math.round(per)} prompts: several rounds of back and forth.`;
     const corrected = n.stepsWithCorrections || 0;
     const fix = corrected
-      ? ` In ${corrected} of ${plural(n.stepCount, 'request')} (${pct(corrected / n.stepCount)}) you seem to have had to correct it.`
+      ? ` In ${corrected} of ${plural(n.stepCount, 'request')} (${pct(corrected / n.stepCount)}) you seem to have had to correct it, going by your wording.`
       : ' None seems to have needed a correction.';
     out.push({ id: 'requests', title: 'How requests went', text: how + fix });
   }
 
-  // What is left of what it wrote
+  // What is left of what it wrote: each file once, as the last session that wrote it left it.
+  // Only a file's last save time is known; it is compared with when each session wrote and ran
   if (n.filesWritten > 0) {
     const kept = n.filesKept || 0;
-    const parts = [kept === 0 ? 'none is still as it left it' : `${kept} ${kept === 1 ? 'is' : 'are'} still as it left ${kept === 1 ? 'it' : 'them'}`];
-    if (n.filesChangedLater) parts.push(`${n.filesChangedLater} ${n.filesChangedLater === 1 ? 'was' : 'were'} changed later`);
-    if (n.filesGone) parts.push(`${n.filesGone} ${n.filesGone === 1 ? 'is' : 'are'} gone`);
+    const count = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    const inSession = (n.filesChangedInSession || 0) + (n.filesChangedInOtherSession || 0);
+    const outside = n.filesChangedOutside || 0;
+    const otherChange = Math.max(0, (n.filesChangedLater || 0) - inSession - outside);
+    const parts = [kept === 0 ? 'none is still as it was last left' : `${count(kept, 'is', 'are')} still as ${kept === 1 ? 'it was' : 'they were'} last left`];
+    if (n.filesRewrittenLater) parts.push(`${count(n.filesRewrittenLater, 'was', 'were')} rewritten in a later session`);
+    if (inSession) parts.push(`${count(inSession, 'was', 'were')} changed while a session ran (by a command it ran, or by you)`);
+    if (outside) parts.push(`${count(outside, 'was', 'were')} changed by you or another program while no session ran`);
+    if (otherChange) parts.push(`${count(otherChange, 'was', 'were')} changed later`);
+    if (n.filesGone) parts.push(`${count(n.filesGone, 'is', 'are')} gone`);
     const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
-    const share = kept / n.filesWritten;
-    const meaning =
-      share >= 0.7
-        ? ' Most of its work stayed as written.'
-        : share <= 0.3
-          ? ' Most of it was changed or removed afterwards: usual for drafts and quick tries, worth a look if not.'
-          : '';
-    out.push({ id: 'files', title: 'What stayed', text: `Of the ${plural(n.filesWritten, 'file')} it wrote, ${list}.${meaning}` });
+    const many = n.filesInManySessions ? ` ${plural(n.filesInManySessions, 'file')} ${n.filesInManySessions === 1 ? 'was' : 'were'} worked on in more than one session.` : '';
+    out.push({ id: 'files', title: 'What stayed', text: `Of the ${plural(n.filesWritten, 'file')} it wrote, ${list}.${many}` });
   }
 
   // The request that took the most going back and forth
@@ -172,9 +174,12 @@ export function wrappedStory(w) {
 
 /** What the words in Wrapped mean, for the window. */
 export const WRAPPED_GLOSSARY = Object.freeze([
-  { term: 'Request', text: 'A prompt and the prompts after it that carry on with the same work (a correction, a "go on", or the same files). Called a step in the details.' },
-  { term: 'Correction', text: 'A later prompt whose wording says the reply was not right, such as "still", "again" or "doesn\'t work".' },
+  { term: 'Request', text: 'A prompt and the prompts after it that carry on with the same work: a correction, a prompt after you stopped a reply, or, within half an hour, a "go on" or work on the files the last reply worked on. A file nearly every request touches does not join requests. Called a step in the details.' },
+  { term: 'Correction', text: 'An estimate from wording: a later prompt that says the reply was not right ("doesn\'t work", "wrong", "olmadı"), or uses "still", "again" or "yine" next to a failure ("still crashes", "yine hata veriyor").' },
   { term: 'Stop', text: 'You stopped a reply before it finished.' },
-  { term: 'Still as it left it', text: 'A file it wrote that has not changed since. "Changed later" means it changed afterwards; "gone" means it is no longer there.' },
+  { term: 'Still as it was last left', text: 'A file whose last save is the last write a session recorded on it. Each file counts once, as the last session that wrote it left it.' },
+  { term: 'Rewritten in a later session', text: 'Another session recorded a write to the file after this one.' },
+  { term: 'Changed while a session ran', text: 'The file was saved again, with no write recorded, while a session was running: usually a command it ran (a formatter, a build), or you at the same time.' },
+  { term: 'Changed when no session ran', text: 'The file was saved again while no session was running: by you or another program. Only the last save is known, so earlier changes are not seen.' },
   { term: 'Active time', text: 'Time between records, not counting gaps of more than five minutes.' }
 ]);

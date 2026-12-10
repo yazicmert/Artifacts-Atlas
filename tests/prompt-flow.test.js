@@ -9,7 +9,11 @@ import {
   numbersOnly,
   isCorrectionPrompt,
   contentWords,
-  fold
+  fold,
+  groupSteps,
+  fileStatus,
+  writeHistory,
+  STEP_GAP_MS
 } from '../src/insights/prompt-flow.js';
 
 const SID = '11111111-2222-4333-8444-555555555555';
@@ -108,6 +112,11 @@ test('a session flow: steps, corrections, interruptions, errors, outcomes and ad
     assert.equal(second.numbers.prompts, 2, '"devam" carries on with the same step');
     const outcomes = Object.fromEntries(second.files.map((f) => [path.basename(f.path), f.status]));
     assert.deepEqual(outcomes, { 'README.md': 'gone', 'notes.md': 'changed-later' });
+    // Each file once for the session, though login.tsx was written three times
+    assert.deepEqual(
+      [flow.numbers.filesWritten, flow.numbers.filesKept, flow.numbers.filesChangedLater, flow.numbers.filesGone],
+      [3, 1, 1, 1]
+    );
 
     const added = first.display.addedWords;
     for (const w of ['buton', 'mobilde', 'dark', 'mode']) assert.ok(added.includes(w), `${w} was added after the first prompt`);
@@ -235,6 +244,86 @@ test('the Wrapped endpoint: sample sessions, a project by id only, and the token
     assert.equal((await fetch(`${url}/api/wrapped`)).status, 401);
   } finally {
     await shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('correction markers: "still", "again", "yine" only next to a failure', () => {
+  for (const yes of ['Still slow on large indexes', 'yine hata veriyor', 'hâlâ görünmüyor', 'again it crashes on start', "it still doesn't load", 'Hayır, yanlış dosya']) {
+    assert.equal(isCorrectionPrompt(yes), true, yes);
+  }
+  for (const no of ['run the tests again', 'yine şunu da ekle', 'we still need a dark mode', 'gene bir tablo yap', 'hangi dosyada yine bakalım']) {
+    assert.equal(isCorrectionPrompt(no), false, no);
+  }
+});
+
+test('requests: a long pause, the latest files and files in nearly every request', () => {
+  const min = 60000;
+  const turn = (text, at, files = []) => ({ text, time: at * min, interrupted: false, tools: files.map((f) => ({ kind: 'edit', targets: [f], time: at * min + min })) });
+  // app.css is touched by nearly every request: it does not join them
+  const steps = groupSteps([
+    turn('Add a login page', 0, ['/p/login.tsx', '/p/app.css']),
+    turn('Make the button bigger', 5, ['/p/login.tsx', '/p/app.css']),
+    turn('Now a settings page', 10, ['/p/settings.tsx', '/p/app.css']),
+    turn('Add a dark theme', 15, ['/p/theme.ts', '/p/app.css']),
+    turn('Fix spacing on login', 20, ['/p/login.tsx', '/p/app.css']),
+    turn('And the footer', 22, ['/p/footer.tsx', '/p/app.css'])
+  ]);
+  assert.deepEqual(
+    steps.map((s) => s.turns.map((t) => t.text)),
+    [['Add a login page', 'Make the button bigger'], ['Now a settings page'], ['Add a dark theme'], ['Fix spacing on login'], ['And the footer']],
+    'the same file only joins a request when the last reply worked on it'
+  );
+  const paused = groupSteps([
+    turn('Add a login page', 0, ['/p/login.tsx']),
+    turn('Tweak the login copy', 200, ['/p/login.tsx']),
+    turn('devam', 260, []),
+    turn('still broken, same error', 400, [])
+  ]);
+  assert.deepEqual(
+    paused.map((s) => s.turns.map((t) => t.text)),
+    [['Add a login page'], ['Tweak the login copy'], ['devam', 'still broken, same error']],
+    'after a pause only a correction carries on'
+  );
+  assert.equal(STEP_GAP_MS, 30 * min);
+});
+
+test('file outcomes: the last save time against every session\'s writes and hours', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-outcome-'));
+  try {
+    const at = (h) => Date.UTC(2026, 10, 1, h);
+    const file = (name, savedAt) => {
+      const p = path.join(root, name);
+      fs.writeFileSync(p, 'x');
+      fs.utimesSync(p, new Date(savedAt), new Date(savedAt));
+      return p;
+    };
+    const kept = file('kept.ts', at(10));
+    const rewritten = file('rewritten.ts', at(15));
+    const byCommand = file('formatted.ts', at(11));
+    const otherRan = file('other.ts', at(15) + 600000);
+    const outside = file('outside.ts', at(20));
+    const iso = (t) => new Date(t).toISOString();
+    const history = writeHistory(
+      [
+        { operationType: 'WRITE', targetPath: rewritten, sessionId: 'B', timestamp: iso(at(15)) },
+        { operationType: 'READ', targetPath: outside, sessionId: 'B', timestamp: iso(at(16)) }
+      ],
+      [
+        { id: 'A', startedAt: iso(at(9)), endedAt: iso(at(11) + 60000) },
+        { id: 'B', startedAt: iso(at(14)), endedAt: iso(at(16)) }
+      ]
+    );
+    const status = (p) => fileStatus(p, at(10), null, { history, sessionKey: 'A' });
+    assert.equal(status(kept), 'kept');
+    assert.equal(status(rewritten), 'rewritten-later');
+    assert.equal(status(byCommand), 'changed-in-session');
+    assert.equal(status(otherRan), 'changed-in-other-session');
+    assert.equal(status(outside), 'changed-outside', 'a read is not a write');
+    assert.equal(status(path.join(root, 'missing.ts')), 'gone');
+    assert.equal(fileStatus(outside, at(10), null), 'changed-later', 'without history only "later" is known');
+    assert.deepEqual([...history.sessionsWriting(rewritten)], ['B']);
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

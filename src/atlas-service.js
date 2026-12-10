@@ -35,7 +35,7 @@ import { computePromptCosts } from './graph/prompt-costs.js';
 import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
-import { buildWrapped } from './insights/prompt-flow.js';
+import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { recordsOfSession } from './adapters/record-formats.js';
@@ -1022,7 +1022,15 @@ export class ArtifactAtlasService {
         // A title made up from the session ID says nothing; the window names it by its prompt
         title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
       })),
-      { platformServices: this.platformServices, signal, from, to }
+      {
+        platformServices: this.platformServices,
+        signal,
+        from,
+        to,
+        // Every session's recorded writes and hours, so a file another session wrote later, or
+        // changed while no session ran, is told apart (dates and paths only)
+        history: writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES })
+      }
     );
     // Projects: the sessions' folders, with their totals
     const byProject = new Map();
