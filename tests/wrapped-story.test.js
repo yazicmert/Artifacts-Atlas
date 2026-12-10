@@ -50,3 +50,52 @@ test('wrapped story: the glossary names every term it uses', () => {
   const terms = WRAPPED_GLOSSARY.map((g) => g.term);
   for (const term of ['Request', 'Correction', 'Stop', 'Still as it left it', 'Active time']) assert.ok(terms.includes(term));
 });
+
+import { sessionTimeline, TIMELINE_NAMED_PROJECTS } from '../src/insights/wrapped-timeline.js';
+import { requestSizes, hardestAcrossProjects } from '../src/insights/wrapped-view.js';
+
+test('wrapped story: one project carrying most prompts is said, and how to see the rest', () => {
+  const t = byId(wrappedStory(base({}, { projects: [{ id: 'a', name: 'atlas', prompts: 9 }, { id: 'b', name: 'blog', prompts: 3 }] })));
+  assert.match(t.projects, /^75% of your prompts were for atlas/);
+  assert.match(t.projects, /earlier week or month on the timeline/);
+  const even = byId(wrappedStory(base({}, { projects: [{ id: 'a', name: 'atlas', prompts: 6 }, { id: 'b', name: 'blog', prompts: 6 }] })));
+  assert.equal(even.projects, 'Your prompts went to 2 projects; atlas had the most (50%).');
+});
+
+test('wrapped timeline: weeks for a short history, months for a long one, colors by project', () => {
+  const now = new Date(2026, 11, 10, 12).getTime();
+  const day = 86400000;
+  const ws = new Map([...'abcdefg'].map((k) => [k, { id: k, name: `p-${k}` }]));
+  const at = (daysAgo, w) => ({ startedAt: new Date(now - daysAgo * day).toISOString(), workspaceId: w });
+  const short = sessionTimeline([at(20, 'a'), at(19, 'a'), at(2, 'b'), at(1, null), { startedAt: 'nonsense' }], ws, { now });
+  assert.equal(short.unit, 'week');
+  assert.equal(short.buckets.reduce((n, b) => n + b.total, 0), 4);
+  assert.ok(short.buckets.some((b) => b.total === 0), 'an empty week is kept as a gap');
+  assert.equal(short.projects[0].name, 'p-a');
+  assert.equal(short.projects[0].slot, '1');
+  assert.equal(short.projects.find((p) => p.id === null).name, null);
+
+  const sessions = [];
+  [...'abcdefg'].forEach((k, i) => {
+    for (let j = 0; j < 10 - i; j++) sessions.push(at(10 + j * 30, k));
+  });
+  const long = sessionTimeline(sessions, ws, { now });
+  assert.equal(long.unit, 'month');
+  assert.equal(long.projects.filter((p) => p.slot !== 'other').length, TIMELINE_NAMED_PROJECTS);
+  assert.deepEqual(long.projects.slice(-2).map((p) => p.slot), ['other', 'other']);
+  for (const b of long.buckets) assert.equal(Object.values(b.byProject).reduce((n, v) => n + v, 0), b.total);
+  assert.equal(long.buckets.reduce((n, b) => n + b.total, 0) + long.earlierSessions, sessions.length);
+  assert.equal(sessionTimeline([], ws, { now }), null);
+});
+
+test('wrapped view: request sizes and at most two hardest requests per project', () => {
+  const step = (prompts, corrections = 0) => ({ numbers: { prompts, corrections } });
+  const bins = requestSizes([{ steps: [step(1), step(1), step(2, 1), step(5, 2), step(9)] }]);
+  assert.deepEqual(bins.map((b) => [b.label, b.requests, b.corrected]), [['1', 2, 0], ['2', 1, 1], ['3', 0, 0], ['4–5', 1, 1], ['6+', 1, 0]]);
+  const wrapped = {
+    sessions: [{ sessionId: 's1', workspaceId: 'a' }, { sessionId: 's2', workspaceId: 'b' }],
+    hardestSteps: ['s1', 's1', 's1', 's2', 's1', 's2'].map((sessionId, i) => ({ sessionId, step: { index: i } }))
+  };
+  assert.deepEqual(hardestAcrossProjects(wrapped, 8).map((h) => h.step.index), [0, 1, 3, 5]);
+  assert.equal(hardestAcrossProjects(wrapped, 3).length, 3);
+});

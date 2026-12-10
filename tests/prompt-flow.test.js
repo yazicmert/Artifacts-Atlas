@@ -217,6 +217,20 @@ test('the Wrapped endpoint: sample sessions, a project by id only, and the token
     const one = await (await fetch(`${url}/api/wrapped?project=${encodeURIComponent(projectId)}&days=7`, { headers })).json();
     assert.equal(one.wrapped.projectId, projectId);
     assert.equal(one.wrapped.days, 7);
+    // The timeline covers every session, whatever is picked, and a bar of it picks a period
+    assert.equal(wrapped.timeline.buckets.reduce((n, b) => n + b.total, 0), 2);
+    assert.equal(wrapped.retention.setting, 'cleanupPeriodDays');
+    assert.equal(wrapped.requestSizes.reduce((n, b) => n + b.requests, 0), wrapped.numbers.stepCount);
+    const bar = wrapped.timeline.buckets.find((b) => b.total > 0);
+    const picked = (await (await fetch(`${url}/api/wrapped?from=${bar.from}&to=${bar.to}&days=7`, { headers })).json()).wrapped;
+    assert.deepEqual(picked.range, { from: bar.from, to: bar.to });
+    assert.equal(picked.days, null, 'a picked week or month wins over the last days');
+    assert.equal(picked.numbers.sessionCount, 2);
+    assert.equal(picked.timeline.buckets.length, wrapped.timeline.buckets.length);
+    const before = (await (await fetch(`${url}/api/wrapped?from=0&to=${bar.from - 1}`, { headers })).json()).wrapped;
+    assert.equal(before.numbers.sessionCount, 0);
+    assert.equal(before.timeline.buckets.reduce((n, b) => n + b.total, 0), 2, 'the timeline still shows where the work is');
+    assert.equal((await (await fetch(`${url}/api/wrapped?from=5&to=2`, { headers })).json()).wrapped.range, null, 'a range that ends before it starts is ignored');
     assert.equal((await fetch(`${url}/api/wrapped?project=${encodeURIComponent(root)}`, { headers })).status, 404, 'a path is not a project id');
     assert.equal((await fetch(`${url}/api/wrapped`)).status, 401);
   } finally {

@@ -55,6 +55,22 @@ export function wrappedStory(w) {
     text: `You worked with ${app} in ${plural(n.sessionCount, 'session')}: ${plural(n.promptCount, 'prompt')} over about ${duration(n.activeMs)} of active time.`
   });
 
+  // Where the prompts went: one project carrying most of them colors everything below
+  const projects = (w.projects || []).filter((p) => p.prompts > 0);
+  if (projects.length > 1 && n.promptCount > 0) {
+    const top = projects[0];
+    const share = top.prompts / n.promptCount;
+    const name = top.name || 'work outside a project';
+    out.push({
+      id: 'projects',
+      title: 'Where it went',
+      text:
+        share >= 0.6
+          ? `${pct(share)} of your prompts were for ${name}, so what follows is mostly about it. Pick another project, or an earlier week or month on the timeline, to see the rest.`
+          : `Your prompts went to ${plural(projects.length, 'project')}; ${name} had the most (${pct(share)}).`
+    });
+  }
+
   // How requests went: a step is a request and the prompts that carried on with it
   if (n.stepCount > 0) {
     const per = n.promptsPerStep || 0;

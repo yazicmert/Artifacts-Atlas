@@ -1331,6 +1331,13 @@ export function createAtlasServer(options = {}) {
         const service = activeService();
         if (!service.activeState?.scan) return sendJson(res, 409, { ok: false, error: 'NO_SCAN' });
         const days = Number(url.searchParams.get('days'));
+        // A week or month picked on the timeline: its first and last millisecond
+        const rangeFrom = Number(url.searchParams.get('from'));
+        const rangeTo = Number(url.searchParams.get('to'));
+        const range =
+          url.searchParams.has('from') && url.searchParams.has('to') && Number.isSafeInteger(rangeFrom) && Number.isSafeInteger(rangeTo) && rangeFrom >= 0 && rangeFrom < rangeTo
+            ? { from: rangeFrom, to: rangeTo }
+            : null;
         const projectId = url.searchParams.get('project') || null;
         const project = projectId ? (service.activeState.workspaces || []).find((w) => w.id === projectId) : null;
         if (projectId && !project) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_PROJECT' });
@@ -1338,11 +1345,12 @@ export function createAtlasServer(options = {}) {
         const abort = (wrappedAbort = new AbortController());
         try {
           const wrapped = await service.wrappedView({
-            from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
+            from: range ? range.from : WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
+            to: range ? range.to : null,
             projectPath: project ? project.canonicalPath : null,
             signal: abort.signal
           });
-          return sendJson(res, 200, { ok: true, wrapped: { ...wrappedForWindow(wrapped), days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, projectId: project ? project.id : null } });
+          return sendJson(res, 200, { ok: true, wrapped: { ...wrappedForWindow(wrapped), days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : null } });
         } catch (err) {
           if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
           throw err;

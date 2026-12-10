@@ -933,7 +933,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
     .flatMap((f) => f.steps.map((s) => ({ sessionId: f.sessionId, title: f.title, step: s })))
     .filter((x) => x.step.numbers.stuckScore > 0)
     .sort((a, b) => b.step.numbers.stuckScore - a.step.numbers.stuckScore)
-    .slice(0, 10);
+    .slice(0, 40);
 
   return {
     numbers: {

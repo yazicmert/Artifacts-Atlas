@@ -2962,31 +2962,235 @@ function wrappedStat(value, label) {
   return `<div class="wrapped-stat"><div class="insight-figure">${escapeHtml(String(value))}</div><div class="insight-meta">${escapeHtml(label)}</div></div>`;
 }
 
-/* The top of Wrapped: what the numbers say in a few plain sentences (wrapped-story.js), four
-   figures, what the words mean, and every number for those who want them. */
+/* The top of Wrapped: what period it shows, four figures, the timeline that leads to any
+   earlier week or month, and the numbers in plain sentences (wrapped-story.js), each next to a
+   chart of what it says. Bars that lead somewhere are buttons: a week or month, a project. */
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function shortDate(t) {
+  const d = new Date(t);
+  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function wrappedPeriodLabel(w) {
+  if (uiState.wrappedRange && w.range) return uiState.wrappedRange.label;
+  return w.days ? `the last ${w.days} days` : 'all recorded time';
+}
+
+function wrappedStatCount(value, label, { format = (v) => formatCount(v) } = {}) {
+  // A figure that counts up when it appears; the final text is there from the start
+  return `<div class="wrapped-stat"><div class="insight-figure" data-count="${Number(value) || 0}" data-format="${format === formatDuration ? 'duration' : format === formatShare ? 'share' : 'count'}">${escapeHtml(String(format(value)))}</div><div class="insight-meta">${escapeHtml(label)}</div></div>`;
+}
+
+function wrappedFilterBarHtml(w) {
+  const parts = [];
+  if (uiState.wrappedRange && w.range) parts.push(escapeHtml(uiState.wrappedRange.label));
+  else if (w.days) parts.push(`last ${w.days} days`);
+  const project = w.projectId ? (uiState.wrappedProjects || []).find((p) => p.id === w.projectId) : null;
+  if (project) parts.push(escapeHtml(project.name));
+  if (!parts.length) return '';
+  return `<div class="wrapped-filterbar"><span>Showing ${parts.join(' · ')}</span><button type="button" class="link-btn" data-wrapped-clear>Show everything</button></div>`;
+}
+
+function wrappedTimelineHtml(w) {
+  const t = w.timeline;
+  if (!t || !t.buckets.length) return '';
+  const max = Math.max(...t.buckets.map((b) => b.total), 1);
+  const every = Math.ceil(t.buckets.length / 14);
+  const picked = uiState.wrappedRange && w.range ? w.range : null;
+  const pickedProject = w.projectId ? t.projects.find((p) => p.id === w.projectId) : null;
+  const named = t.projects.filter((p) => p.slot !== 'other');
+  const nameOfSlot = (slot) => (slot === 'other' ? 'Other projects' : named.find((p) => p.slot === slot)?.name || 'No project');
+  const unitWord = t.unit === 'week' ? 'week' : 'month';
+  const cols = t.buckets
+    .map((b, i) => {
+      const slots = Object.entries(b.byProject).sort((x, y) => (x[0] === 'other') - (y[0] === 'other') || Number(x[0]) - Number(y[0]));
+      const segs = slots
+        .map(([slot, n]) => `<span class="viz-col-seg viz-s-${slot}${pickedProject && pickedProject.slot !== slot ? ' viz-dim' : ''}" style="flex-grow:${n}"></span>`)
+        .join('');
+      const breakdown = slots.map(([slot, n]) => `${nameOfSlot(slot)} ${n}`).join(', ');
+      const tip = b.total ? `${b.long}: ${pluralize(b.total, 'session')} · ${breakdown}. Click to see this ${unitWord}.` : `${b.long}: no sessions`;
+      const on = picked && picked.from === b.from;
+      return `<button type="button" class="viz-col${on ? ' is-picked' : ''}${picked && !on ? ' is-faded' : ''}" style="--i:${i}" ${b.total ? `data-wrapped-range="${b.from}:${b.to}" data-range-label="${escapeHtml(b.long)}"` : 'disabled'} data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" aria-pressed="${on ? 'true' : 'false'}">
+        <span class="viz-col-track"><span class="viz-col-stack" style="height:${b.total ? Math.max(4, Math.round((b.total / max) * 100)) : 0}%">${segs}</span></span>
+        <span class="viz-col-label">${i % every === 0 || i === t.buckets.length - 1 ? escapeHtml(b.label) : ''}</span>
+      </button>`;
+    })
+    .join('');
+  const legend = named
+    .map((p) => `<button type="button" class="viz-legend-item viz-legend-btn${w.projectId === p.id ? ' is-picked' : ''}" ${p.id ? `data-wrapped-project="${escapeHtml(p.id)}"` : 'disabled'} data-tip="${escapeHtml(`${p.name || 'No project'}: ${pluralize(p.sessions, 'session')}${p.id ? '. Click to see only this project.' : ''}`)}"><span class="viz-swatch viz-s-${p.slot}"></span>${escapeHtml(p.name || 'No project')}</button>`)
+    .concat(t.projects.length > named.length ? [`<span class="viz-legend-item"><span class="viz-swatch viz-s-other"></span>${pluralize(t.projects.length - named.length, 'other project')}</span>`] : [])
+    .join('');
+  const retention = w.retention
+    ? `<p class="wrapped-note">${escapeHtml(w.application?.name || 'The app')} deletes a session's record ${w.retention.defaultDays} days after it was last used, unless <code>${escapeHtml(w.retention.setting)}</code> in its settings keeps them longer. Older work is no longer on disk, so it cannot be shown here.</p>`
+    : '';
+  return `<div class="wrapped-timeline">
+      <div class="insight-subtitle">Sessions by ${unitWord} and project · records from ${escapeHtml(shortDate(t.oldest))} to ${escapeHtml(shortDate(t.newest))}</div>
+      <div class="viz-columns" role="group" aria-label="Sessions by ${unitWord}">${cols}</div>
+      <div class="viz-legend">${legend}</div>
+      ${t.earlierSessions ? `<p class="insight-quiet">${pluralize(t.earlierSessions, 'earlier session')} not shown on the timeline.</p>` : ''}
+      ${vizTableHtml([unitWord[0].toUpperCase() + unitWord.slice(1), 'Sessions'], t.buckets.map((b) => [b.long, b.total]))}
+      ${retention}
+    </div>`;
+}
+
+/* A chart for each sentence that has one */
+function wrappedStoryVizHtml(item, w) {
+  const n = w.numbers;
+  switch (item.id) {
+    case 'projects': {
+      const rows = w.projects.filter((p) => p.prompts > 0).slice(0, 5);
+      const max = Math.max(...rows.map((p) => p.prompts), 1);
+      return `<div class="viz-ranked">${rows
+        .map((p, i) => {
+          const tip = `${p.name || 'No project'}: ${pluralize(p.prompts, 'prompt')} in ${pluralize(p.sessions, 'session')}${p.id && p.id !== w.projectId ? '. Click to see only this project.' : ''}`;
+          const tag = p.id && p.id !== w.projectId ? 'button type="button"' : 'div';
+          return `<${tag} class="viz-ranked-row${p.id && p.id !== w.projectId ? ' viz-clickable' : ''}" ${p.id ? `data-wrapped-project="${escapeHtml(p.id)}"` : ''} data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+            <span class="viz-ranked-name">${escapeHtml(p.name || 'No project')}</span>
+            <span class="viz-ranked-track"><span class="viz-ranked-bar viz-s-${p.slot || 'other'}" style="width:${Math.max(1, Math.round((p.prompts / max) * 100))}%;--i:${i}"></span></span>
+            <span class="insight-num">${formatCount(p.prompts)}</span>
+          </${tag.split(' ')[0]}>`;
+        })
+        .join('')}</div>`;
+    }
+    case 'requests': {
+      const bins = w.requestSizes || [];
+      const max = Math.max(...bins.map((b) => b.requests), 1);
+      const cols = bins
+        .map((b, i) => {
+          const clean = b.requests - b.corrected;
+          const tip = `${b.label} ${b.label === '1' ? 'prompt' : 'prompts'}: ${pluralize(b.requests, 'request')}${b.corrected ? `, ${b.corrected} with a correction` : ''}`;
+          return `<div class="viz-col viz-col-static" style="--i:${i}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+            <span class="viz-col-value">${b.requests || ''}</span>
+            <span class="viz-col-track"><span class="viz-col-stack" style="height:${b.requests ? Math.max(4, Math.round((b.requests / max) * 100)) : 0}%">${b.corrected ? `<span class="viz-col-seg viz-s-2" style="flex-grow:${b.corrected}"></span>` : ''}${clean ? `<span class="viz-col-seg viz-s-1" style="flex-grow:${clean}"></span>` : ''}</span></span>
+            <span class="viz-col-label">${escapeHtml(b.label)}</span>
+          </div>`;
+        })
+        .join('');
+      return `<div class="viz-columns viz-columns-small" role="img" aria-label="Requests by the number of prompts they took">${cols}</div>
+        <div class="viz-axis-note">prompts per request</div>
+        <div class="viz-legend"><span class="viz-legend-item"><span class="viz-swatch viz-s-1"></span>No correction</span><span class="viz-legend-item"><span class="viz-swatch viz-s-2"></span>With a correction</span></div>`;
+    }
+    case 'files':
+      return segmentedBarHtml(
+        [
+          { name: 'Still as it left it', value: n.filesKept, slot: 3 },
+          { name: 'Changed later', value: n.filesChangedLater, slot: 4 },
+          { name: 'Gone', value: n.filesGone, slot: 2 }
+        ].filter((p) => p.value > 0),
+        { label: 'Files it wrote by what became of them', unit: 'files' }
+      );
+    case 'errors':
+      return segmentedBarHtml(
+        [
+          { name: 'Worked', value: n.toolCalls - n.toolErrors, slot: 1 },
+          { name: 'Failed', value: n.toolErrors, slot: 2 }
+        ].filter((p) => p.value > 0),
+        { label: 'Tool calls that worked and failed', unit: 'calls' }
+      );
+    case 'tokens':
+      return segmentedBarHtml(
+        [
+          { name: 'Read from cache', value: n.tokens.cacheRead, slot: 1 },
+          { name: 'Read new', value: n.tokens.input, slot: 2 },
+          { name: 'Written to cache', value: n.tokens.cacheWrite, slot: 3 },
+          { name: 'Written by the model', value: n.tokens.output, slot: 4 }
+        ].filter((p) => p.value > 0),
+        { label: 'Tokens by kind', unit: 'tokens' }
+      );
+    case 'languages': {
+      const parts = foldParts(w.languages || [], (l) => l.lines, (l) => l.language);
+      for (const p of parts) p.logo = p.other ? null : logoFor('forLanguage', p.name);
+      return segmentedBarHtml(parts, { label: 'Lines written by language', unit: 'lines' });
+    }
+    case 'words': {
+      const words = (w.addedWords || []).filter((x) => x.steps > 1).slice(0, 8);
+      return `<div class="word-chips">${words.map((x) => `<span class="word-chip">${escapeHtml(x.word)} <span class="chip-count">· ${x.steps}</span></span>`).join('')}</div>`;
+    }
+    case 'skills': {
+      const rows = (w.skills || []).slice(0, 3).map((s) => ({ name: s.name, value: s.calls, figure: `${s.calls}×` }));
+      return rankedBarsHtml(rows, { unit: 'uses' });
+    }
+    case 'stuck':
+      return '<button type="button" class="link-btn" data-wrapped-jump="wrapped-stuck">See how it went ↓</button>';
+    default:
+      return '';
+  }
+}
+
 function wrappedSummaryHtml(w) {
   const n = w.numbers;
   const app = w.application?.name || 'the app';
-  const period = w.days ? `the last ${w.days} days` : 'all recorded time';
   const keyStats = [
-    wrappedStat(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
-    wrappedStat(n.promptCount, n.promptCount === 1 ? 'prompt' : 'prompts'),
-    wrappedStat(formatDuration(n.activeMs), 'active time'),
-    wrappedStat(n.filesWritten ? formatShare(n.keptShare) : '–', 'of the files it wrote still as it left them')
+    wrappedStatCount(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
+    wrappedStatCount(n.promptCount, n.promptCount === 1 ? 'prompt' : 'prompts'),
+    wrappedStatCount(n.activeMs, 'active time', { format: formatDuration }),
+    n.filesWritten ? wrappedStatCount(n.keptShare, 'of the files it wrote still as it left them', { format: formatShare }) : wrappedStat('–', 'of the files it wrote still as it left them')
   ].join('');
-  const story = (w.story || [])
-    .map((s) => `<li class="wrapped-story-item"><span class="wrapped-story-title">${escapeHtml(s.title)}</span><span class="wrapped-story-text">${escapeHtml(s.text)}</span></li>`)
-    .join('');
+  const overall = (w.story || []).find((s) => s.id === 'overall');
   const glossary = (w.glossary || []).map((g) => `<dt>${escapeHtml(g.term)}</dt><dd>${escapeHtml(g.text)}</dd>`).join('');
   return insightCard(
-    `${app} in ${period}`,
-    `<div class="wrapped-stats wrapped-stats-key">${keyStats}</div>
-     ${story ? `<div class="insight-subtitle">In short</div><ul class="wrapped-story">${story}</ul>` : ''}
-     <p class="insight-quiet">Requests, corrections and added words are read from the wording of your prompts and the files each one touched: signals, not verdicts.</p>
+    `${app} in ${wrappedPeriodLabel(w)}`,
+    `${wrappedFilterBarHtml(w)}
+     <div class="wrapped-stats wrapped-stats-key">${keyStats}</div>
+     ${overall ? `<p class="wrapped-lede">${escapeHtml(overall.text)}</p>` : ''}
+     ${wrappedTimelineHtml(w)}
      ${glossary ? `<details class="wrapped-details"><summary>What the words mean</summary><dl class="wrapped-glossary">${glossary}</dl></details>` : ''}
      <details class="wrapped-details"><summary>All the numbers</summary>${wrappedAllNumbersHtml(w)}</details>`,
     { wide: true }
   );
+}
+
+function wrappedStoryCardsHtml(w) {
+  const items = (w.story || []).filter((s) => s.id !== 'overall');
+  if (!items.length) return '';
+  const cards = items
+    .map((s, i) => `<section class="wrapped-story-card" style="--i:${i}"><div class="wrapped-story-title">${escapeHtml(s.title)}</div><p class="wrapped-story-text">${escapeHtml(s.text)}</p>${wrappedStoryVizHtml(s, w)}</section>`)
+    .join('');
+  return `<h3 class="wrapped-section-title">In short</h3>
+    <div class="wrapped-story-grid">${cards}</div>
+    <p class="insight-quiet wrapped-signals">Requests, corrections and added words are read from the wording of your prompts and the files each one touched: signals, not verdicts.</p>`;
+}
+
+/* Figures count up when they appear, unless the system asks for less motion */
+function animateWrappedFigures(root) {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const formats = { count: (v) => formatCount(Math.round(v)), duration: (v) => formatDuration(v), share: (v) => formatShare(v) };
+  const figures = [...root.querySelectorAll('.insight-figure[data-count]')];
+  const start = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - start) / 700);
+    const ease = 1 - Math.pow(1 - k, 3);
+    for (const el of figures) el.textContent = formats[el.dataset.format](Number(el.dataset.count) * ease);
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/* Clicks inside Wrapped: a week or month, a project, back to everything, or a card below */
+function bindWrappedActions(body) {
+  if (body.dataset.bound) return;
+  body.dataset.bound = '1';
+  body.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-clear],[data-wrapped-jump]');
+    if (!el || el.disabled) return;
+    if (el.dataset.wrappedRange) {
+      const [from, to] = el.dataset.wrappedRange.split(':').map(Number);
+      const same = uiState.wrappedRange && uiState.wrappedRange.from === from;
+      uiState.wrappedRange = same ? null : { from, to, label: el.dataset.rangeLabel };
+      uiState.wrappedDays = null;
+    } else if (el.dataset.wrappedProject) {
+      uiState.wrappedProject = uiState.wrappedProject === el.dataset.wrappedProject ? null : el.dataset.wrappedProject;
+    } else if ('wrappedClear' in el.dataset) {
+      uiState.wrappedRange = null;
+      uiState.wrappedDays = null;
+      uiState.wrappedProject = null;
+    } else if (el.dataset.wrappedJump) {
+      document.getElementById(el.dataset.wrappedJump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    renderWrappedView();
+  });
 }
 
 function wrappedAllNumbersHtml(w) {
@@ -3035,12 +3239,12 @@ function wrappedStepHtml(step) {
 
 function wrappedStuckHtml(w) {
   if (!w.hardestSteps.length) {
-    return insightCard('Where it got stuck', '<p class="insight-quiet">No step needed a correction, a stop or a second try.</p>', { wide: true });
+    return insightCard('Where it got stuck', '<p class="insight-quiet">No step needed a correction, a stop or a second try.</p>', { wide: true, id: 'wrapped-stuck' });
   }
   return insightCard(
     'Where it got stuck',
-    `<p class="insight-quiet">The steps that took the most going back and forth: prompts after the first, corrections and stops weigh most, then failed tool calls and files rewritten.</p>${w.hardestSteps.map(wrappedStepHtml).join('')}`,
-    { wide: true }
+    `<p class="insight-quiet">The requests that took the most going back and forth, at most two from one project: prompts after the first, corrections and stops weigh most, then failed tool calls and files rewritten.</p>${w.hardestSteps.map(wrappedStepHtml).join('')}`,
+    { wide: true, id: 'wrapped-stuck' }
   );
 }
 
@@ -3055,10 +3259,35 @@ function wrappedWordsHtml(w) {
 
 function wrappedProjectsHtml(w) {
   if (!w.projects.length) return '';
+  const max = Math.max(...w.projects.map((p) => p.prompts), 1);
   const rows = w.projects
-    .map((p) => `<div class="insight-row"><span class="insight-ellipsis">${escapeHtml(p.name || 'No project')}</span><span class="insight-num">${p.sessions} sessions · ${p.prompts} prompts · ${p.steps ? (p.prompts / p.steps).toFixed(1) : '–'} per step · ${p.corrections} corrections · ${p.filesKept}/${p.filesWritten} kept · ${formatDuration(p.activeMs)}</span></div>`)
+    .map((p, i) => {
+      const clickable = p.id && p.id !== w.projectId;
+      const tag = clickable ? 'button type="button"' : 'div';
+      const sub = [
+        pluralize(p.sessions, 'session'),
+        p.steps ? `${(p.prompts / p.steps).toFixed(1)} prompts per request` : '',
+        pluralize(p.corrections, 'correction'),
+        p.filesWritten ? `${p.filesKept} of ${pluralize(p.filesWritten, 'file')} still as left` : '',
+        formatDuration(p.activeMs)
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const tip = `${p.name || 'No project'}: ${pluralize(p.prompts, 'prompt')} · ${sub}${clickable ? '. Click to see only this project.' : ''}`;
+      return `<${tag} class="viz-ranked-row${clickable ? ' viz-clickable' : ''}" ${clickable ? `data-wrapped-project="${escapeHtml(p.id)}"` : 'tabindex="0"'} data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+        <span class="viz-ranked-name">${escapeHtml(p.name || 'No project')}</span>
+        <span class="insight-num">${pluralize(p.prompts, 'prompt')}</span>
+        <span class="viz-ranked-track"><span class="viz-ranked-bar viz-s-${p.slot || 'other'}" style="width:${Math.max(1, Math.round((p.prompts / max) * 100))}%;--i:${i}"></span></span>
+        <span class="viz-ranked-sub">${escapeHtml(sub)}</span>
+      </${tag.split(' ')[0]}>`;
+    })
     .join('');
-  return insightCard('By project', rows);
+  return insightCard(
+    'By project',
+    `<div class="viz-ranked viz-ranked-stacked">${rows}</div>
+     ${vizTableHtml(['Project', 'Sessions', 'Prompts', 'Requests', 'Corrections', 'Files written', 'Still as left'], w.projects.map((p) => [p.name || 'No project', p.sessions, p.prompts, p.steps, p.corrections, p.filesWritten, p.filesKept]))}
+     <p class="insight-quiet">Each project keeps its color from the timeline. Click one to see Wrapped for it alone.</p>`
+  );
 }
 
 function wrappedSessionsHtml(w) {
@@ -3310,8 +3539,10 @@ function ensureVizTooltip() {
 function fillWrappedFilters(w) {
   const days = document.getElementById('wrapped-days');
   const project = document.getElementById('wrapped-project');
-  days.innerHTML = [`<option value="all"${w.days ? '' : ' selected'}>All time</option>`]
+  const range = uiState.wrappedRange && w.range ? uiState.wrappedRange : null;
+  days.innerHTML = [`<option value="all"${w.days || range ? '' : ' selected'}>All time</option>`]
     .concat((w.dayChoices || []).map((d) => `<option value="${d}"${w.days === d ? ' selected' : ''}>Last ${d} days</option>`))
+    .concat(range ? [`<option value="range" selected>${escapeHtml(range.label)}</option>`] : [])
     .join('');
   // The project list comes from the whole period, so a chosen project can be changed back
   if (!w.projectId) uiState.wrappedProjects = w.projects.filter((p) => p.id);
@@ -3324,7 +3555,10 @@ async function renderWrappedView() {
   const body = document.getElementById('wrapped-body');
   if (!body || !uiState.activeState?.scan) return;
   const params = new URLSearchParams();
-  if (uiState.wrappedDays) params.set('days', String(uiState.wrappedDays));
+  if (uiState.wrappedRange) {
+    params.set('from', String(uiState.wrappedRange.from));
+    params.set('to', String(uiState.wrappedRange.to));
+  } else if (uiState.wrappedDays) params.set('days', String(uiState.wrappedDays));
   if (uiState.wrappedProject) params.set('project', uiState.wrappedProject);
   const ticket = (uiState.wrappedTicket = (uiState.wrappedTicket || 0) + 1);
   body.innerHTML = '<p class="insight-quiet">Reading the session records…</p>';
@@ -3344,14 +3578,21 @@ async function renderWrappedView() {
   }
   if (ticket !== uiState.wrappedTicket) return;
   fillWrappedFilters(w);
+  ensureVizTooltip();
   if (!w.numbers.sessionCount) {
-    body.innerHTML = '<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor).</p>';
+    bindWrappedActions(body);
+    body.innerHTML = insightCard(
+      `Nothing in ${wrappedPeriodLabel(w)}`,
+      `${wrappedFilterBarHtml(w)}<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor).</p>${wrappedTimelineHtml(w)}`,
+      { wide: true }
+    );
     return;
   }
-  ensureVizTooltip();
   const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w), wrappedDocsHtml(w)].filter(Boolean);
+  bindWrappedActions(body);
   body.innerHTML = [
     wrappedSummaryHtml(w),
+    wrappedStoryCardsHtml(w),
     '<h3 class="wrapped-section-title">The details</h3>',
     charts.length ? `<div class="wrapped-charts">${charts.join('')}</div>` : '',
     wrappedStuckHtml(w),
@@ -3361,6 +3602,7 @@ async function renderWrappedView() {
   ]
     .filter(Boolean)
     .join('');
+  animateWrappedFigures(body);
 }
 
 /* Suggested cleanups: the app's own folders it has left untouched, each ticked by default and
@@ -3868,6 +4110,8 @@ function bindExplorerControls() {
   document.getElementById('tab-insights-btn').addEventListener('click', () => switchTab('insights'));
   document.getElementById('tab-wrapped-btn').addEventListener('click', () => switchTab('wrapped'));
   document.getElementById('wrapped-days').addEventListener('change', (e) => {
+    if (e.target.value === 'range') return;
+    uiState.wrappedRange = null;
     uiState.wrappedDays = e.target.value === 'all' ? null : Number(e.target.value);
     renderWrappedView();
   });

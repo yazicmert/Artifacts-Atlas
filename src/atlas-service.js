@@ -36,6 +36,7 @@ import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped } from './insights/prompt-flow.js';
+import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { recordsOfSession } from './adapters/record-formats.js';
 import { combinedDefinitions } from './adapters/app-definitions.js';
@@ -987,8 +988,8 @@ export class ArtifactAtlasService {
   async wrappedView({ from = null, to = null, projectPath = null, signal = null } = {}) {
     const roots = this.activeState.authorizedRoots || [];
     const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
-    const sessions = (this.activeState.sessions || []).filter((s) => {
-      if (!s.sourcePath || !this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots)) return false;
+    const readable = (this.activeState.sessions || []).filter((s) => s.sourcePath && this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots));
+    const sessions = readable.filter((s) => {
       if (!projectPath) return true;
       const ws = workspaces.get(s.workspaceId);
       return Boolean(ws && ws.canonicalPath === projectPath);
@@ -1042,6 +1043,12 @@ export class ArtifactAtlasService {
     wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
     wrapped.application = this.activeState.application ? { name: this.activeState.application.name } : null;
     wrapped.period = { from, to };
+    // Every session of the scan by week or month and project, from the dates the scan has: the
+    // way into an earlier period, whatever period and project are picked now
+    wrapped.timeline = sessionTimeline(readable, workspaces);
+    // Claude Code deletes a session's record 30 days after its last activity unless its
+    // cleanupPeriodDays setting says otherwise: older work may simply not be on disk any more
+    wrapped.retention = this.activeState.application && this.activeState.application.adapterId === 'claude-code' ? { defaultDays: 30, setting: 'cleanupPeriodDays' } : null;
     // Where the app's skills came from: only config folders this scan was allowed to read
     const configHomes = [...this.platformServices.claudeConfigHomes(), this.platformServices.appHome('codex')].filter((home) =>
       this.platformServices.isWithinAuthorizedRoots(home, roots)
