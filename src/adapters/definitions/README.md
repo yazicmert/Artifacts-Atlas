@@ -87,6 +87,24 @@ Give at least one of these:
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
 | `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. |
 | `messages` | For `json` only. The field holding the list of messages. If it is not set, Atlas uses the file itself when it is a list, or its `messages` field. |
+| `replacedBy` | An extension such as `.jsonl`. A file is skipped when a file with the same name and this extension sits beside it, for an app that moved its older files to a new format. |
+| `log` | For `jsonl` only. The file is a log of changes; see below. |
+
+### `log`
+
+Some apps write a session as a log. A line adds a message, writes it again, or
+undoes earlier lines. With `log`, Atlas applies the lines in order, as the app
+does, and reads only the messages that are left.
+
+| Key | Meaning |
+| --- | --- |
+| `log.messageId` | Fields that hold a message's ID. A line with an ID adds that message. A later line with the same ID replaces it. |
+| `log.rewindTo` | The field of a line that rewinds: the message it names, and every message after it, are removed. |
+| `log.patch` | The field of a line that patches. It holds an object: an ID and fields to change, `updates` (a list of such objects), `removeIds` and `orderIds`. A patch never changes tool calls. |
+| `log.set` | The field of a line that changes the session's details. A `messages` list inside it replaces all messages. |
+
+Any other line adds to the session's details. `session.id` and `session.time` are
+read from those details.
 
 ### `session`
 
@@ -104,6 +122,8 @@ Give at least one of these:
 | `text` | Fields that hold the user's text. |
 | `time` | Fields that hold the message's time. |
 | `cwd` | Fields that hold the folder the message ran in. |
+| `model` | Fields of an AI message that hold the model's name. |
+| `usage` | Token counts of an AI message: `input`, `output` and `cacheRead`, each a list of fields that are added up. Set `inputHoldsCacheRead` to `true` when the input count already includes the cached tokens. |
 | `toolCalls` | The field holding a message's list of tool calls. |
 | `toolName`, `toolArgs` | The fields of a tool call that hold its name and its arguments. |
 | `toolFailed` | A field of a tool call, and the values that mean it failed. |

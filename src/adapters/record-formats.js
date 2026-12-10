@@ -346,12 +346,11 @@ function fromDefinition(m, spec, sessionId, sessionTime) {
     const text = textOf(firstPath(m, msg.text || [])).trim();
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
   }
-  if (!(msg.assistant || []).includes(role) || !msg.toolCalls) return null;
-  const calls = getPath(m, msg.toolCalls);
-  if (!Array.isArray(calls)) return null;
+  if (!(msg.assistant || []).includes(role)) return null;
+  const calls = msg.toolCalls ? getPath(m, msg.toolCalls) : undefined;
   const blocks = [];
   const failed = [];
-  calls.forEach((c, i) => {
+  (Array.isArray(calls) ? calls : []).forEach((c, i) => {
     if (!c || typeof c !== 'object') return;
     const name = firstPath(c, msg.toolName || ['name']);
     if (typeof name !== 'string') return;
@@ -359,8 +358,170 @@ function fromDefinition(m, spec, sessionId, sessionTime) {
     blocks.push({ type: 'tool_use', id, ...genericToolCall(name, parseArgs(firstPath(c, msg.toolArgs || ['args'])), { tools: spec.tools, args: spec.args }) });
     if (msg.toolFailed && (msg.toolFailed.values || []).includes(getPath(c, msg.toolFailed.field))) failed.push(id);
   });
-  if (!blocks.length) return null;
-  return { ...base, type: 'assistant', message: { role: 'assistant', content: blocks }, failedToolIds: failed };
+  const usage = usageOf(m, msg.usage);
+  if (!blocks.length && !usage) return null;
+  const messageId = spec.log ? firstPath(m, spec.log.messageId) : undefined;
+  const model = msg.model ? firstPath(m, msg.model) : undefined;
+  return {
+    ...base,
+    type: 'assistant',
+    message: {
+      role: 'assistant',
+      ...(typeof messageId === 'string' ? { id: `${sessionId}:${messageId}` } : {}),
+      ...(typeof model === 'string' && model.length <= 120 ? { model } : {}),
+      ...(usage ? { usage } : {}),
+      content: blocks
+    },
+    failedToolIds: failed
+  };
+}
+
+/** A definition's token counts as Claude's usage fields, or null when it names none. */
+function usageOf(m, spec) {
+  if (!spec) return null;
+  const sum = (paths) => paths.reduce((n, p) => {
+    const v = Number(getPath(m, p));
+    return Number.isFinite(v) && v > 0 ? n + v : n;
+  }, 0);
+  const input = sum(spec.input);
+  const output = sum(spec.output);
+  const cacheRead = sum(spec.cacheRead);
+  if (!input && !output && !cacheRead) return null;
+  return {
+    input_tokens: spec.inputHoldsCacheRead ? Math.max(0, input - cacheRead) : input,
+    output_tokens: output,
+    ...(cacheRead ? { cache_read_input_tokens: cacheRead } : {})
+  };
+}
+
+function setPath(obj, dotted, value) {
+  const parts = String(dotted).split('.');
+  let o = obj;
+  for (const part of parts.slice(0, -1)) {
+    if (!Object.hasOwn(o, part) || !o[part] || typeof o[part] !== 'object') o[part] = {};
+    o = o[part];
+  }
+  o[parts[parts.length - 1]] = value;
+}
+
+/**
+ * Only the fields a definition reads from a message, so a long log is not held whole: never the
+ * AI's text, its thoughts or tool results, and the user's text only when it is asked for.
+ */
+function pickMessage(m, spec, withText) {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  const msg = spec.message;
+  const out = {};
+  const copy = (paths, from = m, into = out) => {
+    for (const p of paths || []) {
+      const v = getPath(from, p);
+      if (v !== undefined) setPath(into, p, v);
+    }
+  };
+  copy(spec.log ? spec.log.messageId : []);
+  copy(msg.role);
+  copy(msg.time);
+  copy(msg.cwd);
+  const role = firstPath(m, msg.role);
+  if ((msg.user || []).includes(role)) {
+    // The scan keeps no text: a mark stands in for it so the message still counts, with its time
+    if (withText) copy(msg.text);
+    else if (msg.text && msg.text.length && firstPath(m, msg.text) !== undefined) setPath(out, msg.text[0], '-');
+  }
+  if ((msg.assistant || []).includes(role)) {
+    copy(msg.model);
+    if (msg.usage) for (const k of ['input', 'output', 'cacheRead']) copy(msg.usage[k]);
+    const calls = msg.toolCalls ? getPath(m, msg.toolCalls) : undefined;
+    if (Array.isArray(calls)) {
+      const callFields = [...(msg.toolName || ['name']), ...(msg.toolArgs || ['args']), ...(msg.toolFailed ? [msg.toolFailed.field] : [])];
+      setPath(out, msg.toolCalls, calls.map((c) => {
+        if (!c || typeof c !== 'object') return null;
+        const o = {};
+        copy(callFields, c, o);
+        return o;
+      }));
+    }
+  }
+  return out;
+}
+
+const plainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A log's messages as the application shows them: a line with a message ID adds that message or
+ * replaces an earlier one with the same ID; a rewind line removes a message and all after it; a
+ * patch line changes, removes or reorders messages; a set line changes the session's details (and
+ * may hold all messages anew); any other line adds to the session's details.
+ */
+function readLog(filePath, spec, withText) {
+  const log = spec.log;
+  const messages = new Map();
+  let header = {};
+  const add = (m) => {
+    const id = firstPath(m, log.messageId);
+    if (typeof id !== 'string' || !id) return;
+    const picked = pickMessage(m, spec, withText);
+    if (picked) messages.set(id, picked);
+  };
+  const patchOne = (p) => {
+    const id = firstPath(p, log.messageId);
+    const existing = typeof id === 'string' ? messages.get(id) : undefined;
+    if (!existing) return;
+    // Its fields over the message's; tool calls keep theirs (a patch only adds results)
+    const merged = { ...existing };
+    const callsRoot = spec.message.toolCalls ? spec.message.toolCalls.split('.')[0] : null;
+    for (const [k, v] of Object.entries(p)) if (k !== callsRoot && k !== '__proto__') merged[k] = v;
+    const picked = pickMessage(merged, spec, withText);
+    if (picked) messages.set(id, picked);
+  };
+  for (const line of jsonLines(filePath)) {
+    if (!plainObject(line)) continue;
+    if (log.rewindTo && typeof getPath(line, log.rewindTo) === 'string') {
+      const to = getPath(line, log.rewindTo);
+      if (!messages.has(to)) {
+        messages.clear();
+        continue;
+      }
+      let found = false;
+      for (const id of [...messages.keys()]) {
+        if (id === to) found = true;
+        if (found) messages.delete(id);
+      }
+      continue;
+    }
+    if (log.patch && plainObject(getPath(line, log.patch))) {
+      const p = getPath(line, log.patch);
+      patchOne(p);
+      if (Array.isArray(p.updates)) for (const u of p.updates) if (plainObject(u)) patchOne(u);
+      if (Array.isArray(p.removeIds)) for (const id of p.removeIds) if (typeof id === 'string') messages.delete(id);
+      if (Array.isArray(p.orderIds)) {
+        const ordered = p.orderIds.filter((id) => typeof id === 'string' && messages.has(id));
+        const inOrder = new Set(ordered);
+        const entries = [...[...messages].filter(([id]) => !inOrder.has(id)), ...ordered.map((id) => [id, messages.get(id)])];
+        messages.clear();
+        for (const [id, m] of entries) messages.set(id, m);
+      }
+      continue;
+    }
+    if (log.set && plainObject(getPath(line, log.set))) {
+      const set = getPath(line, log.set);
+      if (Array.isArray(set.messages)) {
+        messages.clear();
+        for (const m of set.messages) if (plainObject(m)) add(m);
+      }
+      const { messages: _, ...rest } = set;
+      header = { ...header, ...rest };
+      continue;
+    }
+    if (typeof firstPath(line, log.messageId) === 'string') {
+      add(line);
+      continue;
+    }
+    const { messages: list, ...rest } = line;
+    header = { ...header, ...rest };
+    if (Array.isArray(list)) for (const m of list) if (plainObject(m)) add(m);
+  }
+  return { header, messages: [...messages.values()] };
 }
 
 /**
@@ -394,6 +555,10 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
       const messages = root ? messagesOfJson(root, spec.messages) : null;
       if (!messages) return;
       const { sid, sessionTime } = one(root, messages);
+      for (const m of messages) yield* emit(fromDefinition(m, spec, sid, sessionTime));
+    } else if (spec.log) {
+      const { header, messages } = readLog(filePath, spec, withText);
+      const { sid, sessionTime } = one(header, messages);
       for (const m of messages) yield* emit(fromDefinition(m, spec, sid, sessionTime));
     } else {
       for (const m of jsonLines(filePath)) {

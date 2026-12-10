@@ -4,21 +4,23 @@
   "name": "Gemini CLI",
   "apps": ["gemini"],
   "checked": false,
-  "note": "Written from Gemini CLI's documented chat files; not yet checked against a real one. Links from it are inferred.",
+  "note": "Written from Gemini CLI's source (chat recording, storage and tool names); not yet checked against real files. Links from it are inferred.",
   "records": [
     {
       "folder": ".gemini/tmp",
-      "fileName": "^session-[A-Za-z0-9._-]+\\.json$",
-      "maxDepth": 3,
-      "container": "json",
-      "messages": "messages",
+      "fileName": "^session-[A-Za-z0-9._-]+\\.jsonl$",
+      "maxDepth": 2,
+      "container": "jsonl",
+      "log": { "messageId": ["id"], "rewindTo": "$rewindTo", "patch": "$patch", "set": "$set" },
       "session": { "id": ["sessionId", "$fileStem"], "time": ["startTime"] },
       "message": {
         "role": ["type"],
         "user": ["user"],
         "assistant": ["gemini"],
-        "text": ["content"],
+        "text": ["displayContent", "content"],
         "time": ["timestamp"],
+        "model": ["model"],
+        "usage": { "input": ["tokens.input"], "output": ["tokens.output", "tokens.thoughts"], "cacheRead": ["tokens.cached"], "inputHoldsCacheRead": true },
         "toolCalls": "toolCalls",
         "toolName": ["name"],
         "toolArgs": ["args"],
@@ -34,7 +36,41 @@
         "path": ["file_path", "absolute_path"],
         "content": ["content", "new_string"],
         "command": ["command"],
-        "workdir": ["directory", "dir_path"]
+        "workdir": ["dir_path", "directory"]
+      }
+    },
+    {
+      "folder": ".gemini/tmp",
+      "fileName": "^session-[A-Za-z0-9._-]+\\.json$",
+      "maxDepth": 2,
+      "container": "json",
+      "messages": "messages",
+      "replacedBy": ".jsonl",
+      "session": { "id": ["sessionId", "$fileStem"], "time": ["startTime"] },
+      "message": {
+        "role": ["type"],
+        "user": ["user"],
+        "assistant": ["gemini"],
+        "text": ["displayContent", "content"],
+        "time": ["timestamp"],
+        "model": ["model"],
+        "usage": { "input": ["tokens.input"], "output": ["tokens.output", "tokens.thoughts"], "cacheRead": ["tokens.cached"], "inputHoldsCacheRead": true },
+        "toolCalls": "toolCalls",
+        "toolName": ["name"],
+        "toolArgs": ["args"],
+        "toolFailed": { "field": "status", "values": ["error", "cancelled"] }
+      },
+      "tools": {
+        "write": ["write_file"],
+        "edit": ["replace"],
+        "read": ["read_file"],
+        "shell": ["run_shell_command"]
+      },
+      "args": {
+        "path": ["file_path", "absolute_path"],
+        "content": ["content", "new_string"],
+        "command": ["command"],
+        "workdir": ["dir_path", "directory"]
       }
     }
   ]

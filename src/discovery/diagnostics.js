@@ -7,7 +7,7 @@ import { ArtifactType } from '../models/entities.js';
  * A text the user can copy and share to help support more applications, made only when they
  * ask. Nothing is sent anywhere. It holds:
  *   - where the largest unclassified files are (folders relative to the home folder, sizes)
- *   - the shape of Cursor's and Codex's records: field names and value types only. Field
+ *   - the shape of Cursor's, Codex's and Gemini CLI's records: field names and value types only. Field
  *     names that are IDs or paths become placeholders; no value, prompt or reply is included
  *     (AGENTS.md rule 6). Cursor's database is opened read-only.
  */
@@ -126,6 +126,62 @@ export function codexRecordShapes(homeDir) {
     }
   }
   return { files: files.length, recordTypes: Object.fromEntries(byType) };
+}
+
+/**
+ * Gemini CLI: its chat logs (`~/.gemini/tmp/<project>/chats/session-*.jsonl`, older `.json`),
+ * lines grouped by kind: the session's details, messages by their `type`, and `$rewindTo`,
+ * `$patch` and `$set` lines. Field names and value types only, to check its definition.
+ */
+export function geminiRecordShapes(homeDir) {
+  const files = newestFiles(path.join(homeDir, '.gemini', 'tmp'), (n) => /^session-.*\.jsonl?$/.test(n), { depth: 2, limit: 3 });
+  if (files.length === 0) return null;
+  const byKind = new Map();
+  const add = (kind, record) => {
+    const shape = shapeOf(record);
+    byKind.set(kind, byKind.has(kind) ? mergeShapes([byKind.get(kind), shape]) : shape);
+  };
+  const kindOf = (r) => {
+    for (const k of ['$rewindTo', '$patch', '$set']) if (Object.hasOwn(r, k)) return k;
+    if (typeof r.id !== 'string') return 'details';
+    return typeof r.type === 'string' && /^[a-z_]{1,20}$/i.test(r.type) ? `message:${r.type}` : 'message:<untyped>';
+  };
+  for (const file of files) {
+    let text;
+    try {
+      const fd = fs.openSync(file, 'r');
+      const buffer = Buffer.alloc(512 * 1024);
+      const n = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      fs.closeSync(fd);
+      text = buffer.subarray(0, n).toString('utf8');
+    } catch {
+      continue;
+    }
+    if (file.endsWith('.json')) {
+      let root;
+      try {
+        root = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      if (!root || typeof root !== 'object') continue;
+      const { messages, ...details } = root;
+      add('json:details', details);
+      if (Array.isArray(messages)) for (const m of messages.slice(0, 300)) if (m && typeof m === 'object') add(`json:${kindOf(m)}`, m);
+      continue;
+    }
+    for (const line of text.split('\n').slice(0, 300)) {
+      if (!line.trim()) continue;
+      let record;
+      try {
+        record = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (record && typeof record === 'object' && !Array.isArray(record)) add(kindOf(record), record);
+    }
+  }
+  return { files: files.length, lineKinds: Object.fromEntries(byKind) };
 }
 
 /** Cursor: its state databases, opened read-only. Key patterns and the shape of JSON values. */
@@ -315,6 +371,7 @@ export function buildDiagnostics({ state, homeDir, platform, appVersion }) {
   const cursor = cursorRecordShapes(homeDir, { platform });
   const cursorTranscripts = cursorTranscriptLayout(homeDir);
   const codexStore = codexStoreLayout(homeDir);
+  const gemini = geminiRecordShapes(homeDir);
   const lines = [
     `Artifact Atlas ${appVersion || ''} diagnostics (${platform})`,
     `Scanned: ${state?.application?.name || 'nothing yet'}`,
@@ -335,7 +392,10 @@ export function buildDiagnostics({ state, homeDir, platform, appVersion }) {
     cursor ? JSON.stringify(cursor, null, 1) : '  (no Cursor database found)',
     '',
     'Cursor agent transcripts (layout only; text is not read):',
-    cursorTranscripts ? JSON.stringify(cursorTranscripts, null, 1) : '  (none found)'
+    cursorTranscripts ? JSON.stringify(cursorTranscripts, null, 1) : '  (none found)',
+    '',
+    'Gemini CLI record shapes (field names and types only):',
+    gemini ? JSON.stringify(gemini, null, 1) : '  (no Gemini CLI chats found)'
   ];
   return lines.join('\n');
 }

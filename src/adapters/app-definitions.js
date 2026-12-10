@@ -54,7 +54,7 @@ function homeFolder(v, where) {
 }
 
 function recordSpec(r, where) {
-  onlyKeys(r, ['folder', 'fileName', 'maxDepth', 'container', 'messages', 'session', 'message', 'tools', 'args'], where);
+  onlyKeys(r, ['folder', 'fileName', 'maxDepth', 'container', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
   const folder = homeFolder(r.folder, `${where}.folder`);
   if (typeof r.fileName !== 'string' || !r.fileName || r.fileName.length > 200) fail(`${where}.fileName`, 'must be a pattern of at most 200 characters');
   let fileName;
@@ -69,10 +69,26 @@ function recordSpec(r, where) {
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 8) fail(`${where}.maxDepth`, 'must be a whole number from 0 to 8');
   if (r.container !== 'jsonl' && r.container !== 'json') fail(`${where}.container`, 'must be "jsonl" or "json"');
   if (r.container === 'jsonl' && r.messages !== undefined) fail(`${where}.messages`, 'is only for "json" files');
+  // An older file the application moved to a new one beside it (same name, this extension)
+  if (r.replacedBy !== undefined && (typeof r.replacedBy !== 'string' || !/^\.[A-Za-z0-9]{1,10}$/.test(r.replacedBy))) fail(`${where}.replacedBy`, 'must be an extension such as ".jsonl"');
+  // A log: each line adds or replaces a message by its ID, or rewinds, patches or sets
+  let log = null;
+  if (r.log !== undefined) {
+    if (r.container !== 'jsonl') fail(`${where}.log`, 'is only for "jsonl" files');
+    onlyKeys(r.log, ['messageId', 'rewindTo', 'patch', 'set'], `${where}.log`);
+    const ids = strings(r.log.messageId, `${where}.log.messageId`, { required: true, max: 4 });
+    for (const f of ids) field(f, `${where}.log.messageId`, true);
+    log = {
+      messageId: ids,
+      rewindTo: field(r.log.rewindTo, `${where}.log.rewindTo`) || null,
+      patch: field(r.log.patch, `${where}.log.patch`) || null,
+      set: field(r.log.set, `${where}.log.set`) || null
+    };
+  }
   onlyKeys(r.session, ['id', 'time'], `${where}.session`);
   const sessionIdFields = strings(r.session.id, `${where}.session.id`, { required: true, max: 4 });
   for (const f of sessionIdFields) if (f !== '$fileStem') field(f, `${where}.session.id`);
-  onlyKeys(r.message, ['role', 'user', 'assistant', 'text', 'time', 'cwd', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
+  onlyKeys(r.message, ['role', 'user', 'assistant', 'text', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
   const m = r.message;
   const fields = (v, w, required) => {
     const list = strings(v, w, { required, max: 6 });
@@ -86,6 +102,8 @@ function recordSpec(r, where) {
     text: fields(m.text, `${where}.message.text`, false) || [],
     time: fields(m.time, `${where}.message.time`, false) || [],
     cwd: fields(m.cwd, `${where}.message.cwd`, false),
+    model: fields(m.model, `${where}.message.model`, false),
+    usage: undefined,
     toolCalls: field(m.toolCalls, `${where}.message.toolCalls`),
     toolName: fields(m.toolName, `${where}.message.toolName`, false) || ['name'],
     toolArgs: fields(m.toolArgs, `${where}.message.toolArgs`, false) || ['args'],
@@ -94,6 +112,17 @@ function recordSpec(r, where) {
   if (m.toolFailed !== undefined) {
     onlyKeys(m.toolFailed, ['field', 'values'], `${where}.message.toolFailed`);
     message.toolFailed = { field: field(m.toolFailed.field, `${where}.message.toolFailed.field`, true), values: strings(m.toolFailed.values, `${where}.message.toolFailed.values`, { required: true, max: 6 }) };
+  }
+  if (m.usage !== undefined) {
+    // Token counts: each a list of fields that are added up
+    onlyKeys(m.usage, ['input', 'output', 'cacheRead', 'inputHoldsCacheRead'], `${where}.message.usage`);
+    if (m.usage.inputHoldsCacheRead !== undefined && typeof m.usage.inputHoldsCacheRead !== 'boolean') fail(`${where}.message.usage.inputHoldsCacheRead`, 'must be true or false');
+    message.usage = {
+      input: fields(m.usage.input, `${where}.message.usage.input`, false) || [],
+      output: fields(m.usage.output, `${where}.message.usage.output`, false) || [],
+      cacheRead: fields(m.usage.cacheRead, `${where}.message.usage.cacheRead`, false) || [],
+      inputHoldsCacheRead: m.usage.inputHoldsCacheRead === true
+    };
   }
   let tools = null;
   if (r.tools !== undefined) {
@@ -116,6 +145,8 @@ function recordSpec(r, where) {
     maxDepth,
     container: r.container,
     messages: field(r.messages, `${where}.messages`) || null,
+    replacedBy: r.replacedBy || null,
+    log,
     session: { id: sessionIdFields, time: fields(r.session.time, `${where}.session.time`, false) || [] },
     message,
     tools,

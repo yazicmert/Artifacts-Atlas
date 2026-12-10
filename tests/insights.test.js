@@ -137,6 +137,19 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
     state.prepare('INSERT INTO threads VALUES (?, ?)').run(UUID, SECRET);
     state.close();
 
+    // Gemini CLI's chat log: kinds of lines, field names and types only
+    const geminiChats = path.join(home, '.gemini', 'tmp', 'billing', 'chats');
+    fs.mkdirSync(geminiChats, { recursive: true });
+    fs.writeFileSync(
+      path.join(geminiChats, 'session-2026-12-01T10-00-3f2a1b.jsonl'),
+      [
+        { sessionId: UUID, projectHash: 'billing', startTime: '2026-12-01T10:00:00Z' },
+        { id: UUID, timestamp: '2026-12-01T10:00:00Z', type: 'user', content: [{ text: SECRET }] },
+        { id: 'm2', timestamp: '2026-12-01T10:00:01Z', type: 'gemini', content: SECRET, toolCalls: [{ id: 'c1', name: 'write_file', args: { file_path: '/Users/me/billing.py' }, status: 'success' }] },
+        { $rewindTo: UUID }
+      ].map((r) => JSON.stringify(r)).join('\n')
+    );
+
     const text = buildDiagnostics({
       state: { application: { name: 'Codex' }, artifacts: [{ artifactType: 'UNKNOWN', canonicalPath: path.join(home, 'Library', 'Big', 'blob.bin'), extension: '.bin', sizeBytes: 5 * 1024 * 1024 }] },
       homeDir: home,
@@ -151,6 +164,9 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
     assert.match(text, /"role": "string"/);
     assert.match(text, /threads/);
     assert.match(text, /title:TEXT/);
+    assert.match(text, /"message:gemini"/);
+    assert.match(text, /"\$rewindTo": "string"/);
+    assert.match(text, /"toolCalls": \[/);
     assert.doesNotMatch(text, /billing|3f2a1b4c|\/Users\/me|jane|example\.com/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
