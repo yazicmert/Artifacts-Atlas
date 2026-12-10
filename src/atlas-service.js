@@ -36,7 +36,7 @@ import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped } from './insights/prompt-flow.js';
-import { cursorGlobalDbFor } from './insights/cursor-records.js';
+import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -49,7 +49,7 @@ export const DEFAULT_MAX_FILES = Infinity;
 export const MAX_RECORDED_FILES = 50000;
 
 /** Titles the adapters make up from a session ID when the record names none. */
-const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|Session) \S+$/;
+const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|Cursor Agent|Session) \S+$/;
 
 export class ArtifactAtlasService {
   constructor(options = {}) {
@@ -982,17 +982,21 @@ export class ArtifactAtlasService {
     // Cursor keeps its chats in its global state database, next to the workspace files that
     // list them; read only when that database is inside the folders this scan read
     const cursorDb = new Map();
+    // Its agent transcript (~/.cursor/projects/…/agent-transcripts) is read when the database
+    // does not have the chat, or for a chat only the transcript records
     const cursorOf = (s) => {
       if (s.adapterId !== 'cursor-ide') return null;
-      const dbPath = cursorGlobalDbFor(s.sourcePath);
-      if (!dbPath) return null;
-      if (!cursorDb.has(dbPath)) {
+      let dbPath = cursorGlobalDbFor(s.sourcePath);
+      if (dbPath && !cursorDb.has(dbPath)) {
         const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
         cursorDb.set(dbPath, Boolean(st && st.isFile() && this.platformServices.isWithinAuthorizedRoots(dbPath, roots)));
       }
-      if (!cursorDb.get(dbPath)) return null;
+      if (dbPath && !cursorDb.get(dbPath)) dbPath = null;
+      const candidate = isCursorAgentTranscript(s.sourcePath) ? s.sourcePath : s.transcriptPath;
+      const transcriptPath = candidate && isCursorAgentTranscript(candidate) && this.platformServices.isWithinAuthorizedRoots(candidate, roots) ? candidate : null;
+      if (!dbPath && !transcriptPath) return null;
       const ws = workspaces.get(s.workspaceId);
-      return { dbPath, cwd: ws ? ws.canonicalPath : null };
+      return { dbPath, transcriptPath, cwd: ws ? ws.canonicalPath : null };
     };
     const wrapped = await buildWrapped(
       sessions.map((s) => ({

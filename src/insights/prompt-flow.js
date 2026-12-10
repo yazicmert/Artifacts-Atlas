@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
 import { codexShellCommand, CODEX_SHELL_TOOLS, shellMarkdownReads } from '../provenance/shell-outputs.js';
-import { openCursorStore } from './cursor-records.js';
+import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 
 const CHUNK_BYTES = 256 * 1024;
@@ -258,8 +258,11 @@ function typedCommandOf(record) {
 
 /** A transcript's subagent transcripts (`<session>/subagents/*.jsonl`): real files in real folders only. */
 function subagentFiles(transcriptPath) {
-  const dir = path.join(path.dirname(transcriptPath), path.basename(transcriptPath, path.extname(transcriptPath)), 'subagents');
-  for (const d of [path.dirname(dir), dir]) {
+  const stem = path.basename(transcriptPath, path.extname(transcriptPath));
+  // Claude Code: <session>.jsonl and <session>/subagents/; Cursor: <id>/<id>.jsonl and <id>/subagents/
+  const parent = path.basename(path.dirname(transcriptPath)) === stem ? path.dirname(transcriptPath) : path.join(path.dirname(transcriptPath), stem);
+  const dir = path.join(parent, 'subagents');
+  for (const d of [parent, dir]) {
     const st = fs.lstatSync(d, { throwIfNoEntry: false });
     if (!st || !st.isDirectory()) return [];
   }
@@ -291,14 +294,14 @@ function subagentFiles(transcriptPath) {
  * app), from the list the app re-adds after a compaction; it is not counted as a use.
  * Subagent transcripts add their events and writes, never prompts, tool counts or tokens.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
   const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const models = {};
   const times = [];
-  let cwd = null;
+  let cwd = typeof startCwd === 'string' ? startCwd : null;
   let current = null;
   let toolCalls = 0;
 
@@ -485,6 +488,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       } catch {
         continue;
       }
+      // Another app's transcript lines, read into the same shape (Cursor's agent transcripts)
+      if (transform && record) record = transform(record);
       if (!record || typeof record !== 'object') continue;
       const recordSession = record.sessionId || record.session_id;
       if (sessionId && recordSession && String(recordSession) !== String(sessionId)) continue;
@@ -640,8 +645,8 @@ function summarizeStep(step, index, { platformServices, fileOutcome }) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd });
   const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i, { platformServices, fileOutcome }));
   const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
   // Writes and skill and document events count in the period they happened in
@@ -786,28 +791,40 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
     for (const session of sessions) {
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
-      let records = null;
-      if (session.cursor && session.cursor.dbPath && session.externalSessionId) {
+      const sessionId = session.externalSessionId || null;
+      const common = { sessionId, platformServices, from, to, ...(fileOutcome ? { fileOutcome } : {}) };
+      let flow = null;
+      if (session.cursor && session.cursor.dbPath && sessionId) {
+        // A Cursor chat: from its database, else from its agent transcript
         const store = cursorStore(session.cursor.dbPath);
-        if (!store) continue;
-        records = store.records(String(session.externalSessionId), { cwd: session.cursor.cwd || null });
-      } else if (!session.sourcePath || !/\.jsonl$/i.test(session.sourcePath)) continue;
-      let flow;
-      try {
-        flow = analyzeSessionFlow(session.sourcePath, {
-          sessionId: session.externalSessionId || null,
-          platformServices,
-          from,
-          to,
-          records,
-          ...(fileOutcome ? { fileOutcome } : {})
-        });
-      } catch (err) {
-        // A chat a store could not give (a locked or changed database) is left out
-        if (records) continue;
-        throw err;
+        if (store) {
+          try {
+            flow = analyzeSessionFlow(session.sourcePath, { ...common, records: store.records(String(sessionId), { cwd: session.cursor.cwd || null }) });
+          } catch {
+            // A chat the database could not give (locked or changed) is left to the transcript
+            flow = null;
+          }
+          if (flow && flow.numbers.promptCount === 0) flow = null;
+        }
       }
-      if (flow.numbers.promptCount === 0) continue;
+      const transcript = session.cursor ? session.cursor.transcriptPath || null : session.sourcePath;
+      if (!flow && transcript && /\.jsonl$/i.test(transcript)) {
+        const cursorTranscript = Boolean(session.cursor) || isCursorAgentTranscript(transcript);
+        flow = analyzeSessionFlow(transcript, {
+          ...common,
+          ...(cursorTranscript
+            ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || path.basename(transcript, '.jsonl') }), cwd: session.cursor ? session.cursor.cwd || null : null }
+            : {})
+        });
+        if (cursorTranscript) {
+          // The transcript has no times: the session's own dates stand in, for the period
+          const started = Date.parse(session.startedAt || '');
+          const ended = Date.parse(session.endedAt || '');
+          if (flow.numbers.startedAt === null && Number.isFinite(started)) flow.numbers.startedAt = started;
+          if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
+        }
+      }
+      if (!flow || flow.numbers.promptCount === 0) continue;
       if (from !== null && flow.numbers.endedAt !== null && flow.numbers.endedAt < from) continue;
       if (to !== null && flow.numbers.startedAt !== null && flow.numbers.startedAt > to) continue;
       flows.push({ sessionId: session.id, title: session.title || null, workspaceId: session.workspaceId || null, ...flow });

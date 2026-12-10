@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { cursorUserQuery } from '../insights/cursor-records.js';
 
 /**
  * Reads the first prompt of a session straight from its transcript, for display only.
@@ -61,6 +62,10 @@ export function userTextOfRecord(record) {
   }
   if (payload && payload.type === 'user_message' && typeof payload.message === 'string') {
     return cleanPromptText(payload.message);
+  }
+  // Cursor's agent transcripts: { role: 'user', message: { content } }, the typed text in <user_query>
+  if (record.role === 'user' && record.message && !record.message.role && !record.type) {
+    return cleanPromptText(cursorUserQuery(record.message.content));
   }
   // Plain message records: { type: 'message', role: 'user', content }
   if (record.role === 'user' && !record.message) {

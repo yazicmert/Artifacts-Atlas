@@ -373,8 +373,9 @@ export class ClaudeCodeAdapter {
  * next scan, reads only the transcripts that changed.
  */
 const transcriptCache = new Map();
-const PATH_KEYS = ['file_path', 'path', 'target_file', 'notebook_path', 'output_file'];
-const SHELL_TOOLS = new Set(['bash', 'run_command']);
+const PATH_KEYS = ['file_path', 'path', 'target_file', 'notebook_path', 'output_file', 'working_directory'];
+// Claude Code's Bash, and the Shell of Cursor's agent transcripts
+const SHELL_TOOLS = new Set(['bash', 'run_command', 'shell']);
 
 /**
  * A shell output is used only when it is an absolute path that is not the home folder, a
@@ -398,7 +399,8 @@ function toolUseStructure(block, cwd = null, homeDir = null) {
   }
   // A shell command: only the paths it names as output are kept, never the command
   if (SHELL_TOOLS.has(String(block.name || '').toLowerCase()) && typeof input.command === 'string') {
-    kept.shellOutputs = shellOutputs(input.command, cwd, { homeDir });
+    const workdir = typeof input.working_directory === 'string' && path.isAbsolute(input.working_directory) ? input.working_directory : cwd;
+    kept.shellOutputs = shellOutputs(input.command, workdir, { homeDir });
   }
   return { type: 'tool_use', name: block.name, input: kept };
 }
@@ -682,6 +684,110 @@ export class CursorAdapter {
       }
     }
 
+    // Cursor's agent transcripts (~/.cursor/projects/<project>/agent-transcripts): a chat's
+    // tool calls, without times. Structure only, like Claude Code's transcripts.
+    let recordBytes = 0;
+    for (const file of cursorAgentTranscripts(platformServices, authorizedRoots)) {
+      const read = readTranscriptStructure(file.path, { homeDir: platformServices.homeDir });
+      if (!read) continue;
+      recordBytes += read.bytes;
+      malformedRecords.push(...read.malformed);
+      const real = platformServices.resolveRealPathSafe(file.path);
+      let cwd = null;
+      for (const { record } of read.records) {
+        const shell = record.message.content.find((b) => String(b.name || '').toLowerCase() === 'shell' && typeof b.input.working_directory === 'string' && path.isAbsolute(b.input.working_directory));
+        if (shell) {
+          cwd = platformServices.resolveRealPathSafe(shell.input.working_directory);
+          break;
+        }
+      }
+      // Without a recorded folder, the project folder whose name Cursor gave this one
+      if (!cwd) {
+        const matches = [...workspacesByPath.keys()].filter((p) => cursorProjectSlug(p) === cursorProjectSlug(file.project));
+        if (matches.length === 1) cwd = matches[0];
+      }
+      let workspace = null;
+      if (cwd) {
+        if (!workspacesByPath.has(cwd)) {
+          workspacesByPath.set(cwd, createWorkspaceModel({ name: path.basename(cwd), canonicalPath: cwd, applicationIds: [application.id], hasGitRepository: fs.existsSync(path.join(cwd, '.git')) }));
+        }
+        workspace = workspacesByPath.get(cwd);
+      }
+      let session = sessionsById.get(file.sessionId);
+      if (!session) {
+        // The file's dates stand in for the chat's: the transcript has none
+        const st = fs.lstatSync(file.path, { throwIfNoEntry: false });
+        const born = st && st.birthtimeMs > 0 ? st.birthtimeMs : st ? st.mtimeMs : null;
+        session = createSessionModel({
+          externalSessionId: file.sessionId,
+          applicationId: application.id,
+          workspaceId: workspace ? workspace.id : null,
+          title: `Cursor Agent ${file.sessionId.slice(0, 8)}`,
+          startedAt: born ? new Date(Math.round(born)).toISOString() : null,
+          endedAt: st ? new Date(Math.round(st.mtimeMs)).toISOString() : null,
+          sourcePath: file.subagent ? null : real,
+          adapterId: this.id,
+          operationCount: 0
+        });
+        sessionsById.set(file.sessionId, session);
+      }
+      if (!file.subagent) {
+        // A chat listed in Cursor's database keeps it as its record; the transcript is its second source
+        if (!session.sourcePath) session.sourcePath = real;
+        else if (session.sourcePath !== real) session.transcriptPath = real;
+      }
+      if (workspace && !session.workspaceId) session.workspaceId = workspace.id;
+      let seq = session.operationCount;
+      for (const { lineIdx, record } of read.records) {
+        for (const block of record.message.content) {
+          const toolName = String(block.name || 'tool');
+          const operationType = cursorOperationType(toolName);
+          const raw = block.input.path || block.input.file_path || block.input.target_file || null;
+          const target = raw && (path.isAbsolute(raw) || raw.startsWith('file://') || cwd) ? normalizeFileUriOrPath(raw, cwd) : null;
+          const ref = `${real}#L${lineIdx + 1}`;
+          if (target || operationType === 'SHELL') {
+            seq += 1;
+            session.operationCount += 1;
+            operations.push(
+              createOperationModel({
+                sessionId: session.id,
+                applicationId: application.id,
+                workspaceId: session.workspaceId,
+                sequence: seq,
+                toolName,
+                operationType,
+                targetPath: target ? platformServices.resolveRealPathSafe(target) : null,
+                timestamp: null,
+                sourceRecordRef: ref,
+                confidence: target ? ProvenanceConfidence.VERIFIED : ProvenanceConfidence.INFERRED
+              })
+            );
+          }
+          if (operationType === 'SHELL' && Array.isArray(block.input.shellOutputs)) {
+            for (const out of block.input.shellOutputs) {
+              if (!isUsableShellOutput(out, platformServices)) continue;
+              operations.push(
+                createOperationModel({
+                  sessionId: session.id,
+                  applicationId: application.id,
+                  workspaceId: session.workspaceId,
+                  sequence: seq,
+                  toolName,
+                  operationType: out.tree ? 'SHELL_OUTPUT_DIR' : 'SHELL_OUTPUT',
+                  targetPath: platformServices.resolveRealPathSafe(out.path),
+                  timestamp: null,
+                  sourceRecordRef: ref,
+                  confidence: ProvenanceConfidence.INFERRED
+                })
+              );
+            }
+          }
+        }
+      }
+      recordsDone += 1;
+      yield { recordsDone, recordBytes };
+    }
+
     return {
       workspaces: Array.from(workspacesByPath.values()),
       sessions: Array.from(sessionsById.values()),
@@ -689,6 +795,65 @@ export class CursorAdapter {
       malformedRecords
     };
   }
+}
+
+/** The operation a tool call of Cursor's agent is: its tool names, as its transcripts write them. */
+function cursorOperationType(toolName) {
+  const key = toolName.toLowerCase().replace(/_v\d+$/, '').replace(/[_-]/g, '');
+  if (['write', 'writefile', 'createfile'].includes(key)) return 'WRITE';
+  if (['edit', 'editfile', 'strreplace', 'multistrreplace', 'searchreplace', 'multiedit', 'editnotebook'].includes(key)) return 'EDIT';
+  if (['shell', 'runterminalcmd', 'runterminalcommand'].includes(key)) return 'SHELL';
+  return 'TOOL_CALL';
+}
+
+/** A folder path as Cursor names its project folder after it, folded for comparing (`/Users/me/app` -> `users-me-app`). */
+function cursorProjectSlug(p) {
+  return String(p || '')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Cursor's agent transcripts inside the scan's folders: `<project>/agent-transcripts/<id>/<id>.jsonl`,
+ * `<id>.jsonl` directly in the folder, and subagents' `<id>/subagents/*.jsonl`. Real files in
+ * real folders only.
+ */
+function cursorAgentTranscripts(platformServices, authorizedRoots) {
+  const projectsDir = path.join(platformServices.homeDir, '.cursor', 'projects');
+  const out = [];
+  const dirs = (d) => {
+    try {
+      return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.isSymbolicLink());
+    } catch {
+      return [];
+    }
+  };
+  const files = (d) => {
+    try {
+      return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isFile() && /\.jsonl$/i.test(e.name));
+    } catch {
+      return [];
+    }
+  };
+  if (!platformServices.isWithinAuthorizedRoots(projectsDir, authorizedRoots)) return out;
+  for (const project of dirs(projectsDir)) {
+    const root = path.join(projectsDir, project.name, 'agent-transcripts');
+    const st = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (!st || !st.isDirectory()) continue;
+    for (const f of files(root)) out.push({ path: path.join(root, f.name), sessionId: path.basename(f.name, path.extname(f.name)), project: project.name, subagent: false });
+    for (const chat of dirs(root)) {
+      const dir = path.join(root, chat.name);
+      for (const f of files(dir)) {
+        if (path.basename(f.name, path.extname(f.name)) === chat.name) out.push({ path: path.join(dir, f.name), sessionId: chat.name, project: project.name, subagent: false });
+      }
+      const subDir = path.join(dir, 'subagents');
+      const sst = fs.lstatSync(subDir, { throwIfNoEntry: false });
+      if (sst && sst.isDirectory()) for (const f of files(subDir)) out.push({ path: path.join(subDir, f.name), sessionId: chat.name, project: project.name, subagent: true });
+    }
+  }
+  // Main transcripts first, so a chat's record is its own file
+  return out.sort((a, b) => Number(a.subagent) - Number(b.subagent) || a.path.localeCompare(b.path));
 }
 
 /**

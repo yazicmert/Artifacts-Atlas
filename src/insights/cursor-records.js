@@ -13,6 +13,10 @@
  *     whether it failed;
  *   - token use.
  * The text of the AI's replies, its thinking and tool results are never read.
+ *
+ * Cursor's agent also writes a transcript per chat (`~/.cursor/projects/<project>/
+ * agent-transcripts/<id>/<id>.jsonl`): the user's messages and the AI's tool calls, without
+ * times or token use. cursorTranscriptRecord reads one line of it the same way.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -82,33 +86,103 @@ function filePathOf(uri) {
 }
 
 /**
- * A Cursor tool call as the tool prompt-flow knows: `Read`, `Write`, `Edit`, `Bash` or its own
- * name. Only the arguments prompt-flow counts are kept.
+ * A Cursor tool call as the tool prompt-flow knows: `Read`, `Write`, `Edit`, `Bash`,
+ * `apply_patch` or its own name. Cursor names them `read_file` / `edit_file_v2` in its database
+ * and `Read` / `StrReplace` / `Shell` in its agent transcripts. Only the arguments prompt-flow
+ * counts are kept.
  */
 export function cursorToolCall(name, args) {
   const bare = String(name || '').replace(/_v\d+$/, '');
+  const key = bare.toLowerCase().replace(/[_-]/g, '');
   const a = args || {};
   const target = str(a.target_file) || str(a.targetFile) || str(a.file_path) || str(a.filePath) || str(a.relative_workspace_path) || str(a.relativeWorkspacePath) || str(a.path);
-  switch (bare) {
-    case 'read_file':
+  switch (key) {
+    case 'readfile':
+    case 'read':
       return target ? { name: 'Read', input: { file_path: target } } : null;
     case 'write':
-    case 'create_file':
-      return target ? { name: 'Write', input: { file_path: target, content: str(a.contents) ?? str(a.content) ?? str(a.file_text) ?? '' } } : null;
-    case 'edit_file':
-    case 'search_replace':
-    case 'MultiEdit':
-    case 'multi_edit': {
+    case 'writefile':
+    case 'createfile':
+      return target ? { name: 'Write', input: { file_path: target, content: str(a.contents) ?? str(a.content) ?? str(a.fileText) ?? str(a.file_text) ?? '' } } : null;
+    case 'editfile':
+    case 'searchreplace':
+    case 'strreplace':
+    case 'multistrreplace':
+    case 'multiedit':
+    case 'edit': {
       if (!target) return null;
       if (Array.isArray(a.edits)) return { name: 'MultiEdit', input: { file_path: target, edits: a.edits.map((e) => ({ new_string: (e && (str(e.new_string) ?? str(e.newString))) || '' })) } };
       return { name: 'Edit', input: { file_path: target, new_string: str(a.code_edit) ?? str(a.codeEdit) ?? str(a.new_string) ?? str(a.newString) ?? str(a.contents) ?? '' } };
     }
-    case 'run_terminal_cmd':
-    case 'run_terminal_command':
-      return { name: 'Bash', input: { command: str(a.command) ?? '', ...(str(a.cwd) ? { workdir: a.cwd } : {}) } };
+    case 'applypatch': {
+      const patch = str(a.patch) ?? str(a.input) ?? str(a.patchText);
+      return patch ? { name: 'apply_patch', input: { input: patch } } : null;
+    }
+    case 'runterminalcmd':
+    case 'runterminalcommand':
+    case 'shell': {
+      const workdir = str(a.working_directory) ?? str(a.workingDirectory) ?? str(a.cwd);
+      return { name: 'Bash', input: { command: str(a.command) ?? '', ...(workdir ? { workdir } : {}) } };
+    }
     default:
       return { name: bare || 'tool', input: {} };
   }
+}
+
+/* ---------- agent transcripts ---------- */
+
+/**
+ * Whether a path is one of Cursor's agent transcripts:
+ * `~/.cursor/projects/<project>/agent-transcripts/<id>/<id>.jsonl` (or `<id>.jsonl` directly in
+ * the folder, or a subagent's `<id>/subagents/<child>.jsonl`).
+ */
+export function isCursorAgentTranscript(filePath) {
+  const parts = String(filePath || '').split(/[\\/]+/);
+  const at = parts.lastIndexOf('agent-transcripts');
+  return at >= 2 && parts[at - 2] === 'projects' && /\.jsonl$/i.test(parts[parts.length - 1]) && parts.length - at <= 4;
+}
+
+/** The text the user typed in a transcript message: inside `<user_query>`, or the text without the blocks Cursor adds. */
+export function cursorUserQuery(content) {
+  const text = typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n')
+      : '';
+  const queries = [...text.matchAll(/<user_query>([\s\S]*?)<\/user_query>/g)].map((m) => m[1].trim()).filter(Boolean);
+  if (queries.length) return queries.join('\n');
+  // Context Cursor puts around the message (rules, open files, …) is never taken as the prompt
+  return text.replace(/<([a-z_][a-z0-9_-]*)>[\s\S]*?<\/\1>/gi, '').trim();
+}
+
+/**
+ * One line of a Cursor agent transcript (`{ role, message: { content } }`) as a record shaped
+ * like Claude Code's, or null. Cursor's transcripts carry no times and no token use. The AI's
+ * text is never read; of its tool calls only what cursorToolCall keeps.
+ * @param {object} entry
+ * @param {{sessionId?: string|null}} options
+ */
+export function cursorTranscriptRecord(entry, { sessionId = null } = {}) {
+  if (!entry || typeof entry !== 'object' || entry.type) return null;
+  const role = entry.role ?? entry.message?.role;
+  const content = entry.message?.content;
+  const base = { ...(sessionId ? { sessionId } : {}), ...(typeof entry.timestamp === 'string' ? { timestamp: entry.timestamp } : {}) };
+  if (role === 'user') {
+    const text = cursorUserQuery(content);
+    return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
+  }
+  if (role !== 'assistant' || !Array.isArray(content)) return null;
+  const blocks = [];
+  let cwd = null;
+  for (const b of content) {
+    if (!b || b.type !== 'tool_use') continue;
+    const call = cursorToolCall(b.name, b.input && typeof b.input === 'object' ? b.input : null);
+    if (!call) continue;
+    blocks.push({ type: 'tool_use', ...(typeof b.id === 'string' ? { id: b.id } : {}), name: call.name, input: call.input });
+    if (call.name === 'Bash' && call.input.workdir && path.isAbsolute(call.input.workdir)) cwd = call.input.workdir;
+  }
+  if (!blocks.length) return null;
+  return { ...base, ...(cwd ? { cwd } : {}), type: 'assistant', message: { role: 'assistant', content: blocks } };
 }
 
 /** The database, opened read-only, if it holds Cursor's chats; null otherwise. */

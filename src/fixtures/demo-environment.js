@@ -438,6 +438,7 @@ export function createDeterministicDemoEnvironment(rootDir) {
     'utf8'
   );
   writeCursorChats(path.join(cursorSupportDir, 'User', 'globalStorage', 'state.vscdb'), 'cursor_comp_771', workspaceDir);
+  writeCursorAgentTranscript(homeDir, workspaceDir);
   fs.writeFileSync(
     path.join(cursorWsBucket, 'composerData.json'),
     JSON.stringify(
@@ -715,4 +716,32 @@ function writeCursorChats(dbPath, composerId, workspaceDir) {
   } finally {
     db.close();
   }
+}
+
+/**
+ * A chat of Cursor's agent as its transcript keeps it (~/.cursor/projects/<project>/
+ * agent-transcripts/<id>/<id>.jsonl): `{ role, message: { content } }` per line, the user's text
+ * inside `<user_query>`, tool calls as `tool_use` blocks, no times; a subagent in `subagents/`.
+ */
+function writeCursorAgentTranscript(homeDir, workspaceDir) {
+  const id = '5e1f0c2a-7b3d-4e8f-9a10-2b3c4d5e6f70';
+  const slug = workspaceDir.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const dir = path.join(homeDir, '.cursor', 'projects', slug, 'agent-transcripts', id);
+  fs.mkdirSync(path.join(dir, 'subagents'), { recursive: true });
+  const user = (text) => ({ role: 'user', message: { content: [{ type: 'text', text: `<user_info>Demo context.</user_info>\n<user_query>\n${text}\n</user_query>` }] } });
+  const assistant = (...tools) => ({ role: 'assistant', message: { content: [{ type: 'text', text: 'Demo agent reply.' }, ...tools.map(([name, input]) => ({ type: 'tool_use', name, input }))] } });
+  const lines = [
+    user('Add a --batch-size flag to the benchmark and document it.'),
+    assistant(['Shell', { command: 'cat AGENTS.md', working_directory: workspaceDir }], ['Read', { path: path.join(workspaceDir, 'docs', 'search-notes.md') }]),
+    assistant(['StrReplace', { path: path.join(workspaceDir, 'bench', 'batch_search.py'), old_string: 'def batch_search', new_string: demoLines('def batch_search(index, queries, batch_size=64):', 9) }]),
+    assistant(['Write', { path: path.join(workspaceDir, 'docs', 'benchmark-flags.md'), contents: '# Benchmark flags\n\n## --batch-size\nQueries per batch.\n' }]),
+    user('That did not work, the flag is still ignored.'),
+    assistant(['StrReplace', { path: path.join(workspaceDir, 'bench', 'batch_search.py'), old_string: 'batch_size=64', new_string: demoLines('batch_size = args.batch_size', 3) }])
+  ];
+  fs.writeFileSync(path.join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n', 'utf8');
+  fs.writeFileSync(
+    path.join(dir, 'subagents', 'b7c8d9e0-1111-4222-8333-444455556666.jsonl'),
+    [user('Check the refactor rules.'), assistant(['Read', { path: path.join(workspaceDir, '.cursor', 'skills', 'refactor-check', 'SKILL.md') }])].map((l) => JSON.stringify(l)).join('\n') + '\n',
+    'utf8'
+  );
 }

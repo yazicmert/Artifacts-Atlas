@@ -227,8 +227,16 @@ test('6b. Cursor and Codex CLI adapters parse workspaceStorage composer ledgers 
       bundlePath: demo.appBundles.cursor.bundlePath
     });
     assert.equal(cursorState.application.adapterId, 'cursor-ide');
-    assert.equal(cursorState.sessions.length, 1);
+    // The composer ledger's chat, and a chat only Cursor's agent transcript records
+    assert.equal(cursorState.sessions.length, 2);
     assert.ok(cursorState.operations.length >= 2);
+    const agent = cursorState.sessions.find((s) => s.title.startsWith('Cursor Agent'));
+    assert.ok(agent.sourcePath.endsWith(`${agent.externalSessionId}.jsonl`), 'its record is its own transcript, not a subagent');
+    assert.ok(agent.workspaceId, 'its project from the folder its commands ran in');
+    const written = cursorState.operations.filter((o) => o.sessionId === agent.id && o.operationType === 'WRITE');
+    assert.deepEqual(written.map((o) => path.basename(o.targetPath)), ['benchmark-flags.md']);
+    assert.equal(written[0].confidence, ProvenanceConfidence.VERIFIED, 'a Write tool call naming the file');
+    assert.ok(cursorState.operations.some((o) => o.sessionId === agent.id && o.targetPath && o.targetPath.endsWith('SKILL.md')), "a subagent's tool calls belong to its chat");
 
     // Test Codex CLI Adapter
     const codexService = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin' });
