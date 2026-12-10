@@ -341,7 +341,8 @@ export class ClassificationEngine {
     if (
       (isSessionDir && (ext === '.jsonl' || lowerName === 'composerdata.json')) ||
       isSessionStore ||
-      artifact.evidence.some((e) => e.ruleId === 'provenance.verified.session_transcript')
+      // A session's record, verified or only recognised by its shape, is never easy to remove
+      artifact.evidence.some((e) => e.ruleId === 'provenance.verified.session_transcript' || e.ruleId === 'provenance.inferred.session_record')
     ) {
       return {
         artifactType: ArtifactType.SESSION_HISTORY,

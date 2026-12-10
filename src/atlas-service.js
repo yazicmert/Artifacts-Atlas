@@ -37,6 +37,7 @@ import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped } from './insights/prompt-flow.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
+import { recordsOfSession } from './adapters/record-formats.js';
 import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -535,7 +536,13 @@ export class ArtifactAtlasService {
     const roots = this.activeState.authorizedRoots || [];
     const inScope =
       session && session.sourcePath && this.platformServices.isWithinAuthorizedRoots(session.sourcePath, roots);
-    return inScope ? readSessionFirstPrompt(session) : { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
+    if (!inScope) return { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
+    // A record recognised by its shape or a definition is read the way the scan recognised it
+    if (session.recordSource) {
+      const records = recordsOfSession(session);
+      return records ? readSessionFirstPrompt(session, { records }) : { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
+    }
+    return readSessionFirstPrompt(session);
   }
 
   /**
@@ -1002,6 +1009,8 @@ export class ArtifactAtlasService {
       sessions.map((s) => ({
         ...s,
         cursor: cursorOf(s),
+        // An application without an adapter: its records, read as the scan recognised them
+        readRecords: s.recordSource ? () => recordsOfSession(s) : null,
         // A title made up from the session ID says nothing; the window names it by its prompt
         title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
       })),

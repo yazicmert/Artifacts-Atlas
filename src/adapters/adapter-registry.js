@@ -5,6 +5,9 @@ import { claudeConfigLocations } from '../discovery/claude-config.js';
 import { shellOutputs, codexShellCommand, CODEX_SHELL_TOOLS } from '../provenance/shell-outputs.js';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { sniffRecordShape, readRecordFile } from './record-formats.js';
+import { loadAppDefinitions, definitionsForProfile } from './app-definitions.js';
+import { findKnownAppProfile } from '../discovery/app-footprint.js';
 import {
   ProvenanceConfidence,
   createWorkspaceModel,
@@ -1193,16 +1196,183 @@ export class GenericMacOSAppAdapter {
     });
   }
 
-  parseProvenanceRecords() {
-    // Generic macOS apps have no validated conversation transcript schema;
-    // application-level attribution is preserved, session provenance remains honestly UNKNOWN.
-    return {
-      workspaces: [],
-      sessions: [],
-      operations: [],
-      malformedRecords: []
-    };
+  parseProvenanceRecords(args) {
+    const steps = this.parseProvenanceSteps(args);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
   }
+
+  async parseProvenanceRecordsAsync(args, { signal = null, onProgress = () => {} } = {}) {
+    const steps = this.parseProvenanceSteps(args);
+    let step = steps.next();
+    while (!step.done) {
+      onProgress(step.value);
+      await new Promise((resolve) => setImmediate(resolve));
+      if (signal?.aborted) {
+        steps.return();
+        throw new Error('SCAN_CANCELLED');
+      }
+      step = steps.next();
+    }
+    return step.value;
+  }
+
+  /**
+   * An application without an adapter of its own: its session records, when a definition in
+   * definitions/ says where they are or their shape is one Atlas knows (record-formats.js).
+   * Only files inside the application's own data folders are read. They give sessions and
+   * INFERRED tool calls, never project folders or write operations, so they never widen what
+   * the scan reads and never make a file look safer to remove (AGENTS.md rule 3).
+   */
+  *parseProvenanceSteps({ application, authorizedRoots = [], platformServices, definitions = null }) {
+    const empty = { workspaces: [], sessions: [], operations: [], malformedRecords: [] };
+    if (!application || !platformServices) return empty;
+    const dataDirs = (application.knownDataDirectories || [])
+      .map((d) => d.path)
+      .filter((p) => p && platformServices.isWithinAuthorizedRoots(p, authorizedRoots) && isRealDirectory(p));
+    if (!dataDirs.length) return empty;
+    const inDataDirs = (p) => platformServices.isWithinAuthorizedRoots(p, dataDirs);
+    const profile = findKnownAppProfile({ name: application.name, bundleId: application.bundleId });
+    const defs = definitionsForProfile(profile ? profile.id : null, definitions || loadAppDefinitions().definitions);
+
+    const files = [];
+    const claimed = new Set();
+    // By definition: the folders it names, inside the application's data folders only
+    for (const def of defs) {
+      def.records.forEach((spec, index) => {
+        const base = path.join(platformServices.homeDir, ...spec.folder);
+        if (!inDataDirs(base) || !isRealDirectory(base)) return;
+        for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
+          if (!inDataDirs(file) || claimed.has(file)) continue;
+          claimed.add(file);
+          files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked } });
+        }
+      });
+    }
+    // By shape: a .jsonl or .json whose lines look like session records
+    for (const dir of dataDirs) {
+      for (const file of walkRecordFiles(dir, SHAPE_MAX_DEPTH, (name) => RECORD_FILE.test(name))) {
+        if (claimed.has(file)) continue;
+        claimed.add(file);
+        const shape = sniffRecordShape(file);
+        if (shape) files.push({ file, source: shape, recordSource: { kind: 'shape', shape: shape.shape, container: shape.container } });
+      }
+    }
+
+    const sessionsById = new Map();
+    const operations = [];
+    let recordsDone = 0;
+    let recordBytes = 0;
+    for (const { file, source, recordSource } of files) {
+      const st = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!st || !st.isFile()) continue;
+      const real = platformServices.resolveRealPathSafe(file);
+      let externalId = null;
+      let first = null;
+      let last = null;
+      const calls = [];
+      let line = 0;
+      for (const record of readRecordFile(file, source, { withText: false })) {
+        line += 1;
+        if (!externalId && record.sessionId) externalId = String(record.sessionId).slice(0, 120);
+        const t = Date.parse(record.timestamp || '');
+        if (Number.isFinite(t)) {
+          if (first === null || t < first) first = t;
+          if (last === null || t > last) last = t;
+        }
+        if (record.type === 'assistant') {
+          for (const block of record.message.content) calls.push({ block, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
+        }
+      }
+      if (!line) continue;
+      if (!externalId) externalId = path.basename(file, path.extname(file));
+      // Two files that give the same ID are two sessions
+      if (sessionsById.has(externalId)) externalId = `${externalId}:${path.basename(file)}`;
+      const born = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
+      const session = createSessionModel({
+        externalSessionId: externalId,
+        applicationId: application.id,
+        workspaceId: null,
+        title: `Session ${externalId.slice(0, 8)}`,
+        startedAt: new Date(Math.round(first ?? born)).toISOString(),
+        endedAt: new Date(Math.round(last ?? st.mtimeMs)).toISOString(),
+        sourcePath: real,
+        adapterId: this.id,
+        operationCount: 0
+      });
+      // Recognised, not verified: the window and the provenance engine say so
+      session.recordSource = recordSource;
+      session.recordUnverified = true;
+      sessionsById.set(externalId, session);
+      for (const { block, time, line: at } of calls) {
+        const operationType = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
+        const raw = typeof block.input.file_path === 'string' ? block.input.file_path : null;
+        const target = raw && path.isAbsolute(raw) ? platformServices.resolveRealPathSafe(raw) : null;
+        session.operationCount += 1;
+        operations.push(
+          createOperationModel({
+            sessionId: session.id,
+            applicationId: application.id,
+            workspaceId: null,
+            sequence: session.operationCount,
+            toolName: String(block.name || 'tool').slice(0, 80),
+            operationType,
+            targetPath: target,
+            timestamp: time,
+            sourceRecordRef: `${real}#${at}`,
+            confidence: ProvenanceConfidence.INFERRED
+          })
+        );
+      }
+      recordsDone += 1;
+      recordBytes += st.size;
+      yield { recordsDone, recordBytes };
+    }
+    return { workspaces: [], sessions: Array.from(sessionsById.values()), operations, malformedRecords: [] };
+  }
+}
+
+/**
+ * A recognised record's tool calls, as operations that are not writes: what a session of an
+ * application without an adapter did is shown, but never verified (AGENTS.md rule 3).
+ */
+const RECOGNISED_OPERATION = Object.freeze({ Write: 'LIKELY_WRITE', Edit: 'LIKELY_EDIT', MultiEdit: 'LIKELY_EDIT', Read: 'READ', Bash: 'SHELL' });
+const RECORD_FILE = /\.(jsonl|ndjson|json)$/i;
+const SHAPE_MAX_DEPTH = 6;
+const MAX_RECORD_FILES = 3000;
+const SKIPPED_FOLDERS = new Set(['node_modules', '.git', 'Cache', 'cache', 'Code Cache', 'GPUCache', 'CachedData', 'blob_storage', 'IndexedDB', 'Service Worker', 'extensions', 'models']);
+
+function isRealDirectory(p) {
+  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  return Boolean(st && st.isDirectory());
+}
+
+/** Regular files below a folder whose name passes, without following links; at most MAX_RECORD_FILES. */
+function walkRecordFiles(root, maxDepth, accept) {
+  const out = [];
+  const stack = [{ dir: root, depth: 0 }];
+  while (stack.length && out.length < MAX_RECORD_FILES) {
+    const { dir, depth } = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      if (e.isSymbolicLink()) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth < maxDepth && !SKIPPED_FOLDERS.has(e.name)) stack.push({ dir: full, depth: depth + 1 });
+      } else if (e.isFile() && accept(e.name)) {
+        out.push(full);
+        if (out.length >= MAX_RECORD_FILES) break;
+      }
+    }
+  }
+  return out.sort();
 }
 
 export class AdapterRegistry {

@@ -11,6 +11,8 @@ import {
 } from '../models/entities.js';
 
 export const SHELL_OUTPUT_RULE_ID = 'provenance.inferred.shell_output';
+/** The file is, most likely, the record of a session of an application without an adapter. */
+export const RECOGNISED_SESSION_RECORD_RULE_ID = 'provenance.inferred.session_record';
 
 /** A file born this long before its session started was not made by it (narrowing only). */
 const BORN_BEFORE_SESSION_MS = 60 * 1000;
@@ -304,20 +306,26 @@ export class ProvenanceEngine {
         continue;
       }
 
-      // Case 2: VERIFIED provenance because the file IS the session history transcript
+      // Case 2: VERIFIED provenance because the file IS the session history transcript. A
+      // session record recognised by its shape or a definition (record-formats.js) is that
+      // session's record too, but only INFERRED: nothing in it was verified (AGENTS.md rule 3)
       if (directTranscriptSessions.length > 0) {
         const sessIds = directTranscriptSessions.map((s) => s.id);
+        const recognised = directTranscriptSessions.every((s) => s.recordUnverified);
+        const confidence = recognised ? ProvenanceConfidence.INFERRED : ProvenanceConfidence.VERIFIED;
         artifact.sessionIds = sessIds;
-        artifact.provenanceConfidence = ProvenanceConfidence.VERIFIED;
+        artifact.provenanceConfidence = confidence;
 
         for (const sess of directTranscriptSessions) {
           const ev = createEvidenceModel({
             subjectId: artifact.id,
-            confidence: ProvenanceConfidence.VERIFIED,
+            confidence,
             sourceType: 'SESSION_TRANSCRIPT_FILE',
             sourceRef: artifact.canonicalPath,
-            ruleId: 'provenance.verified.session_transcript',
-            summary: `Authoritative local transcript file for session '${sess.title}' (${sess.externalSessionId}).`,
+            ruleId: recognised ? RECOGNISED_SESSION_RECORD_RULE_ID : 'provenance.verified.session_transcript',
+            summary: recognised
+              ? `Likely the session record of '${sess.title}' (${sess.externalSessionId}): its lines have the shape of session records${sess.recordSource && sess.recordSource.kind === 'definition' ? ' named by a definition' : ''}. Recognised, not verified.`
+              : `Authoritative local transcript file for session '${sess.title}' (${sess.externalSessionId}).`,
             details: { sessionId: sess.id, externalSessionId: sess.externalSessionId }
           });
           artifact.evidence.push(ev);
@@ -328,7 +336,7 @@ export class ProvenanceEngine {
               sourceId: artifact.id,
               targetId: sess.id,
               edgeType: EdgeType.BELONGS_TO,
-              confidence: ProvenanceConfidence.VERIFIED,
+              confidence,
               evidenceIds: [ev.id],
               explanation: ev.summary
             })

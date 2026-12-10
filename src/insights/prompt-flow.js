@@ -779,6 +779,14 @@ export function numbersOnly(flow) {
  *
  * @param {Array<{id:string, externalSessionId?:string, sourcePath:string, title?:string, workspaceId?:string}>} sessions
  */
+/** Records without times: the session's own dates stand in, for the period. */
+function withSessionDates(flow, session) {
+  const started = Date.parse(session.startedAt || '');
+  const ended = Date.parse(session.endedAt || '');
+  if (flow.numbers.startedAt === null && Number.isFinite(started)) flow.numbers.startedAt = started;
+  if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
+}
+
 export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome } = {}) {
   const flows = [];
   // Cursor's chats share one database: opened read-only once, closed at the end
@@ -807,7 +815,15 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
           if (flow && flow.numbers.promptCount === 0) flow = null;
         }
       }
-      const transcript = session.cursor ? session.cursor.transcriptPath || null : session.sourcePath;
+      if (!flow && typeof session.readRecords === 'function') {
+        // A session of an application without an adapter (record-formats.js)
+        const records = session.readRecords();
+        if (records) {
+          flow = analyzeSessionFlow(session.sourcePath, { ...common, records });
+          withSessionDates(flow, session);
+        }
+      }
+      const transcript = session.readRecords ? null : session.cursor ? session.cursor.transcriptPath || null : session.sourcePath;
       if (!flow && transcript && /\.jsonl$/i.test(transcript)) {
         const cursorTranscript = Boolean(session.cursor) || isCursorAgentTranscript(transcript);
         flow = analyzeSessionFlow(transcript, {
@@ -816,13 +832,8 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
             ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || path.basename(transcript, '.jsonl') }), cwd: session.cursor ? session.cursor.cwd || null : null }
             : {})
         });
-        if (cursorTranscript) {
-          // The transcript has no times: the session's own dates stand in, for the period
-          const started = Date.parse(session.startedAt || '');
-          const ended = Date.parse(session.endedAt || '');
-          if (flow.numbers.startedAt === null && Number.isFinite(started)) flow.numbers.startedAt = started;
-          if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
-        }
+        // Cursor's transcripts have no times: the session's own dates stand in, for the period
+        if (cursorTranscript) withSessionDates(flow, session);
       }
       if (!flow || flow.numbers.promptCount === 0) continue;
       if (from !== null && flow.numbers.endedAt !== null && flow.numbers.endedAt < from) continue;

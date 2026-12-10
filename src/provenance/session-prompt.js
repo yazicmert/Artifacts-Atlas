@@ -78,7 +78,19 @@ export function userTextOfRecord(record) {
  * @param {object} session a session model (externalSessionId, sourcePath)
  * @returns {{available: boolean, text?: string, truncated?: boolean, reason?: string}}
  */
-export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS } = {}) {
+export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS, records = null } = {}) {
+  // A session of an application without an adapter: its records, read by record-formats.js
+  if (records) {
+    try {
+      for (const record of records) {
+        const text = userTextOfRecord(record);
+        if (text) return { available: true, text: text.slice(0, maxChars), truncated: text.length > maxChars };
+      }
+    } catch {
+      return { available: false, reason: 'TRANSCRIPT_NOT_READABLE' };
+    }
+    return { available: false, reason: 'NO_PROMPT_IN_TRANSCRIPT' };
+  }
   const sourcePath = session && session.sourcePath;
   if (!sourcePath || !/\.jsonl$/i.test(sourcePath)) {
     return { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
