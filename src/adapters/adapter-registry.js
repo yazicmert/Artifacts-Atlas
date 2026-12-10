@@ -1278,7 +1278,13 @@ export class GenericMacOSAppAdapter {
       let last = null;
       const calls = [];
       let line = 0;
-      for (const record of readRecordFile(file, source, { withText: false })) {
+      // A file that is never opened (`opaque`): its name is its session's ID, its dates the session's
+      const opaque = Boolean(source.definition && source.definition.container === 'opaque');
+      if (opaque) {
+        externalId = path.basename(file, path.extname(file)).slice(0, 120);
+        line = 1;
+      }
+      for (const record of opaque ? [] : readRecordFile(file, source, { withText: false })) {
         line += 1;
         if (!externalId && record.sessionId) externalId = String(record.sessionId).slice(0, 120);
         const t = Date.parse(record.timestamp || '');
@@ -1292,9 +1298,18 @@ export class GenericMacOSAppAdapter {
       }
       if (!line) continue;
       if (!externalId) externalId = path.basename(file, path.extname(file));
+      const born = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
+      // An opaque file named like one already read is a copy of that conversation (an app that
+      // moved its folder keeps both): one session, whose dates span both; the copy is linked by
+      // the ID in its name
+      if (opaque && sessionsById.has(externalId) && sessionsById.get(externalId).recordSource.kind === 'definition') {
+        const known = sessionsById.get(externalId);
+        if (born < Date.parse(known.startedAt)) known.startedAt = new Date(Math.round(born)).toISOString();
+        if (st.mtimeMs > Date.parse(known.endedAt)) known.endedAt = new Date(Math.round(st.mtimeMs)).toISOString();
+        continue;
+      }
       // Two files that give the same ID are two sessions
       if (sessionsById.has(externalId)) externalId = `${externalId}:${path.basename(file)}`;
-      const born = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
       const session = createSessionModel({
         externalSessionId: externalId,
         applicationId: application.id,

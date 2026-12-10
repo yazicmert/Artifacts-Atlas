@@ -85,10 +85,24 @@ Give at least one of these:
 | `folder` | A folder inside your home folder, written with `/`. No `..`, no leading `/`, no drive letter. |
 | `fileName` | A pattern for the file names to read, at most 200 characters. |
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
-| `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. |
+| `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). |
 | `messages` | For `json` only. The field holding the list of messages. If it is not set, Atlas uses the file itself when it is a list, or its `messages` field. |
 | `replacedBy` | An extension such as `.jsonl`. A file is skipped when a file with the same name and this extension sits beside it, for an app that moved its older files to a new format. |
 | `log` | For `jsonl` only. The file is a log of changes; see below. |
+
+### `opaque` files
+
+Some apps keep each conversation in a file that cannot be read, such as an encrypted
+or binary file. With `"container": "opaque"`:
+
+- Atlas never opens the file.
+- One file is one session. Its ID is the file name without its extension, so `session`
+  must be `{ "id": ["$fileStem"] }`. Its dates are the file's dates.
+- `messages`, `log`, `message`, `tools` and `args` are not allowed.
+- Files of the app whose path holds that ID (such as `brain/<id>/plan.md`) are shown
+  as likely belonging to the session.
+- When two folders hold a file with the same ID, the first record kind's file is the
+  session's record and the other counts as a copy.
 
 ### `log`
 

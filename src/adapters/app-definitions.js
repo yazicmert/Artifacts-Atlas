@@ -53,6 +53,13 @@ function homeFolder(v, where) {
   return parts;
 }
 
+/** An older file the application moved to a new one beside it (same name, this extension). */
+function replacedByOf(r, where) {
+  if (r.replacedBy === undefined) return null;
+  if (typeof r.replacedBy !== 'string' || !/^\.[A-Za-z0-9]{1,10}$/.test(r.replacedBy)) fail(`${where}.replacedBy`, 'must be an extension such as ".jsonl"');
+  return r.replacedBy;
+}
+
 function recordSpec(r, where) {
   onlyKeys(r, ['folder', 'fileName', 'maxDepth', 'container', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
   const folder = homeFolder(r.folder, `${where}.folder`);
@@ -67,10 +74,16 @@ function recordSpec(r, where) {
   if (/\([^)]*[+*][^)]*\)[+*{]/.test(r.fileName)) fail(`${where}.fileName`, 'must not repeat a repeated group');
   const maxDepth = r.maxDepth === undefined ? 3 : r.maxDepth;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 8) fail(`${where}.maxDepth`, 'must be a whole number from 0 to 8');
-  if (r.container !== 'jsonl' && r.container !== 'json') fail(`${where}.container`, 'must be "jsonl" or "json"');
+  if (!['jsonl', 'json', 'opaque'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json" or "opaque"');
+  // A file whose contents are never read: one file is one session, named by the file
+  if (r.container === 'opaque') {
+    for (const k of ['messages', 'log', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not read from an "opaque" file');
+    onlyKeys(r.session, ['id'], `${where}.session`);
+    if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || r.session.id[0] !== '$fileStem') fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"]');
+    return Object.freeze({ folder, fileName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: ['$fileStem'], time: [] }, message: null, tools: null, args: null });
+  }
   if (r.container === 'jsonl' && r.messages !== undefined) fail(`${where}.messages`, 'is only for "json" files');
-  // An older file the application moved to a new one beside it (same name, this extension)
-  if (r.replacedBy !== undefined && (typeof r.replacedBy !== 'string' || !/^\.[A-Za-z0-9]{1,10}$/.test(r.replacedBy))) fail(`${where}.replacedBy`, 'must be an extension such as ".jsonl"');
+  replacedByOf(r, where);
   // A log: each line adds or replaces a message by its ID, or rewinds, patches or sets
   let log = null;
   if (r.log !== undefined) {
@@ -145,7 +158,7 @@ function recordSpec(r, where) {
     maxDepth,
     container: r.container,
     messages: field(r.messages, `${where}.messages`) || null,
-    replacedBy: r.replacedBy || null,
+    replacedBy: replacedByOf(r, where),
     log,
     session: { id: sessionIdFields, time: fields(r.session.time, `${where}.session.time`, false) || [] },
     message,

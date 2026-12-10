@@ -156,9 +156,19 @@ export const KNOWN_APP_PROFILES = [
     windowsLocations: ['AppData/Roaming/nomic.ai', 'AppData/Local/nomic.ai']
   },
   { id: 'zed', ai: true, bundleIdPrefixes: ['dev.zed.'], names: ['zed'], extraLocations: [] },
-  // Gemini CLI and Antigravity share ~/.gemini; Antigravity, built on VS Code, keeps its
-  // extensions in ~/.antigravity like Cursor's ~/.cursor
-  { id: 'gemini', ai: true, bundleIdPrefixes: ['com.google.antigravity'], names: ['gemini', 'antigravity'], extraLocations: ['.gemini', '.antigravity'] },
+  // Antigravity: Google's app and its CLI (`agy`, which replaced Gemini CLI in 2026). They share
+  // ~/.gemini (conversations in antigravity/, antigravity-ide/ for the 2.x IDE, antigravity-cli/;
+  // Gemini CLI's chats in tmp/). Built on VS Code, it keeps its extensions in ~/.antigravity like
+  // Cursor's ~/.cursor, and its window state where VS Code does, as Antigravity or Antigravity IDE.
+  // The id stays `gemini`: definitions name it.
+  {
+    id: 'gemini',
+    ai: true,
+    bundleIdPrefixes: ['com.google.antigravity'],
+    names: ['gemini', 'antigravity', 'antigravity ide'],
+    extraLocations: ['.gemini', '.antigravity', '.antigravity-ide', 'Library/Application Support/Antigravity', 'Library/Application Support/Antigravity IDE'],
+    windowsLocations: ['AppData/Roaming/Antigravity', 'AppData/Roaming/Antigravity IDE']
+  },
   // Microsoft's own Copilot app is a different product; its Store package is not GitHub Copilot
   { id: 'copilot', ai: true, bundleIdPrefixes: [], names: ['copilot', 'github copilot'], extraLocations: ['.config/github-copilot'], notStorePublishers: ['microsoft'] },
   { id: 'jan', ai: true, bundleIdPrefixes: ['jan.ai.'], names: ['jan'], extraLocations: [] },
@@ -185,7 +195,8 @@ export function profileDisplayName(profile) {
     lmstudio: 'LM Studio',
     gpt4all: 'GPT4All',
     vscode: 'Visual Studio Code',
-    copilot: 'GitHub Copilot'
+    copilot: 'GitHub Copilot',
+    gemini: 'Antigravity'
   };
   return special[profile.id] || profile.names[0].replace(/\b[a-z]/g, (c) => c.toUpperCase());
 }

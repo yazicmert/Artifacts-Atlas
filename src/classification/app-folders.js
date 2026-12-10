@@ -13,7 +13,7 @@ export const REMADE_FOLDERS = new Set([
 ]);
 
 /** The dot-folders AI coding tools keep in the home folder. */
-export const AI_APP_HOMES = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'windsurf', 'codeium', 'continue', 'kiro', 'trae', 'aider'];
+export const AI_APP_HOMES = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'antigravity-ide', 'windsurf', 'codeium', 'continue', 'kiro', 'trae', 'aider'];
 
 const homeSegment = `/\\.(?:${AI_APP_HOMES.join('|')})/`;
 // Built once: the classifier asks for every file (no 'g' flag, so they keep no state)

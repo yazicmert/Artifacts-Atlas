@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "id": "antigravity",
+  "name": "Antigravity",
+  "apps": [
+    "gemini"
+  ],
+  "checked": false,
+  "note": "Antigravity (the app, its 2.x IDE and its CLI) keeps each conversation as <id>.pb or <id>.db, which Atlas never opens: one file is one session, with the file's dates. Written from community notes; not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".gemini/antigravity/conversations",
+      "fileName": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\.(pb|db)$",
+      "maxDepth": 0,
+      "container": "opaque",
+      "session": {
+        "id": [
+          "$fileStem"
+        ]
+      }
+    },
+    {
+      "folder": ".gemini/antigravity-ide/conversations",
+      "fileName": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\.(pb|db)$",
+      "maxDepth": 0,
+      "container": "opaque",
+      "session": {
+        "id": [
+          "$fileStem"
+        ]
+      }
+    },
+    {
+      "folder": ".gemini/antigravity-cli/conversations",
+      "fileName": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\.(pb|db)$",
+      "maxDepth": 0,
+      "container": "opaque",
+      "session": {
+        "id": [
+          "$fileStem"
+        ]
+      }
+    }
+  ]
+}

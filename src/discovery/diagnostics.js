@@ -7,7 +7,7 @@ import { ArtifactType } from '../models/entities.js';
  * A text the user can copy and share to help support more applications, made only when they
  * ask. Nothing is sent anywhere. It holds:
  *   - where the largest unclassified files are (folders relative to the home folder, sizes)
- *   - the shape of Cursor's, Codex's and Gemini CLI's records: field names and value types only. Field
+ *   - the shape of Cursor's, Codex's and Gemini CLI's records, and how Antigravity's are laid out: field names and value types only. Field
  *     names that are IDs or paths become placeholders; no value, prompt or reply is included
  *     (AGENTS.md rule 6). Cursor's database is opened read-only.
  */
@@ -184,64 +184,159 @@ export function geminiRecordShapes(homeDir) {
   return { files: files.length, lineKinds: Object.fromEntries(byKind) };
 }
 
+/**
+ * A VS Code-style state database (`state.vscdb`), opened read-only: its tables, the patterns of
+ * its keys with counts, and the shape of the few JSON values sampled per pattern. Null when absent.
+ */
+function stateDbShapes(dbPath) {
+  const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
+  if (!st || !st.isFile()) return null;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+    const tableShapes = {};
+    for (const table of tables) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) continue;
+      const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+      if (!cols.includes('key') || !cols.includes('value')) {
+        tableShapes[table] = { columns: cols };
+        continue;
+      }
+      // Keys first; a value is read only for the few samples of each pattern
+      const patterns = new Map();
+      const valueOf = db.prepare(`SELECT value FROM ${table} WHERE key = ? LIMIT 1`);
+      for (const row of db.prepare(`SELECT key FROM ${table} LIMIT 20000`).iterate()) {
+        const pattern = normalizeKey(row.key);
+        const entry = patterns.get(pattern) || { count: 0, shape: null, samples: 0 };
+        entry.count += 1;
+        if (entry.samples < 3) {
+          const value = valueOf.get(row.key)?.value;
+          const text = typeof value === 'string' ? value : Buffer.isBuffer(value) || value instanceof Uint8Array ? Buffer.from(value).toString('utf8') : null;
+          if (text && /^[[{]/.test(text.trim())) {
+            try {
+              const shape = shapeOf(JSON.parse(text));
+              entry.shape = entry.shape ? mergeShapes([entry.shape, shape]) : shape;
+              entry.samples += 1;
+            } catch {
+              // Not JSON: only counted
+            }
+          }
+        }
+        patterns.set(pattern, entry);
+      }
+      tableShapes[table] = Object.fromEntries(
+        [...patterns].sort((a, b) => b[1].count - a[1].count).slice(0, 60).map(([k, v]) => [k, { count: v.count, ...(v.shape ? { shape: v.shape } : {}) }])
+      );
+    }
+    return tableShapes;
+  } catch {
+    return { error: 'could not be opened read-only' };
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Already closed
+    }
+  }
+}
+
 /** Cursor: its state databases, opened read-only. Key patterns and the shape of JSON values. */
 export function cursorRecordShapes(homeDir, { platform = process.platform } = {}) {
   const base = platform === 'win32' ? path.join(homeDir, 'AppData', 'Roaming', 'Cursor', 'User') : path.join(homeDir, 'Library', 'Application Support', 'Cursor', 'User');
   const dbs = [path.join(base, 'globalStorage', 'state.vscdb'), ...newestFiles(path.join(base, 'workspaceStorage'), (n) => n === 'state.vscdb', { depth: 1, limit: 1 })];
   const out = {};
   for (const dbPath of dbs) {
-    const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
-    if (!st || !st.isFile()) continue;
-    let db;
-    try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
-      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
-      const tableShapes = {};
-      for (const table of tables) {
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) continue;
-        const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-        if (!cols.includes('key') || !cols.includes('value')) {
-          tableShapes[table] = { columns: cols };
-          continue;
-        }
-        // Keys first; a value is read only for the few samples of each pattern
-        const patterns = new Map();
-        const valueOf = db.prepare(`SELECT value FROM ${table} WHERE key = ? LIMIT 1`);
-        for (const row of db.prepare(`SELECT key FROM ${table} LIMIT 20000`).iterate()) {
-          const pattern = normalizeKey(row.key);
-          const entry = patterns.get(pattern) || { count: 0, shape: null, samples: 0 };
-          entry.count += 1;
-          if (entry.samples < 3) {
-            const value = valueOf.get(row.key)?.value;
-            const text = typeof value === 'string' ? value : Buffer.isBuffer(value) || value instanceof Uint8Array ? Buffer.from(value).toString('utf8') : null;
-            if (text && /^[[{]/.test(text.trim())) {
-              try {
-                const shape = shapeOf(JSON.parse(text));
-                entry.shape = entry.shape ? mergeShapes([entry.shape, shape]) : shape;
-                entry.samples += 1;
-              } catch {
-                // Not JSON: only counted
-              }
-            }
-          }
-          patterns.set(pattern, entry);
-        }
-        tableShapes[table] = Object.fromEntries(
-          [...patterns].sort((a, b) => b[1].count - a[1].count).slice(0, 60).map(([k, v]) => [k, { count: v.count, ...(v.shape ? { shape: v.shape } : {}) }])
-        );
-      }
-      out[path.relative(base, dbPath).split(path.sep).join('/').replace(/^workspaceStorage\/[^/]+/, 'workspaceStorage/<id>')] = tableShapes;
-    } catch (err) {
-      out[path.basename(dbPath)] = { error: 'could not be opened read-only' };
-    } finally {
-      try {
-        db?.close();
-      } catch {
-        // Already closed
-      }
-    }
+    const shapes = stateDbShapes(dbPath);
+    if (shapes) out[path.relative(base, dbPath).split(path.sep).join('/').replace(/^workspaceStorage\/[^/]+/, 'workspaceStorage/<id>')] = shapes;
   }
   return Object.keys(out).length > 0 ? out : null;
+}
+
+/** Names Antigravity gives the files of a conversation's `brain/<id>/` folder (kept as they are). */
+const ANTIGRAVITY_KNOWN_FILES = /^(?:task|implementation_plan|walkthrough|overview|transcript|plan|notes)(?:\.(?:md|txt|json|pb|pbtxt))?(?:\.resolved(?:\.\d+)?)?(?:\.metadata\.json)?$/i;
+
+/**
+ * Antigravity (the app, its 2.x IDE and its CLI): how its folders are laid out and what its state
+ * databases hold, never what a file says. Paths become patterns: IDs and hashes become
+ * placeholders, folder names below the first level become `<dir>` and file names `*.<ending>`,
+ * except the names Antigravity gives a conversation's files. Counted with their total size.
+ * Its databases show key patterns only (their values are encoded, so they are not described).
+ */
+export function antigravityLayout(homeDir, { platform = process.platform } = {}) {
+  const roots = ['.gemini/antigravity', '.gemini/antigravity-ide', '.gemini/antigravity-cli', '.antigravity', '.antigravity-ide'];
+  const layout = {};
+  const placeholder = (name) => {
+    const n = name.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>').replace(/[0-9a-f]{16,}/gi, '<hash>');
+    return n;
+  };
+  for (const rel of roots) {
+    const root = path.join(homeDir, ...rel.split('/'));
+    const st = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (!st || !st.isDirectory()) continue;
+    const patterns = new Map();
+    let seen = 0;
+    const walk = (dir, parts) => {
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        patterns.set([...parts, '(unreadable)'].join('/'), { files: 0, bytes: 0 });
+        return;
+      }
+      for (const e of entries) {
+        if (seen >= 20000 || e.isSymbolicLink() || e.name === '.DS_Store') continue;
+        const full = path.join(dir, e.name);
+        const named = placeholder(e.name);
+        if (e.isDirectory()) {
+          // The first level is Antigravity's own (brain, conversations, …); deeper names are kept only as IDs
+          const shown = parts.length === 0 || named.includes('<id>') || named.includes('<hash>') ? named : '<dir>';
+          if (parts.length < 4) walk(full, [...parts, shown]);
+          else {
+            const key = [...parts, shown, '…'].join('/');
+            patterns.set(key, patterns.get(key) || { files: 0, bytes: 0 });
+          }
+          continue;
+        }
+        if (!e.isFile()) continue;
+        seen += 1;
+        const ext = path.extname(e.name).toLowerCase();
+        const shownFile = named.includes('<id>') || named.includes('<hash>') ? named : ANTIGRAVITY_KNOWN_FILES.test(e.name) ? e.name : `*${/^\.[a-z0-9]{1,8}$/.test(ext) ? ext : ''}`;
+        const key = [...parts, shownFile].join('/');
+        const entry = patterns.get(key) || { files: 0, bytes: 0 };
+        entry.files += 1;
+        entry.bytes += fs.lstatSync(full, { throwIfNoEntry: false })?.size || 0;
+        patterns.set(key, entry);
+      }
+    };
+    walk(root, []);
+    layout['~/' + rel] = Object.fromEntries([...patterns].sort((a, b) => b[1].files - a[1].files).slice(0, 80));
+  }
+  const appSupport = platform === 'win32' ? path.join(homeDir, 'AppData', 'Roaming') : path.join(homeDir, 'Library', 'Application Support');
+  const databases = {};
+  for (const name of ['Antigravity', 'Antigravity IDE']) {
+    const shapes = stateDbShapes(path.join(appSupport, name, 'User', 'globalStorage', 'state.vscdb'));
+    if (!shapes) continue;
+    // Only Antigravity's own keys: the rest are VS Code's
+    for (const [table, keys] of Object.entries(shapes)) {
+      if (keys && typeof keys === 'object' && !keys.columns && !keys.error) {
+        shapes[table] = Object.fromEntries(Object.entries(keys).filter(([k]) => /antigravity|trajector|cascade|jetski|unifiedstate/i.test(k)));
+      }
+    }
+    databases[`${name}/User/globalStorage/state.vscdb`] = shapes;
+  }
+  const lastConversations = path.join(homeDir, '.gemini', 'antigravity-cli', 'cache', 'last_conversations.json');
+  let cliCache = null;
+  const lst = fs.lstatSync(lastConversations, { throwIfNoEntry: false });
+  if (lst && lst.isFile() && lst.size <= 1024 * 1024) {
+    try {
+      cliCache = shapeOf(JSON.parse(fs.readFileSync(lastConversations, 'utf8')));
+    } catch {
+      cliCache = 'not JSON';
+    }
+  }
+  if (!Object.keys(layout).length && !Object.keys(databases).length && !cliCache) return null;
+  return { folders: layout, databases, ...(cliCache ? { 'antigravity-cli/cache/last_conversations.json': cliCache } : {}) };
 }
 
 /**
@@ -372,6 +467,7 @@ export function buildDiagnostics({ state, homeDir, platform, appVersion }) {
   const cursorTranscripts = cursorTranscriptLayout(homeDir);
   const codexStore = codexStoreLayout(homeDir);
   const gemini = geminiRecordShapes(homeDir);
+  const antigravity = antigravityLayout(homeDir, { platform });
   const lines = [
     `Artifact Atlas ${appVersion || ''} diagnostics (${platform})`,
     `Scanned: ${state?.application?.name || 'nothing yet'}`,
@@ -395,7 +491,10 @@ export function buildDiagnostics({ state, homeDir, platform, appVersion }) {
     cursorTranscripts ? JSON.stringify(cursorTranscripts, null, 1) : '  (none found)',
     '',
     'Gemini CLI record shapes (field names and types only):',
-    gemini ? JSON.stringify(gemini, null, 1) : '  (no Gemini CLI chats found)'
+    gemini ? JSON.stringify(gemini, null, 1) : '  (no Gemini CLI chats found)',
+    '',
+    'Antigravity folders and databases (layout and key names only; conversations are not opened):',
+    antigravity ? JSON.stringify(antigravity, null, 1) : '  (no Antigravity data found)'
   ];
   return lines.join('\n');
 }

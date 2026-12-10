@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { sniffRecordShape, readRecordFile, genericToolCall } from '../src/adapters/record-formats.js';
 import { validateDefinition, loadAppDefinitions, definitionsForProfile } from '../src/adapters/app-definitions.js';
+import { listKnownApplicationsWithData } from '../src/discovery/app-footprint.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { WRITE_OPERATION_TYPES } from '../src/models/entities.js';
 
@@ -93,7 +94,7 @@ test('Definitions: the shipped ones validate; a bad one is refused with the reas
   const gemini = definitions.find((d) => d.id === 'gemini-cli');
   assert.ok(gemini);
   assert.equal(gemini.checked, false);
-  assert.deepEqual(definitionsForProfile('gemini').map((d) => d.id), ['gemini-cli']);
+  assert.deepEqual(definitionsForProfile('gemini').map((d) => d.id), ['antigravity', 'gemini-cli']);
   assert.deepEqual(definitionsForProfile('nothing'), []);
 
   const good = JSON.parse(fs.readFileSync(new URL('../src/adapters/definitions/gemini-cli.json', import.meta.url), 'utf8'));
@@ -283,8 +284,9 @@ test("The user's own definitions: read from Atlas's data folder, replace a shipp
   const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
   try {
     let list = await (await fetch(`${url}/api/definitions`, { headers })).json();
-    assert.deepEqual(list.definitions.map((d) => [d.id, d.source]), [['gemini-cli', 'builtin']]);
-    assert.deepEqual(list.definitions[0].records, [{ folder: '~/.gemini/tmp', container: 'jsonl' }, { folder: '~/.gemini/tmp', container: 'json' }]);
+    assert.deepEqual(list.definitions.map((d) => [d.id, d.source]), [['antigravity', 'builtin'], ['gemini-cli', 'builtin']]);
+    assert.deepEqual(list.definitions[0].records.map((r) => r.container), ['opaque', 'opaque', 'opaque']);
+    assert.deepEqual(list.definitions[1].records, [{ folder: '~/.gemini/tmp', container: 'jsonl' }, { folder: '~/.gemini/tmp', container: 'json' }]);
 
     // The folder is made on first use, with the format's description
     const opened = await (await fetch(`${url}/api/definitions/reveal`, { method: 'POST', headers, body: '{}' })).json();
@@ -302,7 +304,7 @@ test("The user's own definitions: read from Atlas's data folder, replace a shipp
     fs.writeFileSync(path.join(opened.folder, 'notes.txt'), 'not read');
 
     list = await (await fetch(`${url}/api/definitions`, { headers })).json();
-    assert.deepEqual(list.definitions.map((d) => [d.id, d.source, d.name]), [['gemini-cli', 'user', 'Gemini CLI (mine)'], ['orbit-chat', 'user', 'Orbit Chat']]);
+    assert.deepEqual(list.definitions.map((d) => [d.id, d.source, d.name]), [['antigravity', 'builtin', 'Antigravity'], ['gemini-cli', 'user', 'Gemini CLI (mine)'], ['orbit-chat', 'user', 'Orbit Chat']]);
     assert.deepEqual(list.replaced, ['gemini-cli']);
     assert.deepEqual(list.rejected.map((r) => r.file).sort(), ['big.json', 'outside.json']);
     assert.match(list.rejected.find((r) => r.file === 'outside.json').reason, /folder/);
@@ -382,4 +384,99 @@ test('A file ID too large for a plain number is read exactly, so two files never
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Antigravity: each conversation file is a session, never opened; its folders are linked by the ID in their path', async () => {
+  const root = tmp('atlas-antigravity-');
+  const home = path.join(root, 'home');
+  const bundle = path.join(root, 'Applications', 'Antigravity.app');
+  fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(bundle, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>Antigravity</string><key>CFBundleIdentifier</key><string>com.google.antigravity</string></dict></plist>'
+  );
+  const A = '5f0c2a9e-1111-2222-3333-444455556666';
+  const B = '7a1d3c5e-aaaa-bbbb-cccc-ddddeeeeffff';
+  const C = '9e8d7c6b-1234-5678-9abc-def012345678';
+  const g = (...p) => path.join(home, '.gemini', ...p);
+  const write = (file, body, minutes) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+    const t = new Date(Date.parse(at(minutes)));
+    fs.utimesSync(file, t, t);
+  };
+  // Encrypted protobuf, as far as anyone knows: Atlas must never read it
+  write(g('antigravity', 'conversations', `${A}.pb`), 'SECRET_CONVERSATION_BYTES', 10);
+  write(g('antigravity', 'brain', A, 'task.md'), '# SECRET_PLAN_HEADING\n- [ ] step\n', 12);
+  write(g('antigravity', 'annotations', `${A}.pbtxt`), 'note', 12);
+  // The 2.x IDE's folder holds a copy of A and a conversation of its own
+  write(g('antigravity-ide', 'conversations', `${A}.pb`), 'SECRET_CONVERSATION_BYTES', 30);
+  write(g('antigravity-ide', 'conversations', `${B}.pb`), 'SECRET_CONVERSATION_BYTES', 40);
+  // The CLI's conversation as a database, with its journal
+  write(g('antigravity-cli', 'conversations', `${C}.db`), 'SQLite format 3\0', 50);
+  write(g('antigravity-cli', 'conversations', `${C}.db-wal`), 'x', 50);
+  write(g('antigravity', 'conversations', 'not-an-id.pb'), 'x', 5);
+
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin' });
+  try {
+    const state = await service.scanAndAnalyze({ bundlePath: bundle });
+    assert.equal(state.application.adapterId, 'generic-macos-app');
+    const sessions = state.sessions.slice().sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    assert.deepEqual(sessions.map((s) => s.externalSessionId), [A, B, C]);
+    const [a, b, c] = sessions;
+    assert.deepEqual(a.recordSource, { kind: 'definition', definitionId: 'antigravity', record: 0, checked: false, user: false });
+    assert.equal(b.recordSource.record, 1);
+    assert.equal(c.recordSource.record, 2);
+    // The copy of A in the IDE's folder is the same conversation: its dates widen A's
+    assert.equal(a.sourcePath, fs.realpathSync(g('antigravity', 'conversations', `${A}.pb`)));
+    assert.equal(a.endedAt, at(30));
+    assert.equal(a.recordUnverified, true);
+    assert.equal(state.operations.length, 0);
+    assert.deepEqual(state.workspaces, []);
+
+    const art = (...p) => state.artifacts.find((x) => x.canonicalPath === fs.realpathSync(g(...p)));
+    const record = art('antigravity', 'conversations', `${A}.pb`);
+    assert.ok(record.evidence.some((e) => e.ruleId === 'provenance.inferred.session_record'));
+    for (const p of [['antigravity', 'conversations', `${A}.pb`], ['antigravity-ide', 'conversations', `${A}.pb`], ['antigravity', 'brain', A, 'task.md'], ['antigravity', 'annotations', `${A}.pbtxt`], ['antigravity-cli', 'conversations', `${C}.db-wal`]]) {
+      const x = art(...p);
+      assert.ok(x, p.join('/'));
+      assert.equal(x.artifactType, 'SESSION_HISTORY', p.join('/'));
+      assert.equal(x.cleanupClassification, 'HIGH', p.join('/'));
+      assert.equal(x.provenanceConfidence, 'INFERRED', p.join('/'));
+    }
+    assert.deepEqual(art('antigravity', 'brain', A, 'task.md').sessionIds, [a.id]);
+    assert.deepEqual(art('antigravity-ide', 'conversations', `${A}.pb`).sessionIds, [a.id]);
+
+    // Nothing of a conversation is read, for the scan, the first prompt or Wrapped
+    assert.ok(!JSON.stringify(state).includes('SECRET_'));
+    assert.equal(service.readPromptOf(a)?.text ?? null, null);
+    const w = await service.wrappedView();
+    assert.ok(!JSON.stringify(w).includes('SECRET_'));
+  } finally {
+    service.close?.();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity is listed by its own name, and an opaque record is refused anything to read', () => {
+  const home = tmp('atlas-ag-list-');
+  try {
+    fs.mkdirSync(path.join(home, '.gemini', 'antigravity-cli', 'brain'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.gemini', 'antigravity-cli', 'brain', 'x'), 'x');
+    const found = listKnownApplicationsWithData({ platformServices: { homeDir: home, isWindowsLayout: false } });
+    assert.deepEqual(found.filter((f) => f.profileId === 'gemini').map((f) => f.name), ['Antigravity']);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+  const good = JSON.parse(fs.readFileSync(new URL('../src/adapters/definitions/antigravity.json', import.meta.url), 'utf8'));
+  const bad = (change) => {
+    const copy = structuredClone(good);
+    change(copy);
+    return () => validateDefinition(copy);
+  };
+  assert.doesNotThrow(bad(() => {}));
+  assert.throws(bad((d) => (d.records[0].session.id = ['sessionId'])), /opaque/);
+  assert.throws(bad((d) => (d.records[0].session.time = ['startTime'])), /unknown key/);
+  assert.throws(bad((d) => (d.records[0].message = { role: ['type'], user: ['user'], assistant: ['model'] })), /opaque/);
+  assert.throws(bad((d) => (d.records[0].container = 'protobuf')), /container/);
 });
