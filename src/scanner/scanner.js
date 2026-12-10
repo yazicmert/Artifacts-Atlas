@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ScanStatus, createScanModel } from '../models/entities.js';
 import { isoFromMs } from './iso-time.js';
+import { physicalInodeKey } from '../platform/platform-services.js';
 
 /** Dependency and version-control folders that are skipped inside project folders. */
 export const PROJECT_BULK_DIRECTORIES = new Set([
@@ -110,11 +111,11 @@ export class Scanner {
     };
 
     /** Counts a file's size without listing it. Returns the bytes added. */
-    const measureFile = (lstat, into) => {
+    const measureFile = (lstat, into, filePath) => {
       into.fileCount += 1;
       scanRecord.measuredFileCount += 1;
       if (Number(lstat.nlink || 1) > 1) {
-        const key = `${lstat.dev}:${lstat.ino}`;
+        const key = physicalInodeKey(lstat, filePath);
         if (seenInodes.has(key) || measuredInodes.has(key)) {
           return 0;
         }
@@ -181,7 +182,7 @@ export class Scanner {
             stack.push(childPath);
           } else if (child.isFile()) {
             const st = fs.lstatSync(childPath, { throwIfNoEntry: false });
-            if (st && st.isFile()) measureFile(st, entry);
+            if (st && st.isFile()) measureFile(st, entry, childPath);
           }
           if (++entriesSinceYield >= 2000) {
             entriesSinceYield = 0;
@@ -208,7 +209,7 @@ export class Scanner {
         markTruncated();
         // A folder is walked once, so a file past the limit is met once; nothing is kept per file
         if ((lstat.mode & 0o400) !== 0) {
-          const added = measureFile(lstat, scanRecord.overflow);
+          const added = measureFile(lstat, scanRecord.overflow, filePath);
           addOverflowFolder(filePath, added);
         }
         return;

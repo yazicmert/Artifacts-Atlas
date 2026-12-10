@@ -195,8 +195,7 @@ test('wrapped for a scan: sessions of the scan only, by project, nothing kept on
 
 test('the Wrapped endpoint: sample sessions, a project by id only, and the token', async () => {
   const { createAtlasServer } = await import('../src/ui/server.js');
-  // The sample apps are listed by their real path (on macOS the temp folder is a link)
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-api-')));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-api-'));
   const { server, sessionToken, shutdown } = createAtlasServer({ sandboxRoot: path.join(root, 'sandbox'), platform: 'darwin', dataDir: path.join(root, 'data') });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;

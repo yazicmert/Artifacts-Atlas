@@ -382,6 +382,13 @@ export function createAtlasServer(options = {}) {
     })
   });
 
+  // Whether a path names one of the sample apps: the same bundle on disk, by its real path
+  const isSampleBundle = (requested) => {
+    const ps = activeService().platformServices;
+    const real = ps.resolveRealPathSafe(String(requested));
+    return demoBundles().some((b) => ps.resolveRealPathSafe(b.bundlePath) === real);
+  };
+
   const demoBundles = () => [
     {
       ...demoEnv.appBundles.claude,
@@ -996,11 +1003,9 @@ export function createAtlasServer(options = {}) {
         const body = await readJsonBody(req);
         // Sample mode scans the built-in sample apps only. A real application is scanned
         // after the user has allowed the home folder scan.
-        if (
-          currentMode() === 'demo' &&
-          body.bundlePath &&
-          !demoBundles().some((b) => b.bundlePath === body.bundlePath)
-        ) {
+        // Compared by real path: one bundle can be named by several paths (on macOS the
+        // temp folder is a link, /var -> /private/var), and a link must not stand in for it
+        if (currentMode() === 'demo' && body.bundlePath && !isSampleBundle(body.bundlePath)) {
           return sendJson(res, 409, { ok: false, error: 'HOME_FOLDER_SCAN_NOT_ALLOWED' });
         }
         const service = activeService();

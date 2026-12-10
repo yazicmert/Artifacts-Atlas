@@ -334,3 +334,18 @@ test("A user's definition matches an app Atlas does not know, by name or bundle 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('A file ID too large for a plain number is read exactly, so two files never look like one', async () => {
+  const { physicalInodeKey } = await import('../src/platform/platform-services.js');
+  const dir = tmp('atlas-inode-');
+  try {
+    const file = path.join(dir, 'a');
+    fs.writeFileSync(file, 'x');
+    const exact = fs.lstatSync(file, { bigint: true });
+    // Above 2^53 neighbouring IDs round to the same number: the exact ID is read again
+    assert.equal(physicalInodeKey({ dev: Number(exact.dev), ino: 2 ** 60 }, file), `${exact.dev}:${exact.ino}`);
+    assert.equal(physicalInodeKey({ dev: 7, ino: 42 }, file), '7:42');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
