@@ -478,3 +478,46 @@ test('A scan that cannot read an app data folder asks before anything else, and 
     fs.rmSync(sandboxRoot, { recursive: true, force: true });
   }
 });
+
+test('Sample mode: a sample app named through a link is the same app; any other app is refused', async () => {
+  const realRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-sample-link-')));
+  const linked = path.join(path.dirname(realRoot), `${path.basename(realRoot)}-link`);
+  let linkMade = true;
+  try {
+    fs.symlinkSync(realRoot, linked, 'junction');
+  } catch {
+    linkMade = false;
+  }
+  const { server, shutdown, sessionToken } = createAtlasServer({ sandboxRoot: path.join(realRoot, 'sandbox'), dataDir: path.join(realRoot, 'data'), scheduledDeletions: false });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const start = async (bundlePath) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/scan/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Atlas-Token': sessionToken },
+      body: JSON.stringify({ bundlePath })
+    });
+    return { status: res.status, data: await res.json() };
+  };
+  try {
+    if (linkMade) {
+      const viaLink = await start(path.join(linked, 'sandbox', 'Applications', 'Claude.app'));
+      assert.equal(viaLink.data.ok, true, JSON.stringify(viaLink.data.error));
+    }
+    const other = path.join(realRoot, 'Elsewhere.app');
+    fs.mkdirSync(path.join(other, 'Contents'), { recursive: true });
+    const refused = await start(other);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.data.error, 'HOME_FOLDER_SCAN_NOT_ALLOWED');
+  } finally {
+    await shutdown();
+    // The link itself only, never what it points to (a junction is removed like a folder)
+    if (linkMade) {
+      try {
+        fs.unlinkSync(linked);
+      } catch {
+        fs.rmdirSync(linked);
+      }
+    }
+    fs.rmSync(realRoot, { recursive: true, force: true });
+  }
+});
