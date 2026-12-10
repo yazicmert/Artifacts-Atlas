@@ -14,3 +14,25 @@ test('file times: the fast formatter gives exactly what toISOString gives', () =
     assert.equal(isoFromMs(ms + 1234), new Date(ms + 1234).toISOString());
   }
 });
+
+test('file times: the scan writes what a stat\'s own dates say, which round the milliseconds', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-iso-'));
+  try {
+    for (let i = 0; i < 200; i++) {
+      const file = path.join(dir, `f${i}`);
+      fs.writeFileSync(file, 'x');
+      // Times with a fraction of a millisecond, above and below one half
+      const t = 1700000000 + i * 3.6 + (i % 2 ? 0.0006789 : 0.0004321);
+      fs.utimesSync(file, t, t);
+      const st = fs.lstatSync(file);
+      assert.equal(isoFromMs(Math.round(st.mtimeMs)), st.mtime.toISOString());
+      assert.equal(isoFromMs(Math.round(st.atimeMs)), st.atime.toISOString());
+      assert.equal(isoFromMs(Math.round(st.birthtimeMs)), st.birthtime.toISOString());
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

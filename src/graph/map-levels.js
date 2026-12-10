@@ -127,52 +127,73 @@ function summarize(files) {
   return { artifactCount: files.length, bytes, riskCounts, riskCategory: summarizeRisk(riskCounts) };
 }
 
-function commonDir(files) {
-  if (files.length === 0) return '/';
-  let common = dirOf(files[0]).split('/');
+/**
+ * A scope's files as a folder tree, built once per scope: each folder keeps its direct files and,
+ * in the scope's order, every file below it, so a level reads only the folders it shows instead
+ * of going over every file of the scope again. Gives what the per-file passes gave.
+ */
+function buildTree(files) {
+  const root = { name: '', path: '/', parent: null, direct: [], all: [], kids: new Map(), summary: null };
+  const byPath = new Map([['/', root]]);
+  const nodeFor = (dir) => {
+    let node = byPath.get(dir);
+    if (node) return node;
+    const parent = nodeFor(parentOf(dir));
+    const name = dir.slice(parent.path === '/' ? 1 : parent.path.length + 1);
+    node = { name, path: dir, parent, direct: [], all: [], kids: new Map(), summary: null };
+    parent.kids.set(name, node);
+    byPath.set(dir, node);
+    return node;
+  };
   for (const f of files) {
-    const parts = dirOf(f).split('/');
-    let k = 0;
-    while (k < common.length && k < parts.length && common[k] === parts[k]) k += 1;
-    if (k < common.length) common = common.slice(0, k);
+    const node = nodeFor(dirOf(f));
+    node.direct.push(f);
+    for (let n = node; n; n = n.parent) n.all.push(f);
   }
-  return common.join('/') || '/';
+  return { root, byPath, files };
 }
 
-/** Direct files and immediate subfolders of `prefix` among `files`. */
-function childrenOf(files, prefix) {
-  const folders = new Map();
-  const direct = [];
-  const base = prefix === '/' ? '/' : prefix + '/';
-  for (const f of files) {
-    const dir = dirOf(f);
-    if (dir === prefix) {
-      direct.push(f);
-    } else if (dir.startsWith(base)) {
-      const name = dir.slice(base.length).split('/')[0];
-      let entry = folders.get(name);
-      if (!entry) {
-        entry = { name, path: base + name, files: [] };
-        folders.set(name, entry);
-      }
-      entry.files.push(f);
-    }
-  }
-  return { folders: Array.from(folders.values()), direct };
+/** File count, bytes and risks of everything below a folder of the tree, worked out once. */
+function summarizeNode(node) {
+  if (!node.summary) node.summary = summarize(node.all);
+  return { ...node.summary, riskCounts: { ...node.summary.riskCounts } };
+}
+
+/** The deepest folder holding every file of the tree. */
+function commonDir(tree) {
+  if (tree.files.length === 0) return '/';
+  let node = tree.root;
+  while (node.direct.length === 0 && node.kids.size === 1) node = node.kids.values().next().value;
+  return node.path;
+}
+
+/** Every file of the tree in or below `prefix`, in the scope's order. */
+function filesWithin(tree, prefix) {
+  return tree.byPath.get(prefix)?.all || [];
+}
+
+/** Direct files and immediate subfolders of `prefix`. */
+function childrenOf(tree, prefix) {
+  const node = tree.byPath.get(prefix);
+  if (!node) return { folders: [], direct: [] };
+  return {
+    folders: Array.from(node.kids.values(), (kid) => ({ name: kid.name, path: kid.path, files: kid.all, node: kid })),
+    direct: node.direct
+  };
 }
 
 /** Skips folders that hold a single subfolder and nothing else, so no click is wasted. */
-function compress(files, prefix) {
+function compress(tree, prefix) {
   let current = prefix;
   for (let i = 0; i < 64; i++) {
-    const { folders, direct } = childrenOf(files, current);
+    const { folders, direct } = childrenOf(tree, current);
     if (folders.length === 1 && direct.length === 0) {
       current = folders[0].path;
     } else {
       return { prefix: current, folders, direct };
     }
   }
-  return { prefix: current, ...childrenOf(files, current) };
+  return { prefix: current, ...childrenOf(tree, current) };
 }
 
 function ring(nodes) {
@@ -291,15 +312,28 @@ export function typeBreakdown(files, limit = 6) {
   return { types: all.slice(0, limit), otherTypes: Math.max(0, all.length - limit) };
 }
 
+// The lookups of a scan, reused until a file goes to the Quarantine or comes back: the key is
+// which files are out (their positions), not only how many, so one out and another back is seen
 const indexCache = new WeakMap();
+function quarantineKey(artifacts) {
+  let count = 0;
+  let a = 7;
+  let b = 0;
+  for (let i = 0; i < artifacts.length; i++) {
+    if (!artifacts[i].quarantined) continue;
+    count += 1;
+    a = (Math.imul(a, 31) + i) | 0;
+    b = (b + Math.imul(i + 1, 2654435761)) | 0;
+  }
+  return `${artifacts.length}:${count}:${a}:${b}`;
+}
 function indexState(state) {
   const artifacts = state.artifacts || [];
-  let liveCount = 0;
-  for (let i = 0; i < artifacts.length; i++) if (!artifacts[i].quarantined) liveCount++;
+  const key = quarantineKey(artifacts);
   const cached = indexCache.get(state);
-  if (cached && cached.artifacts === artifacts && cached.liveCount === liveCount) return cached.ix;
+  if (cached && cached.artifacts === artifacts && cached.key === key) return cached.ix;
   const ix = buildIndexState(state);
-  indexCache.set(state, { artifacts, liveCount, ix });
+  indexCache.set(state, { artifacts, key, ix });
   return ix;
 }
 
@@ -325,10 +359,27 @@ function buildIndexState(state) {
     }
   }
   const now = Date.parse(state.scan?.completedAt || '') || Date.now();
-  return { live, byId, sessions, sessionLinks, now };
+  return { live, byId, sessions, sessionLinks, now, scopes: new Map() };
 }
 
+/** A scope's files and folder tree, kept with the scan's lookups for the last few scopes opened. */
 function scopeFiles(ix, state, scope) {
+  if (ix.scopes.has(scope)) {
+    const hit = ix.scopes.get(scope);
+    ix.scopes.delete(scope);
+    ix.scopes.set(scope, hit);
+    return hit;
+  }
+  const scoped = readScope(ix, state, scope);
+  if (scoped) {
+    scoped.tree = buildTree(scoped.files);
+    ix.scopes.set(scope, scoped);
+    if (ix.scopes.size > 6) ix.scopes.delete(ix.scopes.keys().next().value);
+  }
+  return scoped;
+}
+
+function readScope(ix, state, scope) {
   if (scope === 'all') return { files: ix.live, links: null };
   if (scope.startsWith('group:')) {
     const group = (state.artifactGroups || []).find((g) => g.id === scope.slice(6));
@@ -406,11 +457,9 @@ export function levelArtifactIds(state, levelId) {
   if (!scoped) return null;
   if (parsed.kind === 'scope') return scoped.files.map((a) => a.id);
   if (parsed.kind === 'type') {
-    return scoped.files
-      .filter((a) => dirOf(a) === parsed.dir && fileTypeOf(a) === parsed.type)
-      .map((a) => a.id);
+    return (scoped.tree.byPath.get(parsed.dir)?.direct || []).filter((a) => fileTypeOf(a) === parsed.type).map((a) => a.id);
   }
-  return scoped.files.filter((a) => isWithin(dirOf(a), parsed.dir)).map((a) => a.id);
+  return filesWithin(scoped.tree, parsed.dir).map((a) => a.id);
 }
 
 export function buildMapLevel(state, levelId = 'root') {
@@ -555,12 +604,13 @@ export function buildMapLevel(state, levelId = 'root') {
         ? [rootCrumb, { id: 'sessions', title: 'Sessions' }, { id: parsed.scope, title: scopeTitle(state, parsed.scope, scoped) }]
         : [rootCrumb, { id: parsed.scope, title: scopeTitle(state, parsed.scope, scoped) }];
 
-  const base = compress(scoped.files, commonDir(scoped.files));
+  const tree = scoped.tree;
+  const base = compress(tree, commonDir(tree));
 
   // One type of file inside one folder
   if (parsed.kind === 'type') {
-    const ofType = scoped.files
-      .filter((a) => dirOf(a) === parsed.dir && fileTypeOf(a) === parsed.type)
+    const ofType = (tree.byPath.get(parsed.dir)?.direct || [])
+      .filter((a) => fileTypeOf(a) === parsed.type)
       .sort((a, b) => b.sizeBytes - a.sizeBytes);
     if (ofType.length === 0) return null;
     const folderLevelId = parsed.dir === base.prefix ? scopeLevelId : `dir:${parsed.scope}::${parsed.dir}`;
@@ -585,36 +635,35 @@ export function buildMapLevel(state, levelId = 'root') {
     });
   }
 
-  const level =
-    parsed.kind === 'scope'
-      ? base
-      : compress(scoped.files.filter((a) => isWithin(dirOf(a), parsed.dir)), parsed.dir);
-  const inLevel = parsed.kind === 'scope' ? scoped.files : scoped.files.filter((a) => isWithin(dirOf(a), level.prefix));
+  const level = parsed.kind === 'scope' ? base : compress(tree, parsed.dir);
+  const inLevel = parsed.kind === 'scope' ? scoped.files : filesWithin(tree, level.prefix);
+  const levelNode = parsed.kind === 'scope' ? tree.root : tree.byPath.get(level.prefix);
+  const inLevelSummary = levelNode ? summarizeNode(levelNode) : summarize([]);
   const isScopeTop = parsed.kind === 'scope' || level.prefix === base.prefix;
   const thisId = isScopeTop ? scopeLevelId : `dir:${parsed.scope}::${level.prefix}`;
 
   // The center: the kind, the session, or the folder
   let center;
   if (isScopeTop && scoped.group) {
-    center = summaryNode({ id: thisId, nodeType: NodeType.ARTIFACT_GROUP, label: scoped.group.name, summary: summarize(inLevel), artifactType: scoped.group.artifactType, extra: { path: level.prefix, breakdown: typeBreakdown(inLevel) } });
+    center = summaryNode({ id: thisId, nodeType: NodeType.ARTIFACT_GROUP, label: scoped.group.name, summary: inLevelSummary, artifactType: scoped.group.artifactType, extra: { path: level.prefix, breakdown: typeBreakdown(inLevel) } });
   } else if (isScopeTop && scoped.bucket) {
-    center = summaryNode({ id: thisId, nodeType: NodeType.FOLDER, label: scoped.bucket.label, summary: summarize(inLevel), extra: { path: level.prefix, bucket: scoped.bucket } });
+    center = summaryNode({ id: thisId, nodeType: NodeType.FOLDER, label: scoped.bucket.label, summary: inLevelSummary, extra: { path: level.prefix, bucket: scoped.bucket } });
   } else if (isScopeTop && scoped.session) {
-    center = summaryNode({ id: thisId, nodeType: NodeType.SESSION, label: scoped.session.title || 'Session', summary: summarize(inLevel), extra: { session: scoped.session, path: level.prefix, cost: state.promptCosts?.sessions?.[scoped.session.id] || null } });
+    center = summaryNode({ id: thisId, nodeType: NodeType.SESSION, label: scoped.session.title || 'Session', summary: inLevelSummary, extra: { session: scoped.session, path: level.prefix, cost: state.promptCosts?.sessions?.[scoped.session.id] || null } });
   } else {
-    center = summaryNode({ id: thisId, nodeType: NodeType.FOLDER, label: level.prefix.slice(level.prefix.lastIndexOf('/') + 1) || '/', summary: summarize(inLevel), extra: { path: level.prefix } });
+    center = summaryNode({ id: thisId, nodeType: NodeType.FOLDER, label: level.prefix.slice(level.prefix.lastIndexOf('/') + 1) || '/', summary: inLevelSummary, extra: { path: level.prefix } });
   }
 
   // Around it: subfolders, then the largest files directly inside
   const folderNodes = level.folders
     .map((folder) => {
-      const inner = compress(folder.files, folder.path);
+      const inner = compress(tree, folder.path);
       const label = inner.prefix.slice(level.prefix === '/' ? 1 : level.prefix.length + 1);
       return summaryNode({
         id: `dir:${parsed.scope}::${inner.prefix}`,
         nodeType: NodeType.FOLDER,
         label,
-        summary: summarize(folder.files),
+        summary: summarizeNode(folder.node),
         drillId: `dir:${parsed.scope}::${inner.prefix}`,
         extra: { path: inner.prefix }
       });
@@ -668,7 +717,7 @@ export function buildMapLevel(state, levelId = 'root') {
     let dir = parentOf(level.prefix);
     parentId = scopeLevelId;
     while (isWithin(dir, base.prefix) && dir !== base.prefix) {
-      const probe = childrenOf(scoped.files, dir);
+      const probe = childrenOf(tree, dir);
       if (probe.folders.length > 1 || probe.direct.length > 0) {
         parentId = `dir:${parsed.scope}::${dir}`;
         break;

@@ -249,10 +249,11 @@ export class Scanner {
         isDuplicatePhysicalInode,
         primaryInodePath: seenInodes.get(inodeKey) || check.canonicalPath,
         mode: lstat.mode,
-        createdAt: isoFromMs(Number.isFinite(lstat.birthtimeMs) ? lstat.birthtimeMs : lstat.ctimeMs),
-        modifiedAt: isoFromMs(lstat.mtimeMs),
+        // A stat's own dates round its millisecond times; these give the same text
+        createdAt: isoFromMs(Math.round(Number.isFinite(lstat.birthtimeMs) ? lstat.birthtimeMs : lstat.ctimeMs)),
+        modifiedAt: isoFromMs(Math.round(lstat.mtimeMs)),
         // Only used to rule a file out of "unused": not every system keeps it up to date
-        accessedAt: Number.isFinite(lstat.atimeMs) ? isoFromMs(lstat.atimeMs) : null,
+        accessedAt: Number.isFinite(lstat.atimeMs) ? isoFromMs(Math.round(lstat.atimeMs)) : null,
         mtimeMs: lstat.mtimeMs
       });
     };
