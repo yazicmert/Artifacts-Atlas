@@ -1245,6 +1245,12 @@ export class GenericMacOSAppAdapter {
         for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
           if (!inDataDirs(file) || claimed.has(file)) continue;
           claimed.add(file);
+          // An older file the application already moved to a new one beside it: read that one only
+          if (spec.replacedBy) {
+            const newer = path.join(path.dirname(file), path.basename(file, path.extname(file)) + spec.replacedBy);
+            const nst = fs.lstatSync(newer, { throwIfNoEntry: false });
+            if (newer !== file && nst && nst.isFile()) continue;
+          }
           files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
         }
       });

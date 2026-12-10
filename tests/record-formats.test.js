@@ -112,6 +112,12 @@ test('Definitions: the shipped ones validate; a bad one is refused with the reas
   assert.throws(bad((d) => (d.extra = true)), /unknown key/);
   assert.throws(bad((d) => (d.records[0].maxDepth = 50)), /maxDepth/);
   assert.throws(bad((d) => (d.schema = 2)), /schema/);
+  assert.throws(bad((d) => (d.records[1].log = { messageId: ['id'] })), /log/);
+  assert.throws(bad((d) => (d.records[0].log.messageId = [])), /messageId/);
+  assert.throws(bad((d) => (d.records[0].log.run = 'x')), /unknown key/);
+  assert.throws(bad((d) => (d.records[1].replacedBy = '../x')), /replacedBy/);
+  assert.throws(bad((d) => (d.records[0].message.usage.input = ['constructor'])), /usage/);
+  assert.throws(bad((d) => (d.records[0].message.usage.inputHoldsCacheRead = 'yes')), /inputHoldsCacheRead/);
 
   const dir = tmp('atlas-defs-');
   try {
@@ -139,32 +145,50 @@ function makeGeminiHome() {
     path.join(bundle, 'Contents', 'Info.plist'),
     '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>Antigravity</string><key>CFBundleIdentifier</key><string>com.google.antigravity</string></dict></plist>'
   );
-  // A chat as Gemini CLI writes them, read by its definition
-  const chats = path.join(home, '.gemini', 'tmp', '9f2c1ab0', 'chats');
+  // A chat as Gemini CLI writes it (from its source): a log of lines, read by its definition
+  const chats = path.join(home, '.gemini', 'tmp', 'weather', 'chats');
   fs.mkdirSync(chats, { recursive: true });
-  const chat = path.join(chats, 'session-2026-12-01T10-00-a1b2c3.json');
+  const calls = [
+    { id: 'c1', name: 'write_file', args: { file_path: path.join(project, 'src', 'forecast.py'), content: 'print(1)\n' }, result: 'TOOL_RESULT_TEXT', status: 'success', timestamp: at(1) },
+    { id: 'c2', name: 'replace', args: { file_path: path.join(project, 'src', 'untouched.py'), old_string: 'a', new_string: 'b' }, status: 'error', timestamp: at(1) },
+    { id: 'c3', name: 'run_shell_command', args: { command: 'python src/forecast.py', dir_path: project }, status: 'success', timestamp: at(1) }
+  ];
+  const chat = path.join(chats, 'session-2026-12-01T10-00-a1b2c3.jsonl');
   fs.writeFileSync(
     chat,
+    jsonl([
+      { sessionId: 'gem-session-1', projectHash: 'weather', startTime: at(0), lastUpdated: at(0), kind: 'main' },
+      { id: 'm1', timestamp: at(0), type: 'user', content: [{ text: 'Add a forecast script @src/a.py' }], displayContent: [{ text: 'Add a forecast script' }] },
+      { id: 'm2', timestamp: at(1), type: 'gemini', content: 'GEMINI_REPLY_TEXT', thoughts: [{ subject: 'THOUGHT_TEXT' }], toolCalls: calls.map((c) => ({ ...c, status: 'executing', result: undefined })) },
+      // The same message written again when its calls finished and its tokens came: it replaces the first
+      { id: 'm2', timestamp: at(1), type: 'gemini', content: 'GEMINI_REPLY_TEXT', model: 'gemini-2.5-pro', tokens: { input: 1200, output: 80, cached: 1000, thoughts: 20, tool: 0, total: 1300 }, toolCalls: calls },
+      { $set: { lastUpdated: at(2) } },
+      // Rewound: the user went back, so these never happened
+      { id: 'm5', timestamp: at(3), type: 'user', content: 'REWOUND_PROMPT' },
+      { id: 'm6', timestamp: at(3), type: 'gemini', content: 'GEMINI_REPLY_TEXT', toolCalls: [{ id: 'c6', name: 'write_file', args: { file_path: path.join(project, 'rewound.py'), content: 'x' }, status: 'success' }] },
+      { $rewindTo: 'm5' },
+      { id: 'm3', timestamp: at(5), type: 'user', content: 'That failed, try again' },
+      { id: 'm7', timestamp: at(5), type: 'info', content: 'INFO_TEXT' },
+      { id: 'm8', timestamp: at(5), type: 'user', content: 'REMOVED_PROMPT' },
+      { $patch: { removeIds: ['m8'], updates: [{ id: 'm7', content: 'PATCHED_INFO_TEXT' }] } },
+      { id: 'm4', timestamp: at(6), type: 'gemini', content: 'GEMINI_REPLY_TEXT', model: 'gemini-2.5-pro', toolCalls: [{ id: 'c4', name: 'read_file', args: { file_path: path.join(project, 'README.md') }, status: 'success' }] },
+      { $patch: { id: 'm4', toolCalls: [{ id: 'c4', result: 'TOOL_RESULT_TEXT' }] } }
+    ])
+  );
+  // The same chat before Gemini CLI moved it to the log beside it: not read twice
+  const moved = path.join(chats, 'session-2026-12-01T10-00-a1b2c3.json');
+  fs.writeFileSync(moved, JSON.stringify({ sessionId: 'gem-session-1', projectHash: 'weather', startTime: at(0), messages: [{ id: 'm1', timestamp: at(0), type: 'user', content: 'Add a forecast script' }] }));
+  // An older chat that was never moved: read as a whole file
+  const legacy = path.join(chats, 'session-2026-11-30T09-00-zz9.json');
+  fs.writeFileSync(
+    legacy,
     JSON.stringify({
-      sessionId: 'gem-session-1',
-      projectHash: '9f2c1ab0',
-      startTime: at(0),
-      lastUpdated: at(9),
+      sessionId: 'gem-legacy',
+      projectHash: 'weather',
+      startTime: at(-60),
       messages: [
-        { id: 'm1', timestamp: at(0), type: 'user', content: 'Add a forecast script' },
-        {
-          id: 'm2',
-          timestamp: at(1),
-          type: 'gemini',
-          content: 'GEMINI_REPLY_TEXT',
-          toolCalls: [
-            { id: 'c1', name: 'write_file', args: { file_path: path.join(project, 'src', 'forecast.py'), content: 'print(1)\n' }, result: 'TOOL_RESULT_TEXT', status: 'success' },
-            { id: 'c2', name: 'replace', args: { file_path: path.join(project, 'src', 'untouched.py'), old_string: 'a', new_string: 'b' }, status: 'error' },
-            { id: 'c3', name: 'run_shell_command', args: { command: 'python src/forecast.py', directory: project }, status: 'success' }
-          ]
-        },
-        { id: 'm3', timestamp: at(5), type: 'user', content: 'That failed, try again' },
-        { id: 'm4', timestamp: at(6), type: 'gemini', content: 'GEMINI_REPLY_TEXT', toolCalls: [{ id: 'c4', name: 'read_file', args: { absolute_path: path.join(project, 'README.md') }, status: 'success' }] }
+        { id: 'l1', timestamp: at(-60), type: 'user', content: 'Explain the project' },
+        { id: 'l2', timestamp: at(-59), type: 'gemini', content: 'GEMINI_REPLY_TEXT', toolCalls: [{ id: 'k1', name: 'read_file', args: { absolute_path: path.join(project, 'README.md') }, status: 'success' }] }
       ]
     })
   );
@@ -180,7 +204,7 @@ function makeGeminiHome() {
     ])
   );
   fs.writeFileSync(path.join(home, '.gemini', 'settings.json'), JSON.stringify({ theme: 'x' }));
-  return { root, home, project, bundle, chat, shaped };
+  return { root, home, project, bundle, chat, moved, legacy, shaped };
 }
 
 test('An application without an adapter: its records are read by definition and by shape, as inferred only', async () => {
@@ -190,18 +214,24 @@ test('An application without an adapter: its records are read by definition and 
     const state = await service.scanAndAnalyze({ bundlePath: env.bundle });
     assert.equal(state.application.adapterId, 'generic-macos-app');
     const sessions = state.sessions.slice().sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-    assert.equal(sessions.length, 2);
-    const [gem, shaped] = sessions;
+    assert.equal(sessions.length, 3);
+    const [old, gem, shaped] = sessions;
     assert.equal(gem.externalSessionId, 'gem-session-1');
     assert.equal(gem.recordUnverified, true);
     assert.deepEqual(gem.recordSource, { kind: 'definition', definitionId: 'gemini-cli', record: 0, checked: false, user: false });
     assert.equal(gem.startedAt, at(0));
+    assert.equal(gem.endedAt, at(6));
+    assert.equal(old.externalSessionId, 'gem-legacy');
+    assert.deepEqual(old.recordSource, { kind: 'definition', definitionId: 'gemini-cli', record: 1, checked: false, user: false });
     assert.deepEqual(shaped.recordSource, { kind: 'shape', shape: 'chat', container: 'jsonl' });
+    assert.ok(!state.sessions.some((s) => s.sourcePath === fs.realpathSync(env.moved)));
 
     // No project folders, no write operations, every link inferred: nothing more is read
     assert.deepEqual(state.workspaces, []);
     const ops = state.operations.filter((o) => o.sessionId === gem.id);
+    // Written again, rewound and patched lines are applied as Gemini CLI applies them
     assert.deepEqual(ops.map((o) => o.operationType), ['LIKELY_WRITE', 'LIKELY_EDIT', 'SHELL', 'READ']);
+    assert.ok(!ops.some((o) => (o.targetPath || '').endsWith('rewound.py')));
     assert.ok(state.operations.every((o) => o.confidence === 'INFERRED' && !WRITE_OPERATION_TYPES.has(o.operationType)));
     assert.ok(!state.artifacts.some((a) => a.canonicalPath.startsWith(fs.realpathSync(env.project))));
 
@@ -216,10 +246,11 @@ test('An application without an adapter: its records are read by definition and 
     }
     // Nothing of the conversations is kept on the scan
     const kept = JSON.stringify(state);
-    for (const text of ['Add a forecast script', 'GEMINI_REPLY_TEXT', 'TOOL_RESULT_TEXT', 'SHAPED_REPLY_TEXT', 'Summarise the logs']) assert.ok(!kept.includes(text), text);
+    for (const text of ['Add a forecast script', 'GEMINI_REPLY_TEXT', 'TOOL_RESULT_TEXT', 'THOUGHT_TEXT', 'SHAPED_REPLY_TEXT', 'Summarise the logs', 'Explain the project']) assert.ok(!kept.includes(text), text);
 
     // The first prompt, for display
     assert.equal(service.readPromptOf(gem).text, 'Add a forecast script');
+    assert.equal(service.readPromptOf(old).text, 'Explain the project');
     assert.equal(service.readPromptOf(shaped).text, 'Summarise the logs');
 
     // Wrapped reads them like transcripts
@@ -230,9 +261,12 @@ test('An application without an adapter: its records are read by definition and 
     assert.equal(flow.numbers.corrections, 1);
     assert.equal(flow.numbers.filesWritten, 2);
     assert.equal(flow.numbers.toolErrors, 1);
+    // Token use counted once, cached input apart; the model by name
+    assert.deepEqual(flow.numbers.tokens, { input: 200, output: 100, cacheRead: 1000, cacheWrite: 0 });
+    assert.deepEqual(flow.numbers.models, { 'gemini-2.5-pro': 1 });
     assert.ok(w.sessions.find((s) => s.sessionId === shaped.id));
     const shown = JSON.stringify(w);
-    for (const text of ['GEMINI_REPLY_TEXT', 'TOOL_RESULT_TEXT', 'SHAPED_REPLY_TEXT']) assert.ok(!shown.includes(text), text);
+    for (const text of ['GEMINI_REPLY_TEXT', 'TOOL_RESULT_TEXT', 'THOUGHT_TEXT', 'SHAPED_REPLY_TEXT', 'REWOUND_PROMPT', 'REMOVED_PROMPT', 'INFO_TEXT']) assert.ok(!shown.includes(text), text);
   } finally {
     service.close?.();
     fs.rmSync(env.root, { recursive: true, force: true });
@@ -250,7 +284,7 @@ test("The user's own definitions: read from Atlas's data folder, replace a shipp
   try {
     let list = await (await fetch(`${url}/api/definitions`, { headers })).json();
     assert.deepEqual(list.definitions.map((d) => [d.id, d.source]), [['gemini-cli', 'builtin']]);
-    assert.deepEqual(list.definitions[0].records, [{ folder: '~/.gemini/tmp', container: 'json' }]);
+    assert.deepEqual(list.definitions[0].records, [{ folder: '~/.gemini/tmp', container: 'jsonl' }, { folder: '~/.gemini/tmp', container: 'json' }]);
 
     // The folder is made on first use, with the format's description
     const opened = await (await fetch(`${url}/api/definitions/reveal`, { method: 'POST', headers, body: '{}' })).json();

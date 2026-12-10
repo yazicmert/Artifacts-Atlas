@@ -10,37 +10,33 @@
 (function (global) {
   'use strict';
 
-  // Every brand mark this file can name. Each one is a file logos/<slug>.svg.
+  // Every brand mark this file can name. Each one is a file logos/<slug>.svg, under CC0, MIT
+  // or Apache 2.0 only: a mark under CC BY or CC BY-SA (Git, Rust, Ruby, PHP, R, Zig) is not
+  // used, and neither is one under a non-commercial or GPL licence.
   var FILES = [
     'apachemaven', 'bitbucket', 'bower', 'claude', 'claudecode', 'codeberg', 'css', 'cursor',
-    'dart', 'deepseek', 'docker', 'elixir', 'git', 'github', 'githubcopilot', 'gitlab', 'go',
+    'dart', 'deepseek', 'docker', 'elixir', 'github', 'githubcopilot', 'gitlab', 'go',
     'googlegemini', 'gradle', 'html5', 'huggingface', 'javascript', 'json', 'julia', 'kotlin',
-    'lua', 'markdown', 'mistralai', 'nodedotjs', 'npm', 'php', 'pnpm', 'puppeteer', 'python',
-    'qwen', 'r', 'ruby', 'rust', 'scala', 'subversion', 'svelte', 'swift', 'toml',
-    'typescript', 'uv', 'xml', 'yaml', 'zig'
+    'lua', 'markdown', 'mistralai', 'nodedotjs', 'npm', 'pnpm', 'puppeteer', 'python',
+    'qwen', 'scala', 'subversion', 'svelte', 'swift', 'toml', 'typescript', 'uv', 'xml', 'yaml'
   ];
 
   // Languages as src/insights/written-content.js names them. Left out on purpose: Java
   // (no mark), C# (no mark), C/C++ (two languages in one), Vue (its mark is licensed for
-  // non-commercial use only), Shell, PowerShell, SQL, Make (the "Make" mark is another
-  // company's), Text, CSV and Other.
+  // non-commercial use only), Rust, Ruby, PHP, R and Zig (their marks are under CC BY-SA),
+  // Shell, PowerShell, SQL, Make (the "Make" mark is another company's), Text, CSV and Other.
   var LANGUAGES = {
     TypeScript: 'typescript',
     JavaScript: 'javascript',
     Python: 'python',
     Swift: 'swift',
-    Rust: 'rust',
     Go: 'go',
     Kotlin: 'kotlin',
-    Ruby: 'ruby',
-    PHP: 'php',
     Dart: 'dart',
     Lua: 'lua',
     Elixir: 'elixir',
     Scala: 'scala',
-    R: 'r',
     Julia: 'julia',
-    Zig: 'zig',
     HTML: 'html5',
     CSS: 'css',
     Svelte: 'svelte',
@@ -70,12 +66,12 @@
 
   // Dependency and version-control folders measured as a whole (PROJECT_BULK_DIRECTORIES in
   // src/scanner/scanner.js), by exact folder name. Left out: Pods (the CocoaPods mark is
-  // licensed for non-commercial use only) and .hg (the Mercurial mark is GPL).
+  // licensed for non-commercial use only), .hg (the Mercurial mark is GPL) and .git (the Git
+  // mark is under CC BY).
   var FOLDERS = {
     node_modules: 'nodedotjs',
     bower_components: 'bower',
     '.pnpm-store': 'pnpm',
-    '.git': 'git',
     '.svn': 'subversion',
     '.venv': 'python',
     venv: 'python',
@@ -85,7 +81,6 @@
   // Build files next to a project's build outputs (src/graph/project-leftovers.js), by name.
   var BUILD_FILES = {
     'package.json': 'npm',
-    'Cargo.toml': 'rust',
     'Package.swift': 'swift',
     'go.mod': 'go',
     'pom.xml': 'apachemaven',
@@ -125,15 +120,15 @@
     return own(HOSTS, String(host || '').toLowerCase());
   }
 
-  // A skill source ({ kind, label }) from src/insights/skill-sources.js. A Git address on a
-  // known host gets that host's mark, any other Git address the Git mark; a web address on a
-  // known host its mark. Local folders, projects and built-in skills get none.
+  // A skill source ({ kind, label }) from src/insights/skill-sources.js. A Git or web address
+  // on a known host gets that host's mark; any other address, local folders, projects and
+  // built-in skills get none.
   function forSkillSource(source) {
     if (!source) return null;
     if (source.kind === 'github') return 'github';
     if (source.kind !== 'git' && source.kind !== 'url') return null;
     var host = String(source.label || '').split('/')[0];
-    return forHost(host) || (source.kind === 'git' ? 'git' : null);
+    return forHost(host);
   }
 
   function forSharedCache(id) {
