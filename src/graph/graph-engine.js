@@ -76,9 +76,11 @@ export function buildFolderRollups(artifacts, { maxFolders = MAX_FOLDER_ROLLUPS 
   const dirOf = (a) => (a.parentDir ? toPathKey(a.parentDir) : parentOf(toPathKey(a.canonicalPath)));
 
   // Common ancestor of every file's directory
+  const distinctDirs = new Set();
+  for (const art of artifacts) distinctDirs.add(dirOf(art));
   let common = dirOf(artifacts[0]).split('/');
-  for (const art of artifacts) {
-    const parts = dirOf(art).split('/');
+  for (const d of distinctDirs) {
+    const parts = d.split('/');
     let k = 0;
     while (k < common.length && k < parts.length && common[k] === parts[k]) k += 1;
     if (k < common.length) common = common.slice(0, k);
@@ -106,12 +108,15 @@ export function buildFolderRollups(artifacts, { maxFolders = MAX_FOLDER_ROLLUPS 
     own.direct += 1;
     own.directBytes += bytes;
     own.directRisks[risk] = (own.directRisks[risk] || 0) + 1;
+  }
+  for (const [ownDir, own] of [...stats]) {
+    if (own.direct === 0) continue;
     let dir = ownDir;
     for (;;) {
       const entry = entryFor(dir);
-      entry.count += 1;
-      entry.bytes += bytes;
-      entry.risks[risk] = (entry.risks[risk] || 0) + 1;
+      entry.count += own.direct;
+      entry.bytes += own.directBytes;
+      for (const r in own.directRisks) entry.risks[r] = (entry.risks[r] || 0) + own.directRisks[r];
       if (dir === root || dir === '/') break;
       const parent = parentOf(dir);
       entryFor(parent).children.add(dir);

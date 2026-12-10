@@ -101,8 +101,15 @@ export const RestoreConflictStrategy = Object.freeze({
   OVERWRITE_IF_EXPLICIT: 'OVERWRITE_IF_EXPLICIT'
 });
 
+let isoAt = 0, isoValue = '';
+function nowIso() {
+  const now = Date.now();
+  if (now !== isoAt) { isoAt = now; isoValue = new Date(now).toISOString(); }
+  return isoValue;
+}
+
 export function stableId(prefix, key) {
-  const hash = crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 16);
+  const hash = (crypto.hash ? crypto.hash('sha256', String(key), 'hex') : crypto.createHash('sha256').update(String(key)).digest('hex')).slice(0, 16);
   return `${prefix}_${hash}`;
 }
 
@@ -183,7 +190,7 @@ export function createEvidenceModel(fields) {
     ruleId: fields.ruleId || 'rule.unknown',
     summary: fields.summary || 'No direct provenance record available.',
     details: fields.details || {},
-    recordedAt: fields.recordedAt || new Date().toISOString()
+    recordedAt: fields.recordedAt || nowIso()
   };
 }
 

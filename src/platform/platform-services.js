@@ -70,6 +70,9 @@ function isSameOrInside(candidate, base, separator, ignoreCase) {
 
 export class PlatformServices {
   constructor(options = {}) {
+    // Past this many roots, root checks look up a path's ancestors in an index of the roots
+    // instead of comparing it with each root (same answers; tests compare the two)
+    this.rootIndexMinRoots = 8;
     const rawHome = path.resolve(options.homeDir || os.homedir());
     try {
       this.homeDir = fs.realpathSync(rawHome);
@@ -244,12 +247,57 @@ export class PlatformServices {
     }
   }
 
+  /** Roots by path, normalized and real, each with its first position in the list. */
+  rootIndex(authorizedRoots) {
+    this.memoRealPath('/');
+    if (!this.rootIndexes || this.rootIndexesAt !== this.realMemoAt) {
+      this.rootIndexes = new WeakMap();
+      this.rootIndexesAt = this.realMemoAt;
+    }
+    let ix = this.rootIndexes.get(authorizedRoots);
+    if (!ix) {
+      ix = { norm: new Map(), real: new Map(), normRoots: [] };
+      authorizedRoots.forEach((root, i) => {
+        const n = path.resolve(root);
+        const r = this.memoRealPath(n);
+        ix.normRoots.push(n);
+        if (!ix.norm.has(n)) ix.norm.set(n, i);
+        if (!ix.real.has(r)) ix.real.set(r, i);
+      });
+      this.rootIndexes.set(authorizedRoots, ix);
+    }
+    return ix;
+  }
+
+  /** Smallest list position among roots that are `p` or one of its ancestors (not '/', as before). */
+  firstRootOf(p, map) {
+    let best = Infinity;
+    let cur = p;
+    for (;;) {
+      const i = map.get(cur);
+      if (i !== undefined && i < best && (cur !== path.parse(cur).root || cur === p)) best = i;
+      const cut = cur.lastIndexOf(path.sep);
+      if (cut <= 0) break;
+      cur = cur.slice(0, cut);
+    }
+    return best;
+  }
+
   /**
    * Checks whether a candidate path is within at least one authorized root directory.
    */
   isWithinAuthorizedRoots(candidatePath, authorizedRoots = []) {
     const normalizedCandidate = path.resolve(candidatePath);
     const realCandidate = this.resolveRealPathSafe(candidatePath);
+    if (!isWindowsPath(normalizedCandidate) && authorizedRoots.length > this.rootIndexMinRoots) {
+      const ix = this.rootIndex(authorizedRoots);
+      return (
+        this.firstRootOf(normalizedCandidate, ix.norm) !== Infinity ||
+        this.firstRootOf(normalizedCandidate, ix.real) !== Infinity ||
+        this.firstRootOf(realCandidate, ix.norm) !== Infinity ||
+        this.firstRootOf(realCandidate, ix.real) !== Infinity
+      );
+    }
     for (const root of authorizedRoots) {
       const normalizedRoot = path.resolve(root);
       const realRoot = this.memoRealPath(normalizedRoot);
@@ -311,6 +359,19 @@ export class PlatformServices {
     }
 
     return false;
+  }
+
+  /**
+   * For a child of a folder that is itself allowed (not protected): only an exact match on a
+   * protected path (or the home folder) can make the child protected, because anything strictly
+   * inside a protected path has a protected parent. Windows paths keep the full check.
+   */
+  isProtectedChildPath(childPath) {
+    if (isWindowsPath(childPath)) return this.isProtectedSystemPath(childPath);
+    if (!this.exactProtected) {
+      this.exactProtected = new Set([...SYSTEM_PROTECTED_PREFIXES, this.homeDir, ...HOME_PROTECTED_RELATIVES.map((rel) => path.join(this.homeDir, rel))]);
+    }
+    return this.exactProtected.has(childPath);
   }
 
   /**
@@ -407,8 +468,8 @@ export class PlatformServices {
    * check per file. Links and protected places go through inspectEntry as before.
    */
   inspectChild(parentRealPath, name, authorizedRoots = []) {
-    const childPath = path.join(parentRealPath, name);
-    if (this.isProtectedSystemPath(childPath)) {
+    const childPath = parentRealPath.endsWith(path.sep) ? parentRealPath + name : parentRealPath + path.sep + name;
+    if (this.isProtectedChildPath(childPath)) {
       return { allowed: false, reason: 'PROTECTED_SYSTEM_PATH', absPath: childPath };
     }
     let lstat;
@@ -440,7 +501,13 @@ export class PlatformServices {
   hasSymlinkedAncestor(targetPath, authorizedRoots = []) {
     const absTarget = path.resolve(targetPath);
     const realTarget = this.resolveRealPathSafe(targetPath);
-    const matchingRoot = authorizedRoots
+    let fast;
+    if (!isWindowsPath(absTarget) && authorizedRoots.length > this.rootIndexMinRoots) {
+      const ix = this.rootIndex(authorizedRoots);
+      const i = Math.min(this.firstRootOf(absTarget, ix.norm), this.firstRootOf(realTarget, ix.real));
+      fast = i === Infinity ? null : ix.normRoots[i];
+    }
+    const matchingRoot = fast !== undefined ? fast : authorizedRoots
       .map((r) => path.resolve(r))
       .find((r) => {
         const realRoot = this.memoRealPath(r);

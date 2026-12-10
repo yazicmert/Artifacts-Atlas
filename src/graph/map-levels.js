@@ -291,8 +291,20 @@ export function typeBreakdown(files, limit = 6) {
   return { types: all.slice(0, limit), otherTypes: Math.max(0, all.length - limit) };
 }
 
-/** Builds the lookups a level needs from the active scan state. */
+const indexCache = new WeakMap();
 function indexState(state) {
+  const artifacts = state.artifacts || [];
+  let liveCount = 0;
+  for (let i = 0; i < artifacts.length; i++) if (!artifacts[i].quarantined) liveCount++;
+  const cached = indexCache.get(state);
+  if (cached && cached.artifacts === artifacts && cached.liveCount === liveCount) return cached.ix;
+  const ix = buildIndexState(state);
+  indexCache.set(state, { artifacts, liveCount, ix });
+  return ix;
+}
+
+/** Builds the lookups a level needs from the active scan state. */
+function buildIndexState(state) {
   const live = (state.artifacts || []).filter((a) => !a.quarantined);
   const byId = new Map(live.map((a) => [a.id, a]));
   const sessions = state.sessions || [];

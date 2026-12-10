@@ -225,6 +225,7 @@ export class ArtifactAtlasService {
       }
     }
     const recordedFiles = new Set();
+    const checkedTargets = new Set();
     for (const op of parsedRecords.operations) {
       const target = op.targetPath;
       // Only files a session wrote are read in project folders; a file it only read is the
@@ -238,6 +239,8 @@ export class ArtifactAtlasService {
         continue;
       }
       const resolved = path.resolve(target);
+      if (checkedTargets.has(resolved)) continue;
+      checkedTargets.add(resolved);
       if (this.platformServices.isProtectedSystemPath(resolved)) {
         continue;
       }

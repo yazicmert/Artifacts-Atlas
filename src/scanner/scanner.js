@@ -256,13 +256,13 @@ export class Scanner {
       });
     };
 
-    const walkDirectory = async (dirPath) => {
+    const walkDirectory = async (dirPath, knownCheck = null) => {
       if (signal?.aborted) {
         scanRecord.status = ScanStatus.CANCELLED;
         return;
       }
 
-      const check = this.platformServices.inspectEntry(dirPath, normalizedRoots);
+      const check = knownCheck || this.platformServices.inspectEntry(dirPath, normalizedRoots);
       if (!check.allowed) {
         if (check.reason === 'PERMISSION_DENIED') {
           scanRecord.permissionLimitations.push({
@@ -349,7 +349,7 @@ export class Scanner {
           }
         }
 
-        const childPath = path.join(dirRealPath, dirent.name);
+        const childPath = dirRealPath.endsWith(path.sep) ? dirRealPath + dirent.name : dirRealPath + path.sep + dirent.name;
         // dirRealPath is a real folder inside the roots (checked above): the fast check holds
         const childCheck = this.platformServices.inspectChild(dirRealPath, dirent.name, normalizedRoots);
 
@@ -398,7 +398,7 @@ export class Scanner {
             }
             continue;
           }
-          await walkDirectory(childPath);
+          await walkDirectory(childPath, childCheck.isSymlink ? null : childCheck);
         } else if (lstat.isFile()) {
           indexFile(childPath, dirent.name, childCheck);
           if (++entriesSinceYield >= 25) {
