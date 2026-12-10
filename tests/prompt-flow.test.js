@@ -202,8 +202,11 @@ test('the Wrapped endpoint: sample sessions, a project by id only, and the token
   const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
   try {
     assert.equal((await fetch(`${url}/api/wrapped`, { headers })).status, 409, 'no scan yet');
-    await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Claude.app') }) });
-    const { wrapped } = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    const scanned = await (await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Claude.app') }) })).json();
+    assert.equal(scanned.ok, true, `scan: ${JSON.stringify(scanned.error)}`);
+    const answer = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    assert.equal(answer.ok, true, `wrapped: ${JSON.stringify(answer.error)}`);
+    const { wrapped } = answer;
     assert.equal(wrapped.numbers.sessionCount, 2);
     assert.equal(wrapped.numbers.corrections, 2, 'the sample has a session that was corrected twice');
     assert.equal(wrapped.hardestSteps[0].numbers.interrupts, 1);

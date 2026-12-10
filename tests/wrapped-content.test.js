@@ -37,8 +37,9 @@ test('Markdown shape: elements counted, headings cleaned, code fences not read a
 });
 
 test('written content: Write, Edit, MultiEdit and apply_patch give lines per file; skills by name', () => {
-  const a = '/p/a.ts';
-  const md = '/p/docs/guide.md';
+  // Paths as this system writes them: a patch names files with /, matched on every system
+  const a = path.join(path.resolve('/p'), 'a.ts');
+  const md = path.join(path.resolve('/p'), 'docs', 'guide.md');
   assert.deepEqual(writtenContentOf('Write', { file_path: a, content: 'x\ny\nz\n' }, [a]), [{ path: a, language: 'TypeScript', lines: 3 }]);
   assert.equal(writtenContentOf('Edit', { file_path: a, old_string: 'q', new_string: 'r\ns' }, [a])[0].lines, 2);
   assert.equal(writtenContentOf('MultiEdit', { file_path: a, edits: [{ new_string: 'a' }, { new_string: 'b\nc' }] }, [a])[0].lines, 3);
@@ -185,8 +186,11 @@ test('the Wrapped endpoint: languages, Markdown and skill sources of the sample'
   const url = `http://127.0.0.1:${server.address().port}`;
   const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
   try {
-    await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Claude.app') }) });
-    const { wrapped } = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    const scanned = await (await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Claude.app') }) })).json();
+    assert.equal(scanned.ok, true, `scan: ${JSON.stringify(scanned.error)}`);
+    const answer = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    assert.equal(answer.ok, true, `wrapped: ${JSON.stringify(answer.error)}`);
+    const { wrapped } = answer;
     assert.equal(wrapped.languages[0].language, 'TypeScript');
     assert.ok(wrapped.languages.some((l) => l.language === 'Python'));
     assert.deepEqual(wrapped.markdown.kinds.map((k) => k.kind).sort(), ['Docs', 'README']);

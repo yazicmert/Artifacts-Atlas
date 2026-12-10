@@ -116,8 +116,11 @@ test('the Wrapped endpoint reads the sample Cursor chat', async () => {
   const url = `http://127.0.0.1:${server.address().port}`;
   const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
   try {
-    await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Cursor.app') }) });
-    const { wrapped } = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    const scanned = await (await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Cursor.app') }) })).json();
+    assert.equal(scanned.ok, true, `scan: ${JSON.stringify(scanned.error)}`);
+    const answer = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    assert.equal(answer.ok, true, `wrapped: ${JSON.stringify(answer.error)}`);
+    const { wrapped } = answer;
     // The chat in Cursor's database and the one only its agent transcript records
     assert.deepEqual([wrapped.numbers.sessionCount, wrapped.numbers.promptCount, wrapped.numbers.corrections, wrapped.numbers.toolErrors], [2, 4, 2, 1]);
     const agent = wrapped.sessions.find((s) => s.label.startsWith('Add a --batch-size flag'));
