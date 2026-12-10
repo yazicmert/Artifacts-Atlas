@@ -273,6 +273,8 @@ test('map levels: few marks per level, folders open into their contents, and eve
     provenanceEdges: []
   };
   artifacts[5].sessionIds = ['sess_1'];
+  // A session link is shown as it is known: a write tool call records it
+  artifacts[5].provenanceConfidence = 'VERIFIED';
 
   const root = buildMapLevel(state, 'root');
   assert.equal(root.nodes[0].pinned, true);
@@ -404,4 +406,45 @@ test('map groupings: risk, origin, age and file type split the same files and op
   assert.equal(buildMapLevel(state, 'root').grouping, 'kind');
   assert.equal(buildMapLevel(state, 'root:nope'), null);
   assert.equal(buildMapLevel(state, 'bucket:risk:NOPE'), null);
+});
+
+test('.app bundles in the application folders are counted; in a project folder they are not entered', async () => {
+  const { createDeterministicDemoEnvironment } = await import('../src/fixtures/demo-environment.js');
+  const { ArtifactAtlasService } = await import('../src/atlas-service.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-bundles-'));
+  let service = null;
+  try {
+    const demo = createDeterministicDemoEnvironment(root);
+    const home = demo.homeDir;
+    const writeBundle = (bundle) => {
+      fs.mkdirSync(path.join(bundle, 'Contents', 'MacOS'), { recursive: true });
+      fs.writeFileSync(path.join(bundle, 'Contents', 'Info.plist'), '<plist/>');
+      fs.writeFileSync(path.join(bundle, 'Contents', 'MacOS', 'bin'), 'b'.repeat(4096));
+    };
+    // An update the app downloaded, a tool it installed, a build in its temp folder
+    const update = path.join(home, 'Library', 'Caches', 'com.anthropic.claudefordesktop.ShipIt', 'update.A1', 'Claude.app');
+    const tool = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code', '2.1.0', 'claude.app');
+    const build = path.join(home, '.claude', 'jobs', 'j1', 'tmp', 'Build', 'Products', 'Debug', 'Demo.app');
+    // A bundle the user builds in a project folder
+    const projectBuild = path.join(demo.workspaceDir, 'build', 'Mine.app');
+    for (const b of [update, tool, build, projectBuild]) writeBundle(b);
+
+    service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+    const state = await service.scanAndAnalyze({
+      bundlePath: demo.appBundles.claude.bundlePath,
+      scanScope: { projectFolders: true, dependencyFolders: true }
+    });
+    const byPath = new Map(state.artifacts.map((a) => [a.canonicalPath, a]));
+    for (const b of [update, tool, build]) {
+      const bin = byPath.get(path.join(b, 'Contents', 'MacOS', 'bin'));
+      assert.ok(bin, `files of ${path.basename(b)} are listed`);
+      assert.equal(bin.workspaceId, null, 'they count as the application\'s own folders');
+    }
+    // The app's installed tool is never offered as safe to remove
+    assert.notEqual(byPath.get(path.join(tool, 'Contents', 'MacOS', 'bin')).cleanupClassification, 'LOW');
+    assert.equal(state.artifacts.some((a) => a.canonicalPath.startsWith(projectBuild + path.sep)), false);
+  } finally {
+    if (service) service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

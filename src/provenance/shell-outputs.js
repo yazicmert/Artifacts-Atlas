@@ -1,0 +1,1039 @@
+import path from 'node:path';
+
+/**
+ * The files and folders a shell command clearly creates or writes, read from the command's
+ * text alone. Conservative by design (AGENTS.md rule 3): a path is returned only when the
+ * command names it literally. A path with a variable, a glob, a brace list or a command
+ * substitution in it is left out rather than guessed, and so is a relative path when the
+ * folder the command ran in is not known.
+ *
+ * Only the paths leave this module. The command text is never stored or returned (rule 6).
+ *
+ * Each output is { path, tree }:
+ *   tree false  the path itself is the output (a file written by `>`, `tee`, `curl -o`)
+ *   tree true   a folder the command made: what is inside it counts as made by it too
+ *               (`mkdir`, `git clone`, `npm install` -> node_modules, `cargo build` -> target)
+ *
+ * Never returned: a filesystem or drive root, the folder the command ran in or one above it,
+ * the home folder or one above it, `/dev/...`, and any path `isProtected` refuses.
+ */
+
+const MAX_COMMAND_CHARS = 1_000_000;
+const MAX_NESTING = 3;
+
+/* ------------------------------------------------------------------ tokens */
+
+const META = new Set(['|', '&', ';', '(', ')', '<', '>', '\n']);
+const SPACE = new Set([' ', '\t', '\r']);
+
+/**
+ * Splits a command into words and operators the way a POSIX shell would, without expanding
+ * anything. A word is `safe` only when it holds no expansion (`$`, backticks, a glob, braces,
+ * a `~` that cannot be expanded): only safe words are ever read as paths.
+ */
+function tokenize(src, homeDir) {
+  const tokens = [];
+  const heredocs = [];
+  let i = 0;
+  const n = src.length;
+  let atWordStart = true;
+
+  const skipHeredocBodies = () => {
+    // Called just after a newline: the bodies of pending here-documents follow, in order
+    while (heredocs.length > 0) {
+      const { delimiter, stripTabs } = heredocs.shift();
+      while (i < n) {
+        let end = src.indexOf('\n', i);
+        if (end === -1) end = n;
+        let line = src.slice(i, end);
+        if (stripTabs) line = line.replace(/^\t+/, '');
+        i = end + 1;
+        if (line === delimiter || line === `${delimiter}\r`) break;
+      }
+    }
+  };
+
+  // Reads `$(...)`, `${...}` or a backtick span; the word that holds it is never a path
+  const skipExpansion = () => {
+    if (src[i] === '`') {
+      const end = src.indexOf('`', i + 1);
+      i = end === -1 ? n : end + 1;
+      return;
+    }
+    // src[i] === '$'
+    const open = src[i + 1];
+    if (open === '(' || open === '{') {
+      const close = open === '(' ? ')' : '}';
+      let depth = 0;
+      i += 1;
+      while (i < n) {
+        const c = src[i];
+        if (c === '\\') {
+          i += 2;
+          continue;
+        }
+        if (c === "'") {
+          const end = src.indexOf("'", i + 1);
+          i = end === -1 ? n : end + 1;
+          continue;
+        }
+        if (c === open) depth += 1;
+        else if (c === close) {
+          depth -= 1;
+          if (depth === 0) {
+            i += 1;
+            return;
+          }
+        }
+        i += 1;
+      }
+      return;
+    }
+    i += 1;
+    while (i < n && /[A-Za-z0-9_@*#?$!-]/.test(src[i])) {
+      i += 1;
+      if (!/[A-Za-z0-9_]/.test(src[i - 1])) break;
+    }
+  };
+
+  while (i < n) {
+    const c = src[i];
+    if (SPACE.has(c)) {
+      i += 1;
+      atWordStart = true;
+      continue;
+    }
+    if (c === '\\' && src[i + 1] === '\n') {
+      i += 2;
+      continue;
+    }
+    if (c === '#' && atWordStart) {
+      const end = src.indexOf('\n', i);
+      i = end === -1 ? n : end;
+      continue;
+    }
+    if (c === '\n') {
+      tokens.push({ op: '\n' });
+      i += 1;
+      atWordStart = true;
+      skipHeredocBodies();
+      continue;
+    }
+    // Redirections, with an optional file descriptor number in front
+    const redirect = /^(\d*)(&>>|&>|>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)/.exec(src.slice(i, i + 8));
+    if (redirect && (redirect[1] === '' || atWordStart)) {
+      i += redirect[0].length;
+      tokens.push({ redirect: redirect[2], fd: redirect[1] });
+      atWordStart = true;
+      if (redirect[2] === '<<' || redirect[2] === '<<-') {
+        // The delimiter is the next word, with its quotes removed
+        while (i < n && SPACE.has(src[i])) i += 1;
+        let delimiter = '';
+        while (i < n && !SPACE.has(src[i]) && !META.has(src[i])) {
+          if (src[i] === "'" || src[i] === '"') {
+            const q = src[i];
+            const end = src.indexOf(q, i + 1);
+            delimiter += src.slice(i + 1, end === -1 ? n : end);
+            i = end === -1 ? n : end + 1;
+          } else if (src[i] === '\\') {
+            delimiter += src[i + 1] || '';
+            i += 2;
+          } else {
+            delimiter += src[i];
+            i += 1;
+          }
+        }
+        tokens.pop();
+        tokens.push({ redirect: 'heredoc', fd: '' });
+        if (delimiter) heredocs.push({ delimiter, stripTabs: redirect[2] === '<<-' });
+      }
+      continue;
+    }
+    if (c === '&' && src[i + 1] === '&') {
+      tokens.push({ op: '&&' });
+      i += 2;
+      atWordStart = true;
+      continue;
+    }
+    if (c === '|' && src[i + 1] === '|') {
+      tokens.push({ op: '||' });
+      i += 2;
+      atWordStart = true;
+      continue;
+    }
+    if (c === '|' && src[i + 1] === '&') {
+      tokens.push({ op: '|' });
+      i += 2;
+      atWordStart = true;
+      continue;
+    }
+    if (c === ';' && src[i + 1] === ';') {
+      tokens.push({ op: ';' });
+      i += 2;
+      atWordStart = true;
+      continue;
+    }
+    if (c === '|' || c === '&' || c === ';' || c === '(' || c === ')') {
+      tokens.push({ op: c });
+      i += 1;
+      atWordStart = true;
+      continue;
+    }
+
+    // A word
+    let value = '';
+    let safe = true;
+    let quoted = false;
+    const start = i;
+    while (i < n) {
+      const ch = src[i];
+      if (SPACE.has(ch) || META.has(ch)) break;
+      if (ch === "'") {
+        quoted = true;
+        const end = src.indexOf("'", i + 1);
+        value += src.slice(i + 1, end === -1 ? n : end);
+        i = end === -1 ? n : end + 1;
+        continue;
+      }
+      if (ch === '"') {
+        quoted = true;
+        i += 1;
+        while (i < n && src[i] !== '"') {
+          if (src[i] === '\\' && /["\\$`\n]/.test(src[i + 1] || '')) {
+            if (src[i + 1] !== '\n') value += src[i + 1];
+            i += 2;
+            continue;
+          }
+          if (src[i] === '$' || src[i] === '`') {
+            safe = false;
+            skipExpansion();
+            continue;
+          }
+          value += src[i];
+          i += 1;
+        }
+        i += 1;
+        continue;
+      }
+      if (ch === '\\') {
+        if (src[i + 1] !== '\n') value += src[i + 1] || '';
+        i += 2;
+        continue;
+      }
+      if (ch === '$' || ch === '`') {
+        safe = false;
+        skipExpansion();
+        continue;
+      }
+      if (ch === '*' || ch === '?' || ch === '[' || ch === '{' || ch === '}') safe = false;
+      if (ch === '~' && i === start) {
+        // Only `~` and `~/...` can be expanded, and only when the home folder is known
+        const next = src[i + 1];
+        const plain = next === undefined || next === '/' || SPACE.has(next) || META.has(next);
+        if (plain && homeDir) {
+          value += homeDir;
+          i += 1;
+          continue;
+        }
+        safe = false;
+      }
+      value += ch;
+      i += 1;
+    }
+    tokens.push({ word: value, safe, quoted });
+    atWordStart = false;
+  }
+  return tokens;
+}
+
+/* ------------------------------------------------------------- arguments */
+
+/**
+ * Splits arguments into options and positionals. `valued` lists the options that take a
+ * value (`-o`, `--output`); short options may be bundled (`-sSLo out`).
+ */
+function parseArgs(args, valued = new Set()) {
+  const options = [];
+  const positionals = [];
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    const v = a.word;
+    if (v === '--') {
+      positionals.push(...args.slice(k + 1));
+      break;
+    }
+    if (v.startsWith('--') && v.length > 2) {
+      const eq = v.indexOf('=');
+      if (eq !== -1) {
+        options.push({ name: v.slice(0, eq), value: { ...a, word: v.slice(eq + 1) } });
+      } else if (valued.has(v)) {
+        options.push({ name: v, value: args[k + 1] || null });
+        k += 1;
+      } else {
+        options.push({ name: v, value: null });
+      }
+      continue;
+    }
+    if (v.startsWith('-') && v.length > 1 && !/^-\d/.test(v)) {
+      for (let c = 1; c < v.length; c++) {
+        const name = `-${v[c]}`;
+        if (valued.has(name)) {
+          const rest = v.slice(c + 1);
+          if (rest) options.push({ name, value: { ...a, word: rest } });
+          else {
+            options.push({ name, value: args[k + 1] || null });
+            k += 1;
+          }
+          break;
+        }
+        options.push({ name, value: null });
+      }
+      continue;
+    }
+    positionals.push(a);
+  }
+  const has = (...names) => options.some((o) => names.includes(o.name));
+  const values = (...names) => options.filter((o) => names.includes(o.name) && o.value).map((o) => o.value);
+  return { options, positionals, has, values };
+}
+
+/** Options that take a value, written as `-x` / `--name`. */
+const opts = (...names) => new Set(names);
+
+/** The value that follows a single-dash long option (`-derivedDataPath dir`), last one wins. */
+function singleDashValue(args, ...names) {
+  let found = null;
+  for (let k = 0; k < args.length - 1; k++) {
+    if (names.includes(args[k].word)) found = args[k + 1];
+  }
+  for (const a of args) {
+    for (const name of names) {
+      if (a.word.startsWith(`${name}=`)) found = { ...a, word: a.word.slice(name.length + 1) };
+    }
+  }
+  return found;
+}
+
+const isRemote = (v) => /^[^/\\]+:/.test(v) && !/^[A-Za-z]:[\\/]/.test(v);
+const isUrl = (v) => /^[a-z][a-z0-9+.-]*:\/\//i.test(v);
+
+/** The folder `git clone` makes when no folder is given: the last part of the URL. */
+function repoNameFromUrl(url) {
+  let s = String(url).replace(/[\\/]+$/, '');
+  s = s.replace(/[\\/]\.git$/, '');
+  s = s.replace(/\.git$/, '');
+  const name = s.split(/[\\/:]/).pop();
+  return name && name !== '.' && name !== '..' ? name : null;
+}
+
+const baseName = (v) => {
+  const trimmed = String(v).replace(/[\\/]+$/, '');
+  const b = trimmed.split(/[\\/]/).pop();
+  return b && b !== '.' && b !== '..' ? b : null;
+};
+
+/* -------------------------------------------------------------- commands */
+
+const CREATE_PACKAGE = /^(@[^/]+\/)?create-[\w.-]+(@[^/]*)?$/;
+const CREATE_INITIALIZER = /^(@[^/]+\/)?[\w.-]+(@[^/]*)?$/;
+const NPM_INSTALL = new Set(['install', 'i', 'in', 'ins', 'inst', 'insta', 'instal', 'isnt', 'isnta', 'isntal', 'isntall', 'add', 'ci', 'clean-install', 'install-clean', 'ic', 'it', 'install-test', 'cit']);
+const PNPM_INSTALL = new Set(['install', 'i', 'add', 'ci']);
+const YARN_INSTALL = new Set(['install', 'add']);
+const BUN_INSTALL = new Set(['install', 'i', 'add', 'a']);
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+const KEYWORDS = new Set(['then', 'else', 'do', '!', '{', '}', 'if', 'elif', 'while', 'until', 'time', 'coproc']);
+const SKIPPED_STATEMENTS = new Set(['for', 'case', 'select', 'function', 'fi', 'done', 'esac', 'xargs', 'find', 'parallel', 'watch']);
+const WRAPPERS = new Set(['sudo', 'nohup', 'exec', 'command', 'builtin', 'stdbuf', 'caffeinate', 'unbuffer']);
+const PYTHON = /^(python|python3|python3\.\d+|python2|py|pypy3?)$/;
+
+/**
+ * The program and arguments of one simple command, past assignments in front (`CI=1 npm ci`)
+ * and wrappers (`sudo`, `nohup`, `env`, `timeout 60`); null when it cannot be read safely.
+ */
+function simpleCommand(words) {
+  // Assignments in front (`CI=1 npm ci`) and wrappers (`sudo`, `nohup`, `env`, `timeout 60`)
+  let k = 0;
+  while (k < words.length) {
+    const w = words[k];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w.word) && !w.quoted) {
+      k += 1;
+      continue;
+    }
+    if (KEYWORDS.has(w.word)) {
+      k += 1;
+      continue;
+    }
+    if (WRAPPERS.has(w.word)) {
+      // A wrapper with options of its own (`sudo -u someone`) is not read further
+      if (words[k + 1] && words[k + 1].word.startsWith('-')) return null;
+      k += 1;
+      continue;
+    }
+    if (w.word === 'env') {
+      k += 1;
+      while (k < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[k].word) || words[k].word === '-i')) k += 1;
+      if (words[k] && words[k].word.startsWith('-')) return null;
+      continue;
+    }
+    if (w.word === 'timeout' || w.word === 'nice') {
+      k += 1;
+      if (w.word === 'nice' && words[k]?.word === '-n') k += 2;
+      else if (w.word === 'nice' && /^-\d+$/.test(words[k]?.word || '')) k += 1;
+      else if (w.word === 'timeout') {
+        if (words[k] && words[k].word.startsWith('-')) return null;
+        k += 1;
+      }
+      continue;
+    }
+    break;
+  }
+  const cmdWord = words[k];
+  if (!cmdWord || !cmdWord.safe) return null;
+  return { name: baseName(cmdWord.word) || '', args: words.slice(k + 1) };
+}
+
+/**
+ * The outputs of one simple command. `ctx` gives `resolve(word, base)` and `out(word, tree,
+ * base)`, which check the word is safe and resolve it against the folder the command ran in.
+ */
+function commandOutputs(words, ctx, depth) {
+  const cmd = simpleCommand(words);
+  if (!cmd) return;
+  const { name, args } = cmd;
+  if (SKIPPED_STATEMENTS.has(name)) return;
+
+  switch (name) {
+    case 'cd':
+    case 'pushd': {
+      const target = args.filter((a) => !a.word.startsWith('-') || a.word === '-')[0];
+      if (!target || target.word === '-') ctx.setCwd(ctx.homeDir || null);
+      else ctx.setCwd(ctx.resolve(target));
+      return;
+    }
+    case 'popd':
+      ctx.setCwd(null);
+      return;
+    case 'mkdir': {
+      const p = parseArgs(args, opts('-m', '--mode', '--context'));
+      for (const a of p.positionals) ctx.out(a, true);
+      return;
+    }
+    case 'touch': {
+      const p = parseArgs(args, opts('-d', '-t', '-r', '--date', '--reference', '--time'));
+      for (const a of p.positionals) ctx.out(a, false);
+      return;
+    }
+    case 'tee': {
+      const p = parseArgs(args, opts('--output-error'));
+      for (const a of p.positionals) ctx.out(a, false);
+      return;
+    }
+    case 'cp':
+    case 'mv':
+    case 'ditto':
+    case 'install': {
+      if (name === 'install' && args.some((a) => a.word === '-d' || a.word === '--directory')) {
+        for (const a of parseArgs(args, opts('-m', '--mode', '-o', '--owner', '-g', '--group', '-S', '--suffix', '-t', '--target-directory')).positionals) {
+          ctx.out(a, true);
+        }
+        return;
+      }
+      const p = parseArgs(args, opts('-t', '--target-directory', '-S', '--suffix', '-m', '--mode', '-o', '--owner', '-g', '--group'));
+      const target = p.values('-t', '--target-directory').pop();
+      let sources = p.positionals;
+      let dest = target || null;
+      if (!dest) {
+        if (sources.length < 2) return;
+        dest = sources[sources.length - 1];
+        sources = sources.slice(0, -1);
+      }
+      if (!dest.safe) return;
+      const noTargetDir = p.has('-T', '--no-target-directory');
+      if (!target) ctx.out(dest, false);
+      if (noTargetDir) return;
+      // When the destination is a folder, each source lands inside it under its own name
+      for (const src of sources) {
+        if (!src.safe) continue;
+        const b = baseName(src.word);
+        if (b) ctx.out({ ...dest, word: path.join(dest.word, b) }, true);
+      }
+      return;
+    }
+    case 'rsync': {
+      const p = parseArgs(
+        args,
+        opts('-e', '--rsh', '--exclude', '--include', '-f', '--filter', '--exclude-from', '--include-from', '--files-from', '--partial-dir', '-T', '--temp-dir', '--backup-dir', '--suffix', '--chmod', '--log-file', '--rsync-path', '--link-dest', '--compare-dest', '--copy-dest', '-B', '--block-size', '--timeout', '--port', '--bwlimit', '--max-size', '--min-size', '--out-format', '--password-file', '-M', '--remote-option')
+      );
+      if (p.positionals.length < 2) return;
+      const dest = p.positionals[p.positionals.length - 1];
+      if (!dest.safe || isRemote(dest.word)) return;
+      ctx.out(dest, false);
+      for (const src of p.positionals.slice(0, -1)) {
+        // `src/` copies what is inside src, so nothing lands under its own name
+        if (!src.safe || /[\\/]$/.test(src.word)) continue;
+        const b = baseName(src.word);
+        if (b && !isRemote(src.word)) ctx.out({ ...dest, word: path.join(dest.word, b) }, true);
+      }
+      return;
+    }
+    case 'git': {
+      // Options before the subcommand; -C runs git in another folder
+      let base = ctx.cwd;
+      let j = 0;
+      while (j < args.length && args[j].word.startsWith('-')) {
+        const w = args[j].word;
+        if (w === '-C') {
+          base = args[j + 1] ? ctx.resolve(args[j + 1], base) : null;
+          j += 2;
+        } else if (w === '-c' || w === '--git-dir' || w === '--work-tree' || w === '--namespace' || w === '--exec-path') {
+          j += 2;
+        } else j += 1;
+      }
+      const sub = args[j]?.word;
+      const rest = args.slice(j + 1);
+      if (sub === 'clone') {
+        const p = parseArgs(
+          rest,
+          opts('-b', '--branch', '-o', '--origin', '-c', '--config', '--depth', '--reference', '--reference-if-able', '--separate-git-dir', '-j', '--jobs', '-u', '--upload-pack', '--shallow-since', '--shallow-exclude', '--filter', '--template', '--server-option', '--bundle-uri', '--revision')
+        );
+        const [url, dir] = p.positionals;
+        if (!url) return;
+        if (dir) {
+          ctx.out(dir, true, base);
+          return;
+        }
+        if (!url.safe) return;
+        const repo = repoNameFromUrl(url.word);
+        const bare = p.has('--bare', '--mirror');
+        if (repo) ctx.out({ word: bare ? `${repo}.git` : repo, safe: true }, true, base);
+        return;
+      }
+      if (sub === 'worktree' && rest[0]?.word === 'add') {
+        const p = parseArgs(rest.slice(1), opts('-b', '-B', '--reason'));
+        if (p.positionals[0]) ctx.out(p.positionals[0], true, base);
+      }
+      return;
+    }
+    case 'npm':
+    case 'pnpm':
+    case 'yarn':
+    case 'bun': {
+      const valued = {
+        npm: opts('--prefix', '--registry', '--cache', '--userconfig', '--loglevel', '-w', '--workspace', '--tag', '--omit', '--include', '--save-prefix'),
+        pnpm: opts('-C', '--dir', '--filter', '-F', '--registry', '--store-dir', '--reporter', '--config'),
+        yarn: opts('--cwd', '--registry', '--modules-folder', '--cache-folder', '--mutex'),
+        bun: opts('--cwd', '--registry', '--cache-dir', '-c', '--config', '--backend')
+      }[name];
+      const p = parseArgs(args, valued);
+      const sub = p.positionals[0]?.word;
+      if (p.has('-g', '--global') || p.options.some((o) => o.name === '--location' && o.value?.word === 'global') || sub === 'global') return;
+      const prefix = p.values('--prefix', '-C', '--dir', '--cwd').pop();
+      const base = prefix ? ctx.resolve(prefix) : ctx.cwd;
+      const installs = { npm: NPM_INSTALL, pnpm: PNPM_INSTALL, yarn: YARN_INSTALL, bun: BUN_INSTALL }[name];
+      if ((sub === undefined && name === 'yarn') || installs.has(sub)) {
+        if (base) ctx.out({ word: 'node_modules', safe: true }, true, base);
+        return;
+      }
+      if (sub === 'create' || (sub === 'init' && name !== 'bun')) {
+        // The folder is the word right after the initializer (`npm create vite@latest my-app`)
+        const initializer = p.positionals[1];
+        const at = initializer ? args.indexOf(initializer) : -1;
+        const dir = at === -1 ? null : args[at + 1];
+        if (initializer && initializer.safe && CREATE_INITIALIZER.test(initializer.word) && dir && !dir.word.startsWith('-')) {
+          ctx.out(dir, true, base);
+        }
+        return;
+      }
+      if (sub === 'exec' || sub === 'dlx' || sub === 'x') {
+        const at = args.indexOf(p.positionals[0]);
+        runPackage(args.slice(at + 1), ctx, depth);
+      }
+      return;
+    }
+    case 'npx':
+    case 'pnpx':
+    case 'bunx': {
+      runPackage(args, ctx, depth);
+      return;
+    }
+    case 'virtualenv': {
+      const p = parseArgs(args, opts('-p', '--python', '--prompt', '--activators', '--seeder'));
+      for (const a of p.positionals) ctx.out(a, true);
+      return;
+    }
+    case 'uv': {
+      const p = parseArgs(args, opts('-p', '--python', '--prompt', '--index-url', '--extra-index-url', '-i', '--directory', '--project', '--cache-dir', '-t', '--target', '--seed'));
+      const sub = p.positionals[0]?.word;
+      const dirOpt = p.values('--directory', '--project').pop();
+      const base = dirOpt ? ctx.resolve(dirOpt) : ctx.cwd;
+      if (sub === 'venv') {
+        const dir = p.positionals[1];
+        if (dir) ctx.out(dir, true, base);
+        else if (base) ctx.out({ word: '.venv', safe: true }, true, base);
+      } else if (sub === 'sync') {
+        if (base) ctx.out({ word: '.venv', safe: true }, true, base);
+      } else if (sub === 'pip' && p.positionals[1]?.word === 'install') {
+        for (const t of p.values('-t', '--target')) ctx.out(t, true, base);
+      }
+      return;
+    }
+    case 'pip':
+    case 'pip3': {
+      pipOutputs(args, ctx);
+      return;
+    }
+    case 'xcodebuild': {
+      const dir = singleDashValue(args, '-derivedDataPath');
+      if (dir) ctx.out(dir, true);
+      return;
+    }
+    case 'swift': {
+      const p = parseArgs(args, opts('--package-path', '--build-path', '--scratch-path', '-c', '--configuration', '--product', '--target', '--filter', '-j', '--jobs', '--triple', '--sdk', '--swift-sdk'));
+      const sub = p.positionals[0]?.word;
+      if (!['build', 'test', 'run'].includes(sub)) return;
+      const buildPath = p.values('--build-path', '--scratch-path').pop();
+      if (buildPath) {
+        ctx.out(buildPath, true);
+        return;
+      }
+      const pkg = p.values('--package-path').pop();
+      const base = pkg ? ctx.resolve(pkg) : ctx.cwd;
+      if (base) ctx.out({ word: '.build', safe: true }, true, base);
+      return;
+    }
+    case 'cargo': {
+      const p = parseArgs(args, opts('--target-dir', '--manifest-path', '-p', '--package', '--bin', '--example', '--test', '--bench', '--features', '-F', '-j', '--jobs', '--target', '--profile', '-Z', '--config', '--color'));
+      const sub = p.positionals[0]?.word;
+      if (!['build', 'b', 'test', 't', 'run', 'r', 'check', 'c', 'doc', 'd', 'bench', 'clippy'].includes(sub)) return;
+      const targetDir = p.values('--target-dir').pop();
+      if (targetDir) {
+        ctx.out(targetDir, true);
+        return;
+      }
+      const manifest = p.values('--manifest-path').pop();
+      if (manifest) {
+        const m = ctx.resolve(manifest);
+        if (m) ctx.out({ word: 'target', safe: true }, true, path.dirname(m));
+        return;
+      }
+      if (ctx.cwd) ctx.out({ word: 'target', safe: true }, true);
+      return;
+    }
+    case 'go': {
+      if (args[0]?.word !== 'build') return;
+      const o = singleDashValue(args.slice(1), '-o', '--o');
+      if (o) ctx.out(o, /[\\/]$/.test(o.word));
+      return;
+    }
+    case 'tsc': {
+      const outDir = singleDashValue(args, '--outDir', '--outdir');
+      if (outDir) ctx.out(outDir, true);
+      const declarationDir = singleDashValue(args, '--declarationDir', '--declarationdir');
+      if (declarationDir) ctx.out(declarationDir, true);
+      const outFile = singleDashValue(args, '--outFile', '--outfile');
+      if (outFile) ctx.out(outFile, false);
+      return;
+    }
+    case 'unzip': {
+      for (let j = 0; j < args.length; j++) {
+        const w = args[j].word;
+        if (w === '-d' && args[j + 1]) ctx.out(args[j + 1], true);
+        else if (/^-d.+/.test(w)) ctx.out({ ...args[j], word: w.slice(2) }, true);
+      }
+      return;
+    }
+    case 'tar':
+    case 'bsdtar':
+    case 'gtar': {
+      tarOutputs(args, ctx);
+      return;
+    }
+    case 'curl': {
+      const p = parseArgs(args, opts('-A', '-b', '-c', '-d', '-D', '-e', '-E', '-F', '-H', '-K', '-m', '-o', '-r', '-T', '-u', '-U', '-w', '-x', '-X', '-y', '-Y', '-z', '-C', '-P', '-Q', '-t', '--output', '--header', '--data', '--data-raw', '--data-binary', '--url', '--user', '--request', '--user-agent', '--max-time', '--connect-timeout', '--cookie', '--cookie-jar', '--form', '--proxy', '--retry', '--write-out', '--config', '--referer', '--range', '--upload-file', '--cert', '--key', '--cacert', '--dump-header', '--output-dir'));
+      const outDir = p.values('--output-dir').pop();
+      const base = outDir ? ctx.resolve(outDir) : ctx.cwd;
+      for (const o of p.values('-o', '--output')) {
+        if (o.word !== '-') ctx.out(o, false, base);
+      }
+      return;
+    }
+    case 'wget': {
+      const p = parseArgs(args, opts('-O', '-o', '-P', '-U', '-t', '-T', '-w', '-e', '-a', '-i', '-B', '-Q', '-l', '-D', '-R', '-A', '-X', '-I', '--output-document', '--output-file', '--directory-prefix', '--user-agent', '--header', '--tries', '--timeout', '--wait', '--execute', '--append-output', '--input-file', '--base', '--quota', '--level', '--domains', '--reject', '--accept', '--user', '--password'));
+      for (const o of p.values('-O', '--output-document')) {
+        if (o.word !== '-') ctx.out(o, false);
+      }
+      for (const o of p.values('-o', '--output-file', '-a', '--append-output')) ctx.out(o, false);
+      for (const d of p.values('-P', '--directory-prefix')) ctx.out(d, true);
+      return;
+    }
+    default: {
+      if (PYTHON.test(name)) {
+        pythonOutputs(args, ctx);
+        return;
+      }
+      if (SHELLS.has(name) && depth < MAX_NESTING) {
+        // `bash -c '...'` / `sh -lc '...'`: the script runs in the same folder
+        for (let j = 0; j < args.length; j++) {
+          const w = args[j].word;
+          if (/^-[a-z]*c[a-z]*$/.test(w) && args[j + 1]) {
+            if (args[j + 1].safe) ctx.nested(args[j + 1].word);
+            return;
+          }
+          if (!w.startsWith('-')) return;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * `npx create-vite my-app`, `npx tsc --outDir dist`. The arguments are read as written: the
+ * folder of a create- package is the word right after it, or nothing.
+ */
+function runPackage(args, ctx, depth) {
+  let j = 0;
+  while (j < args.length && args[j].word.startsWith('-')) {
+    const w = args[j].word;
+    if (w === '-c' || w === '--call') return;
+    j += w === '-p' || w === '--package' ? 2 : 1;
+  }
+  const pkg = args[j];
+  if (!pkg || !pkg.safe) return;
+  const rest = args.slice(j + 1);
+  if (CREATE_PACKAGE.test(pkg.word)) {
+    const dir = rest[0];
+    if (dir && !dir.word.startsWith('-')) ctx.out(dir, true);
+    return;
+  }
+  const bare = pkg.word.replace(/(.)@[^/@]*$/, '$1');
+  if (bare === 'tsc' || bare === 'typescript') {
+    commandOutputs([{ word: 'tsc', safe: true }, ...rest], ctx, depth);
+  }
+}
+
+function pipOutputs(args, ctx) {
+  const p = parseArgs(args, opts('-t', '--target', '-r', '--requirement', '-c', '--constraint', '-i', '--index-url', '--extra-index-url', '-e', '--editable', '--prefix', '--root', '--python', '--cache-dir', '-f', '--find-links'));
+  if (p.positionals[0]?.word !== 'install') return;
+  for (const t of p.values('-t', '--target')) ctx.out(t, true);
+}
+
+function pythonOutputs(args, ctx) {
+  const m = args.findIndex((a) => a.word === '-m');
+  if (m === -1 || !args[m + 1]) return;
+  const mod = args[m + 1].word;
+  const rest = args.slice(m + 2);
+  if (mod === 'venv' || mod === 'virtualenv') {
+    const p = parseArgs(rest, opts('--prompt', '-p', '--python'));
+    for (const a of p.positionals) ctx.out(a, true);
+  } else if (mod === 'pip') {
+    pipOutputs(rest, ctx);
+  }
+}
+
+/** `tar -xzf a.tgz -C dir` extracts into dir; `tar -czf out.tgz src` writes out.tgz. */
+function tarOutputs(args, ctx) {
+  let extract = false;
+  let create = false;
+  let dir = null;
+  let file = null;
+  const takesValue = new Set(['f', 'C', 'b', 'T', 'X', 'g', 'K', 'N', 'L', 'V', 'F', 'H', 'I']);
+  for (let j = 0; j < args.length; j++) {
+    const w = args[j].word;
+    if (w.startsWith('--')) {
+      const [name, inline] = w.split(/=(.*)/s);
+      const value = inline !== undefined ? { ...args[j], word: inline } : null;
+      if (name === '--extract' || name === '--get') extract = true;
+      else if (name === '--create') create = true;
+      else if (name === '--directory') {
+        dir = value || args[j + 1] || null;
+        if (!value) j += 1;
+      } else if (name === '--file') {
+        file = value || args[j + 1] || null;
+        if (!value) j += 1;
+      }
+      continue;
+    }
+    // Old style: the first argument is a bundle of letters without a dash (`tar xzf a.tgz`)
+    const bundle = w.startsWith('-') ? w.slice(1) : j === 0 && /^[A-Za-z]+$/.test(w) ? w : null;
+    if (bundle === null) continue;
+    let consumed = 0;
+    for (let c = 0; c < bundle.length; c++) {
+      const letter = bundle[c];
+      if (letter === 'x') extract = true;
+      if (letter === 'c') create = true;
+      if (takesValue.has(letter)) {
+        const attached = w.startsWith('-') ? bundle.slice(c + 1) : '';
+        const value = attached ? { ...args[j], word: attached } : args[j + 1 + consumed] || null;
+        if (!attached) consumed += 1;
+        if (letter === 'C') dir = value;
+        if (letter === 'f') file = value;
+        if (attached) break;
+      }
+    }
+    j += consumed;
+  }
+  if (extract && dir) ctx.out(dir, true);
+  if (create && file && file.word !== '-' && !isRemote(file.word)) ctx.out(file, false);
+}
+
+/* ---------------------------------------------------------------- driver */
+
+const isInsideOrSame = (child, parent) => {
+  if (child === parent) return true;
+  const p = parent.endsWith(path.sep) ? parent : parent + path.sep;
+  return child.startsWith(p);
+};
+
+/**
+ * @param {string} command  the command text, as a shell would read it
+ * @param {string|null} cwd the folder it ran in (absolute), or null when unknown
+ * @param {{homeDir?: string|null, isProtected?: (p: string) => boolean}} options
+ * @returns {{path: string, tree: boolean}[]}
+ */
+export function shellOutputs(command, cwd, { homeDir = null, isProtected = null } = {}) {
+  if (typeof command !== 'string' || command.length === 0 || command.length > MAX_COMMAND_CHARS) return [];
+  const startCwd = typeof cwd === 'string' && path.isAbsolute(cwd) ? path.resolve(cwd) : null;
+  const home = typeof homeDir === 'string' && path.isAbsolute(homeDir) ? path.resolve(homeDir) : null;
+  const found = new Map();
+
+  const run = (src, initialCwd, depth) => {
+    let tokens;
+    try {
+      tokens = tokenize(src, home);
+    } catch {
+      return;
+    }
+    let cwdNow = initialCwd;
+    const cwdStack = [];
+    let words = [];
+    let redirects = [];
+
+    const ctx = {
+      homeDir: home,
+      get cwd() {
+        return cwdNow;
+      },
+      setCwd(next) {
+        cwdNow = next;
+      },
+      resolve(word, base = cwdNow) {
+        if (!word || !word.safe || !word.word || isUrl(word.word)) return null;
+        if (path.isAbsolute(word.word)) return path.resolve(word.word);
+        return base ? path.resolve(base, word.word) : null;
+      },
+      out(word, tree, base = cwdNow) {
+        if (!word || !word.safe) return;
+        const v = word.word;
+        if (!v || v === '-' || /^\/dev(\/|$)/.test(v) || /^(nul|con)$/i.test(v) || isUrl(v)) return;
+        const resolved = ctx.resolve(word, base);
+        if (!resolved) return;
+        // Never a root, the folder the command ran in or above it, the home folder or above it
+        if (path.parse(resolved).root === resolved) return;
+        if (cwdNow && isInsideOrSame(cwdNow, resolved)) return;
+        if (base && isInsideOrSame(base, resolved)) return;
+        if (home && isInsideOrSame(home, resolved)) return;
+        if (isProtected && isProtected(resolved)) return;
+        const prev = found.get(resolved);
+        found.set(resolved, { path: resolved, tree: Boolean(tree) || Boolean(prev?.tree) });
+      },
+      nested(script) {
+        run(script, cwdNow, depth + 1);
+      }
+    };
+
+    const flush = () => {
+      for (const r of redirects) {
+        if (!r.target) continue;
+        if (r.redirect === '>&' && (/^\d+$/.test(r.target.word) || r.target.word === '-')) continue;
+        ctx.out(r.target, false);
+      }
+      if (words.length > 0) commandOutputs(words, ctx, depth);
+      words = [];
+      redirects = [];
+    };
+
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (tok.op) {
+        flush();
+        if (tok.op === '(') cwdStack.push(cwdNow);
+        else if (tok.op === ')') cwdNow = cwdStack.length ? cwdStack.pop() : cwdNow;
+        continue;
+      }
+      if (tok.redirect === 'heredoc') continue;
+      if (tok.redirect) {
+        const next = tokens[t + 1];
+        const target = next && next.word !== undefined ? next : null;
+        if (target) t += 1;
+        if (['>', '>>', '>|', '&>', '&>>', '>&'].includes(tok.redirect)) {
+          redirects.push({ redirect: tok.redirect, target });
+        }
+        continue;
+      }
+      words.push(tok);
+    }
+    flush();
+  };
+
+  run(command, startCwd, 0);
+  return [...found.values()];
+}
+
+/** The paths alone (see shellOutputs). */
+export function shellOutputPaths(command, cwd, options = {}) {
+  return shellOutputs(command, cwd, options).map((o) => o.path);
+}
+
+/* ------------------------------------------------------- Codex shell calls */
+
+export const CODEX_SHELL_TOOLS = new Set(['shell', 'shell_command', 'exec_command', 'container.exec', 'local_shell']);
+const shellQuote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+
+/**
+ * The command a Codex shell call runs, as one shell string, with the folder it ran in. An
+ * argument list (`["bash", "-lc", "npm install"]`) is the script after -c, or else the list
+ * quoted word by word. Read only to derive paths (outputs here, Markdown files read in Wrapped); never kept.
+ */
+export function codexShellCommand(payload, args) {
+  const action = payload?.action && typeof payload.action === 'object' ? payload.action : null;
+  const raw = args?.command ?? args?.cmd ?? action?.command ?? null;
+  const workdir = [args?.workdir, args?.working_directory, args?.cwd, action?.working_directory].find((v) => typeof v === 'string') || null;
+  let script = null;
+  if (typeof raw === 'string') script = raw;
+  else if (Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')) {
+    const prog = path.basename(raw[0]);
+    if (prog === 'apply_patch' || prog === 'applypatch') return null;
+    if (['bash', 'sh', 'zsh', 'dash'].includes(prog) && /^-\w*c$/.test(raw[1] || '') && typeof raw[2] === 'string') script = raw[2];
+    else script = raw.map(shellQuote).join(' ');
+  }
+  return script ? { script, workdir } : null;
+}
+
+/* ------------------------------------------------------ Markdown read by shell */
+
+const MARKDOWN_PATH = /\.(md|mdx|mdc|markdown)$/i;
+const MARKDOWN_READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'batcat', 'nl', 'wc', 'view', 'sed', 'awk', 'gawk', 'grep', 'egrep', 'fgrep', 'rg']);
+// The first positional of these is a script or pattern, unless one was given by an option
+const PATTERN_FIRST = {
+  sed: ['-e', '--expression', '-f', '--file'],
+  awk: ['-f', '--file'],
+  gawk: ['-f', '--file'],
+  grep: ['-e', '--regexp', '-f', '--file'],
+  egrep: ['-e', '--regexp', '-f', '--file'],
+  fgrep: ['-e', '--regexp', '-f', '--file'],
+  rg: ['-e', '--regexp', '-f', '--file']
+};
+
+/**
+ * The Markdown files (`.md`, `.mdx`, `.mdc`, `.markdown`) a shell command clearly reads:
+ * named as an argument of `cat`, `head`, `tail`, `sed`, `grep`, … or as `< file`. For Wrapped
+ * only, to see which instructions and skills a session looked at (AGENTS.md rule 6): the
+ * command is read in memory and only the paths leave this function. As conservative as
+ * shellOutputs: no variable, glob or substitution, and a relative path only when the folder
+ * is known. A path here is what the command names, not proof that the file was there.
+ *
+ * @param {string} command
+ * @param {string|null} cwd
+ * @param {{homeDir?: string|null}} options
+ * @returns {string[]}
+ */
+export function shellMarkdownReads(command, cwd, { homeDir = null } = {}) {
+  if (typeof command !== 'string' || command.length === 0 || command.length > MAX_COMMAND_CHARS) return [];
+  const startCwd = typeof cwd === 'string' && path.isAbsolute(cwd) ? path.resolve(cwd) : null;
+  const home = typeof homeDir === 'string' && path.isAbsolute(homeDir) ? path.resolve(homeDir) : null;
+  const found = new Set();
+
+  const run = (src, initialCwd, depth) => {
+    let tokens;
+    try {
+      tokens = tokenize(src, home);
+    } catch {
+      return;
+    }
+    let cwdNow = initialCwd;
+    const cwdStack = [];
+    let words = [];
+    let inputs = [];
+    const resolve = (word) => {
+      if (!word || !word.safe || !word.word || isUrl(word.word)) return null;
+      if (path.isAbsolute(word.word)) return path.resolve(word.word);
+      return cwdNow ? path.resolve(cwdNow, word.word) : null;
+    };
+    const add = (word) => {
+      if (!word || !word.safe || word.word.startsWith('-') || /[*?[\]{}]/.test(word.word) || !MARKDOWN_PATH.test(word.word)) return;
+      const p = resolve(word);
+      if (p) found.add(p);
+    };
+
+    const flush = () => {
+      for (const target of inputs) add(target);
+      const cmd = words.length > 0 ? simpleCommand(words) : null;
+      words = [];
+      inputs = [];
+      if (!cmd) return;
+      const { name, args } = cmd;
+      if (name === 'cd' || name === 'pushd') {
+        const target = args.filter((a) => !a.word.startsWith('-') || a.word === '-')[0];
+        cwdNow = !target || target.word === '-' ? home : resolve(target);
+        return;
+      }
+      if (name === 'popd') {
+        cwdNow = null;
+        return;
+      }
+      if (SHELLS.has(name)) {
+        if (depth >= MAX_NESTING) return;
+        for (let j = 0; j < args.length; j++) {
+          const w = args[j].word;
+          if (/^-[a-z]*c[a-z]*$/.test(w) && args[j + 1]) {
+            if (args[j + 1].safe) run(args[j + 1].word, cwdNow, depth + 1);
+            return;
+          }
+          if (!w.startsWith('-')) return;
+        }
+        return;
+      }
+      if (!MARKDOWN_READERS.has(name)) return;
+      let skipFirst = Boolean(PATTERN_FIRST[name]) && !args.some((a) => {
+        const v = a.word;
+        return PATTERN_FIRST[name].some((o) => v === o || v.startsWith(`${o}=`) || (o.length === 2 && !o.startsWith('--') && v.startsWith(o) && !v.startsWith('--')));
+      });
+      let afterDashes = false;
+      for (const a of args) {
+        if (!afterDashes && a.word === '--') {
+          afterDashes = true;
+          continue;
+        }
+        if (!afterDashes && a.word.startsWith('-')) continue;
+        if (skipFirst) {
+          skipFirst = false;
+          continue;
+        }
+        add(a);
+      }
+    };
+
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (tok.op) {
+        flush();
+        if (tok.op === '(') cwdStack.push(cwdNow);
+        else if (tok.op === ')') cwdNow = cwdStack.length ? cwdStack.pop() : cwdNow;
+        continue;
+      }
+      if (tok.redirect === 'heredoc') continue;
+      if (tok.redirect) {
+        const next = tokens[t + 1];
+        const target = next && next.word !== undefined ? next : null;
+        if (target) t += 1;
+        if (tok.redirect === '<' && target) inputs.push(target);
+        continue;
+      }
+      words.push(tok);
+    }
+    flush();
+  };
+
+  run(command, startCwd, 0);
+  return [...found];
+}

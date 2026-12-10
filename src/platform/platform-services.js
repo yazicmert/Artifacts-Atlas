@@ -70,6 +70,9 @@ function isSameOrInside(candidate, base, separator, ignoreCase) {
 
 export class PlatformServices {
   constructor(options = {}) {
+    // Past this many roots, root checks look up a path's ancestors in an index of the roots
+    // instead of comparing it with each root (same answers; tests compare the two)
+    this.rootIndexMinRoots = 8;
     const rawHome = path.resolve(options.homeDir || os.homedir());
     try {
       this.homeDir = fs.realpathSync(rawHome);
@@ -145,14 +148,58 @@ export class PlatformServices {
   }
 
   /**
-   * A path as the classification rules read it: inside a moved app folder, the same path
-   * under ~/.claude or ~/.codex, so a moved transcript is still a session record.
+   * Every Claude Code config folder in the home folder being read: its own (appHome) first,
+   * then ~/.claude when CLAUDE_CONFIG_DIR moved it, then `~/.claude-<name>` folders people make
+   * for another account (`CLAUDE_CONFIG_DIR=~/.claude-work claude`). The Mac app never sees a
+   * shell's variables, so the others are found by name and layout: a real folder (not a link,
+   * not protected) with a real `projects` folder, which other tools named `.claude-…`
+   * (claude-code-router) do not have. Listed again after two seconds, so a new one is seen.
+   */
+  claudeConfigHomes() {
+    const now = Date.now();
+    if (this.claudeHomesCache && now - this.claudeHomesAt < 2000) return this.claudeHomesCache;
+    const homes = [this.appHome('claude')];
+    let names = [];
+    try {
+      names = fs.readdirSync(this.homeDir).sort();
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      if (name !== '.claude' && !/^\.claude-./.test(name)) continue;
+      const dir = path.join(this.homeDir, name);
+      if (homes.includes(dir) || this.isProtectedSystemPath(dir)) continue;
+      const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+      const projects = st && st.isDirectory() ? fs.lstatSync(path.join(dir, 'projects'), { throwIfNoEntry: false }) : null;
+      if (projects && projects.isDirectory()) homes.push(dir);
+    }
+    this.claudeHomesCache = homes;
+    this.claudeHomesAt = now;
+    return homes;
+  }
+
+  /**
+   * A path as the classification rules read it: inside a moved app folder or another Claude
+   * Code config folder, the same path under ~/.claude or ~/.codex, so a transcript there is
+   * still a session record and a skill there is still kept.
    */
   logicalPath(p) {
     const overrides = this.appHomeOverrides();
     for (const [id, dir] of Object.entries(overrides)) {
       if (p === dir || p.startsWith(dir + path.sep)) {
         return path.join(this.homeDir, id === 'codex' ? '.codex' : '.claude') + p.slice(dir.length);
+      }
+    }
+    if (!this.claudeHomePath) {
+      this.claudeHomePath = path.join(this.homeDir, '.claude');
+      this.claudeSiblingPrefix = `${this.claudeHomePath}-`;
+    }
+    const claudeHome = this.claudeHomePath;
+    if (p.startsWith(this.claudeSiblingPrefix)) {
+      for (const dir of this.claudeConfigHomes()) {
+        if (dir !== claudeHome && p.startsWith(dir + path.sep)) {
+          return claudeHome + p.slice(dir.length);
+        }
       }
     }
     return p;
@@ -204,12 +251,57 @@ export class PlatformServices {
     }
   }
 
+  /** Roots by path, normalized and real, each with its first position in the list. */
+  rootIndex(authorizedRoots) {
+    this.memoRealPath('/');
+    if (!this.rootIndexes || this.rootIndexesAt !== this.realMemoAt) {
+      this.rootIndexes = new WeakMap();
+      this.rootIndexesAt = this.realMemoAt;
+    }
+    let ix = this.rootIndexes.get(authorizedRoots);
+    if (!ix) {
+      ix = { norm: new Map(), real: new Map(), normRoots: [] };
+      authorizedRoots.forEach((root, i) => {
+        const n = path.resolve(root);
+        const r = this.memoRealPath(n);
+        ix.normRoots.push(n);
+        if (!ix.norm.has(n)) ix.norm.set(n, i);
+        if (!ix.real.has(r)) ix.real.set(r, i);
+      });
+      this.rootIndexes.set(authorizedRoots, ix);
+    }
+    return ix;
+  }
+
+  /** Smallest list position among roots that are `p` or one of its ancestors (not '/', as before). */
+  firstRootOf(p, map) {
+    let best = Infinity;
+    let cur = p;
+    for (;;) {
+      const i = map.get(cur);
+      if (i !== undefined && i < best && (cur !== path.parse(cur).root || cur === p)) best = i;
+      const cut = cur.lastIndexOf(path.sep);
+      if (cut <= 0) break;
+      cur = cur.slice(0, cut);
+    }
+    return best;
+  }
+
   /**
    * Checks whether a candidate path is within at least one authorized root directory.
    */
   isWithinAuthorizedRoots(candidatePath, authorizedRoots = []) {
     const normalizedCandidate = path.resolve(candidatePath);
     const realCandidate = this.resolveRealPathSafe(candidatePath);
+    if (!isWindowsPath(normalizedCandidate) && authorizedRoots.length > this.rootIndexMinRoots) {
+      const ix = this.rootIndex(authorizedRoots);
+      return (
+        this.firstRootOf(normalizedCandidate, ix.norm) !== Infinity ||
+        this.firstRootOf(normalizedCandidate, ix.real) !== Infinity ||
+        this.firstRootOf(realCandidate, ix.norm) !== Infinity ||
+        this.firstRootOf(realCandidate, ix.real) !== Infinity
+      );
+    }
     for (const root of authorizedRoots) {
       const normalizedRoot = path.resolve(root);
       const realRoot = this.memoRealPath(normalizedRoot);
@@ -271,6 +363,19 @@ export class PlatformServices {
     }
 
     return false;
+  }
+
+  /**
+   * For a child of a folder that is itself allowed (not protected): only an exact match on a
+   * protected path (or the home folder) can make the child protected, because anything strictly
+   * inside a protected path has a protected parent. Windows paths keep the full check.
+   */
+  isProtectedChildPath(childPath) {
+    if (isWindowsPath(childPath)) return this.isProtectedSystemPath(childPath);
+    if (!this.exactProtected) {
+      this.exactProtected = new Set([...SYSTEM_PROTECTED_PREFIXES, this.homeDir, ...HOME_PROTECTED_RELATIVES.map((rel) => path.join(this.homeDir, rel))]);
+    }
+    return this.exactProtected.has(childPath);
   }
 
   /**
@@ -367,8 +472,8 @@ export class PlatformServices {
    * check per file. Links and protected places go through inspectEntry as before.
    */
   inspectChild(parentRealPath, name, authorizedRoots = []) {
-    const childPath = path.join(parentRealPath, name);
-    if (this.isProtectedSystemPath(childPath)) {
+    const childPath = parentRealPath.endsWith(path.sep) ? parentRealPath + name : parentRealPath + path.sep + name;
+    if (this.isProtectedChildPath(childPath)) {
       return { allowed: false, reason: 'PROTECTED_SYSTEM_PATH', absPath: childPath };
     }
     let lstat;
@@ -400,7 +505,13 @@ export class PlatformServices {
   hasSymlinkedAncestor(targetPath, authorizedRoots = []) {
     const absTarget = path.resolve(targetPath);
     const realTarget = this.resolveRealPathSafe(targetPath);
-    const matchingRoot = authorizedRoots
+    let fast;
+    if (!isWindowsPath(absTarget) && authorizedRoots.length > this.rootIndexMinRoots) {
+      const ix = this.rootIndex(authorizedRoots);
+      const i = Math.min(this.firstRootOf(absTarget, ix.norm), this.firstRootOf(realTarget, ix.real));
+      fast = i === Infinity ? null : ix.normRoots[i];
+    }
+    const matchingRoot = fast !== undefined ? fast : authorizedRoots
       .map((r) => path.resolve(r))
       .find((r) => {
         const realRoot = this.memoRealPath(r);
@@ -527,6 +638,8 @@ export class PlatformServices {
    * (directory, or gitfile for worktrees/submodules), or null. Uses lstat only.
    */
   findGitRepositoryRoot(startDir, cache = null) {
+    // A cache key is a resolved path, so a folder found as it is needs no resolving
+    if (cache && cache.has(startDir)) return cache.get(startDir);
     const visited = [];
     let current = path.resolve(startDir);
     let found = null;
@@ -537,11 +650,13 @@ export class PlatformServices {
       }
       visited.push(current);
       try {
-        fs.lstatSync(path.join(current, '.git'));
-        found = current;
-        break;
+        // Nothing here comes back as undefined instead of an error, which costs far less
+        if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false })) {
+          found = current;
+          break;
+        }
       } catch {
-        // No .git here; keep walking up
+        // Not readable here; keep walking up
       }
       const parent = path.dirname(current);
       if (parent === current) {

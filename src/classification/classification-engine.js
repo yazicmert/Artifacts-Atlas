@@ -1,4 +1,5 @@
 import { keptFolderInAppHome, keptFolderDescription, isAppHomeTopLevelFile } from './app-folders.js';
+import { CLAUDE_JSON_COPY } from '../discovery/claude-config.js';
 import {
   ArtifactType,
   RiskCategory,
@@ -111,12 +112,26 @@ const APP_CONTAINER_CACHE_DIRS = [
   '/component_crx_cache/'
 ];
 
+/**
+ * The origin the risk rules may rely on. A link that comes only from a command a session ran
+ * (a path it named as output, AGENTS.md rule 3) is shown, but it never makes a file safer to
+ * remove: for risk it counts as unknown, so such a file is classified as it was without it.
+ */
+export function originForRisk(artifact) {
+  return artifact.provenanceBasis === 'SHELL_OUTPUT' ? ProvenanceConfidence.UNKNOWN : artifact.provenanceConfidence;
+}
+
 export function isAppContainerCachePath(lowerPath) {
-  const container = APP_CONTAINER_MARKERS.map((m) => lowerPath.indexOf(m)).filter((i) => i >= 0);
-  if (container.length === 0) {
+  // The first place any container marker appears (a loop: this runs for many files)
+  let first = -1;
+  for (const marker of APP_CONTAINER_MARKERS) {
+    const at = lowerPath.indexOf(marker);
+    if (at >= 0 && (first < 0 || at < first)) first = at;
+  }
+  if (first < 0) {
     return false;
   }
-  const insideContainer = lowerPath.slice(Math.min(...container));
+  const insideContainer = lowerPath.slice(first);
   return APP_CONTAINER_CACHE_DIRS.some((dir) => insideContainer.includes(dir));
 }
 
@@ -208,8 +223,12 @@ export class ClassificationEngine {
     const insideProject = Boolean(gitRepositoryRoot || artifact.workspaceId);
     const escalations = [];
 
-    if (artifact.provenanceConfidence === ProvenanceConfidence.UNKNOWN) {
-      escalations.push('its provenance is UNKNOWN');
+    if (originForRisk(artifact) === ProvenanceConfidence.UNKNOWN) {
+      escalations.push(
+        artifact.provenanceBasis === 'SHELL_OUTPUT'
+          ? 'its only link to a session is a command the session ran'
+          : 'its provenance is UNKNOWN'
+      );
     }
     if ((artifact.sharedDependencyIndicators || []).length > 0 || (artifact.sessionIds || []).length > 1) {
       escalations.push('it is shared across hardlinks or multiple sessions');
@@ -271,6 +290,18 @@ export class ClassificationEngine {
       };
     }
 
+    // 2b. Copies Claude Code leaves of ~/.claude.json (a backup, a half-finished save) hold the
+    // same MCP server keys and account details as the file itself -> PROTECTED like it
+    if (CLAUDE_JSON_COPY.test(fileName)) {
+      return {
+        artifactType: ArtifactType.USER_CONTENT,
+        riskCategory: RiskCategory.PROTECTED,
+        explanation:
+          'A copy Claude Code made of its settings file (.claude.json): it can hold MCP server keys and your account details.',
+        consequences: 'Removing it loses that copy of your settings and of the keys in it.'
+      };
+    }
+
     // 3. Configuration files -> PROTECTED
     if (CONFIG_FILENAMES.has(lowerName)) {
       return {
@@ -310,7 +341,8 @@ export class ClassificationEngine {
     if (
       (isSessionDir && (ext === '.jsonl' || lowerName === 'composerdata.json')) ||
       isSessionStore ||
-      artifact.evidence.some((e) => e.ruleId === 'provenance.verified.session_transcript')
+      // A session's record, verified or only recognised by its shape, is never easy to remove
+      artifact.evidence.some((e) => e.ruleId === 'provenance.verified.session_transcript' || e.ruleId === 'provenance.inferred.session_record')
     ) {
       return {
         artifactType: ArtifactType.SESSION_HISTORY,
@@ -441,7 +473,7 @@ export class ClassificationEngine {
         isDedicatedLogDir &&
         !hasSharedDeps &&
         !isMultiSession &&
-        artifact.provenanceConfidence !== ProvenanceConfidence.UNKNOWN;
+        originForRisk(artifact) !== ProvenanceConfidence.UNKNOWN;
 
       return {
         artifactType: ArtifactType.LOG,
@@ -473,7 +505,7 @@ export class ClassificationEngine {
         isDedicatedTempDir &&
         !hasSharedDeps &&
         !isMultiSession &&
-        artifact.provenanceConfidence !== ProvenanceConfidence.UNKNOWN;
+        originForRisk(artifact) !== ProvenanceConfidence.UNKNOWN;
 
       return {
         artifactType: ArtifactType.TEMP_FILE,
@@ -519,12 +551,13 @@ export class ClassificationEngine {
     // data). This rule only raises protection: without a recorded origin it is PROTECTED, and
     // a file a session recorded stays reviewable but is never LOW.
     if (artifact.workspaceId) {
-      const confidence = artifact.provenanceConfidence;
+      const confidence = originForRisk(artifact);
       return {
         artifactType: ArtifactType.USER_CONTENT,
         riskCategory: confidence === ProvenanceConfidence.UNKNOWN ? RiskCategory.PROTECTED : RiskCategory.REVIEW,
-        explanation:
-          confidence === ProvenanceConfidence.VERIFIED
+        explanation: artifact.provenanceBasis === 'SHELL_OUTPUT'
+          ? 'File in a project folder that a command a session ran names as its output, so likely made with the app. Only a write tool call is a record; project files are your work, so it stays protected.'
+          : confidence === ProvenanceConfidence.VERIFIED
             ? 'File in a project folder that an AI session created or changed. Kept for review because project files are your work, not the application\'s.'
             : confidence === ProvenanceConfidence.INFERRED
               ? 'File in a project folder that is likely related to this application. Kept for review because project files are your work.'
@@ -537,7 +570,7 @@ export class ClassificationEngine {
     return {
       artifactType: ArtifactType.UNKNOWN,
       riskCategory:
-        artifact.provenanceConfidence === ProvenanceConfidence.UNKNOWN || hasSharedDeps
+        originForRisk(artifact) === ProvenanceConfidence.UNKNOWN || hasSharedDeps
           ? RiskCategory.HIGH
           : RiskCategory.REVIEW,
       explanation:

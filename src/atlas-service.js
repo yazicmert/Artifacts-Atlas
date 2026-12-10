@@ -35,6 +35,11 @@ import { computePromptCosts } from './graph/prompt-costs.js';
 import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
+import { buildWrapped } from './insights/prompt-flow.js';
+import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
+import { recordsOfSession } from './adapters/record-formats.js';
+import { combinedDefinitions } from './adapters/app-definitions.js';
+import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
 // summaries, and a listed file takes about 2 KB of memory, so a million files fit well within
@@ -46,7 +51,7 @@ export const DEFAULT_MAX_FILES = Infinity;
 export const MAX_RECORDED_FILES = 50000;
 
 /** Titles the adapters make up from a session ID when the record names none. */
-const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|Session) \S+$/;
+const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|Cursor Agent|Session) \S+$/;
 
 export class ArtifactAtlasService {
   constructor(options = {}) {
@@ -58,6 +63,10 @@ export class ArtifactAtlasService {
       tempBases: options.tempBases
     });
     this.adapterRegistry = new AdapterRegistry();
+    // The user's own definitions of where other apps keep their session records (app-definitions.js)
+    this.definitionsDir = options.definitionsDir || null;
+    // The definitions the active scan read its records by: Wrapped and the first prompt use the same
+    this.scanDefinitions = null;
     this.applicationDiscovery = new ApplicationDiscovery({
       platformServices: this.platformServices,
       adapterRegistry: this.adapterRegistry
@@ -189,7 +198,8 @@ export class ArtifactAtlasService {
 
     // Session records are read a transcript at a time where the adapter can, so a large
     // history shows its progress and Cancel answers while it is read
-    const recordArgs = { application, authorizedRoots: candidateRoots, platformServices: this.platformServices };
+    const definitions = this.appDefinitions().definitions;
+    const recordArgs = { application, authorizedRoots: candidateRoots, platformServices: this.platformServices, definitions };
     this.lastProgress = { phase: 'records', recordsDone: 0, recordBytes: 0 };
     let parsedRecords = { workspaces: [], sessions: [], operations: [], malformedRecords: [] };
     if (application && typeof adapter.parseProvenanceRecordsAsync === 'function') {
@@ -223,6 +233,7 @@ export class ArtifactAtlasService {
       }
     }
     const recordedFiles = new Set();
+    const checkedTargets = new Set();
     for (const op of parsedRecords.operations) {
       const target = op.targetPath;
       // Only files a session wrote are read in project folders; a file it only read is the
@@ -236,6 +247,8 @@ export class ArtifactAtlasService {
         continue;
       }
       const resolved = path.resolve(target);
+      if (checkedTargets.has(resolved)) continue;
+      checkedTargets.add(resolved);
       if (this.platformServices.isProtectedSystemPath(resolved)) {
         continue;
       }
@@ -319,7 +332,9 @@ export class ArtifactAtlasService {
       application,
       workspaces,
       sessions: parsedRecords.sessions,
-      operations: parsedRecords.operations
+      operations: parsedRecords.operations,
+      // Measured dependency and Git folders a command's output covers get its session IDs
+      bulkFolders: scan.bulkFolders || []
     });
 
     await enterPhase('classifying');
@@ -339,7 +354,8 @@ export class ArtifactAtlasService {
       artifacts: classificationResult.artifacts,
       artifactGroups: classificationResult.artifactGroups,
       provenanceEdges: provenanceResult.provenanceEdges,
-      unknownOriginNodeId: provenanceResult.unknownOriginNodeId
+      unknownOriginNodeId: provenanceResult.unknownOriginNodeId,
+      bulkFolders: scan.bulkFolders || []
     });
 
     await enterPhase('saving');
@@ -358,6 +374,7 @@ export class ArtifactAtlasService {
       recommendations: classificationResult.recommendations
     });
 
+    this.scanDefinitions = definitions;
     this.activeState = {
       application,
       workspaces,
@@ -375,12 +392,6 @@ export class ArtifactAtlasService {
       authorizedRoots,
       isDemoEnvironment: this.activeState.isDemoEnvironment
     };
-
-    // The file index is written after the result is shown, in pieces; a newer scan stops it
-    const indexToken = (this.indexToken = (this.indexToken || 0) + 1);
-    this.indexWrite = this.sqliteStore
-      .saveArtifactIndex(scan.applicationId, classificationResult.artifacts, { isCurrent: () => this.indexToken === indexToken })
-      .catch(() => false);
 
     // What each session left behind (numbers only)
     this.activeState.promptCosts = computePromptCosts(this.activeState);
@@ -532,7 +543,13 @@ export class ArtifactAtlasService {
     const roots = this.activeState.authorizedRoots || [];
     const inScope =
       session && session.sourcePath && this.platformServices.isWithinAuthorizedRoots(session.sourcePath, roots);
-    return inScope ? readSessionFirstPrompt(session) : { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
+    if (!inScope) return { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
+    // A record recognised by its shape or a definition is read the way the scan recognised it
+    if (session.recordSource) {
+      const records = recordsOfSession(session, { definitions: this.scanDefinitions || undefined });
+      return records ? readSessionFirstPrompt(session, { records }) : { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
+    }
+    return readSessionFirstPrompt(session);
   }
 
   /**
@@ -961,6 +978,99 @@ export class ArtifactAtlasService {
     return { restored, kept, quarantine: this.quarantineView() };
   }
 
+  /**
+   * Wrapped for the active scan: how the work in its sessions went (see prompt-flow.js). The
+   * transcripts are read now, only from inside the folders this scan covered; prompt excerpts
+   * and words are on the result for the window and kept nowhere (AGENTS.md rule 6).
+   * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project.
+   */
+  async wrappedView({ from = null, to = null, projectPath = null, signal = null } = {}) {
+    const roots = this.activeState.authorizedRoots || [];
+    const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
+    const sessions = (this.activeState.sessions || []).filter((s) => {
+      if (!s.sourcePath || !this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots)) return false;
+      if (!projectPath) return true;
+      const ws = workspaces.get(s.workspaceId);
+      return Boolean(ws && ws.canonicalPath === projectPath);
+    });
+    // Cursor keeps its chats in its global state database, next to the workspace files that
+    // list them; read only when that database is inside the folders this scan read
+    const cursorDb = new Map();
+    // Its agent transcript (~/.cursor/projects/…/agent-transcripts) is read when the database
+    // does not have the chat, or for a chat only the transcript records
+    const cursorOf = (s) => {
+      if (s.adapterId !== 'cursor-ide') return null;
+      let dbPath = cursorGlobalDbFor(s.sourcePath);
+      if (dbPath && !cursorDb.has(dbPath)) {
+        const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
+        cursorDb.set(dbPath, Boolean(st && st.isFile() && this.platformServices.isWithinAuthorizedRoots(dbPath, roots)));
+      }
+      if (dbPath && !cursorDb.get(dbPath)) dbPath = null;
+      const candidate = isCursorAgentTranscript(s.sourcePath) ? s.sourcePath : s.transcriptPath;
+      const transcriptPath = candidate && isCursorAgentTranscript(candidate) && this.platformServices.isWithinAuthorizedRoots(candidate, roots) ? candidate : null;
+      if (!dbPath && !transcriptPath) return null;
+      const ws = workspaces.get(s.workspaceId);
+      return { dbPath, transcriptPath, cwd: ws ? ws.canonicalPath : null };
+    };
+    const wrapped = await buildWrapped(
+      sessions.map((s) => ({
+        ...s,
+        cursor: cursorOf(s),
+        // An application without an adapter: its records, read as the scan recognised them
+        readRecords: s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
+        // A title made up from the session ID says nothing; the window names it by its prompt
+        title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
+      })),
+      { platformServices: this.platformServices, signal, from, to }
+    );
+    // Projects: the sessions' folders, with their totals
+    const byProject = new Map();
+    for (const flow of wrapped.sessions) {
+      const ws = workspaces.get(flow.workspaceId);
+      flow.project = ws ? { name: ws.name, path: ws.canonicalPath } : null;
+      const key = ws ? ws.canonicalPath : '';
+      const p = byProject.get(key) || { id: ws ? ws.id : null, name: ws ? ws.name : null, path: ws ? ws.canonicalPath : null, sessions: 0, prompts: 0, steps: 0, corrections: 0, filesWritten: 0, filesKept: 0, activeMs: 0 };
+      p.sessions += 1;
+      p.prompts += flow.numbers.promptCount;
+      p.steps += flow.numbers.stepCount;
+      p.corrections += flow.numbers.corrections;
+      p.filesWritten += flow.numbers.filesWritten;
+      p.filesKept += flow.numbers.filesKept;
+      p.activeMs += flow.numbers.activeMs;
+      byProject.set(key, p);
+    }
+    wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
+    wrapped.application = this.activeState.application ? { name: this.activeState.application.name } : null;
+    wrapped.period = { from, to };
+    // Where the app's skills came from: only config folders this scan was allowed to read
+    const configHomes = [...this.platformServices.claudeConfigHomes(), this.platformServices.appHome('codex')].filter((home) =>
+      this.platformServices.isWithinAuthorizedRoots(home, roots)
+    );
+    // Markdown files are shown by a name, never by their full path: inside a project, the
+    // project's name and the path in it; inside the home folder, ~/ and the path in it
+    const places = (this.activeState.workspaces || [])
+      .filter((w) => w.canonicalPath)
+      .sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
+    const home = this.platformServices.homeDir;
+    const shownName = (p) => {
+      const inside = (dir) => dir && (p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
+      const ws = places.find((w) => inside(w.canonicalPath));
+      if (ws) return [ws.name, ...path.relative(ws.canonicalPath, p).split(path.sep)].join('/');
+      if (home && inside(home)) return ['~', ...path.relative(home, p).split(path.sep)].join('/');
+      return path.basename(p);
+    };
+    for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
+    wrapped.skillSources = skillUseBySource(wrapped.numbers.skills, readSkillSources(configHomes), {
+      projects: (this.activeState.workspaces || []).map((w) => ({ name: w.name, path: w.canonicalPath }))
+    });
+    return wrapped;
+  }
+
+  /** The shipped definitions and the user's own, read now; files that did not validate, with why. */
+  appDefinitions() {
+    return combinedDefinitions(this.definitionsDir);
+  }
+
   rebuildActiveGraph() {
     if (!this.activeState.artifacts) {
       return;
@@ -980,7 +1090,8 @@ export class ArtifactAtlasService {
       artifacts: this.activeState.artifacts,
       artifactGroups: this.activeState.artifactGroups,
       provenanceEdges: this.activeState.provenanceEdges,
-      unknownOriginNodeId: this.activeState.unknownOriginNodeId
+      unknownOriginNodeId: this.activeState.unknownOriginNodeId,
+      bulkFolders: this.activeState.scan?.bulkFolders || []
     });
   }
 }

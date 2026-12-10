@@ -245,13 +245,24 @@ const MIGRATIONS = [
   {
     // Evidence, provenance edges and cleanup recommendations are kept in memory for the scan
     // shown; nothing reads them back, and writing one row per file to each made a large scan
-    // slow. Their old rows are dropped. The file index (artifacts) stays.
+    // slow. Their old rows are dropped. (The file index went in migration 9.)
     version: 8,
     name: '008_drop_per_file_derived_rows',
     sql: `
       DELETE FROM evidence;
       DELETE FROM provenance_edges;
       DELETE FROM cleanup_recommendations;
+    `
+  },
+  {
+    // The file index was written after every scan (one row per file, hundreds of MB for a large
+    // scan) and never read back: the scan shown lives in memory and the Quarantine keeps its own
+    // rows and manifests. The table goes; the space is given back once (vacuumAfterDrop).
+    version: 9,
+    name: '009_drop_file_index',
+    sql: `
+      DROP INDEX IF EXISTS idx_artifacts_canonical_path;
+      DROP TABLE IF EXISTS artifacts;
     `
   }
 ];
@@ -323,10 +334,12 @@ export class SQLiteStore {
     const appliedRows = this.db.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all();
     const appliedVersions = new Set(appliedRows.map((r) => Number(r.version)));
 
+    let droppedFileIndex = false;
     for (const migration of MIGRATIONS) {
       if (appliedVersions.has(migration.version)) {
         continue;
       }
+      if (migration.version === 9) droppedFileIndex = true;
       this.db.exec('BEGIN TRANSACTION;');
       try {
         this.db.exec(migration.sql);
@@ -338,6 +351,18 @@ export class SQLiteStore {
         this.db.exec('ROLLBACK;');
         throw err;
       }
+    }
+    if (droppedFileIndex) this.vacuumAfterDrop();
+  }
+
+  /** Gives the space of dropped rows back to the disk, once, when there is much of it. */
+  vacuumAfterDrop() {
+    try {
+      const free = Number(this.db.prepare('PRAGMA freelist_count').get()?.freelist_count || 0);
+      const pageSize = Number(this.db.prepare('PRAGMA page_size').get()?.page_size || 4096);
+      if (free * pageSize >= 8 * 1024 * 1024) this.db.exec('VACUUM;');
+    } catch {
+      // Space not given back now: SQLite reuses the free pages for new rows
     }
   }
 
@@ -507,7 +532,7 @@ export class SQLiteStore {
         );
       }
 
-      // The file index (artifacts) is written afterwards, in pieces: saveArtifactIndex
+      // No file index: the scan shown is kept in memory (see migration 9)
       void artifacts;
       // Evidence, edges and recommendations stay in memory (see migration 8)
       void evidence;
@@ -523,72 +548,6 @@ export class SQLiteStore {
   }
 
   /** Several entries in one transaction (emptying the Quarantine can touch thousands). */
-  /**
-   * The file index of one app's newest scan: its old rows go, then the new ones, written in
-   * pieces of `chunk` rows, one transaction each, with a pause between them so the app answers
-   * while a large scan's index is written. `isCurrent()` false stops it (a newer scan started).
-   */
-  async saveArtifactIndex(applicationId, artifacts, { chunk = 20000, isCurrent = () => true } = {}) {
-    const artStmt = this.db.prepare(`
-        INSERT OR REPLACE INTO artifacts (
-          id, schema_version, name, canonical_path, parent_dir, extension,
-          is_directory, size_bytes, physical_inode_key, hardlink_count, mode,
-          created_at, modified_at, mtime_ms, artifact_type, application_id,
-          workspace_id, group_id, session_ids_json, operation_ids_json,
-          provenance_confidence, cleanup_classification, cleanup_explanation,
-          deletion_consequences, shared_dependency_indicators_json, scan_id, quarantined
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-    if (applicationId) this.db.prepare('DELETE FROM artifacts WHERE application_id = ?').run(applicationId);
-    for (let i = 0; i < artifacts.length; i += chunk) {
-      if (!isCurrent()) return false;
-      this.db.exec('BEGIN TRANSACTION;');
-      try {
-        for (const art of artifacts.slice(i, i + chunk)) {
-          artStmt.run(
-            art.id,
-            art.schemaVersion,
-            art.name,
-            art.canonicalPath,
-            art.parentDir,
-            art.extension,
-            art.isDirectory ? 1 : 0,
-            art.sizeBytes,
-            art.physicalInodeKey,
-            art.hardlinkCount,
-            art.mode,
-            art.createdAt,
-            art.modifiedAt,
-            art.mtimeMs,
-            art.artifactType,
-            art.applicationId,
-            art.workspaceId,
-            art.groupId,
-            JSON.stringify(art.sessionIds || []),
-            JSON.stringify(art.operationIds || []),
-            art.provenanceConfidence,
-            art.cleanupClassification,
-            art.cleanupExplanation,
-            art.deletionConsequences,
-            JSON.stringify(art.sharedDependencyIndicators || []),
-            art.scanId,
-            art.quarantined ? 1 : 0
-          );
-        }
-        this.db.exec('COMMIT;');
-      } catch (err) {
-        try {
-          this.db.exec('ROLLBACK;');
-        } catch {
-          // Closed meanwhile
-        }
-        return false;
-      }
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    return true;
-  }
-
   saveQuarantineEntries(entries) {
     this.db.exec('BEGIN TRANSACTION;');
     try {
@@ -650,11 +609,6 @@ export class SQLiteStore {
           entry.scheduledBy || null,
           entry.neededAgainAt || null
         );
-
-      this.db
-        .prepare('UPDATE artifacts SET quarantined = ? WHERE id = ?')
-        // A file emptied from the Quarantine is gone, so it stays out of the scan as well
-        .run(entry.status === 'QUARANTINED' || entry.status === 'PURGED' ? 1 : 0, entry.artifactId);
   }
 
   listQuarantineEntries(statusFilter = null) {

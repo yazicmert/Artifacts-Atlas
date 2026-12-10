@@ -1,0 +1,227 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  analyzeSessionFlow,
+  buildWrapped,
+  numbersOnly,
+  isCorrectionPrompt,
+  contentWords,
+  fold
+} from '../src/insights/prompt-flow.js';
+
+const SID = '11111111-2222-4333-8444-555555555555';
+
+function writeTranscript(dir, project) {
+  const login = path.join(project, 'src', 'login.tsx');
+  const readme = path.join(project, 'README.md');
+  const notes = path.join(project, 'notes.md');
+  fs.mkdirSync(path.dirname(login), { recursive: true });
+  const at = (min) => new Date(Date.UTC(2026, 11, 1, 10, min)).toISOString();
+  let msg = 0;
+  const user = (min, content, extra = {}) => ({ type: 'user', sessionId: SID, cwd: project, timestamp: at(min), message: { role: 'user', content }, ...extra });
+  const assistant = (min, blocks, usage = { input_tokens: 100, output_tokens: 50 }) => ({
+    type: 'assistant',
+    sessionId: SID,
+    cwd: project,
+    timestamp: at(min),
+    message: { id: `msg_${++msg}`, role: 'assistant', model: 'claude-test', content: blocks, usage }
+  });
+  const tool = (id, name, input) => ({ type: 'tool_use', id, name, input });
+  const result = (min, id, isError = false) => user(min, [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: 'x' }]);
+  const reply = { ...assistant(6, [tool('t4', 'Edit', { file_path: login })]) };
+  const records = [
+    // Step 1: a login page, corrected twice and interrupted once
+    user(0, 'Login sayfası ekle, src/login.tsx içinde olsun'),
+    assistant(1, [tool('t1', 'Write', { file_path: login, content: 'SECRET_CONTENT_NOT_KEPT' })]),
+    result(1, 't1'),
+    user(2, 'Olmadı, buton mobilde görünmüyor'),
+    assistant(3, [tool('t2', 'Edit', { file_path: login, old_string: 'a', new_string: 'b' })]),
+    result(3, 't2', true),
+    assistant(4, [tool('t3', 'Bash', { command: 'npm run build > PRIVATE_COMMAND_OUT.txt' })]),
+    user(4, [{ type: 'text', text: '[Request interrupted by user for tool use]' }]),
+    user(5, 'Hâlâ aynı, dark mode da bozuk'),
+    reply,
+    // The same reply written as a second record: its usage is counted once
+    { ...reply, message: { ...reply.message, content: [{ type: 'text', text: 'done' }] } },
+    result(6, 't4'),
+    // Step 2: new work
+    user(30, 'Şimdi README yaz'),
+    assistant(31, [tool('t5', 'Write', { file_path: readme }), tool('t6', 'Write', { file_path: 'notes.md' })]),
+    user(32, 'devam'),
+    // A subagent's record and another session's record are not this session's prompts
+    { ...user(33, 'SUBAGENT PROMPT'), isSidechain: true },
+    { ...user(34, 'OTHER SESSION PROMPT'), sessionId: 'other' }
+  ];
+  const file = path.join(dir, `${SID}.jsonl`);
+  fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n{broken line\n');
+  // login.tsx is as the session left it; notes.md was changed a day later; README.md is gone
+  fs.writeFileSync(login, 'x');
+  const t = new Date(Date.UTC(2026, 11, 1, 10, 6));
+  fs.utimesSync(login, t, t);
+  fs.writeFileSync(notes, 'y');
+  const later = new Date(Date.UTC(2026, 11, 2, 10, 0));
+  fs.utimesSync(notes, later, later);
+  return { file, login, readme, notes };
+}
+
+test('correction markers: clear wording only, in Turkish and English, any case or accents', () => {
+  assert.equal(isCorrectionPrompt('HÂLÂ çalışmıyor'), true);
+  assert.equal(isCorrectionPrompt('olmadı tekrar dene'), true);
+  assert.equal(isCorrectionPrompt('It still crashes'), true);
+  assert.equal(isCorrectionPrompt("That's not what I asked"), true);
+  assert.equal(isCorrectionPrompt('Fix the login bug'), false);
+  assert.equal(isCorrectionPrompt('Add a stillness animation'), false, 'whole words only');
+  assert.equal(fold('İSTANBUL Işık'), 'istanbul isik');
+});
+
+test('content words: no stopwords or markers, file names kept whole', () => {
+  const words = contentWords('Olmadı, lütfen src/login.tsx dosyasında butonu düzelt ve hala mobilde');
+  assert.ok(words.has('login.tsx'));
+  assert.ok(words.has('mobilde'));
+  assert.ok(!words.has('olmadi'));
+  assert.ok(!words.has('hala'));
+  assert.ok(!words.has('lutfen'));
+});
+
+test('a session flow: steps, corrections, interruptions, errors, outcomes and added words', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-flow-'));
+  try {
+    const project = path.join(root, 'proj');
+    const t = writeTranscript(root, project);
+    const flow = analyzeSessionFlow(t.file, { sessionId: SID });
+
+    assert.equal(flow.numbers.promptCount, 5, 'the interruption, the subagent and the other session are not prompts');
+    assert.equal(flow.numbers.stepCount, 2);
+    const [first, second] = flow.steps;
+    assert.equal(first.numbers.prompts, 3);
+    assert.equal(first.numbers.corrections, 2);
+    assert.equal(first.numbers.interrupts, 1);
+    assert.equal(first.numbers.toolErrors, 1);
+    assert.equal(first.numbers.repeatEdits, 2, 'login.tsx was written three times');
+    assert.equal(first.numbers.shellCalls, 1);
+    assert.deepEqual(first.files.map((f) => [path.basename(f.path), f.status]), [['login.tsx', 'kept']]);
+    assert.equal(flow.numbers.stuckStepIndex, 0);
+
+    assert.equal(second.numbers.prompts, 2, '"devam" carries on with the same step');
+    const outcomes = Object.fromEntries(second.files.map((f) => [path.basename(f.path), f.status]));
+    assert.deepEqual(outcomes, { 'README.md': 'gone', 'notes.md': 'changed-later' });
+
+    const added = first.display.addedWords;
+    for (const w of ['buton', 'mobilde', 'dark', 'mode']) assert.ok(added.includes(w), `${w} was added after the first prompt`);
+    assert.ok(!added.includes('login.tsx'), 'it was in the first prompt');
+    assert.ok(!added.some((w) => ['olmadı', 'hâlâ', 'hala'].includes(w)), 'correction markers are not content');
+    assert.match(first.display.firstPrompt, /^Login sayfası ekle/);
+
+    assert.deepEqual(flow.numbers.tokens, { input: 500, output: 250, cacheRead: 0, cacheWrite: 0 });
+    assert.equal(flow.numbers.models['claude-test'], 5);
+    assert.equal(flow.numbers.activeMs, 6 * 60 * 1000 + 2 * 60 * 1000, 'gaps over five minutes are not active time');
+
+    // What may be kept holds no prompt text, no words, no command and no file content
+    const kept = JSON.stringify(numbersOnly(flow));
+    for (const s of ['Login sayfası', 'buton', 'mobilde', 'README yaz', 'PRIVATE_COMMAND_OUT', 'npm run build', 'SECRET_CONTENT_NOT_KEPT', 'SUBAGENT']) {
+      assert.equal(kept.includes(s), false, `${s} is not in the numbers`);
+    }
+    // The display part never carries the shell command or file content either
+    const shown = JSON.stringify(flow);
+    for (const s of ['PRIVATE_COMMAND_OUT', 'npm run build', 'SECRET_CONTENT_NOT_KEPT', 'SUBAGENT PROMPT', 'OTHER SESSION']) {
+      assert.equal(shown.includes(s), false, `${s} is not read out`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('wrapped: totals across sessions, the hardest steps and the words most often added', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-'));
+  try {
+    const a = writeTranscript(fs.mkdirSync(path.join(root, 'a'), { recursive: true }) || path.join(root, 'a'), path.join(root, 'pa'));
+    const b = writeTranscript(fs.mkdirSync(path.join(root, 'b'), { recursive: true }) || path.join(root, 'b'), path.join(root, 'pb'));
+    const sessions = [
+      { id: 's1', externalSessionId: SID, sourcePath: a.file, title: 'A' },
+      { id: 's2', externalSessionId: SID, sourcePath: b.file, title: 'B' },
+      { id: 's3', sourcePath: path.join(root, 'missing.jsonl') },
+      { id: 's4', sourcePath: path.join(root, 'state.vscdb') }
+    ];
+    const w = await buildWrapped(sessions);
+    assert.equal(w.numbers.sessionCount, 2);
+    assert.equal(w.numbers.promptCount, 10);
+    assert.equal(w.numbers.stepCount, 4);
+    assert.equal(w.numbers.promptsPerStep, 2.5);
+    assert.equal(w.numbers.stepsWithCorrections, 2);
+    assert.equal(w.hardestSteps[0].step.index, 0);
+    const mobilde = w.display.addedWords.find((x) => x.word === 'mobilde');
+    assert.equal(mobilde.steps, 2);
+
+    const outside = await buildWrapped(sessions, { from: Date.UTC(2026, 11, 5) });
+    assert.equal(outside.numbers.sessionCount, 0, 'sessions before the period are left out');
+
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(buildWrapped(sessions, { signal: ac.signal }), /WRAPPED_CANCELLED/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('wrapped for a scan: sessions of the scan only, by project, nothing kept on the state', async () => {
+  const { createDeterministicDemoEnvironment } = await import('../src/fixtures/demo-environment.js');
+  const { ArtifactAtlasService } = await import('../src/atlas-service.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-scan-'));
+  let service = null;
+  try {
+    const demo = createDeterministicDemoEnvironment(root);
+    service = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+    await service.scanAndAnalyze({ bundlePath: demo.appBundles.claude.bundlePath });
+    const before = JSON.stringify(service.activeState.sessions);
+    const w = await service.wrappedView();
+    assert.ok(w.numbers.sessionCount >= 2);
+    assert.ok(w.sessions.every((s) => s.steps.length > 0));
+    assert.equal(w.projects[0].name, 'neural-search-engine');
+    assert.match(JSON.stringify(w), /vector index/i, 'prompt excerpts are on the result for the window');
+    assert.equal(JSON.stringify(service.activeState).includes('Set up the core vector index'), false, 'and not on the state');
+    assert.equal(JSON.stringify(service.activeState.sessions), before);
+    const one = await service.wrappedView({ projectPath: demo.workspaceDir });
+    assert.equal(one.numbers.sessionCount, w.projects[0].sessions);
+    const none = await service.wrappedView({ projectPath: path.join(root, 'elsewhere') });
+    assert.equal(none.numbers.sessionCount, 0);
+  } finally {
+    if (service) service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the Wrapped endpoint: sample sessions, a project by id only, and the token', async () => {
+  const { createAtlasServer } = await import('../src/ui/server.js');
+  // The sample apps are listed by their real path (on macOS the temp folder is a link)
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-api-')));
+  const { server, sessionToken, shutdown } = createAtlasServer({ sandboxRoot: path.join(root, 'sandbox'), platform: 'darwin', dataDir: path.join(root, 'data') });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
+  try {
+    assert.equal((await fetch(`${url}/api/wrapped`, { headers })).status, 409, 'no scan yet');
+    const scanned = await (await fetch(`${url}/api/scan/start`, { method: 'POST', headers, body: JSON.stringify({ bundlePath: path.join(root, 'sandbox', 'Applications', 'Claude.app') }) })).json();
+    assert.equal(scanned.ok, true, `scan: ${JSON.stringify(scanned.error)}`);
+    const answer = await (await fetch(`${url}/api/wrapped`, { headers })).json();
+    assert.equal(answer.ok, true, `wrapped: ${JSON.stringify(answer.error)}`);
+    const { wrapped } = answer;
+    assert.equal(wrapped.numbers.sessionCount, 2);
+    assert.equal(wrapped.numbers.corrections, 2, 'the sample has a session that was corrected twice');
+    assert.equal(wrapped.hardestSteps[0].numbers.interrupts, 1);
+    assert.match(wrapped.hardestSteps[0].firstPrompt, /SIMD/);
+    assert.ok(wrapped.addedWords.some((x) => x.word === 'fallback'));
+    assert.equal(JSON.stringify(wrapped).includes(root), false, 'no full paths go to the window');
+    const projectId = wrapped.projects[0].id;
+    const one = await (await fetch(`${url}/api/wrapped?project=${encodeURIComponent(projectId)}&days=7`, { headers })).json();
+    assert.equal(one.wrapped.projectId, projectId);
+    assert.equal(one.wrapped.days, 7);
+    assert.equal((await fetch(`${url}/api/wrapped?project=${encodeURIComponent(root)}`, { headers })).status, 404, 'a path is not a project id');
+    assert.equal((await fetch(`${url}/api/wrapped`)).status, 401);
+  } finally {
+    await shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

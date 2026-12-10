@@ -46,6 +46,16 @@ export const ProvenanceConfidence = Object.freeze({
 export const WRITE_OPERATION_TYPES = Object.freeze(new Set(['WRITE', 'EDIT', 'PATCH']));
 
 /**
+ * Paths a shell command the session ran names as its output (`> out.txt`, `mkdir dist`,
+ * `npm install` -> node_modules), read by src/provenance/shell-outputs.js. They link a file to
+ * the session as INFERRED only, never VERIFIED, and are not in WRITE_OPERATION_TYPES: they
+ * only attribute files a scan finds anyway and never widen what is read (AGENTS.md rules 3, 7).
+ * SHELL_OUTPUT names the path itself; SHELL_OUTPUT_DIR a folder the command made, so what is
+ * inside it counts too. The command text is never kept.
+ */
+export const SHELL_OUTPUT_OPERATION_TYPES = Object.freeze(new Set(['SHELL_OUTPUT', 'SHELL_OUTPUT_DIR']));
+
+/**
  * Rule-based Artifact Classification Types (Section 8)
  */
 export const ArtifactType = Object.freeze({
@@ -91,8 +101,15 @@ export const RestoreConflictStrategy = Object.freeze({
   OVERWRITE_IF_EXPLICIT: 'OVERWRITE_IF_EXPLICIT'
 });
 
+let isoAt = 0, isoValue = '';
+function nowIso() {
+  const now = Date.now();
+  if (now !== isoAt) { isoAt = now; isoValue = new Date(now).toISOString(); }
+  return isoValue;
+}
+
 export function stableId(prefix, key) {
-  const hash = crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 16);
+  const hash = (crypto.hash ? crypto.hash('sha256', String(key), 'hex') : crypto.createHash('sha256').update(String(key)).digest('hex')).slice(0, 16);
   return `${prefix}_${hash}`;
 }
 
@@ -154,7 +171,7 @@ export function createOperationModel(fields) {
     workspaceId: fields.workspaceId || null,
     sequence: Number(fields.sequence || 0),
     toolName: fields.toolName || 'unknown_tool',
-    operationType: fields.operationType || 'TOOL_CALL', // WRITE, EDIT, PATCH, SHELL, READ
+    operationType: fields.operationType || 'TOOL_CALL', // WRITE, EDIT, PATCH, SHELL, SHELL_OUTPUT, SHELL_OUTPUT_DIR, READ
     targetPath: fields.targetPath || null,
     timestamp: fields.timestamp || null,
     sourceRecordRef: fields.sourceRecordRef || null,
@@ -173,7 +190,7 @@ export function createEvidenceModel(fields) {
     ruleId: fields.ruleId || 'rule.unknown',
     summary: fields.summary || 'No direct provenance record available.',
     details: fields.details || {},
-    recordedAt: fields.recordedAt || new Date().toISOString()
+    recordedAt: fields.recordedAt || nowIso()
   };
 }
 
@@ -203,6 +220,9 @@ export function createArtifactModel(fields) {
     sessionIds: Array.isArray(fields.sessionIds) ? fields.sessionIds : [],
     operationIds: Array.isArray(fields.operationIds) ? fields.operationIds : [],
     provenanceConfidence: fields.provenanceConfidence || ProvenanceConfidence.UNKNOWN,
+    // How a session link is known when it comes only from a command the session ran
+    // ('SHELL_OUTPUT'); null otherwise
+    provenanceBasis: fields.provenanceBasis || null,
     evidence: Array.isArray(fields.evidence) ? fields.evidence : [],
     cleanupClassification: fields.cleanupClassification || RiskCategory.REVIEW,
     cleanupExplanation: fields.cleanupExplanation || '',

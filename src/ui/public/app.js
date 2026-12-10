@@ -83,6 +83,18 @@ function iconSvg(name, size = 16) {
   return Icons ? Icons.svg(name, size) : '';
 }
 
+/* Logos of languages, tools and code hosts, from brand-logos.js: chosen by an exact name only,
+   drawn in one ink and always next to the name written out. '' when there is none. */
+const Logos = window.AtlasLogos;
+
+function brandLogo(slug) {
+  return Logos && slug ? Logos.html(slug) : '';
+}
+
+function logoFor(kind, value) {
+  return Logos && typeof Logos[kind] === 'function' ? Logos[kind](value) : null;
+}
+
 function appIconUrl(bundlePath) {
   return `/api/app/icon?bundlePath=${encodeURIComponent(bundlePath)}`;
 }
@@ -96,7 +108,7 @@ function fillAppIcon(el, app) {
   if (logo) {
     el.innerHTML = `<i class="app-logo" style="-webkit-mask-image:url(/logos/${logo}.svg);mask-image:url(/logos/${logo}.svg)"></i>`;
   } else {
-    el.innerHTML = iconSvg(app ? Icons.forApp(app) : 'folder', 16);
+    el.innerHTML = iconSvg(app && !app.dataOnly ? Icons.forApp(app) : 'folder', 16);
   }
   if (app && app.bundlePath && !app.isDemoFixture) {
     // The image sits in the page from the start so the browser loads it when its row is
@@ -646,6 +658,12 @@ function dockTag(b) {
   return '';
 }
 
+// A known app that left data but is not installed: its logo when it has one (there is no
+// bundle to read an icon from), else a folder.
+function dataOnlyApp(b) {
+  return { name: b.name, bundleId: b.bundleId, dataOnly: true };
+}
+
 function renderDraggableBundles(bundles) {
   const dockList = document.getElementById('draggable-bundles-list');
   const modalList = document.getElementById('modal-bundles-list');
@@ -676,7 +694,7 @@ function renderDraggableBundles(bundles) {
       <span class="bundle-pill-name">${escapeHtml(b.name)}</span>
       ${dockTag(b)}
     `;
-    fillAppIcon(pill.querySelector('.app-icon'), b.dataOnly ? null : b);
+    fillAppIcon(pill.querySelector('.app-icon'), b.dataOnly ? dataOnlyApp(b) : b);
 
     pill.addEventListener('dragstart', (e) => {
       e.dataTransfer.setData('text/plain', b.bundlePath);
@@ -700,7 +718,7 @@ function renderDraggableBundles(bundles) {
       <span class="bundle-pill-name">${escapeHtml(b.name)}</span>
       <span class="bundle-pill-meta">${escapeHtml(bundleMeta(b))}</span>
     `;
-    fillAppIcon(item.querySelector('.app-icon'), b.dataOnly ? null : b);
+    fillAppIcon(item.querySelector('.app-icon'), b.dataOnly ? dataOnlyApp(b) : b);
     item.addEventListener('click', async () => {
       document.getElementById('custom-bundle-path-input').value = b.bundlePath;
       await previewIdentifiedBundleInModal(b.bundlePath);
@@ -1156,8 +1174,7 @@ function transitionToExplorerView() {
     : null;
   fillAppIcon(document.getElementById('active-app-icon'), appBundle);
   loadGraphAppIcon(appBundle);
-  document.getElementById('active-app-meta').textContent =
-    `${pluralize(state.scan.discoveredArtifactCount, 'file')} · ${formatBytes(scanTotalBytes(state.scan))}`;
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(state.scan);
 
   renderScanNoticesBanner(state);
   uiState.sessionLabels = null;
@@ -1396,6 +1413,42 @@ function loadGraphAppIcon(app) {
     uiState.appIconImage = img;
   });
   img.src = appIconUrl(app.bundlePath);
+}
+
+// A dependency or Git folder measured as a whole, by its exact folder name (node_modules,
+// .git, .venv, …): the logo of its tool. Only those marks; nothing in them is listed.
+function mapNodeLogo(node) {
+  if (!node || !node.metadata?.measuredOnly || !String(node.id || '').startsWith('measured-folder:')) return null;
+  const folder = String(node.metadata.path || node.label || '').split(/[\\/]/).filter(Boolean).pop();
+  return logoFor('forFolderName', folder);
+}
+
+// Logos drawn on the map, tinted in one color. Loaded once per logo and color; the map is
+// drawn again when one arrives.
+const mapLogoImages = new Map();
+
+function mapLogoImage(slug, color) {
+  const src = Logos?.url(slug);
+  if (!src) return null;
+  const key = `${slug}|${color}`;
+  const hit = mapLogoImages.get(key);
+  if (hit !== undefined) return hit;
+  mapLogoImages.set(key, null);
+  const img = new Image();
+  img.addEventListener('load', () => {
+    const tinted = document.createElement('canvas');
+    tinted.width = 96;
+    tinted.height = 96;
+    const tctx = tinted.getContext('2d');
+    tctx.drawImage(img, 0, 0, 96, 96);
+    tctx.globalCompositeOperation = 'source-in';
+    tctx.fillStyle = color;
+    tctx.fillRect(0, 0, 96, 96);
+    mapLogoImages.set(key, tinted);
+    uiState.lastDrawnSignature = null;
+  });
+  img.src = src;
+  return null;
 }
 
 // Glyph color on a risk-colored file mark: dark on amber, light on the others.
@@ -1762,12 +1815,17 @@ function drawGraph() {
     // Glyph inside the mark. Skipped when the mark is too small on screen to read.
     if (Icons && r * uiState.camera.scale >= 6) {
       const isApp = node.nodeType === 'AI_APPLICATION';
+      // A measured dependency or Git folder shows its tool's logo, in the color its glyph would have
+      const logoImage = !isApp && !isFile ? mapLogoImage(mapNodeLogo(node), isHollow ? colors.ink2 : colors.surface) : null;
       if (isApp && uiState.appIconImage) {
         const side = r * 2.1;
         ctx.drawImage(uiState.appIconImage, node.x - side / 2, node.y - side / 2, side, side);
       } else if (isApp && uiState.appLogoImage) {
         const side = r * 1.15;
         ctx.drawImage(uiState.appLogoImage, node.x - side / 2, node.y - side / 2, side, side);
+      } else if (logoImage) {
+        const side = r * 0.8;
+        ctx.drawImage(logoImage, node.x - side / 2, node.y - side / 2, side, side);
       } else {
         const glyphColor = isFile
           ? glyphColorOnRisk(node.riskCategory)
@@ -1818,7 +1876,7 @@ function drawGraph() {
         ctx.font = `${metaPx}px -apple-system, sans-serif`;
         ctx.fillStyle = colors.ink3;
         ctx.fillText(
-          `${pluralize(Number(summary.artifactCount), 'file')} · ${formatBytes(summary.bytes)}`,
+          totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes),
           node.x,
           node.y + r + 5 + labelPx + metaPx + barGap
         );
@@ -2022,6 +2080,18 @@ function scanTotalBytes(scan) {
   return (scan?.totalPhysicalBytes || 0) + (scan?.measuredPhysicalBytes || 0);
 }
 
+/* Listed files and their size, then what measured folders add. The header and the map's
+   root mark both read this way, so their numbers match. */
+function totalsLine(fileCount, listedBytes, measuredBytes) {
+  return `${pluralize(Number(fileCount || 0), 'file')} · ${formatBytes(listedBytes || 0)}${
+    measuredBytes > 0 ? ` + ${formatBytes(measuredBytes)} measured` : ''
+  }`;
+}
+
+function scanTotalsLine(scan) {
+  return totalsLine(scan?.discoveredArtifactCount, scan?.totalPhysicalBytes, scan?.measuredPhysicalBytes);
+}
+
 function summarizeScan() {
   const g = uiState.activeState?.graph;
   if (!g) return null;
@@ -2059,6 +2129,14 @@ function summarizeScan() {
   };
 }
 
+// Listed files plus measured dependency folders that commands named as their output
+function likelyPart(listed, measured) {
+  return {
+    count: (listed?.count || 0) + (measured?.count || 0),
+    bytes: (listed?.bytes || 0) + (measured?.bytes || 0)
+  };
+}
+
 // How much of the listed files can be traced to a session, and so to the prompt that started it
 function traceTotalsHtml(costs) {
   if (!costs || !costs.totals || (uiState.activeState?.graph?.stats?.sessionCount || 0) === 0) return '';
@@ -2072,6 +2150,7 @@ function traceTotalsHtml(costs) {
       <div class="inspector-section-title">Traced to a prompt</div>
       <div class="kv-list">
         ${row('From a session', t.traced)}
+        ${row("Likely from a session's commands", likelyPart(t.likely, t.likelyMeasured))}
         ${row('The app as a whole', t.appWide)}
         ${row('Your project files', t.projects)}
       </div>
@@ -2079,12 +2158,13 @@ function traceTotalsHtml(costs) {
     </div>`;
 }
 
-// Lines for what was measured but not listed, so the parts add up to the total
-function measuredRows(scan) {
+// Lines for what was measured but not listed, so the parts add up to the total. With the
+// made-with split, measured dependency folders are counted in its rows instead.
+function measuredRows(scan, { withBulk = true } = {}) {
   const rows = [];
   const bulkBytes = (scan?.measuredPhysicalBytes || 0) - (scan?.overflow?.physicalBytes || 0);
   const bulkFiles = (scan?.measuredFileCount || 0) - (scan?.overflow?.fileCount || 0);
-  if (scan?.bulkFolderCount > 0) {
+  if (withBulk && scan?.bulkFolderCount > 0) {
     rows.push(`<div class="kv-item"><span class="kv-key">Dependency and Git folders, measured</span><span class="kv-val">${pluralize(bulkFiles, 'file')} · ${formatBytes(bulkBytes)}</span></div>`);
   }
   if (scan?.overflow?.fileCount > 0) {
@@ -2103,6 +2183,31 @@ function scopeNote(scan) {
     }.${leftOut > 0 ? ` ${pluralize(leftOut, 'folder')} too broad to walk (such as the home folder) ${leftOut === 1 ? 'was' : 'were'} left out.` : ''} They hold your own work.`;
   }
   return "Project folders are your own work. Only files a session's tool calls named are counted there, so this total is smaller than the folders themselves.";
+}
+
+/* Where the scan's files came from: made with the app (recorded by write tool calls, or likely
+   from commands its sessions ran), the app's own folders, and project folders, which are the
+   user's own and not counted as made by the app. The rows add up to the scan's total. */
+function madeWithHtml(m) {
+  const appName = uiState.activeState.application?.name || 'the app';
+  const scan = uiState.activeState.scan;
+  const size = (count, bytes) => `${pluralize(count, 'file')} · ${formatBytes(bytes)}`;
+  const likelyCount = m.likely.count + (m.likely.measuredFileCount || 0);
+  const likelyBytes = m.likely.bytes + (m.likely.measuredBytes || 0);
+  const projectCount = m.projects.count + (m.projects.measuredFileCount || 0);
+  const projectBytes = m.projects.bytes + (m.projects.measuredBytes || 0);
+  return `<div class="inspector-section">
+      <div class="inspector-section-title">Where it is</div>
+      <div class="kv-list">
+        <div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${formatBytes(m.recorded.bytes)} recorded + ${formatBytes(likelyBytes)} likely</span></div>
+        <div class="kv-item"><span class="kv-key">&nbsp;&nbsp;Recorded by its tool calls</span><span class="kv-val">${size(m.recorded.count, m.recorded.bytes)}</span></div>
+        <div class="kv-item"><span class="kv-key">&nbsp;&nbsp;Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${m.likely.measuredBytes > 0 ? ` (${formatBytes(m.likely.measuredBytes)} measured)` : ''}</span></div>
+        <div class="kv-item"><span class="kv-key">${escapeHtml(appName)}'s own folders</span><span class="kv-val">${size(m.appData.count, m.appData.bytes)}</span></div>
+        <div class="kv-item" title="Your own work. Files here are not counted as made by ${escapeHtml(appName)} unless a session named them."><span class="kv-key">Your project folders, not counted as made by it</span><span class="kv-val">${size(projectCount, projectBytes)}${m.projects.measuredBytes > 0 ? ` (${formatBytes(m.projects.measuredBytes)} measured)` : ''}</span></div>
+        ${measuredRows(scan, { withBulk: false })}
+      </div>
+      <div class="inspector-note">Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. ${escapeHtml(scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
+    </div>`;
 }
 
 function renderGlobalInspectorSummary() {
@@ -2154,7 +2259,9 @@ function renderGlobalInspectorSummary() {
       </div>
     </div>
     ${
-      g.stats.scopeTotals
+      g.stats.madeWith
+        ? madeWithHtml(g.stats.madeWith)
+        : g.stats.scopeTotals
         ? `<div class="inspector-section">
       <div class="inspector-section-title">Where it is</div>
       <div class="kv-list">
@@ -2202,6 +2309,7 @@ function renderGlobalInspectorSummary() {
 
 const COST_PART_LABELS = {
   output: ['Its output', 'Files it wrote into your projects, and existing files it changed. The work it delivered; never offered as a leftover.'],
+  likely: ['Likely made by its commands', 'Files and dependency folders a command it ran names as its output (installs, builds, folders, redirected output). Inferred, not recorded; never offered as a leftover.'],
   scratch: ['Created elsewhere', 'Files a tool call of the session created outside your projects: screenshots, tests, temporary scripts.'],
   kept: ['Kept by the app for it', 'Files the application stores for the session: tool results, subagent files, todo lists, debug logs.'],
   record: ['Its own record', 'The conversation record. It links the prompt to every file here, so it is never offered with the leftovers.']
@@ -2209,13 +2317,14 @@ const COST_PART_LABELS = {
 
 /* What one session (named by the prompt that started it) left behind, and what it cost
    beyond the work it delivered. These are lower bounds: files made by commands it ran,
-   such as installs and builds, are not named in its record. */
+   such as installs and builds, count only as likely and only when the command names them. */
 function sessionCostHtml(meta) {
   const cost = meta.cost;
   if (!meta.session || !cost) return '';
-  const rows = ['output', 'scratch', 'kept', 'record']
+  const rows = ['output', 'likely', 'scratch', 'kept', 'record']
     .map((part) => {
-      const p = cost.parts[part];
+      const p = part === 'likely' ? likelyPart(cost.parts.likely, cost.likelyMeasured) : cost.parts[part];
+      if (!p || (part === 'likely' && p.count === 0)) return '';
       const [label, hint] = COST_PART_LABELS[part];
       const value =
         part === 'output' && p.count === 0 && cost.recordedOperations === 0
@@ -2237,7 +2346,7 @@ function sessionCostHtml(meta) {
         <span class="cost-meta">at least ${pluralize(cost.costCount, 'file')} beyond its output${cost.shared > 0 ? ` · ${cost.shared} shared with other sessions` : ''}</span>
       </div>
       <div class="kv-list">${rows}</div>
-      <div class="inspector-note">At least: files made by commands it ran (installs, builds) are not named in its record.${truncated ? ' This scan reached the file limit, so files past it are not counted here.' : ''}</div>
+      <div class="inspector-note">At least: files made by commands it ran count only as likely, and only when the command names them.${truncated ? ' This scan reached the file limit, so files past it are not counted here.' : ''}</div>
       ${action}
     </div>`;
 }
@@ -2385,7 +2494,7 @@ function renderNodeInspector(node, trace) {
             ? sentenceCase(meta.artifactType)
             : NODE_TYPE_LABELS[node.nodeType] || sentenceCase(node.nodeType)
         )}</div>
-        <h3 class="inspector-title">${escapeHtml(node.label)}</h3>
+        <h3 class="inspector-title">${brandLogo(mapNodeLogo(node))}${escapeHtml(node.label)}</h3>
       </div>
       ${
         isArtifact
@@ -2412,6 +2521,11 @@ function renderNodeInspector(node, trace) {
             ? `
           <div class="kv-item"><span class="kv-key">Files</span><span class="kv-val">${Number(meta.summary.artifactCount || 0).toLocaleString()}</span></div>
           <div class="kv-item"><span class="kv-key">Size</span><span class="kv-val">${formatBytes(meta.summary.bytes || 0)}</span></div>
+          ${
+            meta.summary.measuredBytes > 0
+              ? `<div class="kv-item" title="Dependency and Git folders and files past the file limit: counted and sized, not listed"><span class="kv-key">Measured, not listed</span><span class="kv-val">${pluralize(meta.summary.measuredFileCount || 0, 'file')} · ${formatBytes(meta.summary.measuredBytes)}</span></div>`
+              : ''
+          }
           ${['LOW', 'REVIEW', 'HIGH', 'PROTECTED']
             .filter((risk) => meta.summary.riskCounts?.[risk] > 0)
             .map(
@@ -2704,7 +2818,11 @@ function buildOutputsCardHtml(data) {
     .map(
       (b) => `<div class="leftover-row">
         <div class="leftover-head"><span class="leftover-name">${escapeHtml(b.name)}</span><span class="insight-num">${formatBytes(b.bytes)}</span></div>
-        <div class="leftover-facts">${escapeHtml(`${pluralize(b.count, 'file')}. ${b.manifest ? `${b.manifest} next to it: usually rebuilt with ${b.rebuild}.` : 'No build file next to it; check how it was made first.'}`)}</div>
+        <div class="leftover-facts">${escapeHtml(`${pluralize(b.count, 'file')}.`)} ${
+          b.manifest
+            ? `${brandLogo(logoFor('forBuildFile', b.manifest))}${escapeHtml(`${b.manifest} next to it: usually rebuilt with ${b.rebuild}.`)}`
+            : escapeHtml('No build file next to it; check how it was made first.')
+        }</div>
         <div class="leftover-actions">
           <button class="link-btn" type="button" data-reveal="${escapeHtml(b.id)}" data-label="${escapeHtml(b.name)}">Show in ${fileManagerName()}</button>
           <button class="link-btn" type="button" data-select-build="${escapeHtml(b.id)}">Select for review</button>
@@ -2815,6 +2933,413 @@ async function renderInsightsView() {
   if (copies?.status === 'running' && uiState.activeTab === 'insights') {
     uiState.copiesPoll = setTimeout(renderInsightsView, 800);
   }
+}
+
+/* Wrapped: how the work in the scanned sessions went (src/insights/prompt-flow.js). Prompts
+   and words arrive with the response and are only shown here. */
+const WRAPPED_STATUS_LABELS = { kept: 'as left', 'changed-later': 'changed later', gone: 'gone', unknown: 'not checked' };
+
+function formatDuration(ms) {
+  const minutes = Math.round(Number(ms || 0) / 60000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} h ${minutes % 60} min`;
+}
+
+function formatCount(n) {
+  const v = Number(n || 0);
+  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1e4) return `${(v / 1e3).toFixed(0)}K`;
+  return v.toLocaleString();
+}
+
+function formatShare(x) {
+  return x === null || x === undefined ? '–' : `${Math.round(x * 100)}%`;
+}
+
+function wrappedStat(value, label) {
+  return `<div class="wrapped-stat"><div class="insight-figure">${escapeHtml(String(value))}</div><div class="insight-meta">${escapeHtml(label)}</div></div>`;
+}
+
+function wrappedHeroHtml(w) {
+  const n = w.numbers;
+  const app = w.application?.name || 'the app';
+  const tokens = n.tokens.input + n.tokens.output + n.tokens.cacheRead + n.tokens.cacheWrite;
+  const period = w.days ? `the last ${w.days} days` : 'all recorded time';
+  const stats = [
+    wrappedStat(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
+    wrappedStat(n.promptCount, 'prompts'),
+    wrappedStat(n.stepCount, 'steps'),
+    wrappedStat(n.promptsPerStep ? n.promptsPerStep.toFixed(1) : '–', 'prompts per step'),
+    wrappedStat(formatShare(n.correctedStepShare), 'steps you had to correct'),
+    wrappedStat(formatDuration(n.activeMs), 'active time'),
+    wrappedStat(`${n.filesKept}/${n.filesWritten}`, 'files written still as left'),
+    wrappedStat(formatCount(tokens), 'tokens')
+  ].join('');
+  const models = Object.entries(n.models || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
+    .join(', ');
+  return insightCard(
+    `${app} in ${period}`,
+    `<div class="wrapped-stats">${stats}</div>
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the files written, ${n.filesChangedLater} were changed later and ${n.filesGone} are gone.${models ? ` Replies by ${models}.` : ''}</p>
+     <p class="insight-quiet">Steps, corrections and added words are read from the wording of your prompts and the files each one touched: signals, not verdicts. Files made by commands are not counted.</p>`,
+    { wide: true }
+  );
+}
+
+function wrappedStepHtml(step) {
+  const n = step.numbers;
+  const files = step.files
+    .map((f) => `<span class="wrapped-file" title="${escapeHtml(f.name)}">${escapeHtml(f.name)} <span class="insight-tag">${escapeHtml(WRAPPED_STATUS_LABELS[f.status] || f.status)}${f.edits > 1 ? ` · ${f.edits}×` : ''}</span></span>`)
+    .join('');
+  const corrections = (step.correctionPrompts || []).map((p) => `<li>${escapeHtml(p)}</li>`).join('');
+  const words = (step.addedWords || []).map((w) => `<span class="word-chip">${escapeHtml(w)}</span>`).join('');
+  return `<div class="wrapped-step">
+    <div class="insight-row"><span class="insight-ellipsis"><strong>${escapeHtml(step.sessionLabel)}</strong>${step.project ? ` · ${escapeHtml(step.project)}` : ''} · step ${step.index + 1}</span>
+      <span class="insight-num">${pluralize(n.prompts, 'prompt')} · ${pluralize(n.corrections, 'correction')} · ${pluralize(n.interrupts, 'stop')} · ${pluralize(n.toolErrors, 'failed call')}</span></div>
+    <div class="wrapped-ask-did">
+      <div><div class="insight-subtitle">You asked</div><p class="wrapped-prompt">${escapeHtml(step.firstPrompt || '')}</p></div>
+      <div><div class="insight-subtitle">What happened</div>
+        <p class="insight-quiet">${pluralize(n.filesWritten, 'file')} written${n.repeatEdits ? `, ${pluralize(n.repeatEdits, 'rewrite')} of the same files` : ''}${n.shellCalls ? `, ${pluralize(n.shellCalls, 'command')} run` : ''}.</p>
+        <div class="wrapped-files">${files}${step.moreFiles ? `<span class="insight-quiet">and ${step.moreFiles} more</span>` : ''}</div>
+      </div>
+    </div>
+    ${corrections ? `<details class="wrapped-details"><summary>Your corrections</summary><ul>${corrections}</ul></details>` : ''}
+    ${words ? `<div class="insight-subtitle">Added after the first prompt</div><div class="word-chips">${words}</div>` : ''}
+  </div>`;
+}
+
+function wrappedStuckHtml(w) {
+  if (!w.hardestSteps.length) {
+    return insightCard('Where it got stuck', '<p class="insight-quiet">No step needed a correction, a stop or a second try.</p>', { wide: true });
+  }
+  return insightCard(
+    'Where it got stuck',
+    `<p class="insight-quiet">The steps that took the most going back and forth: prompts after the first, corrections and stops weigh most, then failed tool calls and files rewritten.</p>${w.hardestSteps.map(wrappedStepHtml).join('')}`,
+    { wide: true }
+  );
+}
+
+function wrappedWordsHtml(w) {
+  if (!w.addedWords.length) return '';
+  const chips = w.addedWords.map((x) => `<span class="word-chip">${escapeHtml(x.word)} <span class="insight-num">${x.steps}</span></span>`).join('');
+  return insightCard(
+    'Words you added later',
+    `<p class="insight-quiet">Words that were not in a step's first prompt but came in the prompts after it, by the number of steps. Saying them up front may save a round.</p><div class="word-chips">${chips}</div>`
+  );
+}
+
+function wrappedProjectsHtml(w) {
+  if (!w.projects.length) return '';
+  const rows = w.projects
+    .map((p) => `<div class="insight-row"><span class="insight-ellipsis">${escapeHtml(p.name || 'No project')}</span><span class="insight-num">${p.sessions} sessions · ${p.prompts} prompts · ${p.steps ? (p.prompts / p.steps).toFixed(1) : '–'} per step · ${p.corrections} corrections · ${p.filesKept}/${p.filesWritten} kept · ${formatDuration(p.activeMs)}</span></div>`)
+    .join('');
+  return insightCard('By project', rows);
+}
+
+function wrappedSessionsHtml(w) {
+  if (!w.sessions.length) return '';
+  const rows = w.sessions
+    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}</span><span class="insight-num">${s.prompts} prompts · ${s.steps} steps · ${s.corrections} corrections · ${s.filesKept}/${s.filesWritten} kept · ${formatCount(s.tokens)} tokens</span></div>`)
+    .join('');
+  const more = w.sessionCount > w.sessions.length ? `<p class="insight-quiet">The ${w.sessions.length} sessions with the most prompts of ${w.sessionCount}.</p>` : '';
+  return insightCard('Sessions', rows + more, { wide: true });
+}
+
+/* Charts for Wrapped. A whole split into parts is a tall segmented bar (at most five named
+   parts and "Other"), parts compared with each other are ranked bars in one hue. Series colors
+   come from --series-N in fixed order and never from the cleanup-risk colors; every chart has
+   a legend or row labels, a hover and focus tooltip and a table view. */
+const VIZ_MAX_PARTS = 6;
+
+function foldParts(parts, valueOf, nameOf) {
+  const sorted = [...parts].filter((p) => valueOf(p) > 0).sort((a, b) => valueOf(b) - valueOf(a));
+  if (sorted.length <= VIZ_MAX_PARTS) return sorted.map((p) => ({ name: nameOf(p), value: valueOf(p), item: p, other: false }));
+  const head = sorted.slice(0, VIZ_MAX_PARTS - 1).map((p) => ({ name: nameOf(p), value: valueOf(p), item: p, other: false }));
+  const tail = sorted.slice(VIZ_MAX_PARTS - 1);
+  head.push({ name: `Other (${tail.length})`, value: tail.reduce((n, p) => n + valueOf(p), 0), item: null, other: true, names: tail.map(nameOf) });
+  return head;
+}
+
+function segmentedBarHtml(parts, { label, unit }) {
+  const total = parts.reduce((n, p) => n + p.value, 0);
+  if (!total) return '';
+  const blocks = parts
+    .map((p, i) => {
+      const share = p.value / total;
+      const slot = p.other ? 'other' : String(p.slot ?? i + 1);
+      const pct = `${Math.round(share * 100)}%`;
+      const tip = `${p.name}: ${formatCount(p.value)} ${unit} · ${pct}${p.other ? ` · ${p.names.slice(0, 8).join(', ')}${p.names.length > 8 ? '…' : ''}` : ''}`;
+      return `<span class="viz-seg viz-s-${slot}" style="flex-grow:${p.value}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${share >= 0.07 ? `<span class="viz-seg-label">${pct}</span>` : ''}</span>`;
+    })
+    .join('');
+  const legend = parts
+    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : p.slot ?? i + 1}"></span>${brandLogo(p.logo)}${escapeHtml(p.name)}</span>`)
+    .join('');
+  return `<div class="viz-segbar" role="img" aria-label="${escapeHtml(label)}">${blocks}</div><div class="viz-legend">${legend}</div>`;
+}
+
+function rankedBarsHtml(rows, { unit, max = null, stacked = false }) {
+  const top = max ?? Math.max(...rows.map((r) => r.value), 1);
+  return `<div class="viz-ranked${stacked ? ' viz-ranked-stacked' : ''}">${rows
+    .map((r) => {
+      const tip = `${r.name}: ${r.figure ?? `${formatCount(r.value)} ${unit}`}${r.note ? ` · ${r.note}` : ''}`;
+      return `<div class="viz-ranked-row" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+        <span class="viz-ranked-name" title="${escapeHtml(r.name)}">${brandLogo(r.logo)}${escapeHtml(r.name)}</span>
+        <span class="viz-ranked-track"><span class="viz-ranked-bar" style="width:${Math.max(1, Math.round((r.value / top) * 100))}%"></span></span>
+        <span class="insight-num">${escapeHtml(r.figure ?? formatCount(r.value))}</span>
+        ${r.sub ? `<span class="viz-ranked-sub">${r.sub}</span>` : ''}
+      </div>`;
+    })
+    .join('')}</div>`;
+}
+
+// `logos`: a logo for the first cell of each row, or null.
+function vizTableHtml(headers, rows, summary = 'Show as a table', { logos = null } = {}) {
+  const head = headers.map((h, i) => `<th${i ? ' class="num"' : ''}>${escapeHtml(h)}</th>`).join('');
+  const body = rows
+    .map((r, ri) => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${i === 0 && logos ? brandLogo(logos[ri]) : ''}${escapeHtml(String(c))}</td>`).join('')}</tr>`)
+    .join('');
+  return `<details class="viz-table"><summary>${escapeHtml(summary)}</summary><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></details>`;
+}
+
+function wrappedLanguagesHtml(w) {
+  const langs = w.languages || [];
+  if (!langs.length) return '';
+  const totalLines = langs.reduce((n, l) => n + l.lines, 0);
+  const totalFiles = langs.reduce((n, l) => n + l.files, 0);
+  const parts = foldParts(langs, (l) => l.lines, (l) => l.language);
+  for (const p of parts) p.logo = p.other ? null : logoFor('forLanguage', p.name);
+  return insightCard(
+    'Languages written',
+    `<div class="insight-meta">${formatCount(totalLines)} lines in ${pluralize(totalFiles, 'file')}, by language</div>
+     ${segmentedBarHtml(parts, { label: `Lines written by language: ${parts.map((p) => `${p.name} ${Math.round((p.value / totalLines) * 100)}%`).join(', ')}`, unit: 'lines' })}
+     ${vizTableHtml(['Language', 'Files', 'Writes', 'Lines'], langs.map((l) => [l.language, l.files, l.writes, l.lines]), undefined, { logos: langs.map((l) => logoFor('forLanguage', l.language)) })}
+     <p class="insight-quiet">Lines carried by the app's write and edit tool calls, by file name; a file rewritten counts again. Files made by commands are not counted.</p>`
+  );
+}
+
+const MARKDOWN_ELEMENT_LABELS = {
+  headings: 'Headings',
+  listItems: 'List items',
+  tasks: 'Checklist items',
+  tableRows: 'Table rows',
+  codeBlocks: 'Code blocks',
+  links: 'Links',
+  paragraphs: 'Paragraphs'
+};
+
+function wrappedMarkdownHtml(w) {
+  const md = w.markdown || {};
+  const kinds = md.kinds || [];
+  if (!kinds.length) return '';
+  const totalLines = kinds.reduce((n, k) => n + k.lines, 0);
+  const parts = foldParts(kinds, (k) => k.lines, (k) => k.kind);
+  const elements = Object.entries(MARKDOWN_ELEMENT_LABELS)
+    .map(([key, name]) => ({ name, value: Number(md.elements?.[key] || 0) }))
+    .filter((e) => e.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const headings = (md.headings || [])
+    .map((h) => `<span class="word-chip">${escapeHtml(h.text)}${h.files > 1 ? ` <span class="chip-count" title="In ${h.files} files">· ${h.files}</span>` : ''}</span>`)
+    .join('');
+  return insightCard(
+    'Markdown written',
+    `<div class="insight-meta">${formatCount(totalLines)} lines in ${pluralize(kinds.reduce((n, k) => n + k.files, 0), 'Markdown file')}, by kind of document</div>
+     ${segmentedBarHtml(parts, { label: `Markdown lines by kind: ${parts.map((p) => `${p.name} ${Math.round((p.value / totalLines) * 100)}%`).join(', ')}`, unit: 'lines' })}
+     ${vizTableHtml(['Kind', 'Files', 'Writes', 'Lines'], kinds.map((k) => [k.kind, k.files, k.writes, k.lines]))}
+     ${elements.length ? `<div class="insight-subtitle">What it was made of</div>${rankedBarsHtml(elements, { unit: '' })}` : ''}
+     ${headings ? `<div class="insight-subtitle">Headings written most</div><div class="word-chips">${headings}</div>` : ''}
+     <p class="insight-quiet">The kind comes from the file's name and folder. Headings are shown here only and kept nowhere.</p>`
+  );
+}
+
+const SKILL_SOURCE_KIND_LABELS = { github: 'GitHub', git: 'Git', local: 'Local folder', linked: 'Linked', own: 'Skills folder', url: 'Address', builtin: 'Built in', project: 'Project', unknown: 'Unknown', none: 'Not found' };
+
+/* Ways a skill or a document came into a session. Each keeps its color slot whatever the
+   counts, so a color always means the same way. */
+const SKILL_HOW = [
+  ['tool', 'Called by the app'],
+  ['typed', 'Typed as a /command'],
+  ['read', 'SKILL.md read'],
+  ['shell', 'Read by a command']
+];
+const DOC_HOW = [
+  ['loaded', 'Loaded as instructions'],
+  ['read', 'Read by a tool'],
+  ['shell', 'Read by a command'],
+  ['written', 'Written']
+];
+
+function howParts(counts, hows) {
+  return hows
+    .map(([key, name], i) => ({ name, value: Number(counts?.[key] || 0), slot: i + 1, other: false }))
+    .filter((p) => p.value > 0);
+}
+
+function howText(counts, hows) {
+  return hows
+    .filter(([key]) => counts?.[key] > 0)
+    .map(([key, name]) => `${name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())} ${formatCount(counts[key])}`)
+    .join(' · ');
+}
+
+function wrappedSkillsHtml(w) {
+  const sources = w.skillSources || [];
+  const used = w.skills || [];
+  if (!sources.length && !used.length) return '';
+  const sourceRows = sources.map((s) => ({
+    name: s.label,
+    logo: logoFor('forSkillSource', s),
+    value: s.skills || s.calls,
+    figure: s.kind === 'none' ? `used ${s.calls}×` : `${pluralize(s.skills, 'skill')}${s.calls ? ` · used ${s.calls}×` : ''}`,
+    note: [SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins ? pluralize(s.plugins, 'plugin') : ''].filter(Boolean).join(' · '),
+    sub: s.skillNames.length ? `${s.skillNames.map(escapeHtml).join(', ')}${s.moreSkills ? ` and ${s.moreSkills} more` : ''}` : ''
+  }));
+  const usedRows = used.map((u) => ({
+    name: u.name,
+    value: u.calls,
+    figure: `${u.calls}×`,
+    note: howText(u.via, SKILL_HOW),
+    sub: escapeHtml(
+      [`in ${pluralize(u.sessions || 1, 'session')}`, howText(u.via, SKILL_HOW), u.subagent ? `${formatCount(u.subagent)} by subagents` : ''].filter(Boolean).join(' · ')
+    )
+  }));
+  const how = howParts(w.skillsByHow, SKILL_HOW);
+  const howTotal = how.reduce((n, p) => n + p.value, 0);
+  return insightCard(
+    'Skills',
+    `${how.length ? `<div class="insight-subtitle">How they were started</div>${segmentedBarHtml(how, { label: `Skill uses by how they started: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'uses' })}` : ''}
+     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}` : '<p class="insight-quiet">No skill was used in this period.</p>'}
+     ${sources.length ? `<div class="insight-subtitle">Where they came from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
+     ${vizTableHtml(['Skill', 'Uses', 'Sessions', ...SKILL_HOW.map(([, name]) => name)], used.map((u) => [u.name, u.calls, u.sessions || 1, ...SKILL_HOW.map(([key]) => u.via?.[key] || 0)]), 'Show uses as a table')}
+     ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table', { logos: sources.map((s) => logoFor('forSkillSource', s)) })}
+     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command, or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address and the path the app loaded a skill from; nothing is fetched.</p>`
+  );
+}
+
+function wrappedDocsHtml(w) {
+  const docs = w.docs || {};
+  const files = docs.files || [];
+  if (!files.length) return '';
+  const how = howParts(docs.byHow, DOC_HOW);
+  const howTotal = how.reduce((n, p) => n + p.value, 0);
+  const rows = files.map((d) => ({
+    name: d.name,
+    logo: logoFor('forInstructionFile', d.name),
+    value: d.sessions,
+    figure: pluralize(d.sessions, 'session'),
+    note: d.kind,
+    sub: escapeHtml(
+      [
+        d.kind,
+        d.loaded ? `loaded in ${formatCount(d.loaded)}` : '',
+        d.reads ? `read ${formatCount(d.reads)}×` : '',
+        d.writes ? `written ${formatCount(d.writes)}×` : ''
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    )
+  }));
+  return insightCard(
+    'Instructions & docs',
+    `<div class="insight-meta">${pluralize(docs.fileCount || files.length, 'Markdown file')} the app loaded, read or wrote</div>
+     ${how.length ? `${segmentedBarHtml(how, { label: `Markdown files by how they were used, counted once per session: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'session files' })}` : ''}
+     <div class="insight-subtitle">In the most sessions</div>
+     ${rankedBarsHtml(rows, { unit: 'sessions', stacked: true })}
+     ${vizTableHtml(['File', 'Kind', 'Sessions', 'Loaded', 'Read', 'By command', 'Written'], files.map((d) => [d.name, d.kind, d.sessions, d.loaded, d.read, d.shell, d.written]), undefined, { logos: files.map((d) => logoFor('forInstructionFile', d.name)) })}
+     <p class="insight-quiet">From the paths in the session records: instructions the app put in context, files its tools read or wrote, and files a command names (inferred). Each way counts once per session. What the files say is never read.</p>`
+  );
+}
+
+function ensureVizTooltip() {
+  let tip = document.getElementById('viz-tooltip');
+  if (tip) return tip;
+  tip = document.createElement('div');
+  tip.id = 'viz-tooltip';
+  tip.className = 'graph-hover-tooltip viz-tooltip hidden';
+  tip.setAttribute('role', 'tooltip');
+  document.body.appendChild(tip);
+  const show = (el, x, y) => {
+    tip.textContent = el.dataset.tip;
+    tip.classList.remove('hidden');
+    const r = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 8, x + 12))}px`;
+    tip.style.top = `${Math.max(8, Math.min(window.innerHeight - r.height - 8, y + 14))}px`;
+  };
+  const hide = () => tip.classList.add('hidden');
+  document.addEventListener('mousemove', (e) => {
+    const el = e.target.closest?.('[data-tip]');
+    if (el) show(el, e.clientX, e.clientY);
+    else hide();
+  });
+  document.addEventListener('focusin', (e) => {
+    const el = e.target.closest?.('[data-tip]');
+    if (!el) return hide();
+    const r = el.getBoundingClientRect();
+    show(el, r.left, r.bottom);
+  });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('scroll', hide, true);
+  return tip;
+}
+
+function fillWrappedFilters(w) {
+  const days = document.getElementById('wrapped-days');
+  const project = document.getElementById('wrapped-project');
+  days.innerHTML = [`<option value="all"${w.days ? '' : ' selected'}>All time</option>`]
+    .concat((w.dayChoices || []).map((d) => `<option value="${d}"${w.days === d ? ' selected' : ''}>Last ${d} days</option>`))
+    .join('');
+  // The project list comes from the whole period, so a chosen project can be changed back
+  if (!w.projectId) uiState.wrappedProjects = w.projects.filter((p) => p.id);
+  project.innerHTML = ['<option value="">All projects</option>']
+    .concat((uiState.wrappedProjects || []).map((p) => `<option value="${escapeHtml(p.id)}"${w.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
+    .join('');
+}
+
+async function renderWrappedView() {
+  const body = document.getElementById('wrapped-body');
+  if (!body || !uiState.activeState?.scan) return;
+  const params = new URLSearchParams();
+  if (uiState.wrappedDays) params.set('days', String(uiState.wrappedDays));
+  if (uiState.wrappedProject) params.set('project', uiState.wrappedProject);
+  const ticket = (uiState.wrappedTicket = (uiState.wrappedTicket || 0) + 1);
+  body.innerHTML = '<p class="insight-quiet">Reading the session records…</p>';
+  let w;
+  try {
+    w = (await apiRequest(`/api/wrapped?${params}`, 'GET')).wrapped;
+  } catch (err) {
+    if (ticket !== uiState.wrappedTicket) return;
+    // A newer request took over, or the chosen project belongs to an earlier scan
+    if (err.message === 'WRAPPED_CANCELLED') return;
+    if (err.message === 'UNKNOWN_PROJECT') {
+      uiState.wrappedProject = null;
+      return renderWrappedView();
+    }
+    body.innerHTML = '<p class="insight-quiet">The session records could not be read.</p>';
+    return;
+  }
+  if (ticket !== uiState.wrappedTicket) return;
+  fillWrappedFilters(w);
+  if (!w.numbers.sessionCount) {
+    body.innerHTML = '<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor).</p>';
+    return;
+  }
+  ensureVizTooltip();
+  const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w), wrappedDocsHtml(w)].filter(Boolean);
+  body.innerHTML = [
+    wrappedHeroHtml(w),
+    charts.length ? `<div class="wrapped-charts">${charts.join('')}</div>` : '',
+    wrappedStuckHtml(w),
+    wrappedWordsHtml(w),
+    wrappedProjectsHtml(w),
+    wrappedSessionsHtml(w)
+  ]
+    .filter(Boolean)
+    .join('');
 }
 
 /* Suggested cleanups: the app's own folders it has left untouched, each ticked by default and
@@ -2929,12 +3454,13 @@ function sharedCachesCardHtml(shared) {
     return insightCard('Caches AI tools share', `${intro}<p class="insight-quiet">None of these caches is on this computer.</p>`);
   }
   const largest = Math.max(...shared.caches.map((c) => c.bytes), 1);
+  // A row's id is `<cache id>:<folder>`; the cache id picks the tool's logo
   const rows = shared.caches
     .map(
       (c) => `
       <div class="suggestion-row shared-row">
         <span class="suggestion-main">
-          <span class="suggestion-folder"><strong>${escapeHtml(c.name)}</strong> <span class="mono">${escapeHtml(shortPath(c.path))}</span></span>
+          <span class="suggestion-folder"><strong>${brandLogo(logoFor('forSharedCache', String(c.id).split(':')[0]))}${escapeHtml(c.name)}</strong> <span class="mono">${escapeHtml(shortPath(c.path))}</span></span>
           <span class="suggestion-meta">${c.truncated ? 'at least ' : ''}${pluralize(c.files, 'file')} · ${escapeHtml(c.usedBy)}${c.newestChange ? ` · last changed ${escapeHtml(formatDate(c.newestChange))}` : ''}</span>
           ${c.clearWith ? `<span class="suggestion-meta">Cleared with <code>${escapeHtml(c.clearWith)}</code></span>` : ''}
           <span class="suggestion-bar"><span style="width:${Math.max(2, Math.round((c.bytes / largest) * 100))}%"></span></span>
@@ -3299,9 +3825,11 @@ function bindExplorerControls() {
     document.getElementById('tab-treemap-btn').classList.toggle('active', tab === 'treemap');
     document.getElementById('tab-quarantine-btn').classList.toggle('active', tab === 'quarantine');
     document.getElementById('tab-insights-btn').classList.toggle('active', tab === 'insights');
+    document.getElementById('tab-wrapped-btn').classList.toggle('active', tab === 'wrapped');
 
     document.getElementById('panel-graph').classList.toggle('hidden', tab !== 'graph');
     document.getElementById('panel-insights').classList.toggle('hidden', tab !== 'insights');
+    document.getElementById('panel-wrapped').classList.toggle('hidden', tab !== 'wrapped');
     document.getElementById('panel-treemap').classList.toggle('hidden', tab !== 'treemap');
     document.getElementById('panel-quarantine').classList.toggle('hidden', tab !== 'quarantine');
 
@@ -3309,6 +3837,7 @@ function bindExplorerControls() {
     if (tab === 'treemap') renderTreemapView();
     if (tab === 'quarantine') renderQuarantineVaultView();
     if (tab === 'insights') renderInsightsView();
+    if (tab === 'wrapped') renderWrappedView();
   };
   uiState.switchTab = switchTab;
 
@@ -3316,6 +3845,15 @@ function bindExplorerControls() {
   document.getElementById('tab-treemap-btn').addEventListener('click', () => switchTab('treemap'));
   document.getElementById('tab-quarantine-btn').addEventListener('click', () => switchTab('quarantine'));
   document.getElementById('tab-insights-btn').addEventListener('click', () => switchTab('insights'));
+  document.getElementById('tab-wrapped-btn').addEventListener('click', () => switchTab('wrapped'));
+  document.getElementById('wrapped-days').addEventListener('change', (e) => {
+    uiState.wrappedDays = e.target.value === 'all' ? null : Number(e.target.value);
+    renderWrappedView();
+  });
+  document.getElementById('wrapped-project').addEventListener('change', (e) => {
+    uiState.wrappedProject = e.target.value || null;
+    renderWrappedView();
+  });
   document.getElementById('insights-report-btn').addEventListener('click', exportReport);
 
   document.getElementById('graph-search-input').addEventListener('input', (e) => {
@@ -4124,6 +4662,27 @@ function bindModalEvents() {
   });
 }
 
+/** The definitions Atlas reads other apps' session records by, and the files it left out. */
+async function loadDefinitionsList() {
+  const box = document.getElementById('settings-definitions');
+  if (!box) return;
+  try {
+    const res = await apiRequest('/api/definitions');
+    const rows = res.definitions.map((d) => {
+      const who = d.source === 'user' ? (res.replaced.includes(d.id) ? 'Yours, replaces the built-in one' : 'Yours') : 'Built in';
+      const state = d.checked ? 'checked against real files' : 'not yet checked against real files';
+      const folders = d.records.map((r) => r.folder).join(', ');
+      return `<div class="kv-item"><span class="kv-key">${escapeHtml(d.name)}</span><span class="kv-val">${escapeHtml(who)} · ${escapeHtml(state)}<br><span class="mono">${escapeHtml(folders)}</span></span></div>`;
+    });
+    const left = res.rejected.map(
+      (r) => `<div class="kv-item"><span class="kv-key">${escapeHtml(r.file)}</span><span class="kv-val">Left out: ${escapeHtml(String(r.reason).replace(/^Definition [^:]+:\s*/, ''))}</span></div>`
+    );
+    box.innerHTML = rows.concat(left).join('') || '<div class="kv-item"><span class="kv-key">No definitions</span></div>';
+  } catch (err) {
+    box.innerHTML = `<div class="kv-item"><span class="kv-key">Could not read the definitions: ${escapeHtml(err.message)}</span></div>`;
+  }
+}
+
 function openSettingsModal() {
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-modal-body');
@@ -4151,6 +4710,15 @@ function openSettingsModal() {
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
     <div class="inspector-section">
+      <div class="inspector-section-title">Session records of other apps</div>
+      <p class="inspector-note">For an app Atlas has no adapter for, a small definition file says where it keeps its session records and which fields hold what. Add your own to the definitions folder; it is read at the next scan. A definition only reads inside the app's own folders, and what it finds counts as likely, never verified.</p>
+      <div id="settings-definitions" class="kv-list" aria-live="polite"><div class="kv-item"><span class="kv-key">Loading…</span></div></div>
+      <div class="settings-actions">
+        <button id="settings-definitions-open" class="secondary-btn" type="button">Open Definitions Folder</button>
+        <button id="settings-definitions-reload" class="secondary-btn" type="button">Read Again</button>
+      </div>
+    </div>
+    <div class="inspector-section">
       <div class="inspector-section-title">Help support more apps</div>
       <p class="inspector-note">Collects where the largest unclassified files are, and the layout of Cursor's and Codex's records: field names and types only, never a prompt, a reply or a value. Nothing is sent; you copy it and share it if you want to.</p>
       <button id="settings-diagnostics-btn" class="secondary-btn" type="button">Collect Diagnostics</button>
@@ -4161,6 +4729,17 @@ function openSettingsModal() {
     </div>
   `;
   modal.classList.remove('hidden');
+
+  loadDefinitionsList();
+  document.getElementById('settings-definitions-reload').addEventListener('click', () => loadDefinitionsList());
+  document.getElementById('settings-definitions-open').addEventListener('click', async () => {
+    try {
+      const res = await apiRequest('/api/definitions/reveal', 'POST', {});
+      if (!res.shown) showToast(`Definitions folder: ${res.folder}`);
+    } catch (err) {
+      showToast(`Could not open the definitions folder: ${err.message}`);
+    }
+  });
 
   document.getElementById('settings-diagnostics-btn').addEventListener('click', async (e) => {
     const btn = e.currentTarget;

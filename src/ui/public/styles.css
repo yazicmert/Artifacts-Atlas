@@ -1341,6 +1341,28 @@ button.crumb:hover {
 .app-icon {
   position: relative;
 }
+
+/* Logos of languages, tools and code hosts next to their names (brand-logos.js): one ink,
+   the text color, never a brand color. Color stays reserved for cleanup risk. */
+.brand-logo {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+  background: currentColor;
+  -webkit-mask: center / contain no-repeat;
+  mask: center / contain no-repeat;
+}
+.viz-legend-item .brand-logo {
+  margin-right: -1px;
+}
+.inspector-title .brand-logo {
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+}
 .app-icon:not(.has-image) .app-icon-image {
   position: absolute;
   inset: 0;
@@ -1779,7 +1801,8 @@ button.crumb:hover {
 
 /* ---------- Insights ---------- */
 
-#panel-insights {
+#panel-insights,
+#panel-wrapped {
   padding: 24px 24px 96px;
 }
 .insights-wrap {
@@ -2073,4 +2096,264 @@ button.crumb:hover {
   font-size: 12.5px;
   color: var(--ink-2);
   margin-top: 6px;
+}
+
+/* Wrapped */
+.wrapped-filters {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.wrapped-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 14px 20px;
+  margin: 4px 0 6px;
+}
+.wrapped-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.wrapped-ask-did {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 24px;
+}
+@media (max-width: 700px) {
+  .wrapped-ask-did {
+    grid-template-columns: 1fr;
+  }
+}
+.wrapped-prompt {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wrapped-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.wrapped-file {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.wrapped-details {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.wrapped-details ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.word-chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-sunken);
+}
+
+/* ---------- Wrapped charts ----------
+   Series colors, in fixed order (validated: adjacent pairs clear the color-vision checks in
+   both modes). Kept apart from the cleanup-risk colors, which mean something else. Text on a
+   fill is near-black or white by the fill's lightness; elsewhere text keeps the ink colors. */
+:root {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-other: #c4c4bf;
+  --on-series-dark: #191919;
+  --on-series-light: #ffffff;
+  --on-series-6: var(--on-series-light);
+  --on-series-other: var(--on-series-dark);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-other: #5c5c58;
+    --on-series-6: var(--on-series-dark);
+    --on-series-other: var(--on-series-light);
+  }
+}
+.wrapped-charts {
+  columns: 2 320px;
+  column-gap: 14px;
+}
+.wrapped-charts > .insight-card {
+  break-inside: avoid;
+  margin-bottom: 14px;
+}
+.word-chip .chip-count {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.viz-segbar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+  margin-top: 4px;
+}
+.viz-seg {
+  display: flex;
+  align-items: center;
+  min-width: 3px;
+  flex-basis: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  cursor: default;
+  outline-offset: 2px;
+}
+.viz-seg-label {
+  padding-left: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--on-series-dark);
+}
+.viz-s-1 { background: var(--series-1); }
+.viz-s-2 { background: var(--series-2); }
+.viz-s-3 { background: var(--series-3); }
+.viz-s-4 { background: var(--series-4); }
+.viz-s-5 { background: var(--series-5); }
+.viz-s-6 { background: var(--series-6); }
+.viz-s-6 .viz-seg-label { color: var(--on-series-6); }
+.viz-s-other { background: var(--series-other); }
+.viz-s-other .viz-seg-label { color: var(--on-series-other); }
+.viz-seg:hover,
+.viz-seg:focus-visible {
+  filter: brightness(1.08);
+}
+.viz-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.viz-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.viz-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.viz-ranked {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.viz-ranked-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 38%) minmax(40px, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: default;
+}
+.viz-ranked-row:hover,
+.viz-ranked-row:focus-visible {
+  background: var(--hover);
+}
+.viz-ranked-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viz-ranked-track {
+  display: block;
+  height: 10px;
+}
+.viz-ranked-bar {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--series-1);
+}
+.viz-ranked-sub {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+/* Long names: the name and figure on one line, the bar under them */
+.viz-ranked-stacked .viz-ranked-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.viz-ranked-stacked .viz-ranked-track {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  height: 8px;
+}
+.viz-ranked-stacked .viz-ranked-sub {
+  grid-row: 3;
+}
+.viz-table summary {
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.viz-table table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.viz-table th,
+.viz-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.viz-table th {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.viz-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.viz-tooltip {
+  position: fixed;
+}
+.viz-ranked-stacked .viz-ranked-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Settings: a row of buttons under a section */
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }

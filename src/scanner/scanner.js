@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ScanStatus, createScanModel } from '../models/entities.js';
+import { isoFromMs } from './iso-time.js';
 
 /** Dependency and version-control folders that are skipped inside project folders. */
 export const PROJECT_BULK_DIRECTORIES = new Set([
@@ -248,21 +249,22 @@ export class Scanner {
         isDuplicatePhysicalInode,
         primaryInodePath: seenInodes.get(inodeKey) || check.canonicalPath,
         mode: lstat.mode,
-        createdAt: lstat.birthtime ? lstat.birthtime.toISOString() : lstat.ctime.toISOString(),
-        modifiedAt: lstat.mtime.toISOString(),
+        // A stat's own dates round its millisecond times; these give the same text
+        createdAt: isoFromMs(Math.round(Number.isFinite(lstat.birthtimeMs) ? lstat.birthtimeMs : lstat.ctimeMs)),
+        modifiedAt: isoFromMs(Math.round(lstat.mtimeMs)),
         // Only used to rule a file out of "unused": not every system keeps it up to date
-        accessedAt: lstat.atime ? lstat.atime.toISOString() : null,
+        accessedAt: Number.isFinite(lstat.atimeMs) ? isoFromMs(Math.round(lstat.atimeMs)) : null,
         mtimeMs: lstat.mtimeMs
       });
     };
 
-    const walkDirectory = async (dirPath) => {
+    const walkDirectory = async (dirPath, knownCheck = null) => {
       if (signal?.aborted) {
         scanRecord.status = ScanStatus.CANCELLED;
         return;
       }
 
-      const check = this.platformServices.inspectEntry(dirPath, normalizedRoots);
+      const check = knownCheck || this.platformServices.inspectEntry(dirPath, normalizedRoots);
       if (!check.allowed) {
         if (check.reason === 'PERMISSION_DENIED') {
           scanRecord.permissionLimitations.push({
@@ -349,7 +351,7 @@ export class Scanner {
           }
         }
 
-        const childPath = path.join(dirRealPath, dirent.name);
+        const childPath = dirRealPath.endsWith(path.sep) ? dirRealPath + dirent.name : dirRealPath + path.sep + dirent.name;
         // dirRealPath is a real folder inside the roots (checked above): the fast check holds
         const childCheck = this.platformServices.inspectChild(dirRealPath, dirent.name, normalizedRoots);
 
@@ -383,8 +385,11 @@ export class Scanner {
 
         const lstat = childCheck.lstat;
         if (lstat.isDirectory()) {
-          // Do not descend into .app bundles found inside a workspace
-          if (dirent.name.endsWith('.app')) {
+          // An .app bundle inside a project folder is the user's build and is not entered. In
+          // the application's own folders a bundle is part of what it keeps (an update it
+          // downloaded, a tool it installed, a build in its temp folder), so its files are
+          // listed like any others: by lstat only, never run.
+          if (dirent.name.endsWith('.app') && isInsideProject(dirRealPath)) {
             continue;
           }
           if (PROJECT_BULK_DIRECTORIES.has(dirent.name) && isInsideProject(dirRealPath)) {
@@ -395,7 +400,7 @@ export class Scanner {
             }
             continue;
           }
-          await walkDirectory(childPath);
+          await walkDirectory(childPath, childCheck.isSymlink ? null : childCheck);
         } else if (lstat.isFile()) {
           indexFile(childPath, dirent.name, childCheck);
           if (++entriesSinceYield >= 25) {

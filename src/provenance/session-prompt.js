@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { cursorUserQuery } from '../insights/cursor-records.js';
 
 /**
  * Reads the first prompt of a session straight from its transcript, for display only.
@@ -30,7 +31,7 @@ function cleanPromptText(text) {
 }
 
 /** Joins the plain text parts of a message body; tool results and images are ignored. */
-function textOfContent(content) {
+export function textOfContent(content) {
   if (typeof content === 'string') {
     return content;
   }
@@ -62,6 +63,10 @@ export function userTextOfRecord(record) {
   if (payload && payload.type === 'user_message' && typeof payload.message === 'string') {
     return cleanPromptText(payload.message);
   }
+  // Cursor's agent transcripts: { role: 'user', message: { content } }, the typed text in <user_query>
+  if (record.role === 'user' && record.message && !record.message.role && !record.type) {
+    return cleanPromptText(cursorUserQuery(record.message.content));
+  }
   // Plain message records: { type: 'message', role: 'user', content }
   if (record.role === 'user' && !record.message) {
     return cleanPromptText(textOfContent(record.content));
@@ -73,7 +78,19 @@ export function userTextOfRecord(record) {
  * @param {object} session a session model (externalSessionId, sourcePath)
  * @returns {{available: boolean, text?: string, truncated?: boolean, reason?: string}}
  */
-export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS } = {}) {
+export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS, records = null } = {}) {
+  // A session of an application without an adapter: its records, read by record-formats.js
+  if (records) {
+    try {
+      for (const record of records) {
+        const text = userTextOfRecord(record);
+        if (text) return { available: true, text: text.slice(0, maxChars), truncated: text.length > maxChars };
+      }
+    } catch {
+      return { available: false, reason: 'TRANSCRIPT_NOT_READABLE' };
+    }
+    return { available: false, reason: 'NO_PROMPT_IN_TRANSCRIPT' };
+  }
   const sourcePath = session && session.sourcePath;
   if (!sourcePath || !/\.jsonl$/i.test(sourcePath)) {
     return { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };

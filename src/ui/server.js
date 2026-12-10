@@ -45,6 +45,8 @@ import { buildMapLevel, levelArtifactIds, searchFiles } from '../graph/map-level
 import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
+import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
+import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
 import { checkForUpdate, UPDATE_CHECK_INTERVAL_MS } from '../platform/update-check.js';
 import {
   findRunningAppBundle,
@@ -148,6 +150,8 @@ export function createAtlasServer(options = {}) {
   const liveHomeDir = explicitHomeDir || options.liveHomeDir || os.homedir();
   const platform = options.platform || process.platform;
   const settingsPath = path.join(defaultBaseDir, 'settings.json');
+  // The user's own definitions of where other apps keep their session records
+  const definitionsDir = path.join(defaultBaseDir, 'definitions');
 
   const loadSettings = () => {
     try {
@@ -318,6 +322,7 @@ export function createAtlasServer(options = {}) {
     }
     return settings.mode === 'live' && settings.homeScanConsentAt ? 'live' : 'demo';
   };
+  let wrappedAbort = null;
   const activeService = () => {
     const mode = currentMode();
     if (!services.has(mode)) {
@@ -333,7 +338,8 @@ export function createAtlasServer(options = {}) {
               quarantineRoot: isPinnedHome
                 ? quarantineRoot
                 : path.join(defaultBaseDir, 'live', 'quarantine-vault'),
-              isDemoEnvironment: false
+              isDemoEnvironment: false,
+              definitionsDir
             })
           : new ArtifactAtlasService({
               homeDir: demoEnv.homeDir,
@@ -341,7 +347,8 @@ export function createAtlasServer(options = {}) {
               platform: 'darwin',
               dbPath,
               quarantineRoot,
-              isDemoEnvironment: true
+              isDemoEnvironment: true,
+              definitionsDir
             })
       );
       // Records of a move that was cut off (the app was killed mid-move) are taken back from
@@ -1218,6 +1225,31 @@ export function createAtlasServer(options = {}) {
 
       // Diagnostics the user can copy to help support more applications; made on request,
       // never sent anywhere (see src/discovery/diagnostics.js)
+      // Definitions of where other apps keep their session records: the shipped ones and the
+      // user's own, read now, with the reason a file was left out
+      if (url.pathname === '/api/definitions' && req.method === 'GET') {
+        const { definitions, rejected, replaced = [] } = activeService().appDefinitions();
+        return sendJson(res, 200, {
+          ok: true,
+          folder: definitionsDir,
+          definitions: definitions.map(describeDefinition),
+          replaced,
+          rejected
+        });
+      }
+
+      // The user's definitions folder, made on first use with the format's description, shown
+      // in Finder / File Explorer
+      if (url.pathname === '/api/definitions/reveal' && req.method === 'POST') {
+        fs.mkdirSync(definitionsDir, { recursive: true });
+        const readme = path.join(definitionsDir, 'README.md');
+        if (!fs.lstatSync(readme, { throwIfNoEntry: false })) {
+          fs.copyFileSync(path.join(DEFINITIONS_DIR, 'README.md'), readme);
+        }
+        const shown = await activeService().platformServices.revealInFinder(readme, { simulate: Boolean(options.simulateSystemOpen) });
+        return sendJson(res, 200, { ok: true, folder: definitionsDir, shown: shown.ok });
+      }
+
       if (url.pathname === '/api/diagnostics' && req.method === 'POST') {
         const service = activeService();
         const text = buildDiagnostics({
@@ -1285,6 +1317,33 @@ export function createAtlasServer(options = {}) {
       if (url.pathname === '/api/insights/copies/cancel' && req.method === 'POST') {
         if (copiesJob?.status === 'running') copiesJob.controller.abort();
         return sendJson(res, 200, { ok: true });
+      }
+
+      // Wrapped: how the work in the scanned sessions went. Prompts are read from the
+      // transcripts now and sent to this window only (AGENTS.md rule 6); a newer request
+      // stops an older one that is still reading
+      if (url.pathname === '/api/wrapped' && req.method === 'GET') {
+        const service = activeService();
+        if (!service.activeState?.scan) return sendJson(res, 409, { ok: false, error: 'NO_SCAN' });
+        const days = Number(url.searchParams.get('days'));
+        const projectId = url.searchParams.get('project') || null;
+        const project = projectId ? (service.activeState.workspaces || []).find((w) => w.id === projectId) : null;
+        if (projectId && !project) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_PROJECT' });
+        if (wrappedAbort) wrappedAbort.abort();
+        const abort = (wrappedAbort = new AbortController());
+        try {
+          const wrapped = await service.wrappedView({
+            from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
+            projectPath: project ? project.canonicalPath : null,
+            signal: abort.signal
+          });
+          return sendJson(res, 200, { ok: true, wrapped: { ...wrappedForWindow(wrapped), days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, projectId: project ? project.id : null } });
+        } catch (err) {
+          if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
+          throw err;
+        } finally {
+          if (wrappedAbort === abort) wrappedAbort = null;
+        }
       }
 
       if (url.pathname === '/api/project-leftovers' && req.method === 'GET') {

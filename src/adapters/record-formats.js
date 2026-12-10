@@ -1,0 +1,432 @@
+/**
+ * Session records of applications Atlas has no adapter for, read without code per application:
+ *
+ *   - by shape: a `.jsonl` (or a `.json` holding a list of messages) in the application's own
+ *     data folders whose lines look like one of the common record shapes:
+ *       claude  { type: 'user'|'assistant', message: { role, content } }   (tool_use blocks)
+ *       cursor  { role: 'user'|'assistant', message: { content } }          (no type)
+ *       chat    { role: 'user'|'assistant'|'tool', content, tool_calls }   (function calls)
+ *   - by definition: a JSON file in `definitions/` that says where an application keeps its
+ *     records and which fields hold what (app-definitions.js).
+ *
+ * Either way the records come out shaped like Claude Code's, for the scan (structure only:
+ * `withText: false` drops every text) and for Wrapped (the user's text, like any transcript).
+ * What the AI wrote is never read. Tool calls are mapped to Read, Write, Edit and Bash by name
+ * only when the name is a known one; anything else keeps its name and no arguments.
+ *
+ * A record read this way is recognised, not verified: links made from it are INFERRED and
+ * never widen what the scan reads (AGENTS.md rule 3).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { cursorTranscriptRecord } from '../insights/cursor-records.js';
+import { findDefinition } from './app-definitions.js';
+
+const SNIFF_BYTES = 64 * 1024;
+const SNIFF_LINES = 60;
+const MAX_JSON_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_LINE_BYTES = 4 * 1024 * 1024;
+const CHUNK_BYTES = 256 * 1024;
+
+/* ---------- tool calls ---------- */
+
+const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Tool names that mean one thing in every AI app that uses them. */
+const DEFAULT_TOOLS = {
+  write: ['write', 'writefile', 'createfile', 'writetofile', 'newfile'],
+  edit: ['edit', 'editfile', 'multiedit', 'strreplace', 'strreplaceeditor', 'strreplacebasededittool', 'searchreplace', 'replace', 'replaceinfile', 'applydiff', 'multistrreplace'],
+  read: ['read', 'readfile', 'viewfile', 'view', 'openfile'],
+  shell: ['bash', 'shell', 'runcommand', 'runshellcommand', 'executecommand', 'runterminalcmd', 'runterminalcommand', 'execcommand', 'terminal']
+};
+const DEFAULT_ARGS = {
+  path: ['file_path', 'filePath', 'path', 'target_file', 'targetFile', 'absolute_path', 'absolutePath', 'filename', 'file'],
+  content: ['content', 'contents', 'file_text', 'fileText', 'new_string', 'newString', 'new_str', 'code_edit', 'text'],
+  command: ['command', 'cmd'],
+  workdir: ['workdir', 'cwd', 'working_directory', 'workingDirectory', 'directory', 'dir_path']
+};
+
+const firstString = (obj, names) => {
+  if (!obj || typeof obj !== 'object') return null;
+  for (const n of names) if (Object.hasOwn(obj, n) && typeof obj[n] === 'string' && obj[n]) return obj[n];
+  return null;
+};
+
+/**
+ * A tool call as the tools Atlas counts: `Write`, `Edit`, `Read`, `Bash`, or its own name with no
+ * arguments. `tools` and `args` (from a definition) replace the default name lists.
+ */
+export function genericToolCall(name, args, { tools = null, args: argNames = null } = {}) {
+  const key = norm(name);
+  const lists = tools || DEFAULT_TOOLS;
+  const kind = ['write', 'edit', 'read', 'shell'].find((k) => (lists[k] || []).some((n) => norm(n) === key)) || null;
+  const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const names = { ...DEFAULT_ARGS, ...(argNames || {}) };
+  const file = firstString(a, names.path);
+  switch (kind) {
+    case 'write':
+      return file ? { name: 'Write', input: { file_path: file, content: firstString(a, names.content) ?? '' } } : { name: String(name), input: {} };
+    case 'edit':
+      return file ? { name: 'Edit', input: { file_path: file, new_string: firstString(a, names.content) ?? '' } } : { name: String(name), input: {} };
+    case 'read':
+      return file ? { name: 'Read', input: { file_path: file } } : { name: String(name), input: {} };
+    case 'shell': {
+      const workdir = firstString(a, names.workdir);
+      return { name: 'Bash', input: { command: firstString(a, names.command) ?? '', ...(workdir ? { workdir } : {}) } };
+    }
+    default:
+      return { name: String(name || 'tool').slice(0, 80), input: {} };
+  }
+}
+
+function parseArgs(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === 'object' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The plain text of a message body: a string, or the text parts of a list. */
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((p) => p && typeof p === 'object' && typeof p.text === 'string' && (!p.type || p.type === 'text' || p.type === 'input_text'))
+    .map((p) => p.text)
+    .join('\n');
+}
+
+function isoTime(...values) {
+  for (const v of values) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return new Date(v < 1e12 ? v * 1000 : v).toISOString();
+    if (typeof v === 'string' && Number.isFinite(Date.parse(v))) return new Date(Date.parse(v)).toISOString();
+  }
+  return null;
+}
+
+/** Only what the scan keeps: tool names and the paths and folder they name. */
+function structureOnly(record) {
+  const content = Array.isArray(record.message?.content)
+    ? record.message.content
+        .filter((b) => b && b.type === 'tool_use')
+        .map((b) => ({ type: 'tool_use', name: b.name, input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
+    : [];
+  return { sessionId: record.sessionId || null, cwd: record.cwd || null, timestamp: record.timestamp || null, type: record.type, message: { role: record.message?.role, content } };
+}
+
+/* ---------- shapes ---------- */
+
+function lineShape(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const msg = o.message && typeof o.message === 'object' && !Array.isArray(o.message) ? o.message : null;
+  if ((o.type === 'user' || o.type === 'assistant') && msg && Object.hasOwn(msg, 'content')) return { shape: 'claude', user: o.type === 'user' };
+  if (!Object.hasOwn(o, 'type') && (o.role === 'user' || o.role === 'assistant') && msg && Object.hasOwn(msg, 'content')) return { shape: 'cursor', user: o.role === 'user' };
+  if (['user', 'assistant', 'tool', 'system'].includes(o.role) && !msg && (Object.hasOwn(o, 'content') || Array.isArray(o.tool_calls))) return { shape: 'chat', user: o.role === 'user' };
+  return null;
+}
+
+/** Codex and other apps with an adapter of their own: never read by shape. */
+const OWN_ADAPTER_MARK = (o) => o && typeof o === 'object' && ['session_meta', 'response_item', 'turn_context', 'event_msg'].includes(o.type);
+
+function vote(objects) {
+  const tally = new Map();
+  let n = 0;
+  for (const o of objects) {
+    if (OWN_ADAPTER_MARK(o)) return null;
+    n += 1;
+    const s = lineShape(o);
+    if (!s) continue;
+    const t = tally.get(s.shape) || { count: 0, users: 0 };
+    t.count += 1;
+    if (s.user) t.users += 1;
+    tally.set(s.shape, t);
+  }
+  const ranked = [...tally.entries()].sort((a, b) => b[1].count - a[1].count);
+  if (!ranked.length) return null;
+  const [shape, best] = ranked[0];
+  const runnerUp = ranked[1] ? ranked[1][1].count : 0;
+  // Several messages of one shape, one of them the user's, and not a mix of shapes
+  if (best.count < 2 || best.users < 1 || best.count < n * 0.3 || runnerUp * 2 > best.count) return null;
+  return shape;
+}
+
+function readHead(filePath, bytes) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(bytes);
+    const read = fs.readSync(fd, buf, 0, bytes, 0);
+    return buf.subarray(0, read).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function messagesOfJson(root, messagesPath = null) {
+  if (messagesPath) {
+    const v = getPath(root, messagesPath);
+    return Array.isArray(v) ? v : null;
+  }
+  if (Array.isArray(root)) return root;
+  if (root && typeof root === 'object' && Array.isArray(root.messages)) return root.messages;
+  return null;
+}
+
+/**
+ * The record shape of a file, from its first lines (or, for a `.json`, its messages), or null.
+ * @returns {{shape: 'claude'|'cursor'|'chat', container: 'jsonl'|'json'}|null}
+ */
+export function sniffRecordShape(filePath) {
+  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (!st || !st.isFile() || st.size < 2) return null;
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.jsonl' || ext === '.ndjson') {
+    const head = readHead(filePath, SNIFF_BYTES);
+    if (!head) return null;
+    const lines = head.split('\n');
+    if (st.size > SNIFF_BYTES) lines.pop();
+    const objects = [];
+    for (const line of lines) {
+      if (objects.length >= SNIFF_LINES) break;
+      const t = line.trim();
+      if (!t) continue;
+      try {
+        objects.push(JSON.parse(t));
+      } catch {
+        // A cut or broken line: not counted
+      }
+    }
+    const shape = vote(objects);
+    return shape ? { shape, container: 'jsonl' } : null;
+  }
+  if (ext === '.json' && st.size <= MAX_JSON_FILE_BYTES) {
+    const head = readHead(filePath, 4096);
+    if (!head || !/"role"\s*:/.test(head)) return null;
+    let root;
+    try {
+      root = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch {
+      return null;
+    }
+    const messages = messagesOfJson(root);
+    if (!messages) return null;
+    const shape = vote(messages.slice(0, SNIFF_LINES));
+    return shape ? { shape, container: 'json' } : null;
+  }
+  return null;
+}
+
+/* ---------- reading ---------- */
+
+/** A value by a dotted path of own properties (`payload.cwd`), or undefined. */
+export function getPath(obj, dotted) {
+  let v = obj;
+  for (const part of String(dotted).split('.')) {
+    if (!v || typeof v !== 'object' || !Object.hasOwn(v, part)) return undefined;
+    v = v[part];
+  }
+  return v;
+}
+
+const firstPath = (obj, paths = []) => {
+  for (const p of paths) {
+    const v = getPath(obj, p);
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  return undefined;
+};
+
+function* jsonLines(filePath) {
+  let fd;
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile()) return;
+    fd = fs.openSync(filePath, 'r');
+  } catch {
+    return;
+  }
+  try {
+    const chunk = Buffer.alloc(CHUNK_BYTES);
+    let pending = Buffer.alloc(0);
+    let position = 0;
+    const parse = (buf) => {
+      if (buf.length === 0 || buf.length > MAX_LINE_BYTES) return undefined;
+      try {
+        return JSON.parse(buf.toString('utf8'));
+      } catch {
+        return undefined;
+      }
+    };
+    for (;;) {
+      const read = fs.readSync(fd, chunk, 0, CHUNK_BYTES, position);
+      position += read;
+      if (read > 0) pending = pending.length ? Buffer.concat([pending, chunk.subarray(0, read)]) : Buffer.from(chunk.subarray(0, read));
+      let start = 0;
+      let nl;
+      while ((nl = pending.indexOf(10, start)) >= 0) {
+        const v = parse(pending.subarray(start, nl));
+        if (v !== undefined) yield v;
+        start = nl + 1;
+      }
+      pending = pending.subarray(start);
+      if (read === 0) {
+        const v = parse(pending);
+        if (v !== undefined) yield v;
+        return;
+      }
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function readJsonFile(filePath) {
+  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (!st || !st.isFile() || st.size > MAX_JSON_FILE_BYTES) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function fromClaudeShape(o, sessionId) {
+  if (!o || (o.type !== 'user' && o.type !== 'assistant') || !o.message) return null;
+  const base = { sessionId: o.sessionId || o.session_id || sessionId, ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}), timestamp: isoTime(o.timestamp, o.createdAt) };
+  if (o.type === 'user') {
+    if (o.isMeta || o.isSidechain || o.isCompactSummary) return null;
+    const content = Array.isArray(o.message.content)
+      ? o.message.content.filter((b) => b && (b.type === 'text' || b.type === 'tool_result'))
+      : textOf(o.message.content);
+    return { ...base, type: 'user', message: { role: 'user', content } };
+  }
+  const blocks = Array.isArray(o.message.content)
+    ? o.message.content.filter((b) => b && b.type === 'tool_use').map((b) => ({ type: 'tool_use', ...(typeof b.id === 'string' ? { id: b.id } : {}), ...genericToolCall(b.name, b.input) }))
+    : [];
+  const usage = o.message.usage && typeof o.message.usage === 'object' ? { input_tokens: Number(o.message.usage.input_tokens) || 0, output_tokens: Number(o.message.usage.output_tokens) || 0 } : null;
+  if (!blocks.length && !usage) return null;
+  return { ...base, type: 'assistant', message: { role: 'assistant', ...(typeof o.message.id === 'string' ? { id: o.message.id } : {}), ...(usage ? { usage } : {}), content: blocks } };
+}
+
+function fromChatShape(o, sessionId) {
+  if (!o || typeof o !== 'object') return null;
+  const base = { sessionId, timestamp: isoTime(o.timestamp, o.created_at, o.createdAt, o.time) };
+  if (o.role === 'user') {
+    const text = textOf(o.content).trim();
+    return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
+  }
+  if (o.role !== 'assistant' || !Array.isArray(o.tool_calls)) return null;
+  const blocks = o.tool_calls
+    .filter((c) => c && typeof c === 'object')
+    .map((c) => {
+      const fn = c.function && typeof c.function === 'object' ? c.function : c;
+      return { type: 'tool_use', ...(typeof c.id === 'string' ? { id: c.id } : {}), ...genericToolCall(fn.name, parseArgs(fn.arguments ?? fn.args ?? fn.input)) };
+    });
+  return blocks.length ? { ...base, type: 'assistant', message: { role: 'assistant', content: blocks } } : null;
+}
+
+/** Cursor's agent transcripts and files written like them; its tool names are mapped there. */
+const fromCursorShape = (o, sessionId) => cursorTranscriptRecord(o, { sessionId });
+
+/** One message of a definition's records as a Claude-shaped record, or null. */
+function fromDefinition(m, spec, sessionId, sessionTime) {
+  if (!m || typeof m !== 'object') return null;
+  const msg = spec.message;
+  const role = firstPath(m, msg.role);
+  const time = isoTime(firstPath(m, msg.time || [])) || sessionTime;
+  const cwd = msg.cwd ? firstPath(m, msg.cwd) : undefined;
+  const base = { sessionId, timestamp: time, ...(typeof cwd === 'string' && path.isAbsolute(cwd) ? { cwd } : {}) };
+  if ((msg.user || []).includes(role)) {
+    const text = textOf(firstPath(m, msg.text || [])).trim();
+    return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
+  }
+  if (!(msg.assistant || []).includes(role) || !msg.toolCalls) return null;
+  const calls = getPath(m, msg.toolCalls);
+  if (!Array.isArray(calls)) return null;
+  const blocks = [];
+  const failed = [];
+  calls.forEach((c, i) => {
+    if (!c || typeof c !== 'object') return;
+    const name = firstPath(c, msg.toolName || ['name']);
+    if (typeof name !== 'string') return;
+    const id = `${sessionId}:${time || ''}:${blocks.length}:${i}`;
+    blocks.push({ type: 'tool_use', id, ...genericToolCall(name, parseArgs(firstPath(c, msg.toolArgs || ['args'])), { tools: spec.tools, args: spec.args }) });
+    if (msg.toolFailed && (msg.toolFailed.values || []).includes(getPath(c, msg.toolFailed.field))) failed.push(id);
+  });
+  if (!blocks.length) return null;
+  return { ...base, type: 'assistant', message: { role: 'assistant', content: blocks }, failedToolIds: failed };
+}
+
+/**
+ * The records of one file as Claude-shaped records.
+ * @param {string} filePath
+ * @param {{shape?: string, container?: string, definition?: object}} source  from sniffRecordShape, or { definition: recordSpec }
+ * @param {{withText?: boolean}} options  false for the scan: no text of any kind is returned
+ */
+export function* readRecordFile(filePath, source, { withText = true } = {}) {
+  const stem = path.basename(filePath, path.extname(filePath));
+  const emit = function* (record) {
+    if (!record) return;
+    const failed = record.failedToolIds || [];
+    delete record.failedToolIds;
+    if (!withText) {
+      yield structureOnly(record);
+      return;
+    }
+    yield record;
+    if (failed.length) yield { sessionId: record.sessionId, timestamp: record.timestamp, type: 'user', message: { role: 'user', content: failed.map((id) => ({ type: 'tool_result', tool_use_id: id, is_error: true })) } };
+  };
+  if (source.definition) {
+    const spec = source.definition;
+    const one = (root, messages) => {
+      const sid = String(spec.session.id.reduce((v, p) => v ?? (p === '$fileStem' ? stem : firstPath(root, [p])), undefined) ?? stem);
+      const sessionTime = isoTime(firstPath(root || {}, spec.session.time || []));
+      return { sid, sessionTime, messages };
+    };
+    if (spec.container === 'json') {
+      const root = readJsonFile(filePath);
+      const messages = root ? messagesOfJson(root, spec.messages) : null;
+      if (!messages) return;
+      const { sid, sessionTime } = one(root, messages);
+      for (const m of messages) yield* emit(fromDefinition(m, spec, sid, sessionTime));
+    } else {
+      for (const m of jsonLines(filePath)) {
+        const sid = String(firstPath(m, spec.session.id.filter((p) => p !== '$fileStem')) ?? stem);
+        yield* emit(fromDefinition(m, spec, sid, null));
+      }
+    }
+    return;
+  }
+  const convert = source.shape === 'claude' ? fromClaudeShape : source.shape === 'cursor' ? fromCursorShape : source.shape === 'chat' ? fromChatShape : null;
+  if (!convert) return;
+  if (source.container === 'json') {
+    const messages = messagesOfJson(readJsonFile(filePath));
+    if (!messages) return;
+    for (const m of messages) yield* emit(convert(m, stem));
+  } else {
+    for (const m of jsonLines(filePath)) yield* emit(convert(m, stem));
+  }
+}
+
+/**
+ * The records of a session recognised by the scan (`session.recordSource`), read again now:
+ * for Wrapped and the first prompt, with text; null when its definition is gone.
+ */
+export function recordsOfSession(session, { withText = true, definitions = undefined } = {}) {
+  const rs = session && session.recordSource;
+  if (!rs || !session.sourcePath) return null;
+  let source = null;
+  if (rs.kind === 'shape' && ['claude', 'cursor', 'chat'].includes(rs.shape)) source = { shape: rs.shape, container: rs.container === 'json' ? 'json' : 'jsonl' };
+  if (rs.kind === 'definition') {
+    const def = findDefinition(rs.definitionId, definitions);
+    const spec = def && def.records[rs.record];
+    if (spec) source = { definition: spec };
+  }
+  return source ? readRecordFile(session.sourcePath, source, { withText }) : null;
+}

@@ -19,6 +19,15 @@ export class ArtifactIndexer {
       (a, b) => b.canonicalPath.length - a.canonicalPath.length
     );
 
+    const workspaceByDir = new Map();
+    const workspaceOf = (entry) => {
+      const dir = entry.parentDir;
+      if (workspaceByDir.has(dir)) return workspaceByDir.get(dir);
+      const ws = sortedWorkspaces.find((w) => dir === w.canonicalPath || dir.startsWith(w.canonicalPath + path.sep)) || null;
+      workspaceByDir.set(dir, ws);
+      return ws;
+    };
+
     return rawEntries.map((entry) => {
       const siblingPaths = pathsByInode.get(entry.physicalInodeKey) || [entry.canonicalPath];
       const sharedDependencyIndicators = [];
@@ -32,11 +41,7 @@ export class ArtifactIndexer {
         );
       }
 
-      const matchedWorkspace = sortedWorkspaces.find(
-        (ws) =>
-          entry.canonicalPath === ws.canonicalPath ||
-          entry.canonicalPath.startsWith(ws.canonicalPath + path.sep)
-      );
+      const matchedWorkspace = workspaceOf(entry);
 
       return createArtifactModel({
         name: entry.name,

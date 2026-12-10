@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "gemini-cli",
+  "name": "Gemini CLI",
+  "apps": ["gemini"],
+  "checked": false,
+  "note": "Written from Gemini CLI's documented chat files; not yet checked against a real one. Links from it are inferred.",
+  "records": [
+    {
+      "folder": ".gemini/tmp",
+      "fileName": "^session-[A-Za-z0-9._-]+\\.json$",
+      "maxDepth": 3,
+      "container": "json",
+      "messages": "messages",
+      "session": { "id": ["sessionId", "$fileStem"], "time": ["startTime"] },
+      "message": {
+        "role": ["type"],
+        "user": ["user"],
+        "assistant": ["gemini"],
+        "text": ["content"],
+        "time": ["timestamp"],
+        "toolCalls": "toolCalls",
+        "toolName": ["name"],
+        "toolArgs": ["args"],
+        "toolFailed": { "field": "status", "values": ["error", "cancelled"] }
+      },
+      "tools": {
+        "write": ["write_file"],
+        "edit": ["replace"],
+        "read": ["read_file"],
+        "shell": ["run_shell_command"]
+      },
+      "args": {
+        "path": ["file_path", "absolute_path"],
+        "content": ["content", "new_string"],
+        "command": ["command"],
+        "workdir": ["directory", "dir_path"]
+      }
+    }
+  ]
+}

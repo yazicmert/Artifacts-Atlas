@@ -6,8 +6,89 @@ import {
   createEvidenceModel,
   createProvenanceEdgeModel,
   stableId,
-  WRITE_OPERATION_TYPES
+  WRITE_OPERATION_TYPES,
+  SHELL_OUTPUT_OPERATION_TYPES
 } from '../models/entities.js';
+
+export const SHELL_OUTPUT_RULE_ID = 'provenance.inferred.shell_output';
+/** The file is, most likely, the record of a session of an application without an adapter. */
+export const RECOGNISED_SESSION_RECORD_RULE_ID = 'provenance.inferred.session_record';
+
+/** A file born this long before its session started was not made by it (narrowing only). */
+const BORN_BEFORE_SESSION_MS = 60 * 1000;
+
+/**
+ * Paths named as output by commands sessions ran (SHELL_OUTPUT / SHELL_OUTPUT_DIR operations),
+ * indexed by path so a file is matched by looking up itself and the folders above it: the
+ * work per file grows with its depth, not with the number of commands. A folder output that is
+ * a project folder or an app data folder, or holds one, is not used as a folder: everything a
+ * user keeps there would otherwise be linked to one command.
+ */
+export function buildShellOutputIndex(operations, { blockedRoots = [] } = {}) {
+  const exact = new Map();
+  const trees = new Map();
+  const blocked = new Set();
+  for (const root of blockedRoots) {
+    if (!root) continue;
+    let d = path.resolve(root);
+    for (;;) {
+      blocked.add(d);
+      const up = path.dirname(d);
+      if (up === d) break;
+      d = up;
+    }
+  }
+  let count = 0;
+  for (const op of operations) {
+    if (!op.targetPath || !SHELL_OUTPUT_OPERATION_TYPES.has(op.operationType)) continue;
+    const p = path.resolve(op.targetPath);
+    if (blocked.has(p)) continue;
+    const map = op.operationType === 'SHELL_OUTPUT_DIR' ? trees : exact;
+    const list = map.get(p) || [];
+    list.push(op);
+    map.set(p, list);
+    count += 1;
+  }
+  return {
+    size: count,
+    /** The operations whose output is this path or a folder holding it. */
+    lookup(filePath) {
+      if (count === 0) return [];
+      const p = path.resolve(filePath);
+      const found = [...(exact.get(p) || [])];
+      for (let d = p; ; ) {
+        const list = trees.get(d);
+        if (list) found.push(...list);
+        const up = path.dirname(d);
+        if (up === d) break;
+        d = up;
+      }
+      return found;
+    }
+  };
+}
+
+/**
+ * Dependency and Git folders measured as a whole (`scan.bulkFolders`) are never listed, so a
+ * file-by-file link cannot reach them. A folder that is, or lies inside, a command's output
+ * (`npm install` -> node_modules, `git clone` -> the clone's .git) gets the IDs of those
+ * sessions, so the numbers can count it as likely made with the app. It stays measured only:
+ * never listed, never selectable.
+ */
+export function attributeBulkFolders(bulkFolders, shellIndex) {
+  let attributed = 0;
+  for (const folder of bulkFolders || []) {
+    if (!folder || typeof folder.path !== 'string') continue;
+    const ops = shellIndex.lookup(folder.path);
+    if (ops.length === 0) {
+      delete folder.sessionIds;
+      continue;
+    }
+    folder.sessionIds = Array.from(new Set(ops.map((op) => op.sessionId)));
+    attributed += 1;
+  }
+  return attributed;
+}
 
 export class ProvenanceEngine {
   /**
@@ -21,7 +102,8 @@ export class ProvenanceEngine {
     application = null,
     workspaces = [],
     sessions = [],
-    operations = []
+    operations = [],
+    bulkFolders = []
   }) {
     const provenanceEdges = [];
     const allEvidence = [];
@@ -144,6 +226,12 @@ export class ProvenanceEngine {
       ? application.knownDataDirectories.map((d) => path.resolve(d.path))
       : [];
 
+    // Paths named as output by commands sessions ran (INFERRED only, see buildShellOutputIndex)
+    const shellIndex = buildShellOutputIndex(operations, {
+      blockedRoots: [...workspaces.map((ws) => ws.canonicalPath), ...appDataRoots]
+    });
+    attributeBulkFolders(bulkFolders, shellIndex);
+
     for (const artifact of artifacts) {
       const directOps = opsByTargetPath.get(artifact.canonicalPath) || [];
       const directTranscriptSessions = sessionsBySourcePath.get(artifact.canonicalPath) || [];
@@ -218,20 +306,26 @@ export class ProvenanceEngine {
         continue;
       }
 
-      // Case 2: VERIFIED provenance because the file IS the session history transcript
+      // Case 2: VERIFIED provenance because the file IS the session history transcript. A
+      // session record recognised by its shape or a definition (record-formats.js) is that
+      // session's record too, but only INFERRED: nothing in it was verified (AGENTS.md rule 3)
       if (directTranscriptSessions.length > 0) {
         const sessIds = directTranscriptSessions.map((s) => s.id);
+        const recognised = directTranscriptSessions.every((s) => s.recordUnverified);
+        const confidence = recognised ? ProvenanceConfidence.INFERRED : ProvenanceConfidence.VERIFIED;
         artifact.sessionIds = sessIds;
-        artifact.provenanceConfidence = ProvenanceConfidence.VERIFIED;
+        artifact.provenanceConfidence = confidence;
 
         for (const sess of directTranscriptSessions) {
           const ev = createEvidenceModel({
             subjectId: artifact.id,
-            confidence: ProvenanceConfidence.VERIFIED,
+            confidence,
             sourceType: 'SESSION_TRANSCRIPT_FILE',
             sourceRef: artifact.canonicalPath,
-            ruleId: 'provenance.verified.session_transcript',
-            summary: `Authoritative local transcript file for session '${sess.title}' (${sess.externalSessionId}).`,
+            ruleId: recognised ? RECOGNISED_SESSION_RECORD_RULE_ID : 'provenance.verified.session_transcript',
+            summary: recognised
+              ? `Likely the session record of '${sess.title}' (${sess.externalSessionId}): its lines have the shape of session records${sess.recordSource && sess.recordSource.kind === 'definition' ? ' named by a definition' : ''}. Recognised, not verified.`
+              : `Authoritative local transcript file for session '${sess.title}' (${sess.externalSessionId}).`,
             details: { sessionId: sess.id, externalSessionId: sess.externalSessionId }
           });
           artifact.evidence.push(ev);
@@ -242,7 +336,7 @@ export class ProvenanceEngine {
               sourceId: artifact.id,
               targetId: sess.id,
               edgeType: EdgeType.BELONGS_TO,
-              confidence: ProvenanceConfidence.VERIFIED,
+              confidence,
               evidenceIds: [ev.id],
               explanation: ev.summary
             })
@@ -366,7 +460,60 @@ export class ProvenanceEngine {
         continue;
       }
 
-      // Case 6: UNKNOWN provenance — do NOT fabricate session link from timestamp proximity!
+      // Case 6: INFERRED provenance because a command a session ran named the file, or a folder
+      // holding it, as its output (`> out.txt`, `mkdir out`, `npm install`). Never VERIFIED: a
+      // command's text says what it would make, not that it did. Only narrowed by dates (a
+      // file born well before the session started was not made by it), never linked by them.
+      const shellOps = shellIndex.size > 0 ? shellIndex.lookup(artifact.canonicalPath) : [];
+      if (shellOps.length > 0) {
+        const born = Date.parse(artifact.createdAt || '');
+        const bySession = new Map();
+        for (const op of shellOps) {
+          if (bySession.has(op.sessionId)) continue;
+          const startedAt = Date.parse(sessionsById.get(op.sessionId)?.startedAt || '');
+          if (Number.isFinite(born) && born > 0 && Number.isFinite(startedAt) && born < startedAt - BORN_BEFORE_SESSION_MS) {
+            continue;
+          }
+          bySession.set(op.sessionId, op);
+        }
+        if (bySession.size > 0) {
+          artifact.sessionIds = Array.from(bySession.keys());
+          artifact.provenanceConfidence = ProvenanceConfidence.INFERRED;
+          artifact.provenanceBasis = 'SHELL_OUTPUT';
+          for (const [sessionId, op] of bySession) {
+            const sess = sessionsById.get(sessionId);
+            const ev = createEvidenceModel({
+              subjectId: artifact.id,
+              confidence: ProvenanceConfidence.INFERRED,
+              sourceType: 'SESSION_SHELL_COMMAND',
+              sourceRef: op.sourceRecordRef,
+              ruleId: SHELL_OUTPUT_RULE_ID,
+              summary: `Likely made by session '${sess?.title || sessionId}': a command it ran (${op.sourceRecordRef}) names ${op.operationType === 'SHELL_OUTPUT_DIR' ? 'a folder holding this file' : 'this file'} as its output. Inferred only; the command itself is not kept.`,
+              details: {
+                sessionId,
+                operationId: op.id,
+                operationType: op.operationType,
+                outputPath: op.targetPath
+              }
+            });
+            artifact.evidence.push(ev);
+            allEvidence.push(ev);
+            provenanceEdges.push(
+              createProvenanceEdgeModel({
+                sourceId: artifact.id,
+                targetId: sessionId,
+                edgeType: EdgeType.GENERATED_DURING,
+                confidence: ProvenanceConfidence.INFERRED,
+                evidenceIds: [ev.id],
+                explanation: ev.summary
+              })
+            );
+          }
+          continue;
+        }
+      }
+
+      // Case 7: UNKNOWN provenance — do NOT fabricate session link from timestamp proximity!
       artifact.provenanceConfidence = ProvenanceConfidence.UNKNOWN;
       const unknownEv = createEvidenceModel({
         subjectId: artifact.id,
