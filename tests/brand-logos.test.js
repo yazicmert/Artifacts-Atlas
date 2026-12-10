@@ -62,7 +62,14 @@ test('every logo the app can show is a vendored file listed in the logos README'
   assert.match(readme, /CC0/);
   assert.match(readme, /not affiliated with/);
   assert.match(readme, /Deliberately without a logo/);
-  for (const name of ['ChatGPT', 'Codex', 'OpenAI', 'Java', 'Playwright', 'Vue', 'CocoaPods', 'Mercurial', 'Make']) {
+  // Only CC0, MIT and Apache 2.0 marks: every row of the README names one of them
+  const rows = readme.split('\n').filter((l) => /^\| `[\w-]+\.svg` \|/.test(l));
+  assert.deepEqual([...new Set(rows.map((r) => r.split('`')[1].slice(0, -4)))].sort(), [...onDisk].sort(), 'a README row for every file');
+  for (const row of rows) {
+    const licence = row.split('|').slice(-2, -1)[0].trim().split(',')[0];
+    assert.ok(['CC0', 'CC0-1.0', 'MIT', 'Apache-2.0'].includes(licence), `${row.split('|')[1].trim()}: ${licence}`);
+  }
+  for (const name of ['ChatGPT', 'Codex', 'OpenAI', 'Java', 'Playwright', 'Vue', 'CocoaPods', 'Mercurial', 'Make', 'Rust', 'Git', 'Zig']) {
     assert.ok(readme.includes(name), `the README says why ${name} has no logo`);
   }
 });
@@ -105,7 +112,8 @@ test('logos are drawn in one ink through a mask, hidden from screen readers, and
 test('a logo is chosen only for an exact, known name', () => {
   assert.equal(Logos.forLanguage(languageOf('/p/tool.py')), 'python');
   assert.equal(Logos.forLanguage(languageOf('/p/app.tsx')), 'typescript');
-  assert.equal(Logos.forLanguage(languageOf('/p/lib.rs')), 'rust');
+  // Marks under CC BY or CC BY-SA are not used
+  for (const name of ['Rust', 'Ruby', 'PHP', 'R', 'Zig']) assert.equal(Logos.forLanguage(name), null, name);
   assert.equal(Logos.forLanguage(languageOf('/p/Dockerfile')), 'docker');
   for (const name of ['Java', 'C#', 'C/C++', 'Vue', 'Make', 'Shell', 'SQL', 'Other', 'python', 'toString', '__proto__']) {
     assert.equal(Logos.forLanguage(name), null, name);
@@ -119,8 +127,8 @@ test('a logo is chosen only for an exact, known name', () => {
   assert.equal(Logos.forSkillSource({ kind: 'github', label: 'owner/repo' }), 'github');
   assert.equal(Logos.forSkillSource({ kind: 'git', label: 'gitlab.com/team/skills' }), 'gitlab');
   assert.equal(Logos.forSkillSource({ kind: 'git', label: 'codeberg.org/me/skills' }), 'codeberg');
-  assert.equal(Logos.forSkillSource({ kind: 'git', label: 'git.example.com/me/skills' }), 'git');
-  assert.equal(Logos.forSkillSource({ kind: 'git', label: 'github.com.example.net/x/y' }), 'git');
+  assert.equal(Logos.forSkillSource({ kind: 'git', label: 'git.example.com/me/skills' }), null);
+  assert.equal(Logos.forSkillSource({ kind: 'git', label: 'github.com.example.net/x/y' }), null);
   assert.equal(Logos.forSkillSource({ kind: 'url', label: 'example.com/skills' }), null);
   for (const kind of ['local', 'own', 'linked', 'builtin', 'project', 'unknown', 'none']) {
     assert.equal(Logos.forSkillSource({ kind, label: 'github.com/a/b' }), null, kind);
@@ -133,12 +141,12 @@ test('a logo is chosen only for an exact, known name', () => {
 
   for (const name of Object.keys(Logos.folders)) assert.ok(PROJECT_BULK_DIRECTORIES.has(name), `${name} is a measured folder`);
   assert.equal(Logos.forFolderName('node_modules'), 'nodedotjs');
-  assert.equal(Logos.forFolderName('.git'), 'git');
+  assert.equal(Logos.forFolderName('.git'), null);
   for (const name of ['Pods', '.hg', 'target', 'dist', '.build', 'Node_Modules']) assert.equal(Logos.forFolderName(name), null, name);
 
   const leftovers = fs.readFileSync(path.resolve('src', 'graph', 'project-leftovers.js'), 'utf8');
   for (const name of Object.keys(Logos.buildFiles)) assert.ok(leftovers.includes(`['${name}',`), `${name} is a build file project-leftovers.js checks`);
-  assert.equal(Logos.forBuildFile('Cargo.toml'), 'rust');
+  assert.equal(Logos.forBuildFile('Cargo.toml'), null);
   assert.equal(Logos.forBuildFile('Makefile'), null);
 
   assert.equal(Logos.forInstructionFile('my-app/CLAUDE.md'), 'claudecode');

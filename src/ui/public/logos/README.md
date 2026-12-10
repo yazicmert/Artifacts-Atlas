@@ -3,7 +3,8 @@
 These SVG files come unchanged from [Simple Icons](https://simpleicons.org) 16.37.0 (the
 `simple-icons` npm package, `icons/<slug>.svg`). Simple Icons publishes its icon data under
 CC0 1.0; the marks marked below carry a licence of their own, as recorded in Simple Icons'
-data. None of them is covered by this repository's MIT license. Nothing is fetched while the
+data. Only marks under CC0, MIT or Apache 2.0 are used; none of them is covered by this
+repository's MIT license. Nothing is fetched while the
 app runs: these copies are the ones the app's window uses. The marks of languages, tools and
 code hosts appear only there, never on the project site, in the README or in Artifact Atlas's
 own icon; the site keeps its own copies of the application marks only (`site/logos/`).
@@ -19,19 +20,19 @@ companies or projects. A logo is removed on request from its owner.
 Used when an application's own icon, read from the copy installed on the user's computer,
 cannot be read, and for the built-in sample apps (`logoForApp` in `../icons.js`).
 
-| File | Mark |
-| --- | --- |
-| `claude.svg` | Claude |
-| `claudecode.svg` | Claude Code |
-| `cursor.svg` | Cursor |
-| `githubcopilot.svg` | GitHub Copilot |
-| `googlegemini.svg` | Google Gemini |
-| `lmstudio.svg` | LM Studio |
-| `ollama.svg` | Ollama |
-| `perplexity.svg` | Perplexity |
-| `trae.svg` | Trae |
-| `windsurf.svg` | Windsurf |
-| `zedindustries.svg` | Zed |
+| File | Mark | Licence |
+| --- | --- | --- |
+| `claude.svg` | Claude | CC0 |
+| `claudecode.svg` | Claude Code | CC0 |
+| `cursor.svg` | Cursor | CC0 |
+| `githubcopilot.svg` | GitHub Copilot | MIT |
+| `googlegemini.svg` | Google Gemini | CC0 |
+| `lmstudio.svg` | LM Studio | CC0 |
+| `ollama.svg` | Ollama | CC0 |
+| `perplexity.svg` | Perplexity | CC0 |
+| `trae.svg` | Trae | CC0 |
+| `windsurf.svg` | Windsurf | CC0 |
+| `zedindustries.svg` | Zed | CC0 |
 
 ## Languages, tools, code hosts and models
 
@@ -53,7 +54,6 @@ skill source, the start of a model's ID. Never by what a file says.
 | `deepseek.svg` | DeepSeek | models `deepseek-…` | CC0 |
 | `docker.svg` | Docker | Dockerfile (language Docker) | CC0 |
 | `elixir.svg` | Elixir | language Elixir | CC0 |
-| `git.svg` | Git | folder `.git`, skill source at another Git address | CC-BY-3.0, Git Logo by Jason Long, [git-scm.com/community/logos](https://git-scm.com/community/logos) |
 | `github.svg` | GitHub | skill source on github.com | CC0 |
 | `githubcopilot.svg` | GitHub Copilot | instruction file `copilot-instructions.md` | CC0 |
 | `gitlab.svg` | GitLab | skill source on gitlab.com | CC0 |
@@ -71,14 +71,10 @@ skill source, the start of a model's ID. Never by what a file says.
 | `mistralai.svg` | Mistral AI | models `mistral-…`, `codestral-…`, `devstral-…`, `magistral-…` | CC0 |
 | `nodedotjs.svg` | Node.js | folder `node_modules` | CC0 |
 | `npm.svg` | npm | npx packages cache, build file `package.json` | CC0 |
-| `php.svg` | PHP | language PHP | CC-BY-SA-4.0, [php.net/download-logos.php](https://php.net/download-logos.php) |
 | `pnpm.svg` | pnpm | folder `.pnpm-store` | CC0 |
 | `puppeteer.svg` | Puppeteer | Puppeteer browsers cache | CC0 |
 | `python.svg` | Python | language Python, folders `.venv` and `venv`, build file `pyproject.toml` | CC0 |
 | `qwen.svg` | Qwen | models `qwen…` | CC0 |
-| `r.svg` | R | language R | CC-BY-SA-4.0, [r-project.org/logo](https://www.r-project.org/logo/) |
-| `ruby.svg` | Ruby | language Ruby | CC-BY-SA-2.5, [ruby-lang.org/en/about/logo](https://www.ruby-lang.org/en/about/logo/) |
-| `rust.svg` | Rust | language Rust, build file `Cargo.toml` | CC-BY-SA-4.0, [rust-lang.org](https://www.rust-lang.org) |
 | `scala.svg` | Scala | language Scala | CC0 |
 | `subversion.svg` | Subversion | folder `.svn` | CC0 |
 | `svelte.svg` | Svelte | language Svelte | CC0 |
@@ -88,11 +84,9 @@ skill source, the start of a model's ID. Never by what a file says.
 | `uv.svg` | uv | uv cache | CC0 |
 | `xml.svg` | XML | language XML | CC0 |
 | `yaml.svg` | YAML | language YAML | CC0 |
-| `zig.svg` | Zig | language Zig | CC-BY-SA-4.0, [ziglang/logo](https://github.com/ziglang/logo) |
 
-"CC0" means Simple Icons' CC0 1.0 icon data with no other licence recorded for the mark. The
-marks under CC BY or CC BY-SA are included unchanged, with the attribution above; the files
-stay under those licences.
+"CC0" means Simple Icons' CC0 1.0 icon data with no other licence recorded for the mark. A
+mark under MIT or Apache 2.0 is included unchanged and stays under that licence.
 
 ## Deliberately without a logo
 
@@ -106,6 +100,9 @@ drawn, traced, approximated or fetched for them.
 - **C/C++**: one entry for two languages; neither mark would be exact.
 - **Vue** and **CocoaPods** (`Pods`): their marks are licensed for non-commercial use only.
 - **Mercurial** (`.hg`): its mark is licensed under the GPL.
+- **Git** (`.git`, skill sources at a Git address on another host), **Rust** (and `Cargo.toml`),
+  **Ruby**, **PHP**, **R** and **Zig**: their marks are under CC BY or CC BY-SA. Only CC0, MIT
+  and Apache 2.0 marks are used.
 - **Make**: the "Make" mark in Simple Icons belongs to another company (Make.com), not GNU Make.
 - **Shell**, **SQL**, **Text**, **CSV**, **Other**, **AGENTS.md**, local folders, projects and
   built-in skills: no single owner or mark.
