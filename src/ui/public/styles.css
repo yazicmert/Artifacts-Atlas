@@ -2156,6 +2156,270 @@ button.crumb:hover {
   margin: 6px 0 0;
   padding-left: 18px;
 }
+.wrapped-details > summary {
+  cursor: pointer;
+  margin-top: 6px;
+}
+.wrapped-stats-key {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+/* In short: a card for each sentence, with the chart of what it says */
+.wrapped-story-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.wrapped-story-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  animation: wrapped-rise 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+  transition: border-color 150ms, box-shadow 150ms;
+}
+.wrapped-story-card:hover {
+  border-color: var(--ink-3);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+.wrapped-story-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.wrapped-story-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.wrapped-story-card > .link-btn {
+  align-self: flex-start;
+}
+.wrapped-signals {
+  margin-top: 8px;
+}
+.wrapped-lede {
+  margin: 4px 0 10px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.wrapped-filterbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font-size: 12.5px;
+}
+.wrapped-note {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--series-4);
+  background: var(--surface-sunken);
+  border-radius: 0 6px 6px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.wrapped-timeline {
+  margin: 6px 0 4px;
+}
+
+/* Column charts: the timeline (each column a button) and small distributions */
+.viz-columns {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 150px;
+  margin: 6px 0 6px;
+}
+.viz-columns-small {
+  height: 110px;
+  gap: 8px;
+}
+.viz-columns {
+  justify-content: center;
+}
+.viz-col {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+  outline-offset: 2px;
+}
+.viz-col:disabled,
+.viz-col-static {
+  cursor: default;
+}
+.viz-col-track {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 4px;
+  transition: background 150ms;
+}
+.viz-col:not(:disabled):hover .viz-col-track,
+.viz-col:focus-visible .viz-col-track {
+  background: var(--hover);
+}
+.viz-col-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: bottom;
+  animation: viz-grow-y 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 22ms);
+  transition: opacity 150ms;
+}
+.viz-col-seg {
+  min-height: 2px;
+  flex-basis: 0;
+}
+.viz-col-seg:first-child {
+  border-radius: 4px 4px 0 0;
+}
+.viz-col-label,
+.viz-col-value {
+  height: 14px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+.viz-col-value {
+  color: var(--ink-2);
+}
+.viz-axis-note {
+  font-size: 11px;
+  color: var(--ink-3);
+  text-align: center;
+}
+/* Hovering one part makes it stand out from the rest */
+.viz-columns:hover .viz-col:not(:hover):not(:disabled) .viz-col-stack,
+.viz-col.is-faded .viz-col-stack,
+.viz-col-seg.viz-dim {
+  opacity: 0.4;
+}
+.viz-col.is-picked .viz-col-track {
+  background: var(--hover);
+  box-shadow: inset 0 -2px 0 var(--ink-2);
+}
+.viz-col.is-picked .viz-col-label {
+  color: var(--ink);
+  font-weight: 600;
+}
+.viz-segbar:hover .viz-seg:not(:hover) {
+  opacity: 0.55;
+}
+.viz-seg {
+  transition: opacity 150ms;
+  transform-origin: left;
+  animation: viz-grow-x 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.viz-ranked-bar {
+  transform-origin: left;
+  animation: viz-grow-x 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+/* A ranked bar for a project wears that project's color */
+.viz-ranked-bar.viz-s-2 { background: var(--series-2); }
+.viz-ranked-bar.viz-s-3 { background: var(--series-3); }
+.viz-ranked-bar.viz-s-4 { background: var(--series-4); }
+.viz-ranked-bar.viz-s-5 { background: var(--series-5); }
+.viz-ranked-bar.viz-s-other { background: var(--series-other); }
+button.viz-ranked-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.viz-clickable {
+  cursor: pointer;
+}
+.viz-legend-btn {
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  padding: 2px 6px;
+  margin: 0 -6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.viz-legend-btn:hover:not(:disabled),
+.viz-legend-btn.is-picked {
+  background: var(--hover);
+  color: var(--ink);
+}
+.viz-legend-btn:disabled {
+  cursor: default;
+}
+@keyframes viz-grow-y {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes viz-grow-x {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes wrapped-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-story-card,
+  .viz-col-stack,
+  .viz-seg,
+  .viz-ranked-bar {
+    animation: none;
+  }
+}
+.wrapped-glossary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 8px 0 4px;
+}
+.wrapped-glossary dt {
+  font-weight: 600;
+  color: var(--ink);
+}
+.wrapped-glossary dd {
+  margin: 0;
+}
+.wrapped-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 18px 2px 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .word-chips {
   display: flex;
   flex-wrap: wrap;

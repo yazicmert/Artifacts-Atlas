@@ -6,6 +6,7 @@
  */
 import path from 'node:path';
 import { promptExcerpt } from '../provenance/session-prompt.js';
+import { wrappedStory, WRAPPED_GLOSSARY } from './wrapped-story.js';
 
 export const WRAPPED_DAY_CHOICES = [7, 30, 90, 365];
 
@@ -37,6 +38,46 @@ function stepForWindow(flow, step) {
   };
 }
 
+/** Requests by the number of prompts they took. */
+export const REQUEST_SIZE_BINS = Object.freeze([
+  { label: '1', min: 1, max: 1 },
+  { label: '2', min: 2, max: 2 },
+  { label: '3', min: 3, max: 3 },
+  { label: '4–5', min: 4, max: 5 },
+  { label: '6+', min: 6, max: Infinity }
+]);
+
+export function requestSizes(flows) {
+  const bins = REQUEST_SIZE_BINS.map((b) => ({ label: b.label, requests: 0, corrected: 0 }));
+  for (const f of flows || []) {
+    for (const s of f.steps || []) {
+      const i = REQUEST_SIZE_BINS.findIndex((b) => s.numbers.prompts >= b.min && s.numbers.prompts <= b.max);
+      if (i < 0) continue;
+      bins[i].requests += 1;
+      if (s.numbers.corrections > 0) bins[i].corrected += 1;
+    }
+  }
+  return bins;
+}
+
+/**
+ * The hardest requests, at most two from one project, so the project worked on most (often the
+ * latest) does not fill the list on its own.
+ */
+export function hardestAcrossProjects(wrapped, max, perProject = 2) {
+  const projectOf = new Map((wrapped.sessions || []).map((f) => [f.sessionId, f.workspaceId || '']));
+  const taken = new Map();
+  const out = [];
+  for (const h of wrapped.hardestSteps || []) {
+    const key = projectOf.get(h.sessionId) ?? '';
+    if ((taken.get(key) || 0) >= perProject) continue;
+    taken.set(key, (taken.get(key) || 0) + 1);
+    out.push(h);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxWords = 24 } = {}) {
   const n = wrapped.numbers;
   const sessions = [...wrapped.sessions]
@@ -61,7 +102,7 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
         stuckStep: stuck ? stepForWindow(flow, stuck) : null
       };
     });
-  return {
+  const view = {
     application: wrapped.application,
     period: wrapped.period,
     numbers: {
@@ -73,10 +114,18 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       keptShare: n.filesWritten ? n.filesKept / n.filesWritten : null,
       correctedStepShare: n.stepCount ? n.stepsWithCorrections / n.stepCount : null
     },
-    projects: wrapped.projects.slice(0, 12).map((p) => ({ ...p, path: undefined })),
+    // Each project keeps the color the timeline gave it
+    projects: wrapped.projects.slice(0, 12).map((p) => {
+      const t = wrapped.timeline ? wrapped.timeline.projects.find((x) => (x.id || null) === (p.id || null)) : null;
+      return { ...p, path: undefined, slot: t ? t.slot : 'other' };
+    }),
     sessions,
     sessionCount: wrapped.sessions.length,
-    hardestSteps: wrapped.hardestSteps.slice(0, maxSteps).map((h) => stepForWindow(wrapped.sessions.find((f) => f.sessionId === h.sessionId), h.step)),
+    hardestSteps: hardestAcrossProjects(wrapped, maxSteps).map((h) => stepForWindow(wrapped.sessions.find((f) => f.sessionId === h.sessionId), h.step)),
+    // How many prompts each request took: 1, 2, 3, 4–5, 6 or more
+    requestSizes: requestSizes(wrapped.sessions),
+    timeline: wrapped.timeline || null,
+    retention: wrapped.retention || null,
     addedWords: wrapped.display.addedWords.slice(0, maxWords),
     // What the write and edit tool calls wrote: languages, Markdown, and the skills used
     languages: (n.languages || []).slice(0, 20),
@@ -114,4 +163,8 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       .map((s) => ({ id: s.id, kind: s.kind, label: s.label, skills: s.skills, plugins: s.plugins, calls: s.calls, skillNames: s.skillNames.slice(0, 8), moreSkills: Math.max(0, s.skillNames.length - 8) })),
     dayChoices: WRAPPED_DAY_CHOICES
   };
+  // What the numbers say, in a few plain sentences, and what the words mean
+  view.story = wrappedStory(view);
+  view.glossary = WRAPPED_GLOSSARY;
+  return view;
 }
