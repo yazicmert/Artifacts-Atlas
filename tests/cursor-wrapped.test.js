@@ -110,7 +110,8 @@ test('Cursor tool calls map to the tools Wrapped counts', () => {
 
 test('the Wrapped endpoint reads the sample Cursor chat', async () => {
   const { createAtlasServer } = await import('../src/ui/server.js');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-cursor-endpoint-'));
+  // The sample apps are listed by their real path (on macOS the temp folder is a link)
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-cursor-endpoint-')));
   const { server, sessionToken, shutdown } = createAtlasServer({ sandboxRoot: path.join(root, 'sandbox'), platform: 'darwin', dataDir: path.join(root, 'data') });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;

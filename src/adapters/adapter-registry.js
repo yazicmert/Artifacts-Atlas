@@ -6,8 +6,7 @@ import { shellOutputs, codexShellCommand, CODEX_SHELL_TOOLS } from '../provenanc
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
-import { loadAppDefinitions, definitionsForProfile } from './app-definitions.js';
-import { findKnownAppProfile } from '../discovery/app-footprint.js';
+import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import {
   ProvenanceConfidence,
   createWorkspaceModel,
@@ -1233,8 +1232,8 @@ export class GenericMacOSAppAdapter {
       .filter((p) => p && platformServices.isWithinAuthorizedRoots(p, authorizedRoots) && isRealDirectory(p));
     if (!dataDirs.length) return empty;
     const inDataDirs = (p) => platformServices.isWithinAuthorizedRoots(p, dataDirs);
-    const profile = findKnownAppProfile({ name: application.name, bundleId: application.bundleId });
-    const defs = definitionsForProfile(profile ? profile.id : null, definitions || loadAppDefinitions().definitions);
+    // Shipped definitions and the user's own (atlas-service passes both)
+    const defs = definitionsForApplication(application, definitions || loadAppDefinitions().definitions);
 
     const files = [];
     const claimed = new Set();
@@ -1246,7 +1245,7 @@ export class GenericMacOSAppAdapter {
         for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
           if (!inDataDirs(file) || claimed.has(file)) continue;
           claimed.add(file);
-          files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked } });
+          files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
         }
       });
     }

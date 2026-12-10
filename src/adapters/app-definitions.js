@@ -9,12 +9,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findKnownAppProfile } from '../discovery/app-footprint.js';
 
 export const DEFINITIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'definitions');
 
 const ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const FIELD = /^(?!.*(?:^|\.)(?:__proto__|prototype|constructor)(?:\.|$))[A-Za-z0-9_$-]{1,60}(?:\.[A-Za-z0-9_$-]{1,60}){0,5}$/;
 const MAX_LIST = 24;
+const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{1,99}$/;
+/** A user's definitions: at most this many files, each at most this large. */
+const MAX_USER_FILES = 50;
+const MAX_USER_FILE_BYTES = 64 * 1024;
 
 function fail(where, what) {
   throw new Error(`Definition ${where}: ${what}`);
@@ -120,11 +125,15 @@ function recordSpec(r, where) {
 
 /** A definition checked field by field; throws with where it went wrong. */
 export function validateDefinition(raw, where = 'definition') {
-  onlyKeys(raw, ['schema', 'id', 'name', 'apps', 'checked', 'note', 'records'], where);
+  onlyKeys(raw, ['schema', 'id', 'name', 'apps', 'names', 'bundleIds', 'checked', 'note', 'records'], where);
   if (raw.schema !== 1) fail(where, 'schema must be 1');
   if (typeof raw.id !== 'string' || !ID.test(raw.id)) fail(`${where}.id`, 'must be lowercase letters, digits and -');
   if (typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > 80) fail(`${where}.name`, 'must be a short name');
-  const apps = strings(raw.apps, `${where}.apps`, { required: true, pattern: ID, max: 8 });
+  // Which applications it describes: Atlas's known profiles by id, or by name or bundle ID
+  const apps = strings(raw.apps, `${where}.apps`, { pattern: ID, max: 8 }) || [];
+  const names = (strings(raw.names, `${where}.names`, { max: 8 }) || []).map((n) => n.trim().toLowerCase());
+  const bundleIds = (strings(raw.bundleIds, `${where}.bundleIds`, { pattern: BUNDLE_ID, max: 8, maxLen: 100 }) || []).map((b) => b.toLowerCase());
+  if (!apps.length && !names.length && !bundleIds.length) fail(where, 'must name its application in apps, names or bundleIds');
   if (raw.checked !== undefined && typeof raw.checked !== 'boolean') fail(`${where}.checked`, 'must be true or false');
   if (raw.note !== undefined && (typeof raw.note !== 'string' || raw.note.length > 400)) fail(`${where}.note`, 'must be a short text');
   if (!Array.isArray(raw.records) || raw.records.length === 0 || raw.records.length > 8) fail(`${where}.records`, 'must list 1–8 record kinds');
@@ -132,6 +141,8 @@ export function validateDefinition(raw, where = 'definition') {
     id: raw.id,
     name: raw.name.trim(),
     apps,
+    names,
+    bundleIds,
     checked: raw.checked === true,
     records: Object.freeze(raw.records.map((r, i) => recordSpec(r, `${where}.records[${i}]`)))
   });
@@ -139,31 +150,86 @@ export function validateDefinition(raw, where = 'definition') {
 
 let cache = null;
 
-/** The definitions shipped with Atlas. A file that does not validate is left out, with the reason. */
-export function loadAppDefinitions(dir = DEFINITIONS_DIR) {
-  if (dir === DEFINITIONS_DIR && cache) return cache;
+function readDefinitionFiles(dir, { user = false } = {}) {
   const definitions = [];
   const rejected = [];
   let names = [];
   try {
-    names = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.json')).map((e) => e.name).sort();
+    names = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.json'))
+      .map((e) => e.name)
+      .sort();
   } catch {
     names = [];
   }
+  if (user && names.length > MAX_USER_FILES) {
+    rejected.push({ file: names.slice(MAX_USER_FILES).join(', '), reason: `Only the first ${MAX_USER_FILES} definition files are read.` });
+    names = names.slice(0, MAX_USER_FILES);
+  }
   const seen = new Set();
   for (const name of names) {
+    const file = path.join(dir, name);
     try {
-      const def = validateDefinition(JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')), name);
+      // A user's file must be a regular file of modest size; a link is not followed
+      const st = fs.lstatSync(file);
+      if (!st.isFile()) throw new Error(`Definition ${name}: not a regular file`);
+      if (user && st.size > MAX_USER_FILE_BYTES) throw new Error(`Definition ${name}: larger than ${MAX_USER_FILE_BYTES / 1024} KB`);
+      let raw;
+      try {
+        raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch (err) {
+        throw new Error(`Definition ${name}: not valid JSON (${err.message})`);
+      }
+      const def = validateDefinition(raw, name);
       if (seen.has(def.id)) throw new Error(`Definition ${name}: id "${def.id}" is used twice`);
       seen.add(def.id);
-      definitions.push(def);
+      definitions.push(Object.freeze({ ...def, source: user ? 'user' : 'builtin', file: name }));
     } catch (err) {
       rejected.push({ file: name, reason: err.message });
     }
   }
-  const result = { definitions, rejected };
+  return { definitions, rejected };
+}
+
+/** The definitions shipped with Atlas. A file that does not validate is left out, with the reason. */
+export function loadAppDefinitions(dir = DEFINITIONS_DIR) {
+  if (dir === DEFINITIONS_DIR && cache) return cache;
+  const result = readDefinitionFiles(dir);
   if (dir === DEFINITIONS_DIR) cache = result;
   return result;
+}
+
+/**
+ * The shipped definitions and the user's own, from a folder in Atlas's data folder. A user's
+ * definition with the id of a shipped one replaces it (that is how a definition is corrected).
+ * Read again on every call: the user may have just added or changed a file.
+ */
+export function combinedDefinitions(userDir = null) {
+  const shipped = loadAppDefinitions();
+  if (!userDir) return { definitions: shipped.definitions, rejected: shipped.rejected, userDir: null };
+  const user = readDefinitionFiles(userDir, { user: true });
+  const replaced = new Set(user.definitions.map((d) => d.id));
+  return {
+    definitions: [...shipped.definitions.filter((d) => !replaced.has(d.id)), ...user.definitions],
+    rejected: [...shipped.rejected, ...user.rejected],
+    replaced: [...replaced].filter((id) => shipped.definitions.some((d) => d.id === id)),
+    userDir
+  };
+}
+
+/** The definitions that describe an application: by its known profile, its name or its bundle ID. */
+export function definitionsForApplication(application, definitions = loadAppDefinitions().definitions) {
+  if (!application) return [];
+  const profile = findKnownAppProfile({ name: application.name, bundleId: application.bundleId });
+  const name = String(application.name || '').trim().toLowerCase();
+  const bundleId = String(application.bundleId || '').trim().toLowerCase();
+  return definitions.filter(
+    (d) =>
+      (profile && d.apps.includes(profile.id)) ||
+      (name && d.names.includes(name)) ||
+      (bundleId && d.bundleIds.some((prefix) => bundleId === prefix || bundleId.startsWith(prefix.endsWith('.') ? prefix : `${prefix}.`)))
+  );
 }
 
 /** The definitions that describe an application, by the id of its known profile. */
@@ -173,4 +239,19 @@ export function definitionsForProfile(profileId, definitions = loadAppDefinition
 
 export function findDefinition(id, definitions = loadAppDefinitions().definitions) {
   return definitions.find((d) => d.id === id) || null;
+}
+
+/** What the window shows of a definition: names, the folders it reads below ~, and its source. */
+export function describeDefinition(d) {
+  return {
+    id: d.id,
+    name: d.name,
+    source: d.source || 'builtin',
+    file: d.file || null,
+    checked: d.checked,
+    apps: d.apps,
+    names: d.names,
+    bundleIds: d.bundleIds,
+    records: d.records.map((r) => ({ folder: ['~', ...r.folder].join('/'), container: r.container }))
+  };
 }

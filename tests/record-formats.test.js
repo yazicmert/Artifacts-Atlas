@@ -194,7 +194,7 @@ test('An application without an adapter: its records are read by definition and 
     const [gem, shaped] = sessions;
     assert.equal(gem.externalSessionId, 'gem-session-1');
     assert.equal(gem.recordUnverified, true);
-    assert.deepEqual(gem.recordSource, { kind: 'definition', definitionId: 'gemini-cli', record: 0, checked: false });
+    assert.deepEqual(gem.recordSource, { kind: 'definition', definitionId: 'gemini-cli', record: 0, checked: false, user: false });
     assert.equal(gem.startedAt, at(0));
     assert.deepEqual(shaped.recordSource, { kind: 'shape', shape: 'chat', container: 'jsonl' });
 
@@ -236,5 +236,101 @@ test('An application without an adapter: its records are read by definition and 
   } finally {
     service.close?.();
     fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("The user's own definitions: read from Atlas's data folder, replace a shipped one by id, bad files left out with the reason", async () => {
+  const root = tmp('atlas-user-defs-');
+  const { createAtlasServer } = await import('../src/ui/server.js');
+  const dataDir = path.join(root, 'data');
+  const { server, sessionToken, shutdown } = createAtlasServer({ sandboxRoot: path.join(root, 'sandbox'), platform: 'darwin', dataDir, simulateSystemOpen: true });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
+  try {
+    let list = await (await fetch(`${url}/api/definitions`, { headers })).json();
+    assert.deepEqual(list.definitions.map((d) => [d.id, d.source]), [['gemini-cli', 'builtin']]);
+    assert.deepEqual(list.definitions[0].records, [{ folder: '~/.gemini/tmp', container: 'json' }]);
+
+    // The folder is made on first use, with the format's description
+    const opened = await (await fetch(`${url}/api/definitions/reveal`, { method: 'POST', headers, body: '{}' })).json();
+    assert.equal(opened.folder, path.join(dataDir, 'definitions'));
+    assert.ok(fs.readFileSync(path.join(opened.folder, 'README.md'), 'utf8').includes('# Session record definitions'));
+
+    const gemini = JSON.parse(fs.readFileSync(new URL('../src/adapters/definitions/gemini-cli.json', import.meta.url), 'utf8'));
+    fs.writeFileSync(path.join(opened.folder, 'gemini-fixed.json'), JSON.stringify({ ...gemini, checked: true, name: 'Gemini CLI (mine)' }));
+    fs.writeFileSync(
+      path.join(opened.folder, 'orbit.json'),
+      JSON.stringify({ ...gemini, id: 'orbit-chat', name: 'Orbit Chat', apps: undefined, names: ['Orbit Chat'], bundleIds: ['com.example.orbit'], records: [{ ...gemini.records[0], folder: '.orbit/chats' }] })
+    );
+    fs.writeFileSync(path.join(opened.folder, 'outside.json'), JSON.stringify({ ...gemini, id: 'outside', records: [{ ...gemini.records[0], folder: '../../etc' }] }));
+    fs.writeFileSync(path.join(opened.folder, 'big.json'), ' '.repeat(70 * 1024));
+    fs.writeFileSync(path.join(opened.folder, 'notes.txt'), 'not read');
+
+    list = await (await fetch(`${url}/api/definitions`, { headers })).json();
+    assert.deepEqual(list.definitions.map((d) => [d.id, d.source, d.name]), [['gemini-cli', 'user', 'Gemini CLI (mine)'], ['orbit-chat', 'user', 'Orbit Chat']]);
+    assert.deepEqual(list.replaced, ['gemini-cli']);
+    assert.deepEqual(list.rejected.map((r) => r.file).sort(), ['big.json', 'outside.json']);
+    assert.match(list.rejected.find((r) => r.file === 'outside.json').reason, /folder/);
+  } finally {
+    await shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("A user's definition matches an app Atlas does not know, by name or bundle ID, and reads only inside its folders", async () => {
+  const root = tmp('atlas-user-app-');
+  const home = path.join(root, 'home');
+  const defs = path.join(root, 'definitions');
+  fs.mkdirSync(defs, { recursive: true });
+  const bundle = path.join(root, 'Applications', 'Orbit Chat.app');
+  fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(bundle, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>Orbit Chat</string><key>CFBundleIdentifier</key><string>com.example.orbit.desktop</string></dict></plist>'
+  );
+  const chats = path.join(home, 'Library', 'Application Support', 'Orbit Chat', 'chats');
+  fs.mkdirSync(chats, { recursive: true });
+  fs.writeFileSync(
+    path.join(chats, 'c-1.jsonl'),
+    jsonl([
+      { sid: 'orbit-1', who: 'human', body: 'Rename the config loader', at: at(0) },
+      { sid: 'orbit-1', who: 'bot', body: 'BOT_TEXT', at: at(1), calls: [{ tool: 'save', params: { target: '/w/loader.js', data: 'a\nb\n' } }] }
+    ])
+  );
+  // The same kind of file outside the app's folders is not read
+  fs.mkdirSync(path.join(home, 'Documents'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'Documents', 'c-2.jsonl'), fs.readFileSync(path.join(chats, 'c-1.jsonl')));
+  const definition = (folder) => ({
+    schema: 1,
+    id: 'orbit-chat',
+    name: 'Orbit Chat',
+    bundleIds: ['com.example.orbit'],
+    records: [
+      {
+        folder,
+        fileName: '^c-[0-9]+\\.jsonl$',
+        container: 'jsonl',
+        session: { id: ['sid'] },
+        message: { role: ['who'], user: ['human'], assistant: ['bot'], text: ['body'], time: ['at'], toolCalls: 'calls', toolName: ['tool'], toolArgs: ['params'] },
+        tools: { write: ['save'] },
+        args: { path: ['target'], content: ['data'] }
+      }
+    ]
+  });
+  fs.writeFileSync(path.join(defs, 'orbit.json'), JSON.stringify(definition('Library/Application Support/Orbit Chat/chats')));
+  fs.writeFileSync(path.join(defs, 'orbit-docs.json'), JSON.stringify({ ...definition('Documents'), id: 'orbit-docs' }));
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', definitionsDir: defs });
+  try {
+    const state = await service.scanAndAnalyze({ bundlePath: bundle });
+    assert.equal(state.sessions.length, 1, 'only the file inside the app folder');
+    const [session] = state.sessions;
+    assert.equal(session.externalSessionId, 'orbit-1');
+    assert.deepEqual(session.recordSource, { kind: 'definition', definitionId: 'orbit-chat', record: 0, checked: false, user: true });
+    assert.deepEqual(state.operations.map((o) => [o.operationType, o.targetPath, o.confidence]), [['LIKELY_WRITE', path.resolve('/w/loader.js'), 'INFERRED']]);
+    assert.equal(service.readPromptOf(session).text, 'Rename the config loader');
+    assert.ok(!JSON.stringify(state).includes('BOT_TEXT'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

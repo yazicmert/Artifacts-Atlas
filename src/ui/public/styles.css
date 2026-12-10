@@ -2349,3 +2349,11 @@ button.crumb:hover {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Settings: a row of buttons under a section */
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}

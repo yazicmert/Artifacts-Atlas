@@ -418,13 +418,13 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
  * The records of a session recognised by the scan (`session.recordSource`), read again now:
  * for Wrapped and the first prompt, with text; null when its definition is gone.
  */
-export function recordsOfSession(session, { withText = true } = {}) {
+export function recordsOfSession(session, { withText = true, definitions = undefined } = {}) {
   const rs = session && session.recordSource;
   if (!rs || !session.sourcePath) return null;
   let source = null;
   if (rs.kind === 'shape' && ['claude', 'cursor', 'chat'].includes(rs.shape)) source = { shape: rs.shape, container: rs.container === 'json' ? 'json' : 'jsonl' };
   if (rs.kind === 'definition') {
-    const def = findDefinition(rs.definitionId);
+    const def = findDefinition(rs.definitionId, definitions);
     const spec = def && def.records[rs.record];
     if (spec) source = { definition: spec };
   }

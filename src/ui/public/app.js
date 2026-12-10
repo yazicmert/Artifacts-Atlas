@@ -4662,6 +4662,27 @@ function bindModalEvents() {
   });
 }
 
+/** The definitions Atlas reads other apps' session records by, and the files it left out. */
+async function loadDefinitionsList() {
+  const box = document.getElementById('settings-definitions');
+  if (!box) return;
+  try {
+    const res = await apiRequest('/api/definitions');
+    const rows = res.definitions.map((d) => {
+      const who = d.source === 'user' ? (res.replaced.includes(d.id) ? 'Yours, replaces the built-in one' : 'Yours') : 'Built in';
+      const state = d.checked ? 'checked against real files' : 'not yet checked against real files';
+      const folders = d.records.map((r) => r.folder).join(', ');
+      return `<div class="kv-item"><span class="kv-key">${escapeHtml(d.name)}</span><span class="kv-val">${escapeHtml(who)} · ${escapeHtml(state)}<br><span class="mono">${escapeHtml(folders)}</span></span></div>`;
+    });
+    const left = res.rejected.map(
+      (r) => `<div class="kv-item"><span class="kv-key">${escapeHtml(r.file)}</span><span class="kv-val">Left out: ${escapeHtml(String(r.reason).replace(/^Definition [^:]+:\s*/, ''))}</span></div>`
+    );
+    box.innerHTML = rows.concat(left).join('') || '<div class="kv-item"><span class="kv-key">No definitions</span></div>';
+  } catch (err) {
+    box.innerHTML = `<div class="kv-item"><span class="kv-key">Could not read the definitions: ${escapeHtml(err.message)}</span></div>`;
+  }
+}
+
 function openSettingsModal() {
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-modal-body');
@@ -4689,6 +4710,15 @@ function openSettingsModal() {
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
     <div class="inspector-section">
+      <div class="inspector-section-title">Session records of other apps</div>
+      <p class="inspector-note">For an app Atlas has no adapter for, a small definition file says where it keeps its session records and which fields hold what. Add your own to the definitions folder; it is read at the next scan. A definition only reads inside the app's own folders, and what it finds counts as likely, never verified.</p>
+      <div id="settings-definitions" class="kv-list" aria-live="polite"><div class="kv-item"><span class="kv-key">Loading…</span></div></div>
+      <div class="settings-actions">
+        <button id="settings-definitions-open" class="secondary-btn" type="button">Open Definitions Folder</button>
+        <button id="settings-definitions-reload" class="secondary-btn" type="button">Read Again</button>
+      </div>
+    </div>
+    <div class="inspector-section">
       <div class="inspector-section-title">Help support more apps</div>
       <p class="inspector-note">Collects where the largest unclassified files are, and the layout of Cursor's and Codex's records: field names and types only, never a prompt, a reply or a value. Nothing is sent; you copy it and share it if you want to.</p>
       <button id="settings-diagnostics-btn" class="secondary-btn" type="button">Collect Diagnostics</button>
@@ -4699,6 +4729,17 @@ function openSettingsModal() {
     </div>
   `;
   modal.classList.remove('hidden');
+
+  loadDefinitionsList();
+  document.getElementById('settings-definitions-reload').addEventListener('click', () => loadDefinitionsList());
+  document.getElementById('settings-definitions-open').addEventListener('click', async () => {
+    try {
+      const res = await apiRequest('/api/definitions/reveal', 'POST', {});
+      if (!res.shown) showToast(`Definitions folder: ${res.folder}`);
+    } catch (err) {
+      showToast(`Could not open the definitions folder: ${err.message}`);
+    }
+  });
 
   document.getElementById('settings-diagnostics-btn').addEventListener('click', async (e) => {
     const btn = e.currentTarget;

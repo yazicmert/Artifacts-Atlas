@@ -38,6 +38,7 @@ import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped } from './insights/prompt-flow.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { recordsOfSession } from './adapters/record-formats.js';
+import { combinedDefinitions } from './adapters/app-definitions.js';
 import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -62,6 +63,10 @@ export class ArtifactAtlasService {
       tempBases: options.tempBases
     });
     this.adapterRegistry = new AdapterRegistry();
+    // The user's own definitions of where other apps keep their session records (app-definitions.js)
+    this.definitionsDir = options.definitionsDir || null;
+    // The definitions the active scan read its records by: Wrapped and the first prompt use the same
+    this.scanDefinitions = null;
     this.applicationDiscovery = new ApplicationDiscovery({
       platformServices: this.platformServices,
       adapterRegistry: this.adapterRegistry
@@ -193,7 +198,8 @@ export class ArtifactAtlasService {
 
     // Session records are read a transcript at a time where the adapter can, so a large
     // history shows its progress and Cancel answers while it is read
-    const recordArgs = { application, authorizedRoots: candidateRoots, platformServices: this.platformServices };
+    const definitions = this.appDefinitions().definitions;
+    const recordArgs = { application, authorizedRoots: candidateRoots, platformServices: this.platformServices, definitions };
     this.lastProgress = { phase: 'records', recordsDone: 0, recordBytes: 0 };
     let parsedRecords = { workspaces: [], sessions: [], operations: [], malformedRecords: [] };
     if (application && typeof adapter.parseProvenanceRecordsAsync === 'function') {
@@ -368,6 +374,7 @@ export class ArtifactAtlasService {
       recommendations: classificationResult.recommendations
     });
 
+    this.scanDefinitions = definitions;
     this.activeState = {
       application,
       workspaces,
@@ -539,7 +546,7 @@ export class ArtifactAtlasService {
     if (!inScope) return { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
     // A record recognised by its shape or a definition is read the way the scan recognised it
     if (session.recordSource) {
-      const records = recordsOfSession(session);
+      const records = recordsOfSession(session, { definitions: this.scanDefinitions || undefined });
       return records ? readSessionFirstPrompt(session, { records }) : { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
     }
     return readSessionFirstPrompt(session);
@@ -1010,7 +1017,7 @@ export class ArtifactAtlasService {
         ...s,
         cursor: cursorOf(s),
         // An application without an adapter: its records, read as the scan recognised them
-        readRecords: s.recordSource ? () => recordsOfSession(s) : null,
+        readRecords: s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
         // A title made up from the session ID says nothing; the window names it by its prompt
         title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
       })),
@@ -1057,6 +1064,11 @@ export class ArtifactAtlasService {
       projects: (this.activeState.workspaces || []).map((w) => ({ name: w.name, path: w.canonicalPath }))
     });
     return wrapped;
+  }
+
+  /** The shipped definitions and the user's own, read now; files that did not validate, with why. */
+  appDefinitions() {
+    return combinedDefinitions(this.definitionsDir);
   }
 
   rebuildActiveGraph() {
