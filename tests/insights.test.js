@@ -150,6 +150,25 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
       ].map((r) => JSON.stringify(r)).join('\n')
     );
 
+    // Antigravity: layout and key names only
+    const ag = path.join(home, '.gemini', 'antigravity');
+    for (const [rel, body] of [
+      [['conversations', `${UUID}.pb`], SECRET],
+      [['brain', UUID, 'task.md'], `# ${SECRET}`],
+      [['brain', UUID, 'billing_screenshot.png'], 'x'],
+      [['code_tracker', 'active', 'billing_app', 'a1b2c3d4e5f60718a1b2c3d4', 'invoice.py'], SECRET]
+    ]) {
+      fs.mkdirSync(path.join(ag, ...rel.slice(0, -1)), { recursive: true });
+      fs.writeFileSync(path.join(ag, ...rel), body);
+    }
+    const agState = path.join(home, 'Library', 'Application Support', 'Antigravity', 'User', 'globalStorage');
+    fs.mkdirSync(agState, { recursive: true });
+    const agDb = new DatabaseSync(path.join(agState, 'state.vscdb'));
+    agDb.exec('CREATE TABLE ItemTable (key TEXT, value BLOB)');
+    agDb.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('antigravityUnifiedStateSync.trajectorySummaries', Buffer.from(SECRET).toString('base64'));
+    agDb.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('workbench.panel.billing', JSON.stringify({ a: 1 }));
+    agDb.close();
+
     const text = buildDiagnostics({
       state: { application: { name: 'Codex' }, artifacts: [{ artifactType: 'UNKNOWN', canonicalPath: path.join(home, 'Library', 'Big', 'blob.bin'), extension: '.bin', sizeBytes: 5 * 1024 * 1024 }] },
       homeDir: home,
@@ -167,6 +186,12 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
     assert.match(text, /"message:gemini"/);
     assert.match(text, /"\$rewindTo": "string"/);
     assert.match(text, /"toolCalls": \[/);
+    assert.match(text, /"conversations\/<id>\.pb"/);
+    assert.match(text, /"brain\/<id>\/task\.md"/);
+    assert.match(text, /"brain\/<id>\/\*\.png"/);
+    assert.match(text, /"code_tracker\/<dir>\/<dir>\/<hash>\/\*\.py"/);
+    assert.match(text, /antigravityUnifiedStateSync\.trajectorySummaries/);
+    assert.doesNotMatch(text, /workbench/);
     assert.doesNotMatch(text, /billing|3f2a1b4c|\/Users\/me|jane|example\.com/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });

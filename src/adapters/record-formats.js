@@ -545,6 +545,8 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
   };
   if (source.definition) {
     const spec = source.definition;
+    // An opaque file is never opened: it names its session and holds nothing Atlas reads
+    if (spec.container === 'opaque') return;
     const one = (root, messages) => {
       const sid = String(spec.session.id.reduce((v, p) => v ?? (p === '$fileStem' ? stem : firstPath(root, [p])), undefined) ?? stem);
       const sessionTime = isoTime(firstPath(root || {}, spec.session.time || []));
