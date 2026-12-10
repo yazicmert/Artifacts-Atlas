@@ -165,3 +165,30 @@ test('wrapped: totals across sessions, the hardest steps and the words most ofte
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('wrapped for a scan: sessions of the scan only, by project, nothing kept on the state', async () => {
+  const { createDeterministicDemoEnvironment } = await import('../src/fixtures/demo-environment.js');
+  const { ArtifactAtlasService } = await import('../src/atlas-service.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-scan-'));
+  let service = null;
+  try {
+    const demo = createDeterministicDemoEnvironment(root);
+    service = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+    await service.scanAndAnalyze({ bundlePath: demo.appBundles.claude.bundlePath });
+    const before = JSON.stringify(service.activeState.sessions);
+    const w = await service.wrappedView();
+    assert.ok(w.numbers.sessionCount >= 2);
+    assert.ok(w.sessions.every((s) => s.steps.length > 0));
+    assert.equal(w.projects[0].name, 'neural-search-engine');
+    assert.match(JSON.stringify(w), /vector index/i, 'prompt excerpts are on the result for the window');
+    assert.equal(JSON.stringify(service.activeState).includes('Set up the core vector index'), false, 'and not on the state');
+    assert.equal(JSON.stringify(service.activeState.sessions), before);
+    const one = await service.wrappedView({ projectPath: demo.workspaceDir });
+    assert.equal(one.numbers.sessionCount, w.projects[0].sessions);
+    const none = await service.wrappedView({ projectPath: path.join(root, 'elsewhere') });
+    assert.equal(none.numbers.sessionCount, 0);
+  } finally {
+    if (service) service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

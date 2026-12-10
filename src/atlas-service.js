@@ -35,6 +35,7 @@ import { computePromptCosts } from './graph/prompt-costs.js';
 import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
+import { buildWrapped } from './insights/prompt-flow.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
 // summaries, and a listed file takes about 2 KB of memory, so a million files fit well within
@@ -959,6 +960,51 @@ export class ArtifactAtlasService {
     }
     this.rebuildActiveGraph();
     return { restored, kept, quarantine: this.quarantineView() };
+  }
+
+  /**
+   * Wrapped for the active scan: how the work in its sessions went (see prompt-flow.js). The
+   * transcripts are read now, only from inside the folders this scan covered; prompt excerpts
+   * and words are on the result for the window and kept nowhere (AGENTS.md rule 6).
+   * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project.
+   */
+  async wrappedView({ from = null, to = null, projectPath = null, signal = null } = {}) {
+    const roots = this.activeState.authorizedRoots || [];
+    const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
+    const sessions = (this.activeState.sessions || []).filter((s) => {
+      if (!s.sourcePath || !this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots)) return false;
+      if (!projectPath) return true;
+      const ws = workspaces.get(s.workspaceId);
+      return Boolean(ws && ws.canonicalPath === projectPath);
+    });
+    const wrapped = await buildWrapped(
+      sessions.map((s) => ({
+        ...s,
+        // A title made up from the session ID says nothing; the window names it by its prompt
+        title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
+      })),
+      { platformServices: this.platformServices, signal, from, to }
+    );
+    // Projects: the sessions' folders, with their totals
+    const byProject = new Map();
+    for (const flow of wrapped.sessions) {
+      const ws = workspaces.get(flow.workspaceId);
+      flow.project = ws ? { name: ws.name, path: ws.canonicalPath } : null;
+      const key = ws ? ws.canonicalPath : '';
+      const p = byProject.get(key) || { name: ws ? ws.name : null, path: ws ? ws.canonicalPath : null, sessions: 0, prompts: 0, steps: 0, corrections: 0, filesWritten: 0, filesKept: 0, activeMs: 0 };
+      p.sessions += 1;
+      p.prompts += flow.numbers.promptCount;
+      p.steps += flow.numbers.stepCount;
+      p.corrections += flow.numbers.corrections;
+      p.filesWritten += flow.numbers.filesWritten;
+      p.filesKept += flow.numbers.filesKept;
+      p.activeMs += flow.numbers.activeMs;
+      byProject.set(key, p);
+    }
+    wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
+    wrapped.application = this.activeState.application ? { name: this.activeState.application.name } : null;
+    wrapped.period = { from, to };
+    return wrapped;
   }
 
   rebuildActiveGraph() {
