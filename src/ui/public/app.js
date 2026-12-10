@@ -3008,14 +3008,14 @@ function segmentedBarHtml(parts, { label, unit }) {
   const blocks = parts
     .map((p, i) => {
       const share = p.value / total;
-      const slot = p.other ? 'other' : String(i + 1);
+      const slot = p.other ? 'other' : String(p.slot ?? i + 1);
       const pct = `${Math.round(share * 100)}%`;
       const tip = `${p.name}: ${formatCount(p.value)} ${unit} · ${pct}${p.other ? ` · ${p.names.slice(0, 8).join(', ')}${p.names.length > 8 ? '…' : ''}` : ''}`;
       return `<span class="viz-seg viz-s-${slot}" style="flex-grow:${p.value}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${share >= 0.07 ? `<span class="viz-seg-label">${pct}</span>` : ''}</span>`;
     })
     .join('');
   const legend = parts
-    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : i + 1}"></span>${escapeHtml(p.name)}</span>`)
+    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : p.slot ?? i + 1}"></span>${escapeHtml(p.name)}</span>`)
     .join('');
   return `<div class="viz-segbar" role="img" aria-label="${escapeHtml(label)}">${blocks}</div><div class="viz-legend">${legend}</div>`;
 }
@@ -3035,10 +3035,10 @@ function rankedBarsHtml(rows, { unit, max = null, stacked = false }) {
     .join('')}</div>`;
 }
 
-function vizTableHtml(headers, rows) {
+function vizTableHtml(headers, rows, summary = 'Show as a table') {
   const head = headers.map((h, i) => `<th${i ? ' class="num"' : ''}>${escapeHtml(h)}</th>`).join('');
   const body = rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${escapeHtml(String(c))}</td>`).join('')}</tr>`).join('');
-  return `<details class="viz-table"><summary>Show as a table</summary><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></details>`;
+  return `<details class="viz-table"><summary>${escapeHtml(summary)}</summary><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></details>`;
 }
 
 function wrappedLanguagesHtml(w) {
@@ -3090,7 +3090,35 @@ function wrappedMarkdownHtml(w) {
   );
 }
 
-const SKILL_SOURCE_KIND_LABELS = { github: 'GitHub', git: 'Git', local: 'Local folder', linked: 'Linked', own: 'Skills folder', url: 'Address', unknown: 'Unknown', none: 'Not found' };
+const SKILL_SOURCE_KIND_LABELS = { github: 'GitHub', git: 'Git', local: 'Local folder', linked: 'Linked', own: 'Skills folder', url: 'Address', builtin: 'Built in', project: 'Project', unknown: 'Unknown', none: 'Not found' };
+
+/* Ways a skill or a document came into a session. Each keeps its color slot whatever the
+   counts, so a color always means the same way. */
+const SKILL_HOW = [
+  ['tool', 'Called by the app'],
+  ['typed', 'Typed as a /command'],
+  ['read', 'SKILL.md read'],
+  ['shell', 'Read by a command']
+];
+const DOC_HOW = [
+  ['loaded', 'Loaded as instructions'],
+  ['read', 'Read by a tool'],
+  ['shell', 'Read by a command'],
+  ['written', 'Written']
+];
+
+function howParts(counts, hows) {
+  return hows
+    .map(([key, name], i) => ({ name, value: Number(counts?.[key] || 0), slot: i + 1, other: false }))
+    .filter((p) => p.value > 0);
+}
+
+function howText(counts, hows) {
+  return hows
+    .filter(([key]) => counts?.[key] > 0)
+    .map(([key, name]) => `${name.toLowerCase()} ${formatCount(counts[key])}`)
+    .join(' · ');
+}
 
 function wrappedSkillsHtml(w) {
   const sources = w.skillSources || [];
@@ -3103,13 +3131,58 @@ function wrappedSkillsHtml(w) {
     note: [SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins ? pluralize(s.plugins, 'plugin') : ''].filter(Boolean).join(' · '),
     sub: s.skillNames.length ? `${s.skillNames.map(escapeHtml).join(', ')}${s.moreSkills ? ` and ${s.moreSkills} more` : ''}` : ''
   }));
-  const usedRows = used.map((u) => ({ name: u.name, value: u.calls, figure: `${u.calls}×` }));
+  const usedRows = used.map((u) => ({
+    name: u.name,
+    value: u.calls,
+    figure: `${u.calls}×`,
+    note: howText(u.via, SKILL_HOW),
+    sub: escapeHtml(
+      [`in ${pluralize(u.sessions || 1, 'session')}`, howText(u.via, SKILL_HOW), u.subagent ? `${formatCount(u.subagent)} by subagents` : ''].filter(Boolean).join(' · ')
+    )
+  }));
+  const how = howParts(w.skillsByHow, SKILL_HOW);
+  const howTotal = how.reduce((n, p) => n + p.value, 0);
   return insightCard(
     'Skills',
-    `${sources.length ? `<div class="insight-subtitle">Where they were installed from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
-     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'calls', stacked: true })}` : '<p class="insight-quiet">No skill was called in this period.</p>'}
-     ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]))}
-     <p class="insight-quiet">Sources are read from the app's plugin lists and from each skill folder's Git address, as written on disk; nothing is fetched. Installed skills are all of the app's, whatever the period.</p>`
+    `${how.length ? `<div class="insight-subtitle">How they were started</div>${segmentedBarHtml(how, { label: `Skill uses by how they started: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'uses' })}` : ''}
+     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}` : '<p class="insight-quiet">No skill was used in this period.</p>'}
+     ${sources.length ? `<div class="insight-subtitle">Where they came from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
+     ${vizTableHtml(['Skill', 'Uses', 'Sessions', ...SKILL_HOW.map(([, name]) => name)], used.map((u) => [u.name, u.calls, u.sessions || 1, ...SKILL_HOW.map(([key]) => u.via?.[key] || 0)]), 'Show uses as a table')}
+     ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table')}
+     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command, or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address and the path the app loaded a skill from; nothing is fetched.</p>`
+  );
+}
+
+function wrappedDocsHtml(w) {
+  const docs = w.docs || {};
+  const files = docs.files || [];
+  if (!files.length) return '';
+  const how = howParts(docs.byHow, DOC_HOW);
+  const howTotal = how.reduce((n, p) => n + p.value, 0);
+  const rows = files.map((d) => ({
+    name: d.name,
+    value: d.sessions,
+    figure: pluralize(d.sessions, 'session'),
+    note: d.kind,
+    sub: escapeHtml(
+      [
+        d.kind,
+        d.loaded ? `loaded in ${formatCount(d.loaded)}` : '',
+        d.reads ? `read ${formatCount(d.reads)}×` : '',
+        d.writes ? `written ${formatCount(d.writes)}×` : ''
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    )
+  }));
+  return insightCard(
+    'Instructions & docs',
+    `<div class="insight-meta">${pluralize(docs.fileCount || files.length, 'Markdown file')} the app loaded, read or wrote</div>
+     ${how.length ? `${segmentedBarHtml(how, { label: `Markdown files by how they were used, counted once per session: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'session files' })}` : ''}
+     <div class="insight-subtitle">In the most sessions</div>
+     ${rankedBarsHtml(rows, { unit: 'sessions', stacked: true })}
+     ${vizTableHtml(['File', 'Kind', 'Sessions', 'Loaded', 'Read', 'By command', 'Written'], files.map((d) => [d.name, d.kind, d.sessions, d.loaded, d.read, d.shell, d.written]))}
+     <p class="insight-quiet">From the paths in the session records: instructions the app put in context, files its tools read or wrote, and files a command names (inferred). Each way counts once per session. What the files say is never read.</p>`
   );
 }
 
@@ -3187,7 +3260,7 @@ async function renderWrappedView() {
     return;
   }
   ensureVizTooltip();
-  const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w)].filter(Boolean);
+  const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w), wrappedDocsHtml(w)].filter(Boolean);
   body.innerHTML = [
     wrappedHeroHtml(w),
     charts.length ? `<div class="wrapped-charts">${charts.join('')}</div>` : '',

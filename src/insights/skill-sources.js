@@ -227,27 +227,56 @@ export function readSkillSources(configHomes) {
 }
 
 /**
- * Skill calls joined to their sources: per source, how many times its skills were used.
- * A call whose skill is in no source counts under "Not installed now".
+ * Skill uses joined to their sources: per source, how many times its skills were used.
+ * A skill the app loaded from inside itself (`bundled`) counts under "Built into the app", one
+ * loaded from a project's folder under that project (from the path the app recorded; the
+ * project folder is not read). A use whose skill is in no source counts under "Not found now".
+ *
+ * @param {{name: string, calls: number, where?: string|null}[]} skillCalls
+ * @param {{sources: object[], sourceOfSkill: object}} installed  from readSkillSources
+ * @param {{projects?: {name: string, path: string}[]}} options
  */
-export function skillUseBySource(skillCalls, { sources, sourceOfSkill }) {
+export function skillUseBySource(skillCalls, { sources, sourceOfSkill }, { projects = [] } = {}) {
   const bySource = new Map(sources.map((s) => [s.id, { ...s, calls: 0 }]));
-  let unmatched = null;
-  for (const { name, calls } of skillCalls) {
+  const extra = new Map();
+  const extraSource = (id, kind, label) => {
+    let s = extra.get(id);
+    if (!s) {
+      s = { id, kind, label, skills: 0, plugins: 0, skillNames: [], calls: 0 };
+      extra.set(id, s);
+    }
+    return s;
+  };
+  const addTo = (s, name, calls) => {
+    s.calls += calls;
+    if (!s.skillNames.includes(name)) {
+      s.skills += s.kind === 'none' ? 0 : 1;
+      if (s.skillNames.length < 40) s.skillNames.push(name);
+    }
+  };
+  for (const { name, calls, where = null } of skillCalls) {
+    if (where === 'bundled') {
+      addTo(extraSource('builtin', 'builtin', 'Built into the app'), name, calls);
+      continue;
+    }
     let id = sourceOfSkill[name];
     if (!id && !name.includes(':')) {
       // A plugin skill may be called by its own name alone
       const match = Object.keys(sourceOfSkill).find((k) => k.endsWith(`:${name}`));
       if (match) id = sourceOfSkill[match];
     }
-    if (id && bySource.has(id)) bySource.get(id).calls += calls;
-    else {
-      unmatched = unmatched || { id: 'none', kind: 'none', label: 'Built in, or not installed now', skills: 0, plugins: 0, skillNames: [], calls: 0 };
-      unmatched.calls += calls;
-      if (!unmatched.skillNames.includes(name) && unmatched.skillNames.length < 40) unmatched.skillNames.push(name);
+    if (id && bySource.has(id)) {
+      bySource.get(id).calls += calls;
+      continue;
     }
+    const project = typeof where === 'string' ? projects.find((p) => p && p.path && isInside(where, p.path)) : null;
+    if (project) {
+      addTo(extraSource(`project:${project.path}`, 'project', project.name || 'A project'), name, calls);
+      continue;
+    }
+    addTo(extraSource('none', 'none', 'Built in, or not installed now'), name, calls);
   }
   const list = [...bySource.values()];
-  if (unmatched) list.push(unmatched);
+  for (const s of extra.values()) list.push(s);
   return list;
 }

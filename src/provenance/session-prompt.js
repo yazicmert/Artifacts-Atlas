@@ -30,7 +30,7 @@ function cleanPromptText(text) {
 }
 
 /** Joins the plain text parts of a message body; tool results and images are ignored. */
-function textOfContent(content) {
+export function textOfContent(content) {
   if (typeof content === 'string') {
     return content;
   }

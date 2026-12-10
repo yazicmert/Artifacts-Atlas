@@ -10,7 +10,8 @@
  *   - `display`: prompt excerpts, the words added later and the headings written into
  *     Markdown files. They go to the local window with the response and nowhere else: never
  *     into SQLite, the scan state, a log or a file.
- * The command text of shell calls is never kept; only the fact that a call ran. The text a
+ * The command text of shell calls is never kept; only the fact that a call ran and the paths of
+ * the Markdown files it clearly reads (shellMarkdownReads, inferred). The text a
  * write or edit call carries is only counted (lines, Markdown elements), and only the headings
  * of Markdown files are taken from it, for display (written-content.js).
  *
@@ -20,8 +21,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { userTextOfRecord, promptExcerpt } from '../provenance/session-prompt.js';
-import { writtenContentOf, skillOfToolCall } from './written-content.js';
+import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 
 const CHUNK_BYTES = 256 * 1024;
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
@@ -35,7 +37,9 @@ const EXCERPT_CHARS = 280;
 const WRITE_TOOLS = new Set(['write', 'create_file', 'write_to_file']);
 const EDIT_TOOLS = new Set(['edit', 'multiedit', 'str_replace_editor', 'notebookedit', 'apply_patch']);
 const READ_TOOLS = new Set(['read', 'view', 'read_file', 'notebookread']);
-const SHELL_TOOLS = new Set(['bash', 'run_command', 'shell', 'local_shell', 'exec_command', 'powershell']);
+const SHELL_TOOLS = new Set(['bash', 'run_command', 'shell', 'shell_command', 'local_shell', 'exec_command', 'container.exec', 'powershell']);
+/** Subagent transcripts read per session, at most. */
+const MAX_SUBAGENT_FILES = 200;
 
 /** Text a client writes in place of a prompt when the user stopped a reply. */
 const INTERRUPT_TEXT = /^\[Request interrupted by user/;
@@ -234,11 +238,59 @@ function timeOf(record) {
   return Number.isFinite(t) ? t : null;
 }
 
+/** A slash command the user typed: `<command-name>/name</command-name>` (Claude Code). */
+const COMMAND_NAME = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
+const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+
+/** The name and arguments of a typed slash command in a user record, or null. */
+function typedCommandOf(record) {
+  if (!record || record.isMeta || record.isSidechain || record.isCompactSummary) return null;
+  const message = record.message;
+  if (!message || message.role !== 'user' || record.type === 'assistant') return null;
+  const text = textOfContent(message.content).trim();
+  if (!text.startsWith('<command-')) return null;
+  const name = COMMAND_NAME.exec(text)?.[1];
+  if (!name) return null;
+  const args = (COMMAND_ARGS.exec(text)?.[1] || '').trim();
+  return { name: name.slice(0, 120), args };
+}
+
+/** A transcript's subagent transcripts (`<session>/subagents/*.jsonl`): real files in real folders only. */
+function subagentFiles(transcriptPath) {
+  const dir = path.join(path.dirname(transcriptPath), path.basename(transcriptPath, path.extname(transcriptPath)), 'subagents');
+  for (const d of [path.dirname(dir), dir]) {
+    const st = fs.lstatSync(d, { throwIfNoEntry: false });
+    if (!st || !st.isDirectory()) return [];
+  }
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => /\.jsonl$/i.test(n)).sort().slice(0, MAX_SUBAGENT_FILES);
+  } catch {
+    return [];
+  }
+  return names.map((n) => path.join(dir, n)).filter((p) => fs.lstatSync(p, { throwIfNoEntry: false })?.isFile());
+}
+
 /**
  * Reads one transcript into turns: each prompt with the tool calls that followed it. Text
  * stays in memory on the turn (`text`) for the caller to turn into display fields.
+ *
+ * Also the skills and Markdown files the session used, as events without any text:
+ *   { kind: 'skill', name, via, time, subagent, where? }
+ *     via 'tool'   the Skill tool (or SlashCommand)
+ *         'typed'  a slash command the user typed, confirmed by the skill body the app added
+ *                  after it or by the app's list of skills
+ *         'read'   a read tool call on `skills/<name>/SKILL.md`
+ *         'shell'  a shell command that reads that file (inferred from the command's text)
+ *   { kind: 'doc', path, via, time, subagent }
+ *     via 'loaded' an instructions file the app put in context (CLAUDE.md and the like; its
+ *                  path only, never its content), once per session
+ *         'read'   a read tool call; 'shell' a shell command that reads it (inferred)
+ * `skillPaths` maps a skill to where the app loaded it from (`bundled` for one built into the
+ * app), from the list the app re-adds after a compaction; it is not counted as a use.
+ * Subagent transcripts add their events and writes, never prompts, tool counts or tokens.
  */
-export function readTurns(transcriptPath, { sessionId = null } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -250,54 +302,119 @@ export function readTurns(transcriptPath, { sessionId = null } = {}) {
   let toolCalls = 0;
 
   const writes = [];
-  const skills = {};
-  const addTool = (name, input, id, time) => {
-    const tool = { kind: toolKind(name), targets: toolKind(name) === 'shell' ? [] : targetsOf(input, cwd), isError: false, time };
-    toolCalls += 1;
-    if (tool.kind === 'write' || tool.kind === 'edit') {
-      // Counted from the text the call carries, in memory; only numbers and headings leave here
-      for (const w of writtenContentOf(name, input, tool.targets)) writes.push(w);
+  const events = [];
+  const skillPaths = {};
+  const listedSkills = new Set();
+  const loadedDocs = new Set();
+  const seenSkillReads = new Set();
+  let pendingCommand = null;
+
+  const addSkill = (name, via, time, subagent, where = null) => {
+    if (!name) return;
+    if (via === 'read' || via === 'shell') {
+      // A SKILL.md read in pages, or by several commands for one prompt, is one use
+      const key = `${name}|${turns.length}|${subagent ? 1 : 0}`;
+      if (seenSkillReads.has(key)) return;
+      seenSkillReads.add(key);
     }
+    const e = { kind: 'skill', name, via, time, subagent };
+    if (where) e.where = where;
+    events.push(e);
+  };
+  const addDoc = (p, via, time, subagent) => {
+    if (!p) return;
+    if (via === 'loaded') {
+      if (loadedDocs.has(p)) return;
+      loadedDocs.add(p);
+    }
+    events.push({ kind: 'doc', path: p, via, time, subagent });
+  };
+  const addReadPath = (p, via, time, subagent) => {
+    const skill = skillOfSkillFile(p);
+    if (skill) addSkill(skill, via, time, subagent, p);
+    else if (isMarkdownPath(p)) addDoc(p, via, time, subagent);
+  };
+  const shellReads = (shell, time, subagent) => {
+    // The command is read here, in memory, for the Markdown files it reads; only paths leave
+    if (!shell || typeof shell.script !== 'string') return;
+    const base = typeof shell.workdir === 'string' && path.isAbsolute(shell.workdir) ? shell.workdir : shell.workdir && cwd ? path.resolve(cwd, shell.workdir) : cwd;
+    for (const p of shellMarkdownReads(shell.script, base, { homeDir })) addReadPath(p, 'shell', time, subagent);
+  };
+
+  const addTool = (name, input, id, time, subagent, shell = null) => {
+    const kind = toolKind(name);
+    const tool = { kind, targets: kind === 'shell' ? [] : targetsOf(input, cwd), isError: false, time };
+    if (kind === 'write' || kind === 'edit') {
+      // Counted from the text the call carries, in memory; only numbers and headings leave here
+      for (const w of writtenContentOf(name, input, tool.targets)) writes.push({ ...w, time, subagent });
+    }
+    if (kind === 'read') for (const t of tool.targets) addReadPath(t, 'read', time, subagent);
+    if (kind === 'shell') shellReads(shell || (input && typeof input.command === 'string' ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null } : null), time, subagent);
     const skill = skillOfToolCall(name, input);
-    if (skill) skills[skill] = (skills[skill] || 0) + 1;
+    if (skill) addSkill(skill, 'tool', time, subagent);
+    if (subagent) return;
+    toolCalls += 1;
     if (id) toolById.set(id, tool);
     if (current) current.tools.push(tool);
   };
 
-  for (const buf of linesOf(transcriptPath)) {
-    if (buf.length === 0) continue;
-    if (buf.length > MAX_PARSED_LINE) {
-      // A tool's output: only whether it reported an error
-      const head = buf.subarray(0, 4096).toString('utf8');
-      const id = /"tool_use_id"\s*:\s*"([^"]+)"/.exec(head)?.[1];
-      if (id && toolById.has(id) && /"is_error"\s*:\s*true/.test(head)) toolById.get(id).isError = true;
-      continue;
+  const confirmCommand = () => {
+    const c = pendingCommand;
+    pendingCommand = null;
+    current = { text: `/${c.name}${c.args ? ` ${c.args}` : ''}`, time: c.time, tools: [], interrupted: false };
+    turns.push(current);
+    addSkill(c.name, 'typed', c.time, false);
+  };
+
+  const readAttachment = (a, time, subagent) => {
+    if (!a || typeof a !== 'object') return;
+    // Paths and names only: the `content` these carry is never read
+    if (a.type === 'instructions' && Array.isArray(a.files)) {
+      for (const f of a.files) if (f && typeof f.path === 'string') addDoc(resolveTarget(f.path, cwd), 'loaded', time, subagent);
+    } else if (a.type === 'nested_memory' && typeof a.path === 'string') {
+      addDoc(resolveTarget(a.path, cwd), 'loaded', time, subagent);
+    } else if (a.type === 'invoked_skills' && Array.isArray(a.skills)) {
+      for (const sk of a.skills) {
+        if (!sk || typeof sk.name !== 'string' || skillPaths[sk.name]) continue;
+        if (typeof sk.path === 'string') skillPaths[sk.name] = sk.path.startsWith('bundled:') ? 'bundled' : resolveTarget(sk.path, cwd) || null;
+      }
+    } else if (a.type === 'skill_listing' && Array.isArray(a.names)) {
+      for (const n of a.names) if (typeof n === 'string') listedSkills.add(n.replace(/^\//, ''));
     }
-    let record;
-    try {
-      record = JSON.parse(buf.toString('utf8'));
-    } catch {
-      continue;
-    }
-    if (!record || typeof record !== 'object' || record.isSidechain) continue;
-    const recordSession = record.sessionId || record.session_id;
-    if (sessionId && recordSession && String(recordSession) !== String(sessionId)) continue;
+  };
+
+  const handle = (record, subagent) => {
     if (typeof record.cwd === 'string') cwd = record.cwd;
     if (record.payload && typeof record.payload.cwd === 'string') cwd = record.payload.cwd;
     const time = timeOf(record);
-    if (time !== null) times.push(time);
-
     const message = record.message;
     const payload = record.payload;
 
-    // The user's prompt (or an interruption)
-    const text = userTextOfRecord(record);
-    if (text) {
-      if (INTERRUPT_TEXT.test(text)) {
-        if (current) current.interrupted = true;
-      } else {
-        current = { text, time, tools: [], interrupted: false };
-        turns.push(current);
+    if (record.attachment) readAttachment(record.attachment, time, subagent);
+
+    if (!subagent) {
+      if (time !== null) times.push(time);
+      // A typed slash command is a prompt once the app shows it ran a skill: the skill's body
+      // follows as a meta record (never read), or the name is one of the app's skills
+      if (pendingCommand) {
+        if (record.isMeta && message && message.role === 'user' && !record.sourceToolUseID) confirmCommand();
+        else if (record.type === 'user' || record.type === 'assistant' || payload) pendingCommand = null;
+      }
+      const command = typedCommandOf(record);
+      if (command) {
+        pendingCommand = { ...command, time };
+        if (listedSkills.has(command.name)) confirmCommand();
+      }
+
+      // The user's prompt (or an interruption)
+      const text = userTextOfRecord(record);
+      if (text) {
+        if (INTERRUPT_TEXT.test(text)) {
+          if (current) current.interrupted = true;
+        } else {
+          current = { text, time, tools: [], interrupted: false };
+          turns.push(current);
+        }
       }
     }
 
@@ -305,13 +422,14 @@ export function readTurns(transcriptPath, { sessionId = null } = {}) {
     if (message && Array.isArray(message.content)) {
       for (const block of message.content) {
         if (!block || typeof block !== 'object') continue;
-        if (block.type === 'tool_use') addTool(block.name, block.input, block.id, time);
-        if (block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
+        if (block.type === 'tool_use') addTool(block.name, block.input, block.id, time, subagent);
+        if (!subagent && block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
           const tool = toolById.get(block.tool_use_id);
           if (tool) tool.isError = true;
         }
       }
     }
+    if (subagent) return;
     if (message && message.usage && typeof message.usage === 'object') {
       // One reply is written as several records that repeat its usage: count it once
       const key = message.id || record.requestId || null;
@@ -330,9 +448,11 @@ export function readTurns(transcriptPath, { sessionId = null } = {}) {
     // Codex: tool calls and their outputs are response items
     if (payload && typeof payload === 'object') {
       if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
-        addTool(payload.name, parseArgs(payload.arguments ?? payload.input), payload.call_id, time);
+        const args = parseArgs(payload.arguments ?? payload.input);
+        const shell = CODEX_SHELL_TOOLS.has(String(payload.name || '')) ? codexShellCommand(payload, args) : null;
+        addTool(payload.name, args, payload.call_id, time, false, shell);
       } else if (payload.type === 'local_shell_call') {
-        addTool('local_shell', {}, payload.call_id, time);
+        addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         const tool = toolById.get(payload.call_id);
         const out = typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output || '');
@@ -344,6 +464,46 @@ export function readTurns(transcriptPath, { sessionId = null } = {}) {
         tokens.output = Number(u.output_tokens) || tokens.output;
         tokens.cacheRead = Number(u.cached_input_tokens) || tokens.cacheRead;
       }
+    }
+  };
+
+  const readFile = (filePath, subagentFile) => {
+    for (const buf of linesOf(filePath)) {
+      if (buf.length === 0) continue;
+      if (buf.length > MAX_PARSED_LINE) {
+        if (subagentFile) continue;
+        // A tool's output: only whether it reported an error
+        const head = buf.subarray(0, 4096).toString('utf8');
+        const id = /"tool_use_id"\s*:\s*"([^"]+)"/.exec(head)?.[1];
+        if (id && toolById.has(id) && /"is_error"\s*:\s*true/.test(head)) toolById.get(id).isError = true;
+        continue;
+      }
+      let record;
+      try {
+        record = JSON.parse(buf.toString('utf8'));
+      } catch {
+        continue;
+      }
+      if (!record || typeof record !== 'object') continue;
+      const recordSession = record.sessionId || record.session_id;
+      if (sessionId && recordSession && String(recordSession) !== String(sessionId)) continue;
+      // A subagent's records (in its own file, or in the main one in older transcripts) add
+      // skills, Markdown files and writes, never prompts
+      if (!subagentFile && record.isSidechain) {
+        const mainCwd = cwd;
+        handle(record, true);
+        cwd = mainCwd;
+      } else handle(record, subagentFile);
+    }
+  };
+
+  readFile(transcriptPath, false);
+  pendingCommand = null;
+  if (subagents) {
+    const mainCwd = cwd;
+    for (const file of subagentFiles(transcriptPath)) {
+      cwd = mainCwd;
+      readFile(file, true);
     }
   }
 
@@ -357,7 +517,8 @@ export function readTurns(transcriptPath, { sessionId = null } = {}) {
     turns,
     toolCalls,
     writes,
-    skills,
+    events,
+    skillPaths,
     tokens,
     models,
     startedAt: times.length ? times[0] : null,
@@ -473,11 +634,15 @@ function summarizeStep(step, index, { platformServices, fileOutcome }) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus } = {}) {
-  const read = readTurns(transcriptPath, { sessionId });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null });
   const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i, { platformServices, fileOutcome }));
   const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
-  const written = summarizeWrites(read.writes);
+  // Writes and skill and document events count in the period they happened in
+  const inPeriod = (e) => e.time === null || e.time === undefined || ((from === null || e.time >= from) && (to === null || e.time <= to));
+  const writes = read.writes.filter(inPeriod);
+  const events = read.events.filter(inPeriod);
+  const written = summarizeWrites(writes);
   let stuck = null;
   for (const s of steps) if (s.numbers.stuckScore > 0 && (!stuck || s.numbers.stuckScore > stuck.numbers.stuckScore)) stuck = s;
   return {
@@ -499,12 +664,60 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformS
       tokens: read.tokens,
       models: read.models,
       stuckStepIndex: stuck ? stuck.index : null,
-      skills: read.skills
+      skills: summarizeSkills(events, read.skillPaths),
+      docs: summarizeDocs(events, writes)
     },
     written: written.files,
     display: { headings: written.headings },
     steps
   };
+}
+
+const SKILL_VIAS = ['tool', 'typed', 'read', 'shell'];
+const DOC_VIAS = ['loaded', 'read', 'shell', 'written'];
+
+/** A session's skills: uses by how they started, and where the app loaded each from. */
+function summarizeSkills(events, skillPaths) {
+  const byName = new Map();
+  for (const e of events) {
+    if (e.kind !== 'skill') continue;
+    let s = byName.get(e.name);
+    if (!s) {
+      s = { name: e.name, calls: 0, via: Object.fromEntries(SKILL_VIAS.map((v) => [v, 0])), subagent: 0, where: skillPaths[e.name] || null };
+      byName.set(e.name, s);
+    }
+    s.calls += 1;
+    s.via[e.via] += 1;
+    if (e.subagent) s.subagent += 1;
+    if (!s.where && e.where) s.where = e.where;
+  }
+  return [...byName.values()];
+}
+
+/** A session's Markdown files: whether the app loaded it, how often it was read and written. */
+function summarizeDocs(events, writes) {
+  const byPath = new Map();
+  const doc = (p) => {
+    let d = byPath.get(p);
+    if (!d) {
+      d = { path: p, kind: markdownKindOf(p), loaded: 0, read: 0, shell: 0, written: 0, subagent: 0 };
+      byPath.set(p, d);
+    }
+    return d;
+  };
+  for (const e of events) {
+    if (e.kind !== 'doc') continue;
+    const d = doc(e.path);
+    d[e.via] += 1;
+    if (e.subagent) d.subagent += 1;
+  }
+  for (const w of writes) {
+    if (!w.markdown) continue;
+    const d = doc(w.path);
+    d.written += 1;
+    if (w.subagent) d.subagent += 1;
+  }
+  return [...byPath.values()];
 }
 
 /**
@@ -563,6 +776,8 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
     const flow = analyzeSessionFlow(session.sourcePath, {
       sessionId: session.externalSessionId || null,
       platformServices,
+      from,
+      to,
       ...(fileOutcome ? { fileOutcome } : {})
     });
     if (flow.numbers.promptCount === 0) continue;
@@ -614,8 +829,38 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   }
   const counted = (entries) =>
     [...entries.values()].map((e) => ({ ...e, files: e.files.size })).sort((a, b) => b.lines - a.lines || b.files - a.files);
-  const skills = {};
-  for (const f of flows) for (const [name, n] of Object.entries(f.numbers.skills || {})) skills[name] = (skills[name] || 0) + n;
+  // Skills: uses, the sessions that used each, and how they were started
+  const skills = new Map();
+  for (const f of flows) {
+    for (const s of f.numbers.skills || []) {
+      const e = skills.get(s.name) || { name: s.name, calls: 0, sessions: 0, via: Object.fromEntries(SKILL_VIAS.map((v) => [v, 0])), subagent: 0, where: null };
+      e.calls += s.calls;
+      e.sessions += 1;
+      for (const v of SKILL_VIAS) e.via[v] += s.via[v] || 0;
+      e.subagent += s.subagent || 0;
+      if (!e.where && s.where) e.where = s.where;
+      skills.set(s.name, e);
+    }
+  }
+  // Markdown files the app loaded, read or wrote: per file, the sessions for each, and how
+  // many (session, file) pairs each way counts
+  const docs = new Map();
+  const docsByHow = Object.fromEntries(DOC_VIAS.map((v) => [v, 0]));
+  for (const f of flows) {
+    for (const d of f.numbers.docs || []) {
+      const e = docs.get(d.path) || { path: d.path, kind: d.kind, sessions: 0, loaded: 0, read: 0, shell: 0, written: 0, reads: 0, writes: 0 };
+      e.sessions += 1;
+      for (const v of DOC_VIAS) {
+        if (d[v] > 0) {
+          e[v] += 1;
+          docsByHow[v] += 1;
+        }
+      }
+      e.reads += d.read + d.shell;
+      e.writes += d.written;
+      docs.set(d.path, e);
+    }
+  }
   const headingCounts = new Map();
   for (const f of flows) {
     for (const h of f.display.headings) {
@@ -652,9 +897,11 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       models,
       languages: counted(languages),
       markdown: { kinds: counted(markdownKinds), elements: markdownElements },
-      skills: Object.entries(skills)
-        .map(([name, calls]) => ({ name, calls }))
-        .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name))
+      skills: [...skills.values()].sort((a, b) => b.calls - a.calls || b.sessions - a.sessions || a.name.localeCompare(b.name)),
+      docs: {
+        files: [...docs.values()].sort((a, b) => b.sessions - a.sessions || b.reads + b.writes - (a.reads + a.writes) || a.path.localeCompare(b.path)),
+        byHow: docsByHow
+      }
     },
     sessions: flows,
     hardestSteps,

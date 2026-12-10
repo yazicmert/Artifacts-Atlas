@@ -69,6 +69,7 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       languages: undefined,
       markdown: undefined,
       skills: undefined,
+      docs: undefined,
       keptShare: n.filesWritten ? n.filesKept / n.filesWritten : null,
       correctedStepShare: n.stepCount ? n.stepsWithCorrections / n.stepCount : null
     },
@@ -84,7 +85,28 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       elements: n.markdown ? n.markdown.elements : {},
       headings: (wrapped.display.markdownHeadings || []).slice(0, 20)
     },
-    skills: (n.skills || []).slice(0, 15),
+    // Skills by how often they were used, with how each use started (never where from: a path)
+    skills: (n.skills || []).slice(0, 15).map((k) => ({ name: k.name, calls: k.calls, sessions: k.sessions, via: k.via, subagent: k.subagent })),
+    skillsByHow: (n.skills || []).reduce((acc, k) => {
+      for (const [v, c] of Object.entries(k.via || {})) acc[v] = (acc[v] || 0) + c;
+      return acc;
+    }, {}),
+    // Instructions and other Markdown files: shown by name (wrappedView), never by full path
+    docs: {
+      byHow: n.docs ? n.docs.byHow : {},
+      fileCount: n.docs ? n.docs.files.length : 0,
+      files: (n.docs ? n.docs.files : []).slice(0, 15).map((d) => ({
+        name: d.name || path.basename(d.path),
+        kind: d.kind,
+        sessions: d.sessions,
+        loaded: d.loaded,
+        read: d.read,
+        shell: d.shell,
+        written: d.written,
+        reads: d.reads,
+        writes: d.writes
+      }))
+    },
     skillSources: (wrapped.skillSources || [])
       .filter((s) => s.skills > 0 || s.plugins > 0 || s.calls > 0)
       .sort((a, b) => b.skills - a.skills || b.calls - a.calls)

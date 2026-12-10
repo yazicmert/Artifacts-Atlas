@@ -37,7 +37,7 @@ const LANGUAGE_BY_EXTENSION = new Map(
     CSS: ['.css', '.scss', '.sass', '.less'],
     Vue: ['.vue'],
     Svelte: ['.svelte'],
-    Markdown: ['.md', '.mdx', '.markdown'],
+    Markdown: ['.md', '.mdx', '.mdc', '.markdown'],
     JSON: ['.json', '.jsonc', '.json5'],
     YAML: ['.yml', '.yaml'],
     TOML: ['.toml'],
@@ -223,6 +223,29 @@ export function skillOfToolCall(name, input) {
     const s = str(input.command);
     const first = s ? s.trim().split(/\s+/)[0] : '';
     return first ? first.replace(/^\//, '').slice(0, 120) || null : null;
+  }
+  return null;
+}
+
+const MARKDOWN_FILE = /\.(md|mdx|mdc|markdown)$/i;
+
+/** Whether a path names a Markdown file (`.md`, `.mdx`, `.mdc`, `.markdown`). */
+export function isMarkdownPath(filePath) {
+  return MARKDOWN_FILE.test(String(filePath || ''));
+}
+
+/**
+ * The skill a `SKILL.md` path belongs to: the name of its folder when that folder sits in a
+ * `skills` folder (`~/.claude/skills/<name>/SKILL.md`, `<project>/.claude/skills/<name>/SKILL.md`,
+ * a plugin's `skills/<name>/SKILL.md`, `~/.codex/skills/<name>/SKILL.md`). From the path alone.
+ */
+export function skillOfSkillFile(filePath) {
+  const parts = String(filePath || '').split(/[\\/]+/);
+  if (parts.length < 3 || parts[parts.length - 1].toLowerCase() !== 'skill.md') return null;
+  const name = parts[parts.length - 2];
+  // `skills/<name>/SKILL.md`, or one level of grouping (`skills/.system/<name>/SKILL.md`)
+  if (parts[parts.length - 3] === 'skills' || (parts.length >= 4 && parts[parts.length - 4] === 'skills')) {
+    return name && name !== '.' && name !== '..' ? name.slice(0, 120) : null;
   }
   return null;
 }

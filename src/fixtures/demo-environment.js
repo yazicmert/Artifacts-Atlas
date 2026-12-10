@@ -198,6 +198,14 @@ export function createDeterministicDemoEnvironment(rootDir) {
       timestamp: '2026-11-10T09:15:00.000Z',
       message: { role: 'user', content: 'Set up the core vector index and a query router for the search service.' }
     }),
+    // The app loads the project's instructions into context: only the path is read
+    JSON.stringify({
+      type: 'attachment',
+      sessionId: 'sess_alpha_01',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T09:15:00.000Z',
+      attachment: { type: 'instructions', files: [{ path: path.join(workspaceDir, 'CLAUDE.md'), type: 'Project', content: 'Demo instructions.' }] }
+    }),
     JSON.stringify({
       sessionId: 'sess_alpha_01',
       summary: 'Session Alpha: Core Vector Index Architecture',
@@ -250,6 +258,13 @@ export function createDeterministicDemoEnvironment(rootDir) {
       message: { role: 'user', content: 'Speed up vector search with SIMD and shrink the production bundle.' }
     }),
     JSON.stringify({
+      type: 'attachment',
+      sessionId: 'sess_beta_02',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T11:40:00.000Z',
+      attachment: { type: 'instructions', files: [{ path: path.join(workspaceDir, 'CLAUDE.md'), type: 'Project', content: 'Demo instructions.' }] }
+    }),
+    JSON.stringify({
       sessionId: 'sess_beta_02',
       summary: 'Session Beta: SIMD Search & Bundle Optimization',
       cwd: workspaceDir,
@@ -257,6 +272,8 @@ export function createDeterministicDemoEnvironment(rootDir) {
       message: {
         role: 'assistant',
         content: [
+          { type: 'tool_use', name: 'Read', input: { file_path: path.join(workspaceDir, 'docs', 'search-notes.md') } },
+          { type: 'tool_use', name: 'Bash', input: { command: 'head -40 README.md' } },
           {
             type: 'tool_use',
             name: 'Edit',
@@ -326,6 +343,22 @@ export function createDeterministicDemoEnvironment(rootDir) {
       cwd: workspaceDir,
       timestamp: '2026-11-10T11:57:00.000Z',
       message: { role: 'user', content: 'That is not what I meant: the fallback must also cover the batch search benchmark.' }
+    }),
+    // A skill the user typed as a slash command; the app adds the skill's body after it (never read)
+    JSON.stringify({
+      type: 'user',
+      sessionId: 'sess_beta_02',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T12:05:00.000Z',
+      message: { role: 'user', content: '<command-message>release-notes</command-message>\n<command-name>/release-notes</command-name>\n<command-args>for 1.4</command-args>' }
+    }),
+    JSON.stringify({
+      type: 'user',
+      isMeta: true,
+      sessionId: 'sess_beta_02',
+      cwd: workspaceDir,
+      timestamp: '2026-11-10T12:05:00.000Z',
+      message: { role: 'user', content: [{ type: 'text', text: 'Demo skill body.' }] }
     })
   ];
   fs.writeFileSync(sessionBetaJsonl, sessionBetaLines.join('\n') + '\n', 'utf8');

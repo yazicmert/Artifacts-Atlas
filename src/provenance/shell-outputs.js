@@ -347,10 +347,10 @@ const WRAPPERS = new Set(['sudo', 'nohup', 'exec', 'command', 'builtin', 'stdbuf
 const PYTHON = /^(python|python3|python3\.\d+|python2|py|pypy3?)$/;
 
 /**
- * The outputs of one simple command. `ctx` gives `resolve(word, base)` and `out(word, tree,
- * base)`, which check the word is safe and resolve it against the folder the command ran in.
+ * The program and arguments of one simple command, past assignments in front (`CI=1 npm ci`)
+ * and wrappers (`sudo`, `nohup`, `env`, `timeout 60`); null when it cannot be read safely.
  */
-function commandOutputs(words, ctx, depth) {
+function simpleCommand(words) {
   // Assignments in front (`CI=1 npm ci`) and wrappers (`sudo`, `nohup`, `env`, `timeout 60`)
   let k = 0;
   while (k < words.length) {
@@ -365,14 +365,14 @@ function commandOutputs(words, ctx, depth) {
     }
     if (WRAPPERS.has(w.word)) {
       // A wrapper with options of its own (`sudo -u someone`) is not read further
-      if (words[k + 1] && words[k + 1].word.startsWith('-')) return;
+      if (words[k + 1] && words[k + 1].word.startsWith('-')) return null;
       k += 1;
       continue;
     }
     if (w.word === 'env') {
       k += 1;
       while (k < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[k].word) || words[k].word === '-i')) k += 1;
-      if (words[k] && words[k].word.startsWith('-')) return;
+      if (words[k] && words[k].word.startsWith('-')) return null;
       continue;
     }
     if (w.word === 'timeout' || w.word === 'nice') {
@@ -380,7 +380,7 @@ function commandOutputs(words, ctx, depth) {
       if (w.word === 'nice' && words[k]?.word === '-n') k += 2;
       else if (w.word === 'nice' && /^-\d+$/.test(words[k]?.word || '')) k += 1;
       else if (w.word === 'timeout') {
-        if (words[k] && words[k].word.startsWith('-')) return;
+        if (words[k] && words[k].word.startsWith('-')) return null;
         k += 1;
       }
       continue;
@@ -388,9 +388,18 @@ function commandOutputs(words, ctx, depth) {
     break;
   }
   const cmdWord = words[k];
-  if (!cmdWord || !cmdWord.safe) return;
-  const name = baseName(cmdWord.word) || '';
-  const args = words.slice(k + 1);
+  if (!cmdWord || !cmdWord.safe) return null;
+  return { name: baseName(cmdWord.word) || '', args: words.slice(k + 1) };
+}
+
+/**
+ * The outputs of one simple command. `ctx` gives `resolve(word, base)` and `out(word, tree,
+ * base)`, which check the word is safe and resolve it against the folder the command ran in.
+ */
+function commandOutputs(words, ctx, depth) {
+  const cmd = simpleCommand(words);
+  if (!cmd) return;
+  const { name, args } = cmd;
   if (SKIPPED_STATEMENTS.has(name)) return;
 
   switch (name) {
@@ -873,4 +882,158 @@ export function shellOutputs(command, cwd, { homeDir = null, isProtected = null 
 /** The paths alone (see shellOutputs). */
 export function shellOutputPaths(command, cwd, options = {}) {
   return shellOutputs(command, cwd, options).map((o) => o.path);
+}
+
+/* ------------------------------------------------------- Codex shell calls */
+
+export const CODEX_SHELL_TOOLS = new Set(['shell', 'shell_command', 'exec_command', 'container.exec', 'local_shell']);
+const shellQuote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+
+/**
+ * The command a Codex shell call runs, as one shell string, with the folder it ran in. An
+ * argument list (`["bash", "-lc", "npm install"]`) is the script after -c, or else the list
+ * quoted word by word. Read only to derive paths (outputs here, Markdown files read in Wrapped); never kept.
+ */
+export function codexShellCommand(payload, args) {
+  const action = payload?.action && typeof payload.action === 'object' ? payload.action : null;
+  const raw = args?.command ?? args?.cmd ?? action?.command ?? null;
+  const workdir = [args?.workdir, args?.working_directory, args?.cwd, action?.working_directory].find((v) => typeof v === 'string') || null;
+  let script = null;
+  if (typeof raw === 'string') script = raw;
+  else if (Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')) {
+    const prog = path.basename(raw[0]);
+    if (prog === 'apply_patch' || prog === 'applypatch') return null;
+    if (['bash', 'sh', 'zsh', 'dash'].includes(prog) && /^-\w*c$/.test(raw[1] || '') && typeof raw[2] === 'string') script = raw[2];
+    else script = raw.map(shellQuote).join(' ');
+  }
+  return script ? { script, workdir } : null;
+}
+
+/* ------------------------------------------------------ Markdown read by shell */
+
+const MARKDOWN_PATH = /\.(md|mdx|mdc|markdown)$/i;
+const MARKDOWN_READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'batcat', 'nl', 'wc', 'view', 'sed', 'awk', 'gawk', 'grep', 'egrep', 'fgrep', 'rg']);
+// The first positional of these is a script or pattern, unless one was given by an option
+const PATTERN_FIRST = {
+  sed: ['-e', '--expression', '-f', '--file'],
+  awk: ['-f', '--file'],
+  gawk: ['-f', '--file'],
+  grep: ['-e', '--regexp', '-f', '--file'],
+  egrep: ['-e', '--regexp', '-f', '--file'],
+  fgrep: ['-e', '--regexp', '-f', '--file'],
+  rg: ['-e', '--regexp', '-f', '--file']
+};
+
+/**
+ * The Markdown files (`.md`, `.mdx`, `.mdc`, `.markdown`) a shell command clearly reads:
+ * named as an argument of `cat`, `head`, `tail`, `sed`, `grep`, … or as `< file`. For Wrapped
+ * only, to see which instructions and skills a session looked at (AGENTS.md rule 6): the
+ * command is read in memory and only the paths leave this function. As conservative as
+ * shellOutputs: no variable, glob or substitution, and a relative path only when the folder
+ * is known. A path here is what the command names, not proof that the file was there.
+ *
+ * @param {string} command
+ * @param {string|null} cwd
+ * @param {{homeDir?: string|null}} options
+ * @returns {string[]}
+ */
+export function shellMarkdownReads(command, cwd, { homeDir = null } = {}) {
+  if (typeof command !== 'string' || command.length === 0 || command.length > MAX_COMMAND_CHARS) return [];
+  const startCwd = typeof cwd === 'string' && path.isAbsolute(cwd) ? path.resolve(cwd) : null;
+  const home = typeof homeDir === 'string' && path.isAbsolute(homeDir) ? path.resolve(homeDir) : null;
+  const found = new Set();
+
+  const run = (src, initialCwd, depth) => {
+    let tokens;
+    try {
+      tokens = tokenize(src, home);
+    } catch {
+      return;
+    }
+    let cwdNow = initialCwd;
+    const cwdStack = [];
+    let words = [];
+    let inputs = [];
+    const resolve = (word) => {
+      if (!word || !word.safe || !word.word || isUrl(word.word)) return null;
+      if (path.isAbsolute(word.word)) return path.resolve(word.word);
+      return cwdNow ? path.resolve(cwdNow, word.word) : null;
+    };
+    const add = (word) => {
+      if (!word || !word.safe || word.word.startsWith('-') || /[*?[\]{}]/.test(word.word) || !MARKDOWN_PATH.test(word.word)) return;
+      const p = resolve(word);
+      if (p) found.add(p);
+    };
+
+    const flush = () => {
+      for (const target of inputs) add(target);
+      const cmd = words.length > 0 ? simpleCommand(words) : null;
+      words = [];
+      inputs = [];
+      if (!cmd) return;
+      const { name, args } = cmd;
+      if (name === 'cd' || name === 'pushd') {
+        const target = args.filter((a) => !a.word.startsWith('-') || a.word === '-')[0];
+        cwdNow = !target || target.word === '-' ? home : resolve(target);
+        return;
+      }
+      if (name === 'popd') {
+        cwdNow = null;
+        return;
+      }
+      if (SHELLS.has(name)) {
+        if (depth >= MAX_NESTING) return;
+        for (let j = 0; j < args.length; j++) {
+          const w = args[j].word;
+          if (/^-[a-z]*c[a-z]*$/.test(w) && args[j + 1]) {
+            if (args[j + 1].safe) run(args[j + 1].word, cwdNow, depth + 1);
+            return;
+          }
+          if (!w.startsWith('-')) return;
+        }
+        return;
+      }
+      if (!MARKDOWN_READERS.has(name)) return;
+      let skipFirst = Boolean(PATTERN_FIRST[name]) && !args.some((a) => {
+        const v = a.word;
+        return PATTERN_FIRST[name].some((o) => v === o || v.startsWith(`${o}=`) || (o.length === 2 && !o.startsWith('--') && v.startsWith(o) && !v.startsWith('--')));
+      });
+      let afterDashes = false;
+      for (const a of args) {
+        if (!afterDashes && a.word === '--') {
+          afterDashes = true;
+          continue;
+        }
+        if (!afterDashes && a.word.startsWith('-')) continue;
+        if (skipFirst) {
+          skipFirst = false;
+          continue;
+        }
+        add(a);
+      }
+    };
+
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (tok.op) {
+        flush();
+        if (tok.op === '(') cwdStack.push(cwdNow);
+        else if (tok.op === ')') cwdNow = cwdStack.length ? cwdStack.pop() : cwdNow;
+        continue;
+      }
+      if (tok.redirect === 'heredoc') continue;
+      if (tok.redirect) {
+        const next = tokens[t + 1];
+        const target = next && next.word !== undefined ? next : null;
+        if (target) t += 1;
+        if (tok.redirect === '<' && target) inputs.push(target);
+        continue;
+      }
+      words.push(tok);
+    }
+    flush();
+  };
+
+  run(command, startCwd, 0);
+  return [...found];
 }

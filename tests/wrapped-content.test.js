@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { analyzeSessionFlow, buildWrapped, numbersOnly } from '../src/insights/prompt-flow.js';
-import { languageOf, markdownKindOf, markdownShape, countLines, writtenContentOf, skillOfToolCall } from '../src/insights/written-content.js';
+import { languageOf, markdownKindOf, markdownShape, countLines, writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath } from '../src/insights/written-content.js';
+import { shellMarkdownReads, codexShellCommand } from '../src/provenance/shell-outputs.js';
 import { readSkillSources, skillUseBySource, cleanSourceAddress } from '../src/insights/skill-sources.js';
 
 const SID = '99999999-2222-4333-8444-555555555555';
@@ -83,7 +84,7 @@ test('a session flow: written files by language, Markdown and skills; only numbe
     const readme = flow.written.find((f) => f.path.endsWith('README.md'));
     assert.deepEqual([readme.language, readme.writes, readme.lines, readme.markdownKind, readme.markdown.headings], ['Markdown', 2, 7, 'README', 5]);
     assert.deepEqual(flow.display.headings, ['Project', 'Overview', 'Usage'], 'a heading counts once per file');
-    assert.deepEqual(flow.numbers.skills, { 'docs-kit:write-readme': 1, 'my-skill': 1 });
+    assert.deepEqual(flow.numbers.skills.map((k) => [k.name, k.calls, k.via.tool]), [['docs-kit:write-readme', 1, 1], ['my-skill', 1, 1]]);
 
     const kept = JSON.stringify(numbersOnly(flow));
     for (const s of ['PRIVATE_BODY_TEXT', 'SECRET_CODE', 'Overview', 'Usage']) assert.equal(kept.includes(s), false, `${s} is not in the numbers`);
@@ -100,7 +101,8 @@ test('a session flow: written files by language, Markdown and skills; only numbe
     assert.equal(wrapped.numbers.languages[0].language, 'Markdown', 'sorted by lines');
     assert.deepEqual(wrapped.numbers.markdown.kinds.map((k) => [k.kind, k.files]), [['README', 1]]);
     assert.equal(wrapped.display.markdownHeadings.find((h) => h.text === 'Overview').files, 2);
-    assert.deepEqual(wrapped.numbers.skills[0], { name: 'docs-kit:write-readme', calls: 2 });
+    const kit = wrapped.numbers.skills[0];
+    assert.deepEqual([kit.name, kit.calls, kit.sessions], ['docs-kit:write-readme', 2, 2]);
     assert.equal(JSON.stringify(wrapped.numbers).includes('Overview'), false, 'headings are display-only');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -191,11 +193,182 @@ test('the Wrapped endpoint: languages, Markdown and skill sources of the sample'
     assert.ok(wrapped.markdown.headings.some((h) => h.text === 'Overview' && h.files === 2));
     const market = wrapped.skillSources.find((s) => s.label === 'example-org/agent-plugins');
     assert.deepEqual([market.skills, market.plugins, market.calls], [3, 2, 2]);
-    assert.deepEqual(wrapped.skills[0], { name: 'search-tools:bench-report', calls: 2 });
+    assert.deepEqual(wrapped.skills[0], { name: 'search-tools:bench-report', calls: 2, sessions: 2, via: { tool: 2, typed: 0, read: 0, shell: 0 }, subagent: 0 });
+    const notes = wrapped.skills.find((k) => k.name === 'release-notes');
+    assert.deepEqual([notes.calls, notes.via.tool, notes.via.typed], [2, 1, 1], 'a typed slash command counts as a use');
+    const docs = Object.fromEntries(wrapped.docs.files.map((d) => [d.name.split('/').slice(1).join('/'), d]));
+    assert.deepEqual([docs['CLAUDE.md'].loaded, docs['CLAUDE.md'].sessions, docs['CLAUDE.md'].kind], [2, 2, 'Agent instructions']);
+    assert.deepEqual([docs['docs/search-notes.md'].read, docs['docs/search-notes.md'].written], [1, 1]);
+    assert.deepEqual([docs['README.md'].shell, docs['README.md'].written], [1, 1]);
+    assert.ok(wrapped.docs.files.every((d) => !path.isAbsolute(d.name) && d.path === undefined), 'files go by name');
+    assert.equal(wrapped.docs.byHow.loaded, 2);
     assert.equal(wrapped.numbers.languages, undefined, 'the charts are sent once');
     assert.equal(JSON.stringify(wrapped).includes(root), false, 'no full paths go to the window');
   } finally {
     await shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+/* ---------- which skills and Markdown files a session used ---------- */
+
+const at = (min) => new Date(Date.UTC(2026, 11, 1, 10, min)).toISOString();
+
+function claudeRecords(sid, project) {
+  const base = (min, extra) => ({ sessionId: sid, cwd: project, timestamp: at(min), ...extra });
+  return {
+    user: (min, content, extra = {}) => base(min, { type: 'user', message: { role: 'user', content }, ...extra }),
+    meta: (min, content, extra = {}) => base(min, { type: 'user', isMeta: true, message: { role: 'user', content }, ...extra }),
+    assistant: (min, blocks, extra = {}) => base(min, { type: 'assistant', message: { role: 'assistant', content: blocks }, ...extra }),
+    attachment: (min, attachment) => base(min, { type: 'attachment', attachment }),
+    tool: (name, input, id) => ({ type: 'tool_use', id: id || `${name}-${Math.random()}`, name, input })
+  };
+}
+
+const writeLines = (file, records) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n');
+};
+
+test('typed slash commands, loaded instructions, reads, compaction lists and subagents: names and paths, never text', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-skill-events-'));
+  try {
+    const home = path.join(root, 'home');
+    const project = path.join(home, 'proj');
+    const r = claudeRecords(SID, project);
+    const file = path.join(home, '.claude', 'projects', '-proj', `${SID}.jsonl`);
+    writeLines(file, [
+      r.attachment(0, { type: 'skill_listing', names: ['dataviz'], content: 'LISTING_TEXT' }),
+      r.attachment(0, { type: 'instructions', files: [{ path: path.join(project, 'CLAUDE.md'), type: 'Project', content: 'SECRET_INSTRUCTIONS' }] }),
+      // A typed skill: the app adds its body as a meta record (never read)
+      r.user(1, '<command-message>release-notes</command-message>\n<command-name>/release-notes</command-name>\n<command-args>PRIVATE_ARGS v2</command-args>'),
+      r.meta(1, [{ type: 'text', text: 'SKILL_BODY_TEXT' }]),
+      // A built-in command with output and no skill body: not a prompt, not a skill
+      r.user(2, '<command-name>/model</command-name>\n<command-args></command-args>'),
+      r.user(2, '<local-command-stdout>Set model</local-command-stdout>'),
+      // A listed skill typed: counted at once
+      r.user(3, '<command-name>/dataviz</command-name>\n<command-args></command-args>'),
+      r.user(4, 'Now read the plan'),
+      r.assistant(5, [
+        r.tool('Read', { file_path: path.join(project, 'docs', 'plan.md') }),
+        r.tool('Read', { file_path: path.join(home, '.claude', 'skills', 'pdf', 'SKILL.md') }),
+        r.tool('Read', { file_path: path.join(home, '.claude', 'skills', 'pdf', 'SKILL.md'), offset: 200 }),
+        r.tool('Read', { file_path: path.join(project, 'src', 'main.ts') }),
+        r.tool('Bash', { command: 'cat .cursor/rules/style.mdc && head -5 README.md' }),
+        r.tool('Skill', { skill: 'dataviz' })
+      ]),
+      // After a compaction the app lists the skills it had loaded again, with the content
+      r.attachment(6, { type: 'invoked_skills', skills: [{ name: 'dataviz', path: 'bundled:dataviz', content: 'BUNDLED_BODY' }, { name: 'team-style', path: path.join(project, '.claude', 'skills', 'team-style', 'SKILL.md'), content: 'X' }] }),
+      r.attachment(6, { type: 'instructions', files: [{ path: path.join(project, 'CLAUDE.md'), type: 'Project', content: 'SECRET_INSTRUCTIONS' }] }),
+      r.assistant(7, [r.tool('Skill', { skill: 'team-style' })])
+    ]);
+    // A subagent: its own file, its records marked as a side chain, the parent's session ID
+    const sub = claudeRecords(SID, project);
+    writeLines(path.join(path.dirname(file), SID, 'subagents', 'agent-a1.jsonl'), [
+      sub.user(5, 'SUBAGENT_PROMPT', { isSidechain: true }),
+      sub.assistant(5, [sub.tool('Skill', { skill: 'pdf' }), sub.tool('Write', { file_path: path.join(project, 'notes', 'findings.md'), content: '# Found\n' })], { isSidechain: true })
+    ]);
+
+    const services = { homeDir: home, isProtectedSystemPath: () => false };
+    const flow = analyzeSessionFlow(file, { sessionId: SID, platformServices: services });
+    assert.equal(flow.numbers.promptCount, 3, 'two typed skills and one prompt; the built-in command and the subagent prompt are not prompts');
+    const skills = Object.fromEntries(flow.numbers.skills.map((k) => [k.name, k]));
+    assert.deepEqual(skills['release-notes'].via, { tool: 0, typed: 1, read: 0, shell: 0 });
+    assert.deepEqual([skills.dataviz.calls, skills.dataviz.via.typed, skills.dataviz.via.tool, skills.dataviz.where], [2, 1, 1, 'bundled']);
+    assert.deepEqual([skills.pdf.calls, skills.pdf.via.read, skills.pdf.subagent], [2, 1, 1], 'a SKILL.md read twice for one prompt is one use; the subagent adds one');
+    assert.equal(skills['team-style'].where, path.join(project, '.claude', 'skills', 'team-style', 'SKILL.md'));
+    assert.equal(skills.model, undefined);
+    const docs = Object.fromEntries(flow.numbers.docs.map((d) => [path.relative(project, d.path), d]));
+    assert.equal(docs['CLAUDE.md'].loaded, 1, 'loaded instructions count once per session');
+    assert.equal(docs['CLAUDE.md'].kind, 'Agent instructions');
+    assert.equal(docs[path.join('docs', 'plan.md')].read, 1);
+    assert.equal(docs[path.join('.cursor', 'rules', 'style.mdc')].shell, 1, '.mdc is Markdown');
+    assert.equal(docs['README.md'].shell, 1);
+    assert.deepEqual([docs[path.join('notes', 'findings.md')].written, docs[path.join('notes', 'findings.md')].subagent], [1, 1]);
+    assert.equal(Object.keys(docs).some((k) => k.endsWith('main.ts')), false);
+
+    const all = JSON.stringify(flow);
+    for (const s of ['SECRET_INSTRUCTIONS', 'SKILL_BODY_TEXT', 'BUNDLED_BODY', 'LISTING_TEXT', 'SUBAGENT_PROMPT', 'cat .cursor', 'head -5']) assert.equal(all.includes(s), false, `${s} is never read out`);
+    const kept = JSON.stringify(numbersOnly(flow));
+    assert.equal(kept.includes('PRIVATE_ARGS'), false, 'what was typed after a command is display-only');
+    assert.ok(flow.steps[0].display.firstPrompt.startsWith('/release-notes'));
+
+    // The sources: built in, and a project's own skills folder (from the recorded path)
+    const wrapped = await buildWrapped([{ id: 'a', externalSessionId: SID, sourcePath: file }], { platformServices: services });
+    const use = skillUseBySource(wrapped.numbers.skills, { sources: [], sourceOfSkill: {} }, { projects: [{ name: 'proj', path: project }] });
+    const byKind = Object.fromEntries(use.map((s) => [s.kind, s]));
+    assert.deepEqual([byKind.builtin.label, byKind.builtin.calls], ['Built into the app', 2]);
+    assert.deepEqual([byKind.project.label, byKind.project.skillNames], ['proj', ['team-style']]);
+    assert.deepEqual(byKind.none.skillNames.sort(), ['pdf', 'release-notes']);
+    assert.equal(wrapped.numbers.docs.byHow.loaded, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('skills across sessions: uses and sessions; events outside the period are left out', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-skill-period-'));
+  try {
+    const project = path.join(root, 'proj');
+    const make = (sid, minutes) => {
+      const r = claudeRecords(sid, project);
+      const file = path.join(root, `${sid}.jsonl`);
+      writeLines(file, [r.user(0, 'Go'), ...minutes.map((m) => r.assistant(m, [r.tool('Skill', { skill: 'review' }), r.tool('Read', { file_path: path.join(project, 'NOTES.md') })]))]);
+      return { id: sid, externalSessionId: sid, sourcePath: file };
+    };
+    const sessions = [make('s1', [1, 2]), make('s2', [3, 600])];
+    const w = await buildWrapped(sessions);
+    assert.deepEqual([w.numbers.skills[0].calls, w.numbers.skills[0].sessions], [4, 2]);
+    assert.deepEqual([w.numbers.docs.files[0].sessions, w.numbers.docs.files[0].read, w.numbers.docs.files[0].reads], [2, 2, 4]);
+    const cut = await buildWrapped(sessions, { to: Date.parse(at(100)) });
+    assert.deepEqual([cut.numbers.skills[0].calls, cut.numbers.skills[0].sessions], [3, 2], 'the use ten hours later is outside the period');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex: the Markdown files and skills a shell command reads, from its text in memory', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-codex-reads-'));
+  try {
+    const home = path.join(root, 'home');
+    const project = path.join(home, 'repo');
+    const file = path.join(home, '.codex', 'sessions', 'rollout-1.jsonl');
+    const item = (min, payload) => ({ timestamp: at(min), type: 'response_item', payload });
+    writeLines(file, [
+      { timestamp: at(0), type: 'session_meta', payload: { id: 'codex-1', cwd: project } },
+      item(0, { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Use the release skill' }] }),
+      item(1, { type: 'function_call', name: 'shell', call_id: 'c1', arguments: JSON.stringify({ command: ['bash', '-lc', 'cat ~/.codex/skills/release/SKILL.md && sed -n 1,40p AGENTS.md'], workdir: project }) }),
+      item(2, { type: 'function_call', name: 'shell_command', call_id: 'c2', arguments: JSON.stringify({ command: 'rg -n TODO docs/guide.md', workdir: project }) }),
+      item(3, { type: 'local_shell_call', call_id: 'c3', action: { type: 'exec', command: ['cat', 'CHANGELOG.md'], working_directory: project } })
+    ]);
+    const flow = analyzeSessionFlow(file, { platformServices: { homeDir: home, isProtectedSystemPath: () => false } });
+    assert.deepEqual(flow.numbers.skills.map((k) => [k.name, k.via.shell]), [['release', 1]]);
+    assert.deepEqual(flow.numbers.docs.map((d) => [path.relative(project, d.path), d.shell]).sort(), [['AGENTS.md', 1], ['CHANGELOG.md', 1], [path.join('docs', 'guide.md'), 1]]);
+    const all = JSON.stringify(flow);
+    for (const s of ['sed -n', 'rg -n', 'TODO', 'bash -lc']) assert.equal(all.includes(s), false, `${s}: the command is never kept`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shellMarkdownReads: only Markdown a reader names, never a guess', () => {
+  const H = path.resolve('/home/u');
+  const W = path.resolve('/w');
+  const reads = (cmd, cwd = W) => shellMarkdownReads(cmd, cwd, { homeDir: H }).map((p) => path.relative(path.parse(p).root, p).split(path.sep).join('/'));
+  assert.deepEqual(reads('cat ~/.codex/skills/x/SKILL.md'), ['home/u/.codex/skills/x/SKILL.md']);
+  assert.deepEqual(reads('sed -n 1,200p docs/a.md && head -50 README.md | grep foo'), ['w/docs/a.md', 'w/README.md']);
+  assert.deepEqual(reads('grep -n readme.md notes.md'), ['w/notes.md'], 'the pattern is not a file');
+  assert.deepEqual(reads('grep -e x -- a.md b.md'), ['w/a.md', 'w/b.md']);
+  assert.deepEqual(reads('cd sub && cat AGENTS.md; (cd /o && cat x.md); cat y.md'), ['w/sub/AGENTS.md', 'o/x.md', 'w/sub/y.md']);
+  assert.deepEqual(reads('bash -lc "cat ~/.codex/AGENTS.md"'), ['home/u/.codex/AGENTS.md']);
+  assert.deepEqual(reads('while read l; do echo; done < plan.mdc'), ['w/plan.mdc']);
+  for (const cmd of ['cat $HOME/x.md *.md', 'rg -n TODO --glob "*.md" .', 'echo hi > out.md', 'rm notes.md', 'cat notes.txt', 'cat "$(ls)".md']) {
+    assert.deepEqual(reads(cmd), [], cmd);
+  }
+  assert.deepEqual(reads('cat rel.md', null), [], 'a relative path needs the folder');
+  assert.deepEqual(codexShellCommand({}, { command: ['bash', '-lc', 'cat a.md'], workdir: W }), { script: 'cat a.md', workdir: W });
+  assert.equal(skillOfSkillFile('/h/.claude/skills/x/SKILL.md'), 'x');
+  assert.equal(skillOfSkillFile('/repo/SKILL.md'), null);
+  assert.equal(isMarkdownPath('/r/.cursor/rules/a.mdc'), true);
+  assert.equal(languageOf('/r/.cursor/rules/a.mdc'), 'Markdown');
 });

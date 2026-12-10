@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claudeTempLocations } from '../discovery/claude-temp.js';
 import { claudeConfigLocations } from '../discovery/claude-config.js';
-import { shellOutputs } from '../provenance/shell-outputs.js';
+import { shellOutputs, codexShellCommand, CODEX_SHELL_TOOLS } from '../provenance/shell-outputs.js';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
@@ -896,29 +896,6 @@ function patchTargets(text) {
     out.push({ target: m[2].trim(), operationType: m[1] === 'Update File' ? 'PATCH' : 'WRITE' });
   }
   return out;
-}
-
-const CODEX_SHELL_TOOLS = new Set(['shell', 'shell_command', 'exec_command', 'container.exec', 'local_shell']);
-const shellQuote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
-
-/**
- * The command a Codex shell call runs, as one shell string, with the folder it ran in. An
- * argument list (`["bash", "-lc", "npm install"]`) is the script after -c, or else the list
- * quoted word by word. Only read to derive output paths here; never kept.
- */
-function codexShellCommand(payload, args) {
-  const action = payload?.action && typeof payload.action === 'object' ? payload.action : null;
-  const raw = args?.command ?? args?.cmd ?? action?.command ?? null;
-  const workdir = [args?.workdir, args?.working_directory, args?.cwd, action?.working_directory].find((v) => typeof v === 'string') || null;
-  let script = null;
-  if (typeof raw === 'string') script = raw;
-  else if (Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')) {
-    const prog = path.basename(raw[0]);
-    if (prog === 'apply_patch' || prog === 'applypatch') return null;
-    if (['bash', 'sh', 'zsh', 'dash'].includes(prog) && /^-\w*c$/.test(raw[1] || '') && typeof raw[2] === 'string') script = raw[2];
-    else script = raw.map(shellQuote).join(' ');
-  }
-  return script ? { script, workdir } : null;
 }
 
 function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } = {}) {

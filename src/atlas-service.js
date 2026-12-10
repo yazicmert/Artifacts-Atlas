@@ -1009,7 +1009,23 @@ export class ArtifactAtlasService {
     const configHomes = [...this.platformServices.claudeConfigHomes(), this.platformServices.appHome('codex')].filter((home) =>
       this.platformServices.isWithinAuthorizedRoots(home, roots)
     );
-    wrapped.skillSources = skillUseBySource(wrapped.numbers.skills, readSkillSources(configHomes));
+    // Markdown files are shown by a name, never by their full path: inside a project, the
+    // project's name and the path in it; inside the home folder, ~/ and the path in it
+    const places = (this.activeState.workspaces || [])
+      .filter((w) => w.canonicalPath)
+      .sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
+    const home = this.platformServices.homeDir;
+    const shownName = (p) => {
+      const inside = (dir) => dir && (p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
+      const ws = places.find((w) => inside(w.canonicalPath));
+      if (ws) return [ws.name, ...path.relative(ws.canonicalPath, p).split(path.sep)].join('/');
+      if (home && inside(home)) return ['~', ...path.relative(home, p).split(path.sep)].join('/');
+      return path.basename(p);
+    };
+    for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
+    wrapped.skillSources = skillUseBySource(wrapped.numbers.skills, readSkillSources(configHomes), {
+      projects: (this.activeState.workspaces || []).map((w) => ({ name: w.name, path: w.canonicalPath }))
+    });
     return wrapped;
   }
 
