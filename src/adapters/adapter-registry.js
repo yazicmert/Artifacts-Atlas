@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { claudeTempLocations } from '../discovery/claude-temp.js';
+import { claudeConfigLocations } from '../discovery/claude-config.js';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
@@ -82,6 +83,7 @@ export class ClaudeCodeAdapter {
         { role: 'CLAUDE_CLI_HOME', path: platformServices.appHome('claude') },
         { role: 'APP_SUPPORT', path: path.join(appData.roaming, 'Claude') },
         { role: 'CLI_CACHE', path: path.join(appData.local, 'claude-cli-nodejs') },
+        ...claudeConfigLocations(platformServices),
         ...claudeTempLocations(platformServices)
       ];
     }
@@ -96,6 +98,8 @@ export class ClaudeCodeAdapter {
       // The command-line tool's own cache (MCP server logs), on macOS and on Linux
       { role: 'CLI_CACHE', path: path.join(home, 'Library', 'Caches', 'claude-cli-nodejs') },
       { role: 'CLI_CACHE', path: path.join(home, '.cache', 'claude-cli-nodejs') },
+      // Other accounts' config folders (~/.claude-<name>) and copies of ~/.claude.json
+      ...claudeConfigLocations(platformServices),
       ...claudeTempLocations(platformServices)
     ];
     return dirs;
@@ -146,8 +150,8 @@ export class ClaudeCodeAdapter {
     const operations = [];
     const malformedRecords = [];
 
-    const claudeProjectsDir = path.join(platformServices.appHome('claude'), 'projects');
-    const candidateDirs = [claudeProjectsDir];
+    // Every Claude Code config folder's records: its own first, then other accounts' folders
+    const candidateDirs = platformServices.claudeConfigHomes().map((dir) => path.join(dir, 'projects'));
     for (const root of authorizedRoots) {
       const nestedProjects = path.join(root, '.claude', 'projects');
       if (fs.existsSync(nestedProjects) && !candidateDirs.includes(nestedProjects)) {

@@ -47,7 +47,7 @@
   <p>To show the leftovers of an application you drop, Artifact Atlas has to list the folders where that application keeps its data. Most of them are hidden: <code>~/Library</code> on macOS, <code>AppData</code> on Windows, and dot-folders such as <code>.claude</code>, <code>.cursor</code> or <code>.ollama</code> in your home folder.</p>
   <h2>What is read</h2>
   <ul>
-    <li>File and folder names, sizes, timestamps and permissions inside the dropped application's data folders, including a folder you moved them to with <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code>.</li>
+    <li>File and folder names, sizes, timestamps and permissions inside the dropped application's data folders, including a folder you moved them to with <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code>. For Claude Code also the folders of other accounts in your home folder (<code>.claude-&lt;name&gt;</code> with a <code>projects</code> folder) and the copies it leaves of <code>.claude.json</code> (a backup or a half-finished save), by name only.</li>
     <li>For Claude Code, its own folder in the system temp folder (<code>claude-&lt;user id&gt;</code>, which holds each session's command output and scratch files) and its <code>claude-code-*.diag.log</code> logs there. Nothing else in the temp folder is read.</li>
     <li>For Claude Code, Cursor and Codex: session IDs, timestamps, tool names and the file paths those tools wrote, so files can be linked to the session that created them.</li>
     <li>In the project folders those sessions worked in: the files their tool calls named. The rest of a project folder is counted only if you <a href="../project-folders/">include whole project folders</a>.</li>
