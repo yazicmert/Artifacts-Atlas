@@ -112,7 +112,8 @@ jobs:
         run: swift test
 
       # CI builds are always ad-hoc signed. Apple signing secrets are only used by the
-      # manually triggered release workflow, so they are never exposed to push or PR runs.
+      # manually triggered release and signing-check workflows, so they are never exposed to
+      # push or PR runs.
       - name: Build Self-Contained ArtifactAtlas.app, DMG, ZIP & SHA-256 Checksums
         run: ./scripts/package-macos.sh
 

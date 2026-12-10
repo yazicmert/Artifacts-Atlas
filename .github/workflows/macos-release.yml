@@ -177,6 +177,12 @@ jobs:
           if [[ "$IS_PRERELEASE" == "true" ]]; then
             FLAGS+=(--prerelease)
           fi
+          # The packaging script says whether Apple notarized this build (dist/.signing)
+          if [[ "$(cat dist/.signing 2>/dev/null)" == "notarized" ]]; then
+            MAC_FIRST="The Mac app is signed with a Developer ID and notarized by Apple, so it opens without a warning."
+          else
+            MAC_FIRST="The Mac app is not notarized: on first launch, choose *Open Anyway* in System Settings → Privacy & Security."
+          fi
 
           cat <<EOF | gh release create "$TAG" \
             dist/ArtifactAtlas-macOS.dmg \
@@ -186,7 +192,7 @@ jobs:
             "${FLAGS[@]}"
           Download for **[macOS](https://github.com/yazicmert/Artifacts-Atlas/releases/download/${TAG}/ArtifactAtlas-macOS.dmg)** (14 or later, Apple silicon) or **[Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/download/${TAG}/ArtifactAtlas-Windows.zip)** (10 or 11). If you already have the app, its update button installs this version.
 
-          **First launch.** The builds are not yet notarized or signed with a certificate. On macOS, choose *Open Anyway* in System Settings → Privacy & Security. On Windows, choose *More info*, then *Run anyway*.
+          **First launch.** ${MAC_FIRST} The Windows app is not signed with a certificate yet: choose *More info*, then *Run anyway*.
 
           Both downloads carry their own runtime; nothing else has to be installed.
 
