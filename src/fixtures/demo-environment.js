@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 /**
  * Creates a deterministic, real-filesystem sandbox environment containing:
@@ -436,6 +437,7 @@ export function createDeterministicDemoEnvironment(rootDir) {
     JSON.stringify({ folder: `file://${workspaceDir}` }, null, 2),
     'utf8'
   );
+  writeCursorChats(path.join(cursorSupportDir, 'User', 'globalStorage', 'state.vscdb'), 'cursor_comp_771', workspaceDir);
   fs.writeFileSync(
     path.join(cursorWsBucket, 'composerData.json'),
     JSON.stringify(
@@ -662,4 +664,55 @@ function demoLines(first, count) {
   const lines = [first];
   for (let i = 1; i < count; i++) lines.push(`  // step ${i}`);
   return lines.join('\n') + '\n';
+}
+
+/**
+ * Cursor's chat store as Cursor keeps it: `cursorDiskKV` in the global state database, a
+ * `composerData:<id>` value with the chat's message list and a `bubbleId:<id>:<bubble>` value per
+ * message (1 = the user, 2 = the AI, with its tool call in `toolFormerData`).
+ */
+function writeCursorChats(dbPath, composerId, workspaceDir) {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const at = (min) => new Date(Date.UTC(2026, 10, 10, 12, 10 + min)).toISOString();
+  const tool = (name, args, extra = {}) => ({ name, rawArgs: JSON.stringify(args), status: 'completed', result: '{"output":"demo tool result"}', ...extra });
+  const bubbles = [
+    {
+      type: 1,
+      createdAt: at(0),
+      text: 'Refactor the VectorIndex and the router, and keep the search notes in mind.',
+      context: { fileSelections: [{ uri: { fsPath: path.join(workspaceDir, 'docs', 'search-notes.md') } }] }
+    },
+    { type: 2, createdAt: at(1), text: 'Demo reply.', tokenCount: { inputTokens: 4100, outputTokens: 300 }, toolFormerData: tool('read_file', { target_file: '.cursor/skills/refactor-check/SKILL.md' }) },
+    { type: 2, createdAt: at(2), toolFormerData: tool('run_terminal_cmd', { command: 'cat AGENTS.md', is_background: false }) },
+    { type: 2, createdAt: at(4), tokenCount: { inputTokens: 5200, outputTokens: 700 }, toolFormerData: tool('edit_file', { target_file: 'src/vector-index.ts', code_edit: demoLines('export class VectorIndex {', 30) }) },
+    { type: 2, createdAt: at(6), toolFormerData: tool('edit_file', { target_file: 'src/query-router.ts', code_edit: demoLines('export function routeQuery(q: string) {', 8) }, { status: 'error' }) },
+    { type: 1, createdAt: at(15), text: 'Still failing on the router, try again with smaller steps.' },
+    { type: 2, createdAt: at(17), tokenCount: { inputTokens: 6000, outputTokens: 900 }, toolFormerData: tool('search_replace', { file_path: 'src/query-router.ts', old_string: 'route(', new_string: demoLines('export function routeQuery(q: string) {', 14) }) },
+    {
+      type: 2,
+      createdAt: at(20),
+      toolFormerData: tool('write', { file_path: 'docs/refactor-notes.md', contents: '# Refactor notes\n\n## Router\n- Smaller steps\n- [x] Tests pass\n\n## Index\nUnchanged API.\n' })
+    },
+    { type: 2, createdAt: at(21), text: 'Demo summary.' }
+  ].map((b, i) => ({ _v: 3, bubbleId: `b${i + 1}`, ...b }));
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+    db.exec('CREATE TABLE IF NOT EXISTS cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+    const put = db.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)');
+    put.run(
+      `composerData:${composerId}`,
+      JSON.stringify({
+        _v: 3,
+        composerId,
+        name: 'Refactor VectorIndex & Router',
+        createdAt: Date.parse(at(0)),
+        lastUpdatedAt: Date.parse(at(21)),
+        fullConversationHeadersOnly: bubbles.map((b) => ({ bubbleId: b.bubbleId, type: b.type }))
+      })
+    );
+    for (const b of bubbles) put.run(`bubbleId:${composerId}:${b.bubbleId}`, JSON.stringify(b));
+  } finally {
+    db.close();
+  }
 }

@@ -3116,7 +3116,7 @@ function howParts(counts, hows) {
 function howText(counts, hows) {
   return hows
     .filter(([key]) => counts?.[key] > 0)
-    .map(([key, name]) => `${name.toLowerCase()} ${formatCount(counts[key])}`)
+    .map(([key, name]) => `${name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())} ${formatCount(counts[key])}`)
     .join(' · ');
 }
 

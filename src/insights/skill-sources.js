@@ -269,9 +269,10 @@ export function skillUseBySource(skillCalls, { sources, sourceOfSkill }, { proje
       bySource.get(id).calls += calls;
       continue;
     }
-    const project = typeof where === 'string' ? projects.find((p) => p && p.path && isInside(where, p.path)) : null;
-    if (project) {
-      addTo(extraSource(`project:${project.path}`, 'project', project.name || 'A project'), name, calls);
+    const at = typeof where === 'string' ? projects.findIndex((p) => p && p.path && isInside(where, p.path)) : -1;
+    if (at >= 0) {
+      // Named by its place in the list: the id goes to the window, a path must not
+      addTo(extraSource(`project:${at}`, 'project', projects[at].name || 'A project'), name, calls);
       continue;
     }
     addTo(extraSource('none', 'none', 'Built in, or not installed now'), name, calls);

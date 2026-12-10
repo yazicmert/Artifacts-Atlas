@@ -36,6 +36,7 @@ import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped } from './insights/prompt-flow.js';
+import { cursorGlobalDbFor } from './insights/cursor-records.js';
 import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -978,9 +979,25 @@ export class ArtifactAtlasService {
       const ws = workspaces.get(s.workspaceId);
       return Boolean(ws && ws.canonicalPath === projectPath);
     });
+    // Cursor keeps its chats in its global state database, next to the workspace files that
+    // list them; read only when that database is inside the folders this scan read
+    const cursorDb = new Map();
+    const cursorOf = (s) => {
+      if (s.adapterId !== 'cursor-ide') return null;
+      const dbPath = cursorGlobalDbFor(s.sourcePath);
+      if (!dbPath) return null;
+      if (!cursorDb.has(dbPath)) {
+        const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
+        cursorDb.set(dbPath, Boolean(st && st.isFile() && this.platformServices.isWithinAuthorizedRoots(dbPath, roots)));
+      }
+      if (!cursorDb.get(dbPath)) return null;
+      const ws = workspaces.get(s.workspaceId);
+      return { dbPath, cwd: ws ? ws.canonicalPath : null };
+    };
     const wrapped = await buildWrapped(
       sessions.map((s) => ({
         ...s,
+        cursor: cursorOf(s),
         // A title made up from the session ID says nothing; the window names it by its prompt
         title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
       })),

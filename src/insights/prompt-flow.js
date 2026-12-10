@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
 import { codexShellCommand, CODEX_SHELL_TOOLS, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { openCursorStore } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 
 const CHUNK_BYTES = 256 * 1024;
@@ -290,7 +291,7 @@ function subagentFiles(transcriptPath) {
  * app), from the list the app re-adds after a compaction; it is not counted as a use.
  * Subagent transcripts add their events and writes, never prompts, tool counts or tokens.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -497,9 +498,14 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   };
 
-  readFile(transcriptPath, false);
+  if (records) {
+    // Records already read from a store (Cursor's database): handled like a transcript's
+    for (const record of records) {
+      if (record && typeof record === 'object') handle(record, false);
+    }
+  } else readFile(transcriptPath, false);
   pendingCommand = null;
-  if (subagents) {
+  if (subagents && !records) {
     const mainCwd = cwd;
     for (const file of subagentFiles(transcriptPath)) {
       cwd = mainCwd;
@@ -634,8 +640,8 @@ function summarizeStep(step, index, { platformServices, fileOutcome }) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records });
   const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i, { platformServices, fileOutcome }));
   const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
   // Writes and skill and document events count in the period they happened in
@@ -770,21 +776,45 @@ export function numbersOnly(flow) {
  */
 export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome } = {}) {
   const flows = [];
-  for (const session of sessions) {
-    if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
-    if (!session || !session.sourcePath || !/\.jsonl$/i.test(session.sourcePath)) continue;
-    const flow = analyzeSessionFlow(session.sourcePath, {
-      sessionId: session.externalSessionId || null,
-      platformServices,
-      from,
-      to,
-      ...(fileOutcome ? { fileOutcome } : {})
-    });
-    if (flow.numbers.promptCount === 0) continue;
-    if (from !== null && flow.numbers.endedAt !== null && flow.numbers.endedAt < from) continue;
-    if (to !== null && flow.numbers.startedAt !== null && flow.numbers.startedAt > to) continue;
-    flows.push({ sessionId: session.id, title: session.title || null, workspaceId: session.workspaceId || null, ...flow });
-    await new Promise((resolve) => setImmediate(resolve));
+  // Cursor's chats share one database: opened read-only once, closed at the end
+  const cursorStores = new Map();
+  const cursorStore = (dbPath) => {
+    if (!cursorStores.has(dbPath)) cursorStores.set(dbPath, openCursorStore(dbPath));
+    return cursorStores.get(dbPath);
+  };
+  try {
+    for (const session of sessions) {
+      if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
+      if (!session) continue;
+      let records = null;
+      if (session.cursor && session.cursor.dbPath && session.externalSessionId) {
+        const store = cursorStore(session.cursor.dbPath);
+        if (!store) continue;
+        records = store.records(String(session.externalSessionId), { cwd: session.cursor.cwd || null });
+      } else if (!session.sourcePath || !/\.jsonl$/i.test(session.sourcePath)) continue;
+      let flow;
+      try {
+        flow = analyzeSessionFlow(session.sourcePath, {
+          sessionId: session.externalSessionId || null,
+          platformServices,
+          from,
+          to,
+          records,
+          ...(fileOutcome ? { fileOutcome } : {})
+        });
+      } catch (err) {
+        // A chat a store could not give (a locked or changed database) is left out
+        if (records) continue;
+        throw err;
+      }
+      if (flow.numbers.promptCount === 0) continue;
+      if (from !== null && flow.numbers.endedAt !== null && flow.numbers.endedAt < from) continue;
+      if (to !== null && flow.numbers.startedAt !== null && flow.numbers.startedAt > to) continue;
+      flows.push({ sessionId: session.id, title: session.title || null, workspaceId: session.workspaceId || null, ...flow });
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  } finally {
+    for (const store of cursorStores.values()) store?.close();
   }
 
   const total = (key) => flows.reduce((n, f) => n + (Number(f.numbers[key]) || 0), 0);

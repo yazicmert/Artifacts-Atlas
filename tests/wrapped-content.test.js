@@ -299,6 +299,7 @@ test('typed slash commands, loaded instructions, reads, compaction lists and sub
     const byKind = Object.fromEntries(use.map((s) => [s.kind, s]));
     assert.deepEqual([byKind.builtin.label, byKind.builtin.calls], ['Built into the app', 2]);
     assert.deepEqual([byKind.project.label, byKind.project.skillNames], ['proj', ['team-style']]);
+    assert.equal(JSON.stringify(use).includes(project), false, 'a project source is not named by its path');
     assert.deepEqual(byKind.none.skillNames.sort(), ['pdf', 'release-notes']);
     assert.equal(wrapped.numbers.docs.byHow.loaded, 1);
   } finally {
