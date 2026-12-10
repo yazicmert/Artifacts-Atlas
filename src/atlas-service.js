@@ -36,6 +36,7 @@ import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped } from './insights/prompt-flow.js';
+import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
 // summaries, and a listed file takes about 2 KB of memory, so a million files fit well within
@@ -1007,6 +1008,11 @@ export class ArtifactAtlasService {
     wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
     wrapped.application = this.activeState.application ? { name: this.activeState.application.name } : null;
     wrapped.period = { from, to };
+    // Where the app's skills came from: only config folders this scan was allowed to read
+    const configHomes = [...this.platformServices.claudeConfigHomes(), this.platformServices.appHome('codex')].filter((home) =>
+      this.platformServices.isWithinAuthorizedRoots(home, roots)
+    );
+    wrapped.skillSources = skillUseBySource(wrapped.numbers.skills, readSkillSources(configHomes));
     return wrapped;
   }
 

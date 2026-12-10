@@ -209,12 +209,27 @@ export function createDeterministicDemoEnvironment(rootDir) {
           {
             type: 'tool_use',
             name: 'Write',
-            input: { file_path: sharedSourceFile }
+            input: { file_path: sharedSourceFile, content: demoLines('export class VectorIndex {', 64) }
           },
           {
             type: 'tool_use',
             name: 'Write',
-            input: { file_path: queryRouterFile }
+            input: { file_path: queryRouterFile, content: demoLines('export function routeQuery(q: string) {', 22) }
+          },
+          { type: 'tool_use', name: 'Skill', input: { skill: 'search-tools:bench-report' } },
+          {
+            type: 'tool_use',
+            name: 'Write',
+            input: {
+              file_path: path.join(workspaceDir, 'docs', 'search-notes.md'),
+              content:
+                '# Search notes\n\n## Overview\nHow the index answers a query.\n\n## Benchmarks\n| Size | p50 |\n|---|---|\n| 10k | 2 ms |\n| 1M | 9 ms |\n\n## Next steps\n- [ ] Batch search\n- [x] Scalar fallback\n- Measure on older CPUs\n\nSee [the router](../src/query-router.ts).\n'
+            }
+          },
+          {
+            type: 'tool_use',
+            name: 'Edit',
+            input: { file_path: path.join(workspaceDir, 'package.json'), old_string: '"version"', new_string: '"scripts": { "bench": "node bench.js" },\n  "version"' }
           }
         ]
       }
@@ -245,12 +260,22 @@ export function createDeterministicDemoEnvironment(rootDir) {
           {
             type: 'tool_use',
             name: 'Edit',
-            input: { file_path: sharedSourceFile }
+            input: { file_path: sharedSourceFile, old_string: 'search(', new_string: demoLines('  searchSimd(query: Float32Array) {', 18) }
           },
           {
             type: 'tool_use',
             name: 'Write',
-            input: { file_path: bundleOutputFile }
+            input: { file_path: bundleOutputFile, content: demoLines('(function bundle() {', 40) }
+          },
+          { type: 'tool_use', name: 'Skill', input: { skill: 'search-tools:bench-report' } },
+          { type: 'tool_use', name: 'Skill', input: { skill: 'release-notes' } },
+          {
+            type: 'tool_use',
+            name: 'Write',
+            input: {
+              file_path: path.join(workspaceDir, 'README.md'),
+              content: '# Neural Search Engine\n\n## Overview\nVector search with a query router.\n\n## Installation\n```sh\nnpm install\n```\n\n## Usage\n- `npm run bench`\n- `npm test`\n'
+            }
           }
         ]
       }
@@ -273,7 +298,19 @@ export function createDeterministicDemoEnvironment(rootDir) {
         role: 'assistant',
         model: 'demo-model',
         usage: { input_tokens: 5200, output_tokens: 900 },
-        content: [{ type: 'tool_use', id: 'tu_beta_2', name: 'Edit', input: { file_path: sharedSourceFile } }]
+        content: [
+          {
+            type: 'tool_use',
+            id: 'tu_beta_2',
+            name: 'Edit',
+            input: { file_path: sharedSourceFile, old_string: 'searchSimd(', new_string: demoLines('  searchScalar(query: Float32Array) {', 12) }
+          },
+          {
+            type: 'tool_use',
+            name: 'Write',
+            input: { file_path: path.join(workspaceDir, 'bench', 'batch_search.py'), content: demoLines('def batch_search(index, queries):', 26) }
+          }
+        ]
       }
     }),
     JSON.stringify({
@@ -292,6 +329,43 @@ export function createDeterministicDemoEnvironment(rootDir) {
     })
   ];
   fs.writeFileSync(sessionBetaJsonl, sessionBetaLines.join('\n') + '\n', 'utf8');
+
+  // Skills: two plugins from a marketplace on GitHub, and one skill added to the skills folder
+  const pluginsDir = path.join(claudeHome, 'plugins');
+  const searchToolsDir = path.join(pluginsDir, 'cache', 'demo-marketplace', 'search-tools', '1.2.0');
+  const docsToolsDir = path.join(pluginsDir, 'cache', 'demo-marketplace', 'docs-tools', '0.4.1');
+  for (const [dir, skills] of [
+    [searchToolsDir, ['bench-report', 'index-tuning']],
+    [docsToolsDir, ['api-docs']]
+  ]) {
+    for (const skill of skills) {
+      fs.mkdirSync(path.join(dir, 'skills', skill), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'skills', skill, 'SKILL.md'), `---\nname: ${skill}\n---\n`, 'utf8');
+    }
+  }
+  fs.writeFileSync(
+    path.join(pluginsDir, 'known_marketplaces.json'),
+    JSON.stringify({ 'demo-marketplace': { source: { source: 'github', repo: 'example-org/agent-plugins' }, installLocation: path.join(pluginsDir, 'marketplaces', 'demo-marketplace') } }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(pluginsDir, 'installed_plugins.json'),
+    JSON.stringify(
+      {
+        version: 2,
+        plugins: {
+          'search-tools@demo-marketplace': [{ scope: 'user', installPath: searchToolsDir, version: '1.2.0' }],
+          'docs-tools@demo-marketplace': [{ scope: 'user', installPath: docsToolsDir, version: '0.4.1' }]
+        }
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  const releaseNotesSkill = path.join(claudeHome, 'skills', 'release-notes');
+  fs.mkdirSync(releaseNotesSkill, { recursive: true });
+  fs.writeFileSync(path.join(releaseNotesSkill, 'SKILL.md'), '---\nname: release-notes\n---\n', 'utf8');
 
   // Low-risk regenerable caches, logs, and temp files for Claude
   const claudeCacheBlob = path.join(claudeDesktopCacheDir, 'gpu-shader-cache-v2.bin');
@@ -548,4 +622,11 @@ function stampSampleTimes(dir, when) {
       }
     }
   }
+}
+
+/** Sample source text for the demo's tool calls: a first line and filler lines. */
+function demoLines(first, count) {
+  const lines = [first];
+  for (let i = 1; i < count; i++) lines.push(`  // step ${i}`);
+  return lines.join('\n') + '\n';
 }

@@ -66,6 +66,9 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
     period: wrapped.period,
     numbers: {
       ...n,
+      languages: undefined,
+      markdown: undefined,
+      skills: undefined,
       keptShare: n.filesWritten ? n.filesKept / n.filesWritten : null,
       correctedStepShare: n.stepCount ? n.stepsWithCorrections / n.stepCount : null
     },
@@ -74,6 +77,19 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
     sessionCount: wrapped.sessions.length,
     hardestSteps: wrapped.hardestSteps.slice(0, maxSteps).map((h) => stepForWindow(wrapped.sessions.find((f) => f.sessionId === h.sessionId), h.step)),
     addedWords: wrapped.display.addedWords.slice(0, maxWords),
+    // What the write and edit tool calls wrote: languages, Markdown, and the skills used
+    languages: (n.languages || []).slice(0, 20),
+    markdown: {
+      kinds: n.markdown ? n.markdown.kinds : [],
+      elements: n.markdown ? n.markdown.elements : {},
+      headings: (wrapped.display.markdownHeadings || []).slice(0, 20)
+    },
+    skills: (n.skills || []).slice(0, 15),
+    skillSources: (wrapped.skillSources || [])
+      .filter((s) => s.skills > 0 || s.plugins > 0 || s.calls > 0)
+      .sort((a, b) => b.skills - a.skills || b.calls - a.calls)
+      .slice(0, 12)
+      .map((s) => ({ id: s.id, kind: s.kind, label: s.label, skills: s.skills, plugins: s.plugins, calls: s.calls, skillNames: s.skillNames.slice(0, 8), moreSkills: Math.max(0, s.skillNames.length - 8) })),
     dayChoices: WRAPPED_DAY_CHOICES
   };
 }

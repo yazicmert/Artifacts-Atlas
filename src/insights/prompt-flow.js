@@ -7,9 +7,12 @@
  * from inside the folders of the active scan. What comes out is split in two:
  *   - `numbers`: counts, times, token totals and the paths a session's tool calls named.
  *     These may be kept (numbersOnly()).
- *   - `display`: prompt excerpts and the words added later. They go to the local window
- *     with the response and nowhere else: never into SQLite, the scan state, a log or a file.
- * The command text of shell calls is never kept; only the fact that a call ran.
+ *   - `display`: prompt excerpts, the words added later and the headings written into
+ *     Markdown files. They go to the local window with the response and nowhere else: never
+ *     into SQLite, the scan state, a log or a file.
+ * The command text of shell calls is never kept; only the fact that a call ran. The text a
+ * write or edit call carries is only counted (lines, Markdown elements), and only the headings
+ * of Markdown files are taken from it, for display (written-content.js).
  *
  * Nothing here judges what the user wanted. A step's first prompt is put next to what
  * happened (files written, errors, what is left of them now) for the user to judge. Steps,
@@ -18,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt } from '../provenance/session-prompt.js';
+import { writtenContentOf, skillOfToolCall } from './written-content.js';
 
 const CHUNK_BYTES = 256 * 1024;
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
@@ -245,9 +249,17 @@ export function readTurns(transcriptPath, { sessionId = null } = {}) {
   let current = null;
   let toolCalls = 0;
 
+  const writes = [];
+  const skills = {};
   const addTool = (name, input, id, time) => {
     const tool = { kind: toolKind(name), targets: toolKind(name) === 'shell' ? [] : targetsOf(input, cwd), isError: false, time };
     toolCalls += 1;
+    if (tool.kind === 'write' || tool.kind === 'edit') {
+      // Counted from the text the call carries, in memory; only numbers and headings leave here
+      for (const w of writtenContentOf(name, input, tool.targets)) writes.push(w);
+    }
+    const skill = skillOfToolCall(name, input);
+    if (skill) skills[skill] = (skills[skill] || 0) + 1;
     if (id) toolById.set(id, tool);
     if (current) current.tools.push(tool);
   };
@@ -344,6 +356,8 @@ export function readTurns(transcriptPath, { sessionId = null } = {}) {
   return {
     turns,
     toolCalls,
+    writes,
+    skills,
     tokens,
     models,
     startedAt: times.length ? times[0] : null,
@@ -463,6 +477,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformS
   const read = readTurns(transcriptPath, { sessionId });
   const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i, { platformServices, fileOutcome }));
   const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
+  const written = summarizeWrites(read.writes);
   let stuck = null;
   for (const s of steps) if (s.numbers.stuckScore > 0 && (!stuck || s.numbers.stuckScore > stuck.numbers.stuckScore)) stuck = s;
   return {
@@ -483,16 +498,52 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformS
       activeMs: read.activeMs,
       tokens: read.tokens,
       models: read.models,
-      stuckStepIndex: stuck ? stuck.index : null
+      stuckStepIndex: stuck ? stuck.index : null,
+      skills: read.skills
     },
+    written: written.files,
+    display: { headings: written.headings },
     steps
   };
+}
+
+/**
+ * What a session's write and edit tool calls wrote, per file: its language, how often it was
+ * written, the lines written and, for Markdown, its kind and the count of each element. Heading
+ * text is kept apart (display-only).
+ */
+function summarizeWrites(writes) {
+  const byPath = new Map();
+  const headingsByPath = new Map();
+  for (const w of writes) {
+    let f = byPath.get(w.path);
+    if (!f) {
+      f = { path: w.path, language: w.language, writes: 0, lines: 0 };
+      byPath.set(w.path, f);
+    }
+    f.writes += 1;
+    f.lines += w.lines;
+    if (w.markdown) {
+      f.markdownKind = w.markdown.kind;
+      f.markdown = f.markdown || {};
+      for (const [k, n] of Object.entries(w.markdown.counts)) f.markdown[k] = (f.markdown[k] || 0) + n;
+    }
+    if (w.headings && w.headings.length) {
+      // A file written again repeats its headings: each heading counts once per file
+      const set = headingsByPath.get(w.path) || new Map();
+      for (const h of w.headings) if (!set.has(fold(h))) set.set(fold(h), h);
+      headingsByPath.set(w.path, set);
+    }
+  }
+  const headings = [...headingsByPath.values()].flatMap((m) => [...m.values()]);
+  return { files: [...byPath.values()], headings };
 }
 
 /** The parts of a flow that may be kept: numbers and paths, no prompt text or words. */
 export function numbersOnly(flow) {
   return {
     numbers: flow.numbers,
+    written: flow.written,
     steps: flow.steps.map((s) => ({ index: s.index, numbers: s.numbers, files: s.files }))
   };
 }
@@ -540,6 +591,41 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       });
     }
   }
+  // Languages, Markdown and skills, from what the write and edit tool calls carried
+  const languages = new Map();
+  const markdownKinds = new Map();
+  const markdownElements = {};
+  for (const f of flows) {
+    for (const file of f.written) {
+      const lang = languages.get(file.language) || { language: file.language, files: new Set(), writes: 0, lines: 0 };
+      lang.files.add(file.path);
+      lang.writes += file.writes;
+      lang.lines += file.lines;
+      languages.set(file.language, lang);
+      if (file.markdownKind) {
+        const kind = markdownKinds.get(file.markdownKind) || { kind: file.markdownKind, files: new Set(), writes: 0, lines: 0 };
+        kind.files.add(file.path);
+        kind.writes += file.writes;
+        kind.lines += file.lines;
+        markdownKinds.set(file.markdownKind, kind);
+        for (const [k, n] of Object.entries(file.markdown || {})) markdownElements[k] = (markdownElements[k] || 0) + n;
+      }
+    }
+  }
+  const counted = (entries) =>
+    [...entries.values()].map((e) => ({ ...e, files: e.files.size })).sort((a, b) => b.lines - a.lines || b.files - a.files);
+  const skills = {};
+  for (const f of flows) for (const [name, n] of Object.entries(f.numbers.skills || {})) skills[name] = (skills[name] || 0) + n;
+  const headingCounts = new Map();
+  for (const f of flows) {
+    for (const h of f.display.headings) {
+      const key = fold(h);
+      const entry = headingCounts.get(key) || { text: h, files: 0 };
+      entry.files += 1;
+      headingCounts.set(key, entry);
+    }
+  }
+
   const hardestSteps = flows
     .flatMap((f) => f.steps.map((s) => ({ sessionId: f.sessionId, title: f.title, step: s })))
     .filter((x) => x.step.numbers.stuckScore > 0)
@@ -563,12 +649,18 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       filesGone: total('filesGone'),
       activeMs: total('activeMs'),
       tokens,
-      models
+      models,
+      languages: counted(languages),
+      markdown: { kinds: counted(markdownKinds), elements: markdownElements },
+      skills: Object.entries(skills)
+        .map(([name, calls]) => ({ name, calls }))
+        .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name))
     },
     sessions: flows,
     hardestSteps,
     display: {
-      addedWords: [...addedCounts.values()].sort((a, b) => b.steps - a.steps).slice(0, 25)
+      addedWords: [...addedCounts.values()].sort((a, b) => b.steps - a.steps).slice(0, 25),
+      markdownHeadings: [...headingCounts.values()].sort((a, b) => b.files - a.files || a.text.localeCompare(b.text)).slice(0, 30)
     }
   };
 }

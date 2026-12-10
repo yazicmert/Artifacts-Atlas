@@ -2987,6 +2987,164 @@ function wrappedSessionsHtml(w) {
   return insightCard('Sessions', rows + more, { wide: true });
 }
 
+/* Charts for Wrapped. A whole split into parts is a tall segmented bar (at most five named
+   parts and "Other"), parts compared with each other are ranked bars in one hue. Series colors
+   come from --series-N in fixed order and never from the cleanup-risk colors; every chart has
+   a legend or row labels, a hover and focus tooltip and a table view. */
+const VIZ_MAX_PARTS = 6;
+
+function foldParts(parts, valueOf, nameOf) {
+  const sorted = [...parts].filter((p) => valueOf(p) > 0).sort((a, b) => valueOf(b) - valueOf(a));
+  if (sorted.length <= VIZ_MAX_PARTS) return sorted.map((p) => ({ name: nameOf(p), value: valueOf(p), item: p, other: false }));
+  const head = sorted.slice(0, VIZ_MAX_PARTS - 1).map((p) => ({ name: nameOf(p), value: valueOf(p), item: p, other: false }));
+  const tail = sorted.slice(VIZ_MAX_PARTS - 1);
+  head.push({ name: `Other (${tail.length})`, value: tail.reduce((n, p) => n + valueOf(p), 0), item: null, other: true, names: tail.map(nameOf) });
+  return head;
+}
+
+function segmentedBarHtml(parts, { label, unit }) {
+  const total = parts.reduce((n, p) => n + p.value, 0);
+  if (!total) return '';
+  const blocks = parts
+    .map((p, i) => {
+      const share = p.value / total;
+      const slot = p.other ? 'other' : String(i + 1);
+      const pct = `${Math.round(share * 100)}%`;
+      const tip = `${p.name}: ${formatCount(p.value)} ${unit} · ${pct}${p.other ? ` · ${p.names.slice(0, 8).join(', ')}${p.names.length > 8 ? '…' : ''}` : ''}`;
+      return `<span class="viz-seg viz-s-${slot}" style="flex-grow:${p.value}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${share >= 0.07 ? `<span class="viz-seg-label">${pct}</span>` : ''}</span>`;
+    })
+    .join('');
+  const legend = parts
+    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : i + 1}"></span>${escapeHtml(p.name)}</span>`)
+    .join('');
+  return `<div class="viz-segbar" role="img" aria-label="${escapeHtml(label)}">${blocks}</div><div class="viz-legend">${legend}</div>`;
+}
+
+function rankedBarsHtml(rows, { unit, max = null, stacked = false }) {
+  const top = max ?? Math.max(...rows.map((r) => r.value), 1);
+  return `<div class="viz-ranked${stacked ? ' viz-ranked-stacked' : ''}">${rows
+    .map((r) => {
+      const tip = `${r.name}: ${r.figure ?? `${formatCount(r.value)} ${unit}`}${r.note ? ` · ${r.note}` : ''}`;
+      return `<div class="viz-ranked-row" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+        <span class="viz-ranked-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
+        <span class="viz-ranked-track"><span class="viz-ranked-bar" style="width:${Math.max(1, Math.round((r.value / top) * 100))}%"></span></span>
+        <span class="insight-num">${escapeHtml(r.figure ?? formatCount(r.value))}</span>
+        ${r.sub ? `<span class="viz-ranked-sub">${r.sub}</span>` : ''}
+      </div>`;
+    })
+    .join('')}</div>`;
+}
+
+function vizTableHtml(headers, rows) {
+  const head = headers.map((h, i) => `<th${i ? ' class="num"' : ''}>${escapeHtml(h)}</th>`).join('');
+  const body = rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${escapeHtml(String(c))}</td>`).join('')}</tr>`).join('');
+  return `<details class="viz-table"><summary>Show as a table</summary><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></details>`;
+}
+
+function wrappedLanguagesHtml(w) {
+  const langs = w.languages || [];
+  if (!langs.length) return '';
+  const totalLines = langs.reduce((n, l) => n + l.lines, 0);
+  const totalFiles = langs.reduce((n, l) => n + l.files, 0);
+  const parts = foldParts(langs, (l) => l.lines, (l) => l.language);
+  return insightCard(
+    'Languages written',
+    `<div class="insight-meta">${formatCount(totalLines)} lines in ${pluralize(totalFiles, 'file')}, by language</div>
+     ${segmentedBarHtml(parts, { label: `Lines written by language: ${parts.map((p) => `${p.name} ${Math.round((p.value / totalLines) * 100)}%`).join(', ')}`, unit: 'lines' })}
+     ${vizTableHtml(['Language', 'Files', 'Writes', 'Lines'], langs.map((l) => [l.language, l.files, l.writes, l.lines]))}
+     <p class="insight-quiet">Lines carried by the app's write and edit tool calls, by file name; a file rewritten counts again. Files made by commands are not counted.</p>`
+  );
+}
+
+const MARKDOWN_ELEMENT_LABELS = {
+  headings: 'Headings',
+  listItems: 'List items',
+  tasks: 'Checklist items',
+  tableRows: 'Table rows',
+  codeBlocks: 'Code blocks',
+  links: 'Links',
+  paragraphs: 'Paragraphs'
+};
+
+function wrappedMarkdownHtml(w) {
+  const md = w.markdown || {};
+  const kinds = md.kinds || [];
+  if (!kinds.length) return '';
+  const totalLines = kinds.reduce((n, k) => n + k.lines, 0);
+  const parts = foldParts(kinds, (k) => k.lines, (k) => k.kind);
+  const elements = Object.entries(MARKDOWN_ELEMENT_LABELS)
+    .map(([key, name]) => ({ name, value: Number(md.elements?.[key] || 0) }))
+    .filter((e) => e.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const headings = (md.headings || [])
+    .map((h) => `<span class="word-chip">${escapeHtml(h.text)}${h.files > 1 ? ` <span class="chip-count" title="In ${h.files} files">· ${h.files}</span>` : ''}</span>`)
+    .join('');
+  return insightCard(
+    'Markdown written',
+    `<div class="insight-meta">${formatCount(totalLines)} lines in ${pluralize(kinds.reduce((n, k) => n + k.files, 0), 'Markdown file')}, by kind of document</div>
+     ${segmentedBarHtml(parts, { label: `Markdown lines by kind: ${parts.map((p) => `${p.name} ${Math.round((p.value / totalLines) * 100)}%`).join(', ')}`, unit: 'lines' })}
+     ${vizTableHtml(['Kind', 'Files', 'Writes', 'Lines'], kinds.map((k) => [k.kind, k.files, k.writes, k.lines]))}
+     ${elements.length ? `<div class="insight-subtitle">What it was made of</div>${rankedBarsHtml(elements, { unit: '' })}` : ''}
+     ${headings ? `<div class="insight-subtitle">Headings written most</div><div class="word-chips">${headings}</div>` : ''}
+     <p class="insight-quiet">The kind comes from the file's name and folder. Headings are shown here only and kept nowhere.</p>`
+  );
+}
+
+const SKILL_SOURCE_KIND_LABELS = { github: 'GitHub', git: 'Git', local: 'Local folder', linked: 'Linked', own: 'Skills folder', url: 'Address', unknown: 'Unknown', none: 'Not found' };
+
+function wrappedSkillsHtml(w) {
+  const sources = w.skillSources || [];
+  const used = w.skills || [];
+  if (!sources.length && !used.length) return '';
+  const sourceRows = sources.map((s) => ({
+    name: s.label,
+    value: s.skills || s.calls,
+    figure: s.kind === 'none' ? `used ${s.calls}×` : `${pluralize(s.skills, 'skill')}${s.calls ? ` · used ${s.calls}×` : ''}`,
+    note: [SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins ? pluralize(s.plugins, 'plugin') : ''].filter(Boolean).join(' · '),
+    sub: s.skillNames.length ? `${s.skillNames.map(escapeHtml).join(', ')}${s.moreSkills ? ` and ${s.moreSkills} more` : ''}` : ''
+  }));
+  const usedRows = used.map((u) => ({ name: u.name, value: u.calls, figure: `${u.calls}×` }));
+  return insightCard(
+    'Skills',
+    `${sources.length ? `<div class="insight-subtitle">Where they were installed from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
+     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'calls', stacked: true })}` : '<p class="insight-quiet">No skill was called in this period.</p>'}
+     ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]))}
+     <p class="insight-quiet">Sources are read from the app's plugin lists and from each skill folder's Git address, as written on disk; nothing is fetched. Installed skills are all of the app's, whatever the period.</p>`
+  );
+}
+
+function ensureVizTooltip() {
+  let tip = document.getElementById('viz-tooltip');
+  if (tip) return tip;
+  tip = document.createElement('div');
+  tip.id = 'viz-tooltip';
+  tip.className = 'graph-hover-tooltip viz-tooltip hidden';
+  tip.setAttribute('role', 'tooltip');
+  document.body.appendChild(tip);
+  const show = (el, x, y) => {
+    tip.textContent = el.dataset.tip;
+    tip.classList.remove('hidden');
+    const r = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 8, x + 12))}px`;
+    tip.style.top = `${Math.max(8, Math.min(window.innerHeight - r.height - 8, y + 14))}px`;
+  };
+  const hide = () => tip.classList.add('hidden');
+  document.addEventListener('mousemove', (e) => {
+    const el = e.target.closest?.('[data-tip]');
+    if (el) show(el, e.clientX, e.clientY);
+    else hide();
+  });
+  document.addEventListener('focusin', (e) => {
+    const el = e.target.closest?.('[data-tip]');
+    if (!el) return hide();
+    const r = el.getBoundingClientRect();
+    show(el, r.left, r.bottom);
+  });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('scroll', hide, true);
+  return tip;
+}
+
 function fillWrappedFilters(w) {
   const days = document.getElementById('wrapped-days');
   const project = document.getElementById('wrapped-project');
@@ -3028,7 +3186,18 @@ async function renderWrappedView() {
     body.innerHTML = '<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor).</p>';
     return;
   }
-  body.innerHTML = [wrappedHeroHtml(w), wrappedStuckHtml(w), wrappedWordsHtml(w), wrappedProjectsHtml(w), wrappedSessionsHtml(w)].filter(Boolean).join('');
+  ensureVizTooltip();
+  const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w)].filter(Boolean);
+  body.innerHTML = [
+    wrappedHeroHtml(w),
+    charts.length ? `<div class="wrapped-charts">${charts.join('')}</div>` : '',
+    wrappedStuckHtml(w),
+    wrappedWordsHtml(w),
+    wrappedProjectsHtml(w),
+    wrappedSessionsHtml(w)
+  ]
+    .filter(Boolean)
+    .join('');
 }
 
 /* Suggested cleanups: the app's own folders it has left untouched, each ticked by default and
