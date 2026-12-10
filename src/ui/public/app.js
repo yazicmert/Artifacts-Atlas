@@ -2962,11 +2962,36 @@ function wrappedStat(value, label) {
   return `<div class="wrapped-stat"><div class="insight-figure">${escapeHtml(String(value))}</div><div class="insight-meta">${escapeHtml(label)}</div></div>`;
 }
 
-function wrappedHeroHtml(w) {
+/* The top of Wrapped: what the numbers say in a few plain sentences (wrapped-story.js), four
+   figures, what the words mean, and every number for those who want them. */
+function wrappedSummaryHtml(w) {
   const n = w.numbers;
   const app = w.application?.name || 'the app';
-  const tokens = n.tokens.input + n.tokens.output + n.tokens.cacheRead + n.tokens.cacheWrite;
   const period = w.days ? `the last ${w.days} days` : 'all recorded time';
+  const keyStats = [
+    wrappedStat(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
+    wrappedStat(n.promptCount, n.promptCount === 1 ? 'prompt' : 'prompts'),
+    wrappedStat(formatDuration(n.activeMs), 'active time'),
+    wrappedStat(n.filesWritten ? formatShare(n.keptShare) : '–', 'of the files it wrote still as it left them')
+  ].join('');
+  const story = (w.story || [])
+    .map((s) => `<li class="wrapped-story-item"><span class="wrapped-story-title">${escapeHtml(s.title)}</span><span class="wrapped-story-text">${escapeHtml(s.text)}</span></li>`)
+    .join('');
+  const glossary = (w.glossary || []).map((g) => `<dt>${escapeHtml(g.term)}</dt><dd>${escapeHtml(g.text)}</dd>`).join('');
+  return insightCard(
+    `${app} in ${period}`,
+    `<div class="wrapped-stats wrapped-stats-key">${keyStats}</div>
+     ${story ? `<div class="insight-subtitle">In short</div><ul class="wrapped-story">${story}</ul>` : ''}
+     <p class="insight-quiet">Requests, corrections and added words are read from the wording of your prompts and the files each one touched: signals, not verdicts.</p>
+     ${glossary ? `<details class="wrapped-details"><summary>What the words mean</summary><dl class="wrapped-glossary">${glossary}</dl></details>` : ''}
+     <details class="wrapped-details"><summary>All the numbers</summary>${wrappedAllNumbersHtml(w)}</details>`,
+    { wide: true }
+  );
+}
+
+function wrappedAllNumbersHtml(w) {
+  const n = w.numbers;
+  const tokens = n.tokens.input + n.tokens.output + n.tokens.cacheRead + n.tokens.cacheWrite;
   const stats = [
     wrappedStat(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
     wrappedStat(n.promptCount, 'prompts'),
@@ -2982,13 +3007,8 @@ function wrappedHeroHtml(w) {
     .slice(0, 3)
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
-  return insightCard(
-    `${app} in ${period}`,
-    `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the files written, ${n.filesChangedLater} were changed later and ${n.filesGone} are gone.${models ? ` Replies by ${models}.` : ''}</p>
-     <p class="insight-quiet">Steps, corrections and added words are read from the wording of your prompts and the files each one touched: signals, not verdicts. Files made by commands are not counted.</p>`,
-    { wide: true }
-  );
+  return `<div class="wrapped-stats">${stats}</div>
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the files written, ${n.filesChangedLater} were changed later and ${n.filesGone} are gone.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
 }
 
 function wrappedStepHtml(step) {
@@ -3331,7 +3351,8 @@ async function renderWrappedView() {
   ensureVizTooltip();
   const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w), wrappedDocsHtml(w)].filter(Boolean);
   body.innerHTML = [
-    wrappedHeroHtml(w),
+    wrappedSummaryHtml(w),
+    '<h3 class="wrapped-section-title">The details</h3>',
     charts.length ? `<div class="wrapped-charts">${charts.join('')}</div>` : '',
     wrappedStuckHtml(w),
     wrappedWordsHtml(w),

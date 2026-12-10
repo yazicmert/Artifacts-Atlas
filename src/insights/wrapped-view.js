@@ -6,6 +6,7 @@
  */
 import path from 'node:path';
 import { promptExcerpt } from '../provenance/session-prompt.js';
+import { wrappedStory, WRAPPED_GLOSSARY } from './wrapped-story.js';
 
 export const WRAPPED_DAY_CHOICES = [7, 30, 90, 365];
 
@@ -61,7 +62,7 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
         stuckStep: stuck ? stepForWindow(flow, stuck) : null
       };
     });
-  return {
+  const view = {
     application: wrapped.application,
     period: wrapped.period,
     numbers: {
@@ -114,4 +115,8 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       .map((s) => ({ id: s.id, kind: s.kind, label: s.label, skills: s.skills, plugins: s.plugins, calls: s.calls, skillNames: s.skillNames.slice(0, 8), moreSkills: Math.max(0, s.skillNames.length - 8) })),
     dayChoices: WRAPPED_DAY_CHOICES
   };
+  // What the numbers say, in a few plain sentences, and what the words mean
+  view.story = wrappedStory(view);
+  view.glossary = WRAPPED_GLOSSARY;
+  return view;
 }

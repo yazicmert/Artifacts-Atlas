@@ -2156,6 +2156,64 @@ button.crumb:hover {
   margin: 6px 0 0;
   padding-left: 18px;
 }
+.wrapped-details > summary {
+  cursor: pointer;
+  margin-top: 6px;
+}
+.wrapped-stats-key {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+/* In short: a title and a sentence each, the title in a column of its own on wide windows */
+.wrapped-story {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.wrapped-story-item {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 2px 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.wrapped-story-title {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.wrapped-story-text {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .wrapped-story-item {
+    grid-template-columns: 1fr;
+  }
+}
+.wrapped-glossary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 8px 0 4px;
+}
+.wrapped-glossary dt {
+  font-weight: 600;
+  color: var(--ink);
+}
+.wrapped-glossary dd {
+  margin: 0;
+}
+.wrapped-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 18px 2px 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .word-chips {
   display: flex;
   flex-wrap: wrap;
