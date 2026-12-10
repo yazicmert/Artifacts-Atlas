@@ -15,8 +15,9 @@ export const MAX_SESSIONS_KEPT = 200;
 
 // Bumped when a scan of the same app starts reading more places (2: the temp folder, the CLI
 // cache, moved app folders, archived Codex sessions; 3: kept folders and sign-in files
-// classified), so new places or kinds are never shown as growth
-const LOCATIONS_VERSION = 3;
+// classified; 4: files named as output by commands a session ran count for that session), so
+// new places, kinds or links are never shown as growth
+const LOCATIONS_VERSION = 4;
 const scopeKey = (scope = {}) => `${scope.projectFolders ? 'P' : '-'}${scope.dependencyFolders ? 'D' : '-'}@${LOCATIONS_VERSION}`;
 
 export function summarizeScanForHistory(state) {

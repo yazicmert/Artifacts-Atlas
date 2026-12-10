@@ -1,4 +1,5 @@
 import { formatArtifactTypeLabel } from '../classification/classification-engine.js';
+import { madeWithTotals } from './graph-engine.js';
 
 /**
  * A report of one scan, as a page and as a CSV, written to the app's data folder when the
@@ -54,7 +55,18 @@ export function reportData(state, { leftovers = null, copies = null } = {}) {
     .map((s) => {
       const c = costs[s.id] || { parts: {}, costBytes: 0, costCount: 0 };
       const part = (k) => c.parts?.[k] || { count: 0, bytes: 0 };
-      return { label: sessionLabel(s), startedAt: s.startedAt || '', output: part('output'), scratch: part('scratch'), kept: part('kept'), record: part('record'), costBytes: c.costBytes || 0 };
+      const measured = c.likelyMeasured || { count: 0, bytes: 0 };
+      return {
+        label: sessionLabel(s),
+        startedAt: s.startedAt || '',
+        output: part('output'),
+        // Named as output by commands it ran (inferred), listed files plus measured folders
+        likely: { count: part('likely').count + measured.count, bytes: part('likely').bytes + measured.bytes },
+        scratch: part('scratch'),
+        kept: part('kept'),
+        record: part('record'),
+        costBytes: c.costBytes || 0
+      };
     })
     .sort((a, b) => b.costBytes - a.costBytes);
   return {
@@ -63,6 +75,7 @@ export function reportData(state, { leftovers = null, copies = null } = {}) {
     listedBytes: scan.totalPhysicalBytes || 0,
     measuredBytes: scan.measuredPhysicalBytes || 0,
     fileCount: live.length,
+    madeWith: madeWithTotals(live, scan.bulkFolders || []),
     truncated: Boolean(scan.truncated),
     kinds: Array.from(kinds, ([type, v]) => ({ label: formatArtifactTypeLabel(type), ...v })).sort((a, b) => b.bytes - a.bytes),
     risks: ['LOW', 'REVIEW', 'HIGH', 'PROTECTED'].map((k) => ({ label: RISK_LABELS[k], ...(risks.get(k) || { count: 0, bytes: 0 }) })),
@@ -77,14 +90,40 @@ export function reportData(state, { leftovers = null, copies = null } = {}) {
 export function reportCsv(data) {
   const rows = [['section', 'name', 'files', 'bytes', 'size', 'detail']];
   rows.push(['total', data.application, data.fileCount, data.listedBytes + data.measuredBytes, formatBytes(data.listedBytes + data.measuredBytes), data.scannedAt]);
+  for (const m of madeWithRows(data)) rows.push(['made with the app', m.label, m.count, m.bytes, formatBytes(m.bytes), m.detail]);
   for (const k of data.kinds) rows.push(['kind', k.label, k.count, k.bytes, formatBytes(k.bytes), '']);
   for (const r of data.risks) rows.push(['risk', r.label, r.count, r.bytes, formatBytes(r.bytes), '']);
   for (const s of data.sessions) {
     rows.push(['session', s.label, s.output.count + s.scratch.count + s.kept.count + s.record.count, s.costBytes, formatBytes(s.costBytes), `left behind beyond its output (at least); started ${s.startedAt}`]);
+    if (s.likely.count > 0) {
+      rows.push(['session likely', s.label, s.likely.count, s.likely.bytes, formatBytes(s.likely.bytes), 'named as output by commands it ran (inferred, at least)']);
+    }
   }
   for (const w of data.worktrees) rows.push(['worktree', w.name, w.fileCount, w.bytes, formatBytes(w.bytes), w.path]);
   for (const b of data.buildProjects) rows.push(['build output', b.name, b.count, b.bytes, formatBytes(b.bytes), b.rebuild ? `${b.path} (${b.rebuild})` : b.path]);
   return rows.map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
+}
+
+/** Made with the app (recorded, likely) next to the app's own folders and project files. */
+function madeWithRows(data) {
+  const m = data.madeWith;
+  if (!m) return [];
+  return [
+    { label: 'Recorded', count: m.recorded.count, bytes: m.recorded.bytes, detail: 'named by a write tool call of a session' },
+    {
+      label: 'Likely',
+      count: m.likely.count + m.likely.measuredFileCount,
+      bytes: m.likely.bytes + m.likely.measuredBytes,
+      detail: 'named as output by a command a session ran (inferred)'
+    },
+    { label: "The app's own folders", count: m.appData.count, bytes: m.appData.bytes, detail: 'kept by the app' },
+    {
+      label: 'Your project folders',
+      count: m.projects.count + m.projects.measuredFileCount,
+      bytes: m.projects.bytes + m.projects.measuredBytes,
+      detail: 'not counted as made by the app'
+    }
+  ];
 }
 
 export function reportHtml(data, { appVersion = '' } = {}) {
@@ -130,12 +169,17 @@ footer { margin-top: 56px; color: var(--ink-2); font-size: 12px; }
 <h1>${escapeHtml(data.application)}</h1>
 <p class="total">${formatBytes(total)}</p>
 <p class="meta">${data.fileCount.toLocaleString('en-US')} files listed${data.measuredBytes ? `, ${formatBytes(data.measuredBytes)} more measured` : ''} · scanned ${escapeHtml(date)}${data.growth ? ` · ${data.growth.deltaBytes >= 0 ? '+' : '−'}${formatBytes(Math.abs(data.growth.deltaBytes))} since the scan of ${escapeHtml(new Date(data.growth.since).toLocaleDateString('en-US', { dateStyle: 'medium' }))}` : ''}</p>
+${section(
+  'Made with the app',
+  table(['Where it came from', 'Files', 'Size'], madeWithRows(data).filter((m) => m.count > 0).map((m) => [`${escapeHtml(m.label)}<span class="path">${escapeHtml(m.detail)}</span>`, m.count.toLocaleString('en-US'), formatBytes(m.bytes)])),
+  'Recorded and likely are lower bounds: a command counts only when it names what it makes. Files past a file limit are not in this table.'
+)}
 ${section('By cleanup risk', table(['Risk', 'Files', 'Size'], data.risks.filter((r) => r.count > 0).map((r) => [escapeHtml(r.label), r.count.toLocaleString('en-US'), formatBytes(r.bytes)])))}
 ${section('By kind', table(['Kind', 'Files', 'Size'], data.kinds.map((k) => [escapeHtml(k.label), k.count.toLocaleString('en-US'), formatBytes(k.bytes)])))}
 ${section(
   'What each session left behind',
-  table(['Session', 'Its output', 'Left behind'], data.sessions.slice(0, 50).map((s) => [`${escapeHtml(s.label)}${s.startedAt ? `<span class="path">${escapeHtml(new Date(s.startedAt).toLocaleDateString('en-US', { dateStyle: 'medium' }))}</span>` : ''}`, formatBytes(s.output.bytes), formatBytes(s.costBytes)])),
-  'At least: files made by commands a session ran (installs, builds) are not named in its record. Sessions are named by the title the app keeps for them, or by their ID; the prompts themselves are not included.'
+  table(['Session', 'Its output', 'Likely made', 'Left behind'], data.sessions.slice(0, 50).map((s) => [`${escapeHtml(s.label)}${s.startedAt ? `<span class="path">${escapeHtml(new Date(s.startedAt).toLocaleDateString('en-US', { dateStyle: 'medium' }))}</span>` : ''}`, formatBytes(s.output.bytes), formatBytes(s.likely.bytes), formatBytes(s.costBytes)])),
+  'At least: "likely made" counts only what a command a session ran names as its output (installs, builds, folders, redirected output); other files its commands made are not counted. Sessions are named by the title the app keeps for them, or by their ID; neither prompts nor commands are included.'
 )}
 ${section('Worktrees', table(['Worktree', 'Files', 'Size'], data.worktrees.map((w) => [`${escapeHtml(w.name)}<span class="path">${escapeHtml(w.path)}</span>`, w.fileCount.toLocaleString('en-US'), formatBytes(w.bytes)])))}
 ${section('Build outputs by project', table(['Project', 'Files', 'Size'], data.buildProjects.map((b) => [`${escapeHtml(b.name)}<span class="path">${escapeHtml(b.path)}${b.rebuild ? ` · ${escapeHtml(b.rebuild)}` : ''}</span>`, b.count.toLocaleString('en-US'), formatBytes(b.bytes)])))}

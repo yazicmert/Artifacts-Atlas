@@ -215,6 +215,44 @@ function physicalTotals(artifacts) {
   return { count: artifacts.length, bytes };
 }
 
+/**
+ * What the scan found, split by whether the app made it. Each listed file is in one part,
+ * and each physical file is counted once across the parts:
+ *   recorded  a write tool call of a session names it (VERIFIED)
+ *   likely    a command a session ran names it, or a folder holding it, as its output
+ *             (INFERRED); measured dependency folders such an output covers are added apart
+ *   appData   everything else outside project folders: the app's own folders
+ *   projects  everything else in project folders, with the measured dependency and Git
+ *             folders no command's output covers. Not counted as made by the app.
+ * Both made-with parts are lower bounds: not every command names what it makes.
+ */
+export function madeWithTotals(activeArtifacts, bulkFolders = []) {
+  const part = () => ({ count: 0, bytes: 0, measuredFileCount: 0, measuredBytes: 0 });
+  const totals = { recorded: part(), likely: part(), appData: part(), projects: part() };
+  const seen = new Set();
+  for (const art of activeArtifacts) {
+    const key = art.physicalInodeKey || art.canonicalPath;
+    const bytes = seen.has(key) ? 0 : art.sizeBytes || 0;
+    seen.add(key);
+    const bucket =
+      art.provenanceConfidence === ProvenanceConfidence.VERIFIED && (art.operationIds || []).length > 0
+        ? totals.recorded
+        : art.provenanceBasis === 'SHELL_OUTPUT'
+          ? totals.likely
+          : art.workspaceId
+            ? totals.projects
+            : totals.appData;
+    bucket.count += 1;
+    bucket.bytes += bytes;
+  }
+  for (const folder of bulkFolders || []) {
+    const bucket = (folder.sessionIds || []).length > 0 ? totals.likely : totals.projects;
+    bucket.measuredFileCount += folder.fileCount || 0;
+    bucket.measuredBytes += folder.physicalBytes || 0;
+  }
+  return totals;
+}
+
 function largestOf(artifacts) {
   let top = null;
   for (const art of artifacts) {
@@ -236,7 +274,8 @@ export class GraphEngine {
     artifacts = [],
     artifactGroups = [],
     provenanceEdges = [],
-    unknownOriginNodeId = 'unk_global'
+    unknownOriginNodeId = 'unk_global',
+    bulkFolders = []
   }) {
     const nodes = [];
     const nodeById = new Map();
@@ -530,6 +569,8 @@ export class GraphEngine {
           appData: physicalTotals(activeArtifacts.filter((a) => !a.workspaceId)),
           projects: physicalTotals(activeArtifacts.filter((a) => a.workspaceId))
         },
+        // Made with the app (recorded, likely) apart from its own folders and project files
+        madeWith: madeWithTotals(activeArtifacts, bulkFolders),
         verifiedArtifactCount: activeArtifacts.filter(
           (a) => a.provenanceConfidence === ProvenanceConfidence.VERIFIED
         ).length,

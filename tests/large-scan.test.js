@@ -273,6 +273,8 @@ test('map levels: few marks per level, folders open into their contents, and eve
     provenanceEdges: []
   };
   artifacts[5].sessionIds = ['sess_1'];
+  // A session link is shown as it is known: a write tool call records it
+  artifacts[5].provenanceConfidence = 'VERIFIED';
 
   const root = buildMapLevel(state, 'root');
   assert.equal(root.nodes[0].pinned, true);

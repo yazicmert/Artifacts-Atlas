@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claudeTempLocations } from '../discovery/claude-temp.js';
 import { claudeConfigLocations } from '../discovery/claude-config.js';
+import { shellOutputs } from '../provenance/shell-outputs.js';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
@@ -171,7 +172,7 @@ export class ClaudeCodeAdapter {
         (a, b) => Number(isSubagentTranscript(a)) - Number(isSubagentTranscript(b)) || a.localeCompare(b)
       );
       for (const jsonlPath of jsonlFiles) {
-        const read = readTranscriptStructure(jsonlPath);
+        const read = readTranscriptStructure(jsonlPath, { homeDir: platformServices.homeDir });
         if (!read) {
           continue;
         }
@@ -301,6 +302,28 @@ export class ClaudeCodeAdapter {
               );
             }
 
+            // Paths the command names as its output (derived when the transcript was read;
+            // the command itself is not kept). INFERRED only, and not a write tool call.
+            if (operationType === 'SHELL' && Array.isArray(input.shellOutputs)) {
+              for (const out of input.shellOutputs) {
+                if (!isUsableShellOutput(out, platformServices)) continue;
+                operations.push(
+                  createOperationModel({
+                    sessionId: session.id,
+                    applicationId: application.id,
+                    workspaceId: session.workspaceId,
+                    sequence: opSeq,
+                    toolName,
+                    operationType: out.tree ? 'SHELL_OUTPUT_DIR' : 'SHELL_OUTPUT',
+                    targetPath: real(out.path),
+                    timestamp,
+                    sourceRecordRef: `${real(jsonlPath)}#L${lineIdx + 1}`,
+                    confidence: ProvenanceConfidence.INFERRED
+                  })
+                );
+              }
+            }
+
             // Support multi-file edit arrays if present
             if (Array.isArray(input.edits)) {
               for (const subEdit of input.edits) {
@@ -351,22 +374,41 @@ export class ClaudeCodeAdapter {
  */
 const transcriptCache = new Map();
 const PATH_KEYS = ['file_path', 'path', 'target_file', 'notebook_path', 'output_file'];
+const SHELL_TOOLS = new Set(['bash', 'run_command']);
 
-function toolUseStructure(block) {
+/**
+ * A shell output is used only when it is an absolute path that is not the home folder, a
+ * folder above it, a root or a protected location (the parser checks the same; this guards
+ * the scan's own home folder and protected paths).
+ */
+function isUsableShellOutput(out, platformServices) {
+  if (!out || typeof out.path !== 'string' || !path.isAbsolute(out.path)) return false;
+  const resolved = path.resolve(out.path);
+  const home = platformServices.homeDir;
+  if (home && (home === resolved || home.startsWith(resolved.endsWith(path.sep) ? resolved : resolved + path.sep))) return false;
+  return !platformServices.isProtectedSystemPath(resolved);
+}
+
+function toolUseStructure(block, cwd = null, homeDir = null) {
   const input = block.input && typeof block.input === 'object' ? block.input : {};
   const kept = {};
   for (const k of PATH_KEYS) if (typeof input[k] === 'string') kept[k] = input[k];
   if (Array.isArray(input.edits)) {
     kept.edits = input.edits.map((e) => ({ file_path: e?.file_path, path: e?.path }));
   }
+  // A shell command: only the paths it names as output are kept, never the command
+  if (SHELL_TOOLS.has(String(block.name || '').toLowerCase()) && typeof input.command === 'string') {
+    kept.shellOutputs = shellOutputs(input.command, cwd, { homeDir });
+  }
   return { type: 'tool_use', name: block.name, input: kept };
 }
 
-function recordStructure(record) {
+function recordStructure(record, homeDir = null) {
+  const cwd = typeof record?.cwd === 'string' ? record.cwd : null;
   const blocks = Array.isArray(record?.message?.content)
-    ? record.message.content.filter((b) => b && b.type === 'tool_use').map(toolUseStructure)
+    ? record.message.content.filter((b) => b && b.type === 'tool_use').map((b) => toolUseStructure(b, cwd, homeDir))
     : record?.type === 'tool_use'
-      ? [toolUseStructure(record)]
+      ? [toolUseStructure(record, cwd, homeDir)]
       : [];
   return {
     sessionId: record.sessionId || record.session_id || null,
@@ -378,11 +420,11 @@ function recordStructure(record) {
   };
 }
 
-export function readTranscriptStructure(jsonlPath) {
+export function readTranscriptStructure(jsonlPath, { homeDir = null } = {}) {
   const st = fs.lstatSync(jsonlPath, { throwIfNoEntry: false });
   if (!st || !st.isFile()) return null;
   const cached = transcriptCache.get(jsonlPath);
-  if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) return cached;
+  if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.homeDir === homeDir) return cached;
   let content;
   try {
     content = fs.readFileSync(jsonlPath, 'utf8');
@@ -404,12 +446,12 @@ export function readTranscriptStructure(jsonlPath) {
     // here (the session's ID, time and folder are on the other lines), so it is not parsed
     if (line.length > 65536 && !line.includes('"tool_use"')) continue;
     try {
-      records.push({ lineIdx, record: recordStructure(JSON.parse(line)) });
+      records.push({ lineIdx, record: recordStructure(JSON.parse(line), homeDir) });
     } catch (err) {
       malformed.push({ sourcePath: jsonlPath, lineNumber: lineIdx + 1, error: err.message });
     }
   }
-  const result = { size: st.size, mtimeMs: st.mtimeMs, bytes: content.length, records, malformed };
+  const result = { size: st.size, mtimeMs: st.mtimeMs, homeDir, bytes: content.length, records, malformed };
   transcriptCache.set(jsonlPath, result);
   if (transcriptCache.size > 20000) transcriptCache.delete(transcriptCache.keys().next().value);
   return result;
@@ -735,7 +777,7 @@ export class CodexAdapter {
         continue;
       }
       for (const rolloutPath of safeWalkJsonlFiles(root, 5)) {
-        const read = readRolloutStructure(rolloutPath);
+        const read = readRolloutStructure(rolloutPath, { homeDir: platformServices.homeDir });
         if (!read) continue;
         recordsDone += 1;
         recordBytes += read.bytes;
@@ -801,6 +843,27 @@ export class CodexAdapter {
               })
             );
           }
+          // Paths a shell command names as its output; the command itself is not kept
+          if (rec.shellOutputs.length > 0) {
+            seq += 1;
+            for (const out of rec.shellOutputs) {
+              if (!isUsableShellOutput(out, platformServices)) continue;
+              operations.push(
+                createOperationModel({
+                  sessionId: session.id,
+                  applicationId: application.id,
+                  workspaceId: session.workspaceId,
+                  sequence: seq,
+                  toolName: rec.shellTool || 'shell',
+                  operationType: out.tree ? 'SHELL_OUTPUT_DIR' : 'SHELL_OUTPUT',
+                  targetPath: real(out.path),
+                  timestamp: rec.timestamp || null,
+                  sourceRecordRef: `${sourcePath}#L${lineIdx + 1}`,
+                  confidence: ProvenanceConfidence.INFERRED
+                })
+              );
+            }
+          }
         }
         yield { recordsDone, recordBytes };
       }
@@ -835,14 +898,39 @@ function patchTargets(text) {
   return out;
 }
 
-function rolloutRecordStructure(entry) {
+const CODEX_SHELL_TOOLS = new Set(['shell', 'shell_command', 'exec_command', 'container.exec', 'local_shell']);
+const shellQuote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+
+/**
+ * The command a Codex shell call runs, as one shell string, with the folder it ran in. An
+ * argument list (`["bash", "-lc", "npm install"]`) is the script after -c, or else the list
+ * quoted word by word. Only read to derive output paths here; never kept.
+ */
+function codexShellCommand(payload, args) {
+  const action = payload?.action && typeof payload.action === 'object' ? payload.action : null;
+  const raw = args?.command ?? args?.cmd ?? action?.command ?? null;
+  const workdir = [args?.workdir, args?.working_directory, args?.cwd, action?.working_directory].find((v) => typeof v === 'string') || null;
+  let script = null;
+  if (typeof raw === 'string') script = raw;
+  else if (Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')) {
+    const prog = path.basename(raw[0]);
+    if (prog === 'apply_patch' || prog === 'applypatch') return null;
+    if (['bash', 'sh', 'zsh', 'dash'].includes(prog) && /^-\w*c$/.test(raw[1] || '') && typeof raw[2] === 'string') script = raw[2];
+    else script = raw.map(shellQuote).join(' ');
+  }
+  return script ? { script, workdir } : null;
+}
+
+function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } = {}) {
   const payload = entry && typeof entry.payload === 'object' && entry.payload ? entry.payload : null;
   const rec = {
     sessionId: entry.session_id || (entry.type === 'session_meta' && payload?.id) || null,
     cwd: typeof entry.cwd === 'string' ? entry.cwd : typeof payload?.cwd === 'string' && (entry.type === 'session_meta' || entry.type === 'turn_context') ? payload.cwd : null,
     timestamp: entry.timestamp || payload?.timestamp || null,
     title: typeof entry.title === 'string' ? entry.title : null,
-    ops: []
+    ops: [],
+    shellOutputs: [],
+    shellTool: null
   };
   // The flat shape
   if (entry.type === 'function_call' || entry.type === 'tool_call') {
@@ -858,10 +946,11 @@ function rolloutRecordStructure(entry) {
   // Codex's own shape: an apply_patch call, as a tool of its own or run through the shell
   if (entry.type === 'response_item' && payload && /function_call|custom_tool_call|local_shell_call/.test(String(payload.type))) {
     let text = '';
+    let args = null;
     if (typeof payload.input === 'string') text = payload.input;
     else if (typeof payload.arguments === 'string') {
       try {
-        const args = JSON.parse(payload.arguments);
+        args = JSON.parse(payload.arguments);
         text = [args.input, args.patch, ...(Array.isArray(args.command) ? args.command : [])].filter((v) => typeof v === 'string').join('\n');
       } catch {
         text = payload.arguments;
@@ -869,18 +958,27 @@ function rolloutRecordStructure(entry) {
     } else if (Array.isArray(payload.action?.command)) {
       text = payload.action.command.filter((v) => typeof v === 'string').join('\n');
     }
-    for (const t of patchTargets(text)) {
+    const patches = patchTargets(text);
+    for (const t of patches) {
       rec.ops.push({ toolName: String(payload.name || 'apply_patch'), ...t });
+    }
+    // A shell command: only the paths it names as output are kept, never the command
+    const isShell = payload.type === 'local_shell_call' || CODEX_SHELL_TOOLS.has(String(payload.name || ''));
+    const shell = isShell && patches.length === 0 ? codexShellCommand(payload, args && typeof args === 'object' ? args : null) : null;
+    if (shell) {
+      const base = shell.workdir ? (path.isAbsolute(shell.workdir) ? shell.workdir : lastCwd ? path.resolve(lastCwd, shell.workdir) : null) : lastCwd;
+      rec.shellOutputs = shellOutputs(shell.script, base, { homeDir });
+      rec.shellTool = String(payload.name || payload.type);
     }
   }
   return rec;
 }
 
-export function readRolloutStructure(rolloutPath) {
+export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
   const st = fs.lstatSync(rolloutPath, { throwIfNoEntry: false });
   if (!st || !st.isFile()) return null;
   const cached = rolloutCache.get(rolloutPath);
-  if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) return cached;
+  if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.homeDir === homeDir) return cached;
   let content;
   try {
     content = fs.readFileSync(rolloutPath, 'utf8');
@@ -890,6 +988,9 @@ export function readRolloutStructure(rolloutPath) {
   const records = [];
   const malformed = [];
   let fileSessionId = null;
+  // The folder the session is in, from its session_meta and turn_context lines, for commands
+  // that name no folder of their own
+  let lastCwd = null;
   let lineIdx = -1;
   let from = 0;
   while (from <= content.length) {
@@ -903,7 +1004,8 @@ export function readRolloutStructure(rolloutPath) {
     // output: nothing on it is read, so it is not parsed
     if (line.length > 65536 && !/"(session_meta|function_call|custom_tool_call|local_shell_call|tool_call)"/.test(line)) continue;
     try {
-      const rec = rolloutRecordStructure(JSON.parse(line));
+      const rec = rolloutRecordStructure(JSON.parse(line), { cwd: lastCwd, homeDir });
+      if (rec.cwd && path.isAbsolute(rec.cwd)) lastCwd = rec.cwd;
       if (!fileSessionId && rec.sessionId) fileSessionId = String(rec.sessionId);
       records.push({ lineIdx, rec });
     } catch (err) {
@@ -913,6 +1015,7 @@ export function readRolloutStructure(rolloutPath) {
   const result = {
     size: st.size,
     mtimeMs: st.mtimeMs,
+    homeDir,
     bytes: content.length,
     // Lines that name no session belong to the session the rollout's first record names
     fileSessionId: fileSessionId || path.basename(rolloutPath, '.jsonl'),

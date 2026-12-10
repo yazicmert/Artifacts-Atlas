@@ -1156,8 +1156,7 @@ function transitionToExplorerView() {
     : null;
   fillAppIcon(document.getElementById('active-app-icon'), appBundle);
   loadGraphAppIcon(appBundle);
-  document.getElementById('active-app-meta').textContent =
-    `${pluralize(state.scan.discoveredArtifactCount, 'file')} · ${formatBytes(scanTotalBytes(state.scan))}`;
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(state.scan);
 
   renderScanNoticesBanner(state);
   uiState.sessionLabels = null;
@@ -1818,7 +1817,7 @@ function drawGraph() {
         ctx.font = `${metaPx}px -apple-system, sans-serif`;
         ctx.fillStyle = colors.ink3;
         ctx.fillText(
-          `${pluralize(Number(summary.artifactCount), 'file')} · ${formatBytes(summary.bytes)}`,
+          totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes),
           node.x,
           node.y + r + 5 + labelPx + metaPx + barGap
         );
@@ -2022,6 +2021,18 @@ function scanTotalBytes(scan) {
   return (scan?.totalPhysicalBytes || 0) + (scan?.measuredPhysicalBytes || 0);
 }
 
+/* Listed files and their size, then what measured folders add. The header and the map's
+   root mark both read this way, so their numbers match. */
+function totalsLine(fileCount, listedBytes, measuredBytes) {
+  return `${pluralize(Number(fileCount || 0), 'file')} · ${formatBytes(listedBytes || 0)}${
+    measuredBytes > 0 ? ` + ${formatBytes(measuredBytes)} measured` : ''
+  }`;
+}
+
+function scanTotalsLine(scan) {
+  return totalsLine(scan?.discoveredArtifactCount, scan?.totalPhysicalBytes, scan?.measuredPhysicalBytes);
+}
+
 function summarizeScan() {
   const g = uiState.activeState?.graph;
   if (!g) return null;
@@ -2059,6 +2070,14 @@ function summarizeScan() {
   };
 }
 
+// Listed files plus measured dependency folders that commands named as their output
+function likelyPart(listed, measured) {
+  return {
+    count: (listed?.count || 0) + (measured?.count || 0),
+    bytes: (listed?.bytes || 0) + (measured?.bytes || 0)
+  };
+}
+
 // How much of the listed files can be traced to a session, and so to the prompt that started it
 function traceTotalsHtml(costs) {
   if (!costs || !costs.totals || (uiState.activeState?.graph?.stats?.sessionCount || 0) === 0) return '';
@@ -2072,6 +2091,7 @@ function traceTotalsHtml(costs) {
       <div class="inspector-section-title">Traced to a prompt</div>
       <div class="kv-list">
         ${row('From a session', t.traced)}
+        ${row("Likely from a session's commands", likelyPart(t.likely, t.likelyMeasured))}
         ${row('The app as a whole', t.appWide)}
         ${row('Your project files', t.projects)}
       </div>
@@ -2079,12 +2099,13 @@ function traceTotalsHtml(costs) {
     </div>`;
 }
 
-// Lines for what was measured but not listed, so the parts add up to the total
-function measuredRows(scan) {
+// Lines for what was measured but not listed, so the parts add up to the total. With the
+// made-with split, measured dependency folders are counted in its rows instead.
+function measuredRows(scan, { withBulk = true } = {}) {
   const rows = [];
   const bulkBytes = (scan?.measuredPhysicalBytes || 0) - (scan?.overflow?.physicalBytes || 0);
   const bulkFiles = (scan?.measuredFileCount || 0) - (scan?.overflow?.fileCount || 0);
-  if (scan?.bulkFolderCount > 0) {
+  if (withBulk && scan?.bulkFolderCount > 0) {
     rows.push(`<div class="kv-item"><span class="kv-key">Dependency and Git folders, measured</span><span class="kv-val">${pluralize(bulkFiles, 'file')} · ${formatBytes(bulkBytes)}</span></div>`);
   }
   if (scan?.overflow?.fileCount > 0) {
@@ -2103,6 +2124,31 @@ function scopeNote(scan) {
     }.${leftOut > 0 ? ` ${pluralize(leftOut, 'folder')} too broad to walk (such as the home folder) ${leftOut === 1 ? 'was' : 'were'} left out.` : ''} They hold your own work.`;
   }
   return "Project folders are your own work. Only files a session's tool calls named are counted there, so this total is smaller than the folders themselves.";
+}
+
+/* Where the scan's files came from: made with the app (recorded by write tool calls, or likely
+   from commands its sessions ran), the app's own folders, and project folders, which are the
+   user's own and not counted as made by the app. The rows add up to the scan's total. */
+function madeWithHtml(m) {
+  const appName = uiState.activeState.application?.name || 'the app';
+  const scan = uiState.activeState.scan;
+  const size = (count, bytes) => `${pluralize(count, 'file')} · ${formatBytes(bytes)}`;
+  const likelyCount = m.likely.count + (m.likely.measuredFileCount || 0);
+  const likelyBytes = m.likely.bytes + (m.likely.measuredBytes || 0);
+  const projectCount = m.projects.count + (m.projects.measuredFileCount || 0);
+  const projectBytes = m.projects.bytes + (m.projects.measuredBytes || 0);
+  return `<div class="inspector-section">
+      <div class="inspector-section-title">Where it is</div>
+      <div class="kv-list">
+        <div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${formatBytes(m.recorded.bytes)} recorded + ${formatBytes(likelyBytes)} likely</span></div>
+        <div class="kv-item"><span class="kv-key">&nbsp;&nbsp;Recorded by its tool calls</span><span class="kv-val">${size(m.recorded.count, m.recorded.bytes)}</span></div>
+        <div class="kv-item"><span class="kv-key">&nbsp;&nbsp;Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${m.likely.measuredBytes > 0 ? ` (${formatBytes(m.likely.measuredBytes)} measured)` : ''}</span></div>
+        <div class="kv-item"><span class="kv-key">${escapeHtml(appName)}'s own folders</span><span class="kv-val">${size(m.appData.count, m.appData.bytes)}</span></div>
+        <div class="kv-item" title="Your own work. Files here are not counted as made by ${escapeHtml(appName)} unless a session named them."><span class="kv-key">Your project folders, not counted as made by it</span><span class="kv-val">${size(projectCount, projectBytes)}${m.projects.measuredBytes > 0 ? ` (${formatBytes(m.projects.measuredBytes)} measured)` : ''}</span></div>
+        ${measuredRows(scan, { withBulk: false })}
+      </div>
+      <div class="inspector-note">Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. ${escapeHtml(scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
+    </div>`;
 }
 
 function renderGlobalInspectorSummary() {
@@ -2154,7 +2200,9 @@ function renderGlobalInspectorSummary() {
       </div>
     </div>
     ${
-      g.stats.scopeTotals
+      g.stats.madeWith
+        ? madeWithHtml(g.stats.madeWith)
+        : g.stats.scopeTotals
         ? `<div class="inspector-section">
       <div class="inspector-section-title">Where it is</div>
       <div class="kv-list">
@@ -2202,6 +2250,7 @@ function renderGlobalInspectorSummary() {
 
 const COST_PART_LABELS = {
   output: ['Its output', 'Files it wrote into your projects, and existing files it changed. The work it delivered; never offered as a leftover.'],
+  likely: ['Likely made by its commands', 'Files and dependency folders a command it ran names as its output (installs, builds, folders, redirected output). Inferred, not recorded; never offered as a leftover.'],
   scratch: ['Created elsewhere', 'Files a tool call of the session created outside your projects: screenshots, tests, temporary scripts.'],
   kept: ['Kept by the app for it', 'Files the application stores for the session: tool results, subagent files, todo lists, debug logs.'],
   record: ['Its own record', 'The conversation record. It links the prompt to every file here, so it is never offered with the leftovers.']
@@ -2209,13 +2258,14 @@ const COST_PART_LABELS = {
 
 /* What one session (named by the prompt that started it) left behind, and what it cost
    beyond the work it delivered. These are lower bounds: files made by commands it ran,
-   such as installs and builds, are not named in its record. */
+   such as installs and builds, count only as likely and only when the command names them. */
 function sessionCostHtml(meta) {
   const cost = meta.cost;
   if (!meta.session || !cost) return '';
-  const rows = ['output', 'scratch', 'kept', 'record']
+  const rows = ['output', 'likely', 'scratch', 'kept', 'record']
     .map((part) => {
-      const p = cost.parts[part];
+      const p = part === 'likely' ? likelyPart(cost.parts.likely, cost.likelyMeasured) : cost.parts[part];
+      if (!p || (part === 'likely' && p.count === 0)) return '';
       const [label, hint] = COST_PART_LABELS[part];
       const value =
         part === 'output' && p.count === 0 && cost.recordedOperations === 0
@@ -2237,7 +2287,7 @@ function sessionCostHtml(meta) {
         <span class="cost-meta">at least ${pluralize(cost.costCount, 'file')} beyond its output${cost.shared > 0 ? ` · ${cost.shared} shared with other sessions` : ''}</span>
       </div>
       <div class="kv-list">${rows}</div>
-      <div class="inspector-note">At least: files made by commands it ran (installs, builds) are not named in its record.${truncated ? ' This scan reached the file limit, so files past it are not counted here.' : ''}</div>
+      <div class="inspector-note">At least: files made by commands it ran count only as likely, and only when the command names them.${truncated ? ' This scan reached the file limit, so files past it are not counted here.' : ''}</div>
       ${action}
     </div>`;
 }
@@ -2412,6 +2462,11 @@ function renderNodeInspector(node, trace) {
             ? `
           <div class="kv-item"><span class="kv-key">Files</span><span class="kv-val">${Number(meta.summary.artifactCount || 0).toLocaleString()}</span></div>
           <div class="kv-item"><span class="kv-key">Size</span><span class="kv-val">${formatBytes(meta.summary.bytes || 0)}</span></div>
+          ${
+            meta.summary.measuredBytes > 0
+              ? `<div class="kv-item" title="Dependency and Git folders and files past the file limit: counted and sized, not listed"><span class="kv-key">Measured, not listed</span><span class="kv-val">${pluralize(meta.summary.measuredFileCount || 0, 'file')} · ${formatBytes(meta.summary.measuredBytes)}</span></div>`
+              : ''
+          }
           ${['LOW', 'REVIEW', 'HIGH', 'PROTECTED']
             .filter((risk) => meta.summary.riskCounts?.[risk] > 0)
             .map(
