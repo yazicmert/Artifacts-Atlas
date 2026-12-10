@@ -185,6 +185,47 @@ codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 echo "==> [7/8] Running End-to-End Packaged Application Workflow Verification..."
 "$MACOS_DIR/ArtifactAtlasApp" --verify-workflow
 
+# Apple notarization, when a Developer ID and notarytool credentials are provided. The app is
+# notarized and its ticket stapled before the ZIP and the disk image are made from it, so the
+# app opens without a warning however it arrives (the in-app update unpacks the ZIP); the disk
+# image is then signed, notarized and stapled too. A submission Apple does not accept stops the
+# build with Apple's log, so nothing unnotarized is published as notarized.
+NOTARIZE=0
+if [[ -n "${APPLE_DEVELOPER_ID_APPLICATION:-}" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]]; then
+  NOTARIZE=1
+fi
+
+notarize() {
+  local file="$1" result status id
+  echo "    Submitting $(basename "$file") for Apple notarization (this can take a few minutes)..."
+  result="$(xcrun notarytool submit "$file" \
+    --apple-id "$APPLE_ID" \
+    --team-id "$APPLE_TEAM_ID" \
+    --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+    --wait --output-format json)"
+  status="$(printf '%s' "$result" | node -e 'const j = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(j.status || ""))')"
+  id="$(printf '%s' "$result" | node -e 'const j = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(j.id || ""))')"
+  echo "    Notarization of $(basename "$file"): ${status:-no answer} (submission ${id:-unknown})"
+  if [[ "$status" != "Accepted" ]]; then
+    if [[ -n "$id" ]]; then
+      xcrun notarytool log "$id" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" || true
+    fi
+    echo "ERROR: Apple did not accept $(basename "$file") for notarization" >&2
+    exit 1
+  fi
+}
+
+if [[ "$NOTARIZE" == "1" ]]; then
+  echo "==> Notarizing ArtifactAtlas.app..."
+  NOTARY_ZIP="$(mktemp -d)/ArtifactAtlas-notarize.zip"
+  /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$NOTARY_ZIP"
+  notarize "$NOTARY_ZIP"
+  rm -f "$NOTARY_ZIP"
+  xcrun stapler staple "$APP_BUNDLE"
+  xcrun stapler validate "$APP_BUNDLE"
+  codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+fi
+
 echo "==> [8/8] Creating ArtifactAtlas-macOS.zip, ArtifactAtlas-macOS.dmg, and SHA256SUMS.txt..."
 ZIP_PATH="$DIST_DIR/ArtifactAtlas-macOS.zip"
 DMG_PATH="$DIST_DIR/ArtifactAtlas-macOS.dmg"
@@ -225,17 +266,19 @@ fi
 
 rm -rf "$DMG_STAGE"
 
-# Optional Apple Notarization if Developer ID & notarytool credentials are provided
-if [[ -n "${APPLE_DEVELOPER_ID_APPLICATION:-}" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]]; then
-  echo "    Submitting $DMG_PATH for Apple Notarization..."
-  xcrun notarytool submit "$DMG_PATH" \
-    --apple-id "$APPLE_ID" \
-    --team-id "$APPLE_TEAM_ID" \
-    --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-    --wait
+if [[ "$NOTARIZE" == "1" ]]; then
+  echo "==> Signing and notarizing ArtifactAtlas-macOS.dmg..."
+  codesign --force --timestamp --sign "$APPLE_DEVELOPER_ID_APPLICATION" "$DMG_PATH"
+  notarize "$DMG_PATH"
   xcrun stapler staple "$DMG_PATH"
+  xcrun stapler validate "$DMG_PATH"
+  # What a user's Mac will check: Gatekeeper accepts the app as notarized by Apple
+  spctl --assess --type execute --verbose=4 "$APP_BUNDLE"
+  spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
+  echo "notarized" > "$DIST_DIR/.signing"
 else
   echo "    Skipping Apple notarization (notarization credentials not configured)."
+  echo "not-notarized" > "$DIST_DIR/.signing"
 fi
 
 (

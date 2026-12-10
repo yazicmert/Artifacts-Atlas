@@ -1,0 +1,93 @@
+name: Check macOS Signing & Notarization (Manual Only, Publishes Nothing)
+
+# Builds the Mac app as the release does, signs it with the Developer ID, has Apple notarize the
+# app and the disk image, staples them and asks Gatekeeper, then throws everything away. Run it
+# after setting or renewing the signing secrets, before a release. Like the release workflow it
+# is started by hand only, so the secrets are never exposed to push or pull request runs.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signing-check:
+    name: Sign, Notarize & Assess (No Release)
+    runs-on: macos-15
+    env:
+      TARGET_ARCH: arm64
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Standalone Node.js Runtime (v22 LTS with node:sqlite)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+
+      # Which secrets are set, never their values
+      - name: List the Signing Secrets That Are Set
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_DEVELOPER_ID_APPLICATION: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          missing=0
+          for name in APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_DEVELOPER_ID_APPLICATION APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
+            if [[ -n "${!name}" ]]; then echo "  set:     $name"; else echo "  MISSING: $name"; missing=1; fi
+          done
+          exit $missing
+
+      # Imports the Developer ID certificate into a temporary keychain, as the release does
+      - name: Import Developer ID Certificate
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/release-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          CERT_FILE="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT_FILE" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          rm -f "$CERT_FILE"
+          security find-identity -v -p codesigning "$KEYCHAIN" | sed -E 's/^ *[0-9]+\) [0-9A-F]+ /    /'
+
+      # The identity the secret names must be the one in the certificate
+      - name: Check the Identity Name Matches the Certificate
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION }}
+        run: |
+          if ! security find-identity -v -p codesigning "$RUNNER_TEMP/release-signing.keychain-db" | grep -qF "\"$APPLE_DEVELOPER_ID_APPLICATION\""; then
+            echo "ERROR: APPLE_DEVELOPER_ID_APPLICATION does not name the identity in the certificate (compare with the list above)" >&2
+            exit 1
+          fi
+          echo "The identity name matches the certificate."
+
+      - name: Build, Sign, Notarize, Staple & Assess
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          export APP_VERSION="$(node -p 'require("./package.json").version')"
+          ./scripts/package-macos.sh
+          if [[ "$(cat dist/.signing)" != "notarized" ]]; then
+            echo "ERROR: the build was not notarized" >&2
+            exit 1
+          fi
+          codesign --display --verbose=2 dist/ArtifactAtlas.app 2>&1 | grep -E "^(Authority|TeamIdentifier|Timestamp|Runtime)" || true
+          echo "Signed with the Developer ID, notarized by Apple and accepted by Gatekeeper. Nothing was published."
+
+      - name: Remove Temporary Signing Keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release-signing.keychain-db" || true
