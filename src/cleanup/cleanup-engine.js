@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { physicalInodeKey } from '../platform/platform-services.js';
 import {
   RiskCategory,
   ProvenanceConfidence,
@@ -160,7 +161,7 @@ export class CleanupEngine {
     }
 
     // 8. Check whether inode identity, size, modification timestamp, or permissions changed since scan
-    const currentInodeKey = `${lstat.dev}:${lstat.ino}`;
+    const currentInodeKey = physicalInodeKey(lstat, absPath);
     if (artifact.physicalInodeKey && currentInodeKey !== artifact.physicalInodeKey) {
       issues.push(
         `Physical inode changed since scan (${artifact.physicalInodeKey} -> ${currentInodeKey}).`
@@ -843,7 +844,7 @@ export class CleanupEngine {
             sizeBytes: occupant.size,
             originalMode: occupant.mode,
             originalMtimeMs: occupant.mtimeMs,
-            originalInodeKey: `${occupant.dev}:${occupant.ino}`,
+            originalInodeKey: physicalInodeKey(occupant, destinationPath),
             riskCategory: RiskCategory.REVIEW,
             artifactType: entry.artifactType,
             provenanceConfidence: ProvenanceConfidence.UNKNOWN,

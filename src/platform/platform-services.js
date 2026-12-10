@@ -4,6 +4,22 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 
+/**
+ * A file's physical identity, `${dev}:${ino}`. Node gives `ino` as a plain number, which
+ * cannot hold every 64-bit file ID: on NTFS the ID carries a sequence number in its high bits,
+ * so it is often above 2^53, where neighbouring IDs round to the same number and two different
+ * files would look like one hardlinked file. Such an ID is read again exactly, as a BigInt.
+ */
+export function physicalInodeKey(lstat, filePath) {
+  if (Number.isSafeInteger(lstat.ino) && Number.isSafeInteger(lstat.dev)) return `${lstat.dev}:${lstat.ino}`;
+  try {
+    const exact = fs.lstatSync(filePath, { bigint: true });
+    return `${exact.dev}:${exact.ino}`;
+  } catch {
+    return `${lstat.dev}:${lstat.ino}`;
+  }
+}
+
 const SYSTEM_PROTECTED_PREFIXES = [
   '/System',
   '/bin',
@@ -460,7 +476,7 @@ export class PlatformServices {
       lstat,
       absPath,
       canonicalPath: this.resolveRealPathSafe(absPath),
-      physicalInodeKey: `${lstat.dev}:${lstat.ino}`,
+      physicalInodeKey: physicalInodeKey(lstat, absPath),
       hardlinkCount: Number(lstat.nlink || 1)
     };
   }
@@ -494,7 +510,7 @@ export class PlatformServices {
       lstat,
       absPath: childPath,
       canonicalPath: childPath,
-      physicalInodeKey: `${lstat.dev}:${lstat.ino}`,
+      physicalInodeKey: physicalInodeKey(lstat, childPath),
       hardlinkCount: Number(lstat.nlink || 1)
     };
   }

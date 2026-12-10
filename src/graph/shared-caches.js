@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { physicalInodeKey } from '../platform/platform-services.js';
 
 export const SHARED_CACHES = Object.freeze([
   {
@@ -104,7 +105,7 @@ export async function measureSharedCaches(platformServices, { signal = null, max
           stack.push(full);
         } else if (st.isFile()) {
           files += 1;
-          const key = `${st.dev}:${st.ino}`;
+          const key = physicalInodeKey(st, full);
           if (!seen.has(key)) {
             seen.add(key);
             bytes += st.blocks ? st.blocks * 512 : st.size;
