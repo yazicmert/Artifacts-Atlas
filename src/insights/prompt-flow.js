@@ -1,0 +1,573 @@
+/**
+ * How a piece of work went, read from a session's transcript: its prompts in order, the tool
+ * calls each led to, the steps they form, where it got stuck, and the words that had to be
+ * added later. For the Wrapped view.
+ *
+ * Privacy (AGENTS.md rule 6): the transcript is read when the user opens Wrapped, in memory,
+ * from inside the folders of the active scan. What comes out is split in two:
+ *   - `numbers`: counts, times, token totals and the paths a session's tool calls named.
+ *     These may be kept (numbersOnly()).
+ *   - `display`: prompt excerpts and the words added later. They go to the local window
+ *     with the response and nowhere else: never into SQLite, the scan state, a log or a file.
+ * The command text of shell calls is never kept; only the fact that a call ran.
+ *
+ * Nothing here judges what the user wanted. A step's first prompt is put next to what
+ * happened (files written, errors, what is left of them now) for the user to judge. Steps,
+ * corrections and added words are signals from wording and file overlap, not facts.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { userTextOfRecord, promptExcerpt } from '../provenance/session-prompt.js';
+
+const CHUNK_BYTES = 256 * 1024;
+/** A line longer than this is a tool's output or pasted data: only its error flag is read. */
+const MAX_PARSED_LINE = 4 * 1024 * 1024;
+/** Gaps longer than this between two records are not counted as active time. */
+const ACTIVE_GAP_MS = 5 * 60 * 1000;
+/** A written file whose time is this much later than the session's last write was changed later. */
+const CHANGED_LATER_SLACK_MS = 2 * 60 * 1000;
+const EXCERPT_CHARS = 280;
+
+const WRITE_TOOLS = new Set(['write', 'create_file', 'write_to_file']);
+const EDIT_TOOLS = new Set(['edit', 'multiedit', 'str_replace_editor', 'notebookedit', 'apply_patch']);
+const READ_TOOLS = new Set(['read', 'view', 'read_file', 'notebookread']);
+const SHELL_TOOLS = new Set(['bash', 'run_command', 'shell', 'local_shell', 'exec_command', 'powershell']);
+
+/** Text a client writes in place of a prompt when the user stopped a reply. */
+const INTERRUPT_TEXT = /^\[Request interrupted by user/;
+
+/**
+ * Lower case without Turkish and other accents, so "Hâlâ", "HALA" and "hala" match, and an
+ * English word in capitals is not lowered to a dotless ı.
+ */
+export function fold(text) {
+  return String(text || '')
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'i')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/ı/g, 'i');
+}
+
+/**
+ * Wording that says the previous reply did not do what was asked. Only clear markers: words
+ * like "fix" or "error" also start new work, so they do not count.
+ */
+const CORRECTION_PHRASES = [
+  // Turkish (folded)
+  'olmadi', 'olmamis', 'olmuyor', 'calismiyor', 'calismadi', 'calismiyo', 'hala', 'yine', 'gene',
+  'tekrar dene', 'hayir', 'yanlis', 'geri al', 'bozuldu', 'bozdun', 'bozulmus', 'istemedim',
+  'boyle degil', 'oyle degil', 'ayni hata', 'duzelmedi', 'degismedi', 'gorunmuyor', 'kayboldu',
+  'hic olmamis', 'eskisi gibi',
+  // English
+  'still', 'again', "doesn't work", 'does not work', "didn't work", 'did not work', 'not working',
+  "isn't working", 'broken', 'wrong', 'revert', 'undo', "that's not", 'that is not', "didn't",
+  'did not', 'same error', 'no change', 'nothing changed', 'not what i'
+];
+
+/** Short replies that carry on with the same work. */
+const CONTINUE_PHRASES = new Set([
+  'devam', 'devam et', 'evet', 'tamam', 'olur', 'peki', 'baslayalim', 'basla', 'onayliyorum',
+  'continue', 'go on', 'go ahead', 'yes', 'ok', 'okay', 'sure', 'proceed', 'do it'
+]);
+
+/** Words that say little about what was wanted (folded). */
+const STOPWORDS = new Set(
+  (
+    // Turkish
+    've veya ile ama fakat ancak de da ki mi mu mı mü bu su o bir iki her hic cok az daha en ise icin gibi kadar ' +
+    'sonra once simdi artik zaten hem ya ne neden nasil nerede hangi kim bana beni benim sana seni senin onu onun ' +
+    'bunu bunun sunu biz siz onlar bizim sizin olan olarak oldu olsun olmasi olmali olabilir var yok mi misin musun ' +
+    'mısın lutfen sadece bile bunlari sunlari seyi sey seyler sekilde gore yap yapar yapalim yapmak yaptin yapsin ' +
+    'et eder etmek etti edelim istiyorum isterim istedim gerek gerekiyor lazim tum butun hepsi icinde uzerinde ' +
+    'altinda yeni eski ayni baska diger kendi boyle soyle oyle iste hadi bak bakalim tane kez defa '
+    // English
+    + 'the and or but for with from into onto this that these those there here then than when what which who why ' +
+    'how where you your yours me my mine we our they their them it its is are was were be been being do does did ' +
+    'done have has had can could should would will shall may might must not no yes please just also only some any ' +
+    'all each every more most other such own same so too very about above after again against before below ' +
+    'between both during out over under until while use using make made need needs want like now new get got let '
+  )
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(fold)
+);
+
+for (const phrase of CORRECTION_PHRASES) {
+  if (!phrase.includes(' ')) STOPWORDS.add(fold(phrase));
+}
+
+/** The phrase as whole words (folded text). */
+function hasPhrase(foldedText, phrase) {
+  for (let i = foldedText.indexOf(phrase); i >= 0; i = foldedText.indexOf(phrase, i + 1)) {
+    const before = i === 0 ? ' ' : foldedText[i - 1];
+    const after = foldedText[i + phrase.length] || ' ';
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+  }
+  return false;
+}
+
+/** Whether a prompt says the previous reply missed. */
+export function isCorrectionPrompt(text) {
+  const folded = ` ${fold(text)} `;
+  return CORRECTION_PHRASES.some((p) => hasPhrase(folded, fold(p)));
+}
+
+function isContinuePrompt(text) {
+  const folded = fold(text).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return folded.length > 0 && folded.length <= 40 && (CONTINUE_PHRASES.has(folded) || [...CONTINUE_PHRASES].some((p) => folded.startsWith(`${p} `) && folded.length <= p.length + 12));
+}
+
+/**
+ * The words of a prompt that may say what was wanted: no stopwords, no correction markers,
+ * three letters or more. File names and paths are kept whole. Returns Map(folded -> shown).
+ */
+export function contentWords(text) {
+  const out = new Map();
+  const raw = String(text || '');
+  // File names and paths first, whole
+  for (const m of raw.matchAll(/[\w.\-/~]*[\w-]+\.[a-z0-9]{1,6}\b/gi)) {
+    const name = path.basename(m[0]);
+    if (/[a-z]/i.test(name) && name.length >= 3) out.set(fold(name), name);
+  }
+  for (const m of raw.matchAll(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu)) {
+    const word = m[0];
+    const key = fold(word);
+    if (key.length < 3 || /^\d+$/.test(key) || STOPWORDS.has(key)) continue;
+    if (!out.has(key)) out.set(key, word.toLocaleLowerCase('tr'));
+  }
+  return out;
+}
+
+/* ---------- reading a transcript ---------- */
+
+function* linesOf(filePath) {
+  let fd;
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile()) return;
+    fd = fs.openSync(filePath, 'r');
+  } catch {
+    return;
+  }
+  try {
+    const chunk = Buffer.alloc(CHUNK_BYTES);
+    let pending = Buffer.alloc(0);
+    let position = 0;
+    for (;;) {
+      const read = fs.readSync(fd, chunk, 0, CHUNK_BYTES, position);
+      position += read;
+      if (read > 0) pending = pending.length ? Buffer.concat([pending, chunk.subarray(0, read)]) : Buffer.from(chunk.subarray(0, read));
+      let start = 0;
+      let nl;
+      while ((nl = pending.indexOf(10, start)) >= 0) {
+        yield pending.subarray(start, nl);
+        start = nl + 1;
+      }
+      pending = pending.subarray(start);
+      if (read === 0) {
+        if (pending.length) yield pending;
+        return;
+      }
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function toolKind(name) {
+  const lower = String(name || '').toLowerCase();
+  if (WRITE_TOOLS.has(lower)) return 'write';
+  if (EDIT_TOOLS.has(lower)) return 'edit';
+  if (READ_TOOLS.has(lower)) return 'read';
+  if (SHELL_TOOLS.has(lower)) return 'shell';
+  return 'other';
+}
+
+function resolveTarget(p, cwd) {
+  if (typeof p !== 'string' || !p) return null;
+  let s = p.startsWith('file://') ? decodeURIComponent(p.slice(7)) : p;
+  if (!path.isAbsolute(s)) {
+    if (!cwd) return null;
+    s = path.join(cwd, s);
+  }
+  return path.resolve(s);
+}
+
+/** Paths a tool call names as its target (never the content it writes). */
+function targetsOf(input, cwd) {
+  if (!input || typeof input !== 'object') return [];
+  const out = [];
+  for (const key of ['file_path', 'path', 'target_file', 'notebook_path', 'output_file']) {
+    const t = resolveTarget(input[key], cwd);
+    if (t) out.push(t);
+  }
+  // apply_patch (Codex): only the header lines that name a file
+  const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
+  if (patch) {
+    for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
+      const t = resolveTarget(m[1].trim(), cwd);
+      if (t) out.push(t);
+    }
+  }
+  return [...new Set(out)];
+}
+
+function parseArgs(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { input: raw };
+  }
+}
+
+function timeOf(record) {
+  const t = Date.parse(record.timestamp || record.createdAt || '');
+  return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * Reads one transcript into turns: each prompt with the tool calls that followed it. Text
+ * stays in memory on the turn (`text`) for the caller to turn into display fields.
+ */
+export function readTurns(transcriptPath, { sessionId = null } = {}) {
+  const turns = [];
+  const toolById = new Map();
+  const seenUsage = new Set();
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const models = {};
+  const times = [];
+  let cwd = null;
+  let current = null;
+  let toolCalls = 0;
+
+  const addTool = (name, input, id, time) => {
+    const tool = { kind: toolKind(name), targets: toolKind(name) === 'shell' ? [] : targetsOf(input, cwd), isError: false, time };
+    toolCalls += 1;
+    if (id) toolById.set(id, tool);
+    if (current) current.tools.push(tool);
+  };
+
+  for (const buf of linesOf(transcriptPath)) {
+    if (buf.length === 0) continue;
+    if (buf.length > MAX_PARSED_LINE) {
+      // A tool's output: only whether it reported an error
+      const head = buf.subarray(0, 4096).toString('utf8');
+      const id = /"tool_use_id"\s*:\s*"([^"]+)"/.exec(head)?.[1];
+      if (id && toolById.has(id) && /"is_error"\s*:\s*true/.test(head)) toolById.get(id).isError = true;
+      continue;
+    }
+    let record;
+    try {
+      record = JSON.parse(buf.toString('utf8'));
+    } catch {
+      continue;
+    }
+    if (!record || typeof record !== 'object' || record.isSidechain) continue;
+    const recordSession = record.sessionId || record.session_id;
+    if (sessionId && recordSession && String(recordSession) !== String(sessionId)) continue;
+    if (typeof record.cwd === 'string') cwd = record.cwd;
+    if (record.payload && typeof record.payload.cwd === 'string') cwd = record.payload.cwd;
+    const time = timeOf(record);
+    if (time !== null) times.push(time);
+
+    const message = record.message;
+    const payload = record.payload;
+
+    // The user's prompt (or an interruption)
+    const text = userTextOfRecord(record);
+    if (text) {
+      if (INTERRUPT_TEXT.test(text)) {
+        if (current) current.interrupted = true;
+      } else {
+        current = { text, time, tools: [], interrupted: false };
+        turns.push(current);
+      }
+    }
+
+    // Claude Code: tool calls and token use on assistant records, results on user records
+    if (message && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (!block || typeof block !== 'object') continue;
+        if (block.type === 'tool_use') addTool(block.name, block.input, block.id, time);
+        if (block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
+          const tool = toolById.get(block.tool_use_id);
+          if (tool) tool.isError = true;
+        }
+      }
+    }
+    if (message && message.usage && typeof message.usage === 'object') {
+      // One reply is written as several records that repeat its usage: count it once
+      const key = message.id || record.requestId || null;
+      if (!key || !seenUsage.has(key)) {
+        if (key) seenUsage.add(key);
+        tokens.input += Number(message.usage.input_tokens) || 0;
+        tokens.output += Number(message.usage.output_tokens) || 0;
+        tokens.cacheRead += Number(message.usage.cache_read_input_tokens) || 0;
+        tokens.cacheWrite += Number(message.usage.cache_creation_input_tokens) || 0;
+        if (typeof message.model === 'string' && !message.model.startsWith('<')) {
+          models[message.model] = (models[message.model] || 0) + 1;
+        }
+      }
+    }
+
+    // Codex: tool calls and their outputs are response items
+    if (payload && typeof payload === 'object') {
+      if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
+        addTool(payload.name, parseArgs(payload.arguments ?? payload.input), payload.call_id, time);
+      } else if (payload.type === 'local_shell_call') {
+        addTool('local_shell', {}, payload.call_id, time);
+      } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+        const tool = toolById.get(payload.call_id);
+        const out = typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output || '');
+        if (tool && /"exit_code"\s*:\s*[1-9]|Process exited with code [1-9]|"success"\s*:\s*false/.test(out.slice(0, 2000))) tool.isError = true;
+      } else if (payload.type === 'token_count' && payload.info && payload.info.total_token_usage) {
+        // Codex keeps a running total: the last one is the session's
+        const u = payload.info.total_token_usage;
+        tokens.input = Number(u.input_tokens) || tokens.input;
+        tokens.output = Number(u.output_tokens) || tokens.output;
+        tokens.cacheRead = Number(u.cached_input_tokens) || tokens.cacheRead;
+      }
+    }
+  }
+
+  times.sort((a, b) => a - b);
+  let activeMs = 0;
+  for (let i = 1; i < times.length; i++) {
+    const gap = times[i] - times[i - 1];
+    if (gap > 0 && gap <= ACTIVE_GAP_MS) activeMs += gap;
+  }
+  return {
+    turns,
+    toolCalls,
+    tokens,
+    models,
+    startedAt: times.length ? times[0] : null,
+    endedAt: times.length ? times[times.length - 1] : null,
+    activeMs
+  };
+}
+
+/* ---------- steps ---------- */
+
+function touchedFiles(turn) {
+  const set = new Set();
+  for (const tool of turn.tools) if (tool.kind !== 'shell' && tool.kind !== 'other') for (const t of tool.targets) set.add(t);
+  return set;
+}
+
+/**
+ * Groups turns into steps. A prompt continues the current step when it corrects the last
+ * reply, follows an interruption, is a short "go on", or works on a file the step touched;
+ * otherwise it starts a new step.
+ */
+export function groupSteps(turns) {
+  const steps = [];
+  let step = null;
+  for (const turn of turns) {
+    turn.isCorrection = isCorrectionPrompt(turn.text);
+    const files = touchedFiles(turn);
+    const previous = step ? step.turns[step.turns.length - 1] : null;
+    const overlaps = step && [...files].some((f) => step.files.has(f));
+    const continues =
+      step && (turn.isCorrection || (previous && previous.interrupted) || isContinuePrompt(turn.text) || overlaps);
+    if (!continues) {
+      step = { turns: [], files: new Set() };
+      steps.push(step);
+    }
+    step.turns.push(turn);
+    for (const f of files) step.files.add(f);
+  }
+  return steps;
+}
+
+function fileStatus(filePath, lastWriteAt, platformServices) {
+  if (platformServices && platformServices.isProtectedSystemPath(filePath)) return 'unknown';
+  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (!st) return 'gone';
+  if (!st.isFile()) return 'unknown';
+  if (lastWriteAt !== null && st.mtimeMs > lastWriteAt + CHANGED_LATER_SLACK_MS) return 'changed-later';
+  return 'kept';
+}
+
+function summarizeStep(step, index, { platformServices, fileOutcome }) {
+  const first = step.turns[0];
+  const tools = step.turns.flatMap((t) => t.tools);
+  const writes = tools.filter((t) => t.kind === 'write' || t.kind === 'edit');
+  const editsByFile = new Map();
+  const lastWrite = new Map();
+  for (const tool of writes) {
+    for (const target of tool.targets) {
+      editsByFile.set(target, (editsByFile.get(target) || 0) + 1);
+      if (tool.time !== null) lastWrite.set(target, Math.max(lastWrite.get(target) || 0, tool.time));
+    }
+  }
+  const repeatEdits = [...editsByFile.values()].reduce((n, c) => n + Math.max(0, c - 1), 0);
+  const corrections = step.turns.slice(1).filter((t) => t.isCorrection).length;
+  const interrupts = step.turns.filter((t) => t.interrupted).length;
+  const toolErrors = tools.filter((t) => t.isError).length;
+  const files = [...editsByFile.keys()].map((p) => {
+    const status = fileOutcome(p, lastWrite.has(p) ? lastWrite.get(p) : null, platformServices);
+    return { path: p, edits: editsByFile.get(p), status };
+  });
+  const times = step.turns.map((t) => t.time).concat(tools.map((t) => t.time)).filter((t) => t !== null);
+
+  // Words that came only after the step's first prompt: what had to be said again or added
+  const firstWords = contentWords(first.text);
+  const added = new Map();
+  for (const turn of step.turns.slice(1)) {
+    for (const [key, shown] of contentWords(turn.text)) {
+      if (!firstWords.has(key) && !added.has(key)) added.set(key, shown);
+    }
+  }
+
+  return {
+    index,
+    numbers: {
+      prompts: step.turns.length,
+      corrections,
+      interrupts,
+      toolCalls: tools.length,
+      toolErrors,
+      shellCalls: tools.filter((t) => t.kind === 'shell').length,
+      filesWritten: files.length,
+      repeatEdits,
+      filesKept: files.filter((f) => f.status === 'kept').length,
+      filesChangedLater: files.filter((f) => f.status === 'changed-later').length,
+      filesGone: files.filter((f) => f.status === 'gone').length,
+      startedAt: times.length ? Math.min(...times) : null,
+      endedAt: times.length ? Math.max(...times) : null,
+      // Where it was hard going: prompts beyond the first, corrections and interruptions
+      // weigh most, then failed tool calls and files written over and over
+      stuckScore: (step.turns.length - 1) + corrections * 2 + interrupts * 2 + toolErrors + repeatEdits
+    },
+    files,
+    display: {
+      firstPrompt: promptExcerpt(first.text, EXCERPT_CHARS),
+      correctionPrompts: step.turns.slice(1).filter((t) => t.isCorrection).map((t) => promptExcerpt(t.text, 160)).slice(0, 5),
+      addedWords: [...added.values()].slice(0, 20),
+      addedWordKeys: [...added.keys()].slice(0, 20)
+    }
+  };
+}
+
+/**
+ * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
+ * session's write tool calls named (lstat), like the scan does.
+ */
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, platformServices = null, fileOutcome = fileStatus } = {}) {
+  const read = readTurns(transcriptPath, { sessionId });
+  const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i, { platformServices, fileOutcome }));
+  const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
+  let stuck = null;
+  for (const s of steps) if (s.numbers.stuckScore > 0 && (!stuck || s.numbers.stuckScore > stuck.numbers.stuckScore)) stuck = s;
+  return {
+    numbers: {
+      promptCount: read.turns.length,
+      stepCount: steps.length,
+      corrections: sum('corrections'),
+      interrupts: sum('interrupts'),
+      toolCalls: read.toolCalls,
+      toolErrors: sum('toolErrors'),
+      filesWritten: sum('filesWritten'),
+      filesKept: sum('filesKept'),
+      filesChangedLater: sum('filesChangedLater'),
+      filesGone: sum('filesGone'),
+      repeatEdits: sum('repeatEdits'),
+      startedAt: read.startedAt,
+      endedAt: read.endedAt,
+      activeMs: read.activeMs,
+      tokens: read.tokens,
+      models: read.models,
+      stuckStepIndex: stuck ? stuck.index : null
+    },
+    steps
+  };
+}
+
+/** The parts of a flow that may be kept: numbers and paths, no prompt text or words. */
+export function numbersOnly(flow) {
+  return {
+    numbers: flow.numbers,
+    steps: flow.steps.map((s) => ({ index: s.index, numbers: s.numbers, files: s.files }))
+  };
+}
+
+/**
+ * Wrapped for a set of sessions: totals, each session's flow, the hardest steps across them
+ * and the words most often added after a first prompt. Reads one transcript at a time and
+ * yields between them, so it can be cancelled.
+ *
+ * @param {Array<{id:string, externalSessionId?:string, sourcePath:string, title?:string, workspaceId?:string}>} sessions
+ */
+export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome } = {}) {
+  const flows = [];
+  for (const session of sessions) {
+    if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
+    if (!session || !session.sourcePath || !/\.jsonl$/i.test(session.sourcePath)) continue;
+    const flow = analyzeSessionFlow(session.sourcePath, {
+      sessionId: session.externalSessionId || null,
+      platformServices,
+      ...(fileOutcome ? { fileOutcome } : {})
+    });
+    if (flow.numbers.promptCount === 0) continue;
+    if (from !== null && flow.numbers.endedAt !== null && flow.numbers.endedAt < from) continue;
+    if (to !== null && flow.numbers.startedAt !== null && flow.numbers.startedAt > to) continue;
+    flows.push({ sessionId: session.id, title: session.title || null, workspaceId: session.workspaceId || null, ...flow });
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  const total = (key) => flows.reduce((n, f) => n + (Number(f.numbers[key]) || 0), 0);
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const models = {};
+  for (const f of flows) {
+    for (const k of Object.keys(tokens)) tokens[k] += f.numbers.tokens[k] || 0;
+    for (const [m, n] of Object.entries(f.numbers.models)) models[m] = (models[m] || 0) + n;
+  }
+  const stepCount = total('stepCount');
+
+  const addedCounts = new Map();
+  for (const f of flows) {
+    for (const s of f.steps) {
+      s.display.addedWordKeys.forEach((key, i) => {
+        const entry = addedCounts.get(key) || { word: s.display.addedWords[i], steps: 0 };
+        entry.steps += 1;
+        addedCounts.set(key, entry);
+      });
+    }
+  }
+  const hardestSteps = flows
+    .flatMap((f) => f.steps.map((s) => ({ sessionId: f.sessionId, title: f.title, step: s })))
+    .filter((x) => x.step.numbers.stuckScore > 0)
+    .sort((a, b) => b.step.numbers.stuckScore - a.step.numbers.stuckScore)
+    .slice(0, 10);
+
+  return {
+    numbers: {
+      sessionCount: flows.length,
+      promptCount: total('promptCount'),
+      stepCount,
+      promptsPerStep: stepCount ? total('promptCount') / stepCount : 0,
+      stepsWithCorrections: flows.reduce((n, f) => n + f.steps.filter((s) => s.numbers.corrections > 0).length, 0),
+      corrections: total('corrections'),
+      interrupts: total('interrupts'),
+      toolCalls: total('toolCalls'),
+      toolErrors: total('toolErrors'),
+      filesWritten: total('filesWritten'),
+      filesKept: total('filesKept'),
+      filesChangedLater: total('filesChangedLater'),
+      filesGone: total('filesGone'),
+      activeMs: total('activeMs'),
+      tokens,
+      models
+    },
+    sessions: flows,
+    hardestSteps,
+    display: {
+      addedWords: [...addedCounts.values()].sort((a, b) => b.steps - a.steps).slice(0, 25)
+    }
+  };
+}
