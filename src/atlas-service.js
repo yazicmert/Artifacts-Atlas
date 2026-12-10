@@ -384,12 +384,6 @@ export class ArtifactAtlasService {
       isDemoEnvironment: this.activeState.isDemoEnvironment
     };
 
-    // The file index is written after the result is shown, in pieces; a newer scan stops it
-    const indexToken = (this.indexToken = (this.indexToken || 0) + 1);
-    this.indexWrite = this.sqliteStore
-      .saveArtifactIndex(scan.applicationId, classificationResult.artifacts, { isCurrent: () => this.indexToken === indexToken })
-      .catch(() => false);
-
     // What each session left behind (numbers only)
     this.activeState.promptCosts = computePromptCosts(this.activeState);
 

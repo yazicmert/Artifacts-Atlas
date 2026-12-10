@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ScanStatus, createScanModel } from '../models/entities.js';
+import { isoFromMs } from './iso-time.js';
 
 /** Dependency and version-control folders that are skipped inside project folders. */
 export const PROJECT_BULK_DIRECTORIES = new Set([
@@ -248,10 +249,10 @@ export class Scanner {
         isDuplicatePhysicalInode,
         primaryInodePath: seenInodes.get(inodeKey) || check.canonicalPath,
         mode: lstat.mode,
-        createdAt: lstat.birthtime ? lstat.birthtime.toISOString() : lstat.ctime.toISOString(),
-        modifiedAt: lstat.mtime.toISOString(),
+        createdAt: isoFromMs(Number.isFinite(lstat.birthtimeMs) ? lstat.birthtimeMs : lstat.ctimeMs),
+        modifiedAt: isoFromMs(lstat.mtimeMs),
         // Only used to rule a file out of "unused": not every system keeps it up to date
-        accessedAt: lstat.atime ? lstat.atime.toISOString() : null,
+        accessedAt: Number.isFinite(lstat.atimeMs) ? isoFromMs(lstat.atimeMs) : null,
         mtimeMs: lstat.mtimeMs
       });
     };

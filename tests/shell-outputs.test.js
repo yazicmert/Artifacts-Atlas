@@ -427,7 +427,6 @@ test('SH6. A scan links files named by commands a session ran: INFERRED, never L
     // The command text is nowhere: not in the state, the report, nor the database
     assert.ok(!JSON.stringify(state).includes(MARKER), 'no command text in the scan state');
     assert.ok(!reportCsv(data).includes(MARKER));
-    await service.indexWrite;
     service.sqliteStore.close();
     const db = new DatabaseSync(dbPath, { readOnly: true });
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
