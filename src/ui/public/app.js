@@ -1199,8 +1199,12 @@ function renderScanNoticesBanner(state) {
   const notices = [];
 
   if (state.application && !state.application.isSupportedAIApp) {
+    // Sessions recognised from records the app keeps (a definition or a known shape): likely, not verified
+    const recognised = state.scan.recognisedSessionCount || 0;
     notices.push(
-      `Files are linked to ${state.application.name} as a whole. Linking them to individual sessions is not available for this app.`
+      recognised > 0
+        ? `${pluralize(recognised, 'session')} of ${state.application.name} ${recognised === 1 ? 'was' : 'were'} recognised from the records it keeps. Their links are likely, not verified; other files are linked to ${state.application.name} as a whole.`
+        : `Files are linked to ${state.application.name} as a whole: no session records of it were recognised. If it keeps its conversations in files, a definition can tell Atlas where and how (Settings → Session records of other apps).`
     );
   }
   if (state.application && (state.application.unreadableContainers || []).length > 0) {

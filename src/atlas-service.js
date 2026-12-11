@@ -320,6 +320,8 @@ export class ArtifactAtlasService {
     // Definitions whose files were found but gave no session: the application may have changed
     // how it keeps them (names and counts only)
     scan.definitionHealth = (parsedRecords.definitionHealth || []).map((h) => ({ ...h, stale: h.files > 0 && h.sessions === 0 }));
+    // Sessions recognised from records an app without an adapter keeps (likely, not verified)
+    scan.recognisedSessionCount = (parsedRecords.sessions || []).filter((s) => s.recordSource).length;
     // What this scan was allowed to read, so the result can say what it left out
     scan.scope = {
       ...scope,

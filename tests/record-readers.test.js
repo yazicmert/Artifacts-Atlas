@@ -299,6 +299,7 @@ test('Readers in a scan: one database gives many sessions, an imported older fil
     assert.equal(service.readPromptOf(state.sessions.find((s) => s.externalSessionId === '20261211_2')).available, false);
     const health = state.scan.definitionHealth.filter((h) => h.definitionId === 'goose');
     assert.deepEqual(health.map((h) => [h.record, h.files, h.sessions, h.stale]), [[0, 1, 3, false], [1, 2, 2, false]]);
+    assert.equal(state.scan.recognisedSessionCount, 4);
   } finally {
     service.close?.();
     fs.rmSync(root, { recursive: true, force: true });
