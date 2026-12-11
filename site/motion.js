@@ -17,7 +17,7 @@
       });
     });
   });
-  document.querySelectorAll('.spec > h2, .spec-body > p:first-child, .figure-note, .spec-body > .note').forEach(function (el) {
+  document.querySelectorAll('.spec > h2, .spec-body > p:first-child, .figure-note, .spec-body > .note, .wrapped-fig').forEach(function (el) {
     el.classList.add('reveal');
   });
   // Permission pages: each heading with what follows it, and the cards of the index

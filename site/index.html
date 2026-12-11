@@ -16,7 +16,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-<link rel="stylesheet" href="style.css?v=25" />
+<link rel="stylesheet" href="style.css?v=26" />
 </head>
 <body>
 <div class="topbar">
@@ -31,6 +31,7 @@
     <nav class="topnav" aria-label="Site">
       <a class="optional" href="#how-links-are-known">How it works</a>
       <a class="optional" href="#insights">Insights</a>
+      <a class="optional" href="#wrapped">Wrapped</a>
       <a class="optional" href="#in-your-chat">In your AI</a>
       <a class="optional" href="#supported">Supported apps</a>
       <a class="optional" href="#install">Download</a>
@@ -165,7 +166,7 @@
         <div><h3>Stays on your computer</h3>
           <p>No account, no upload. The network is used only to check for updates.</p></div>
         <div><h3>Keeps conversations private</h3>
-          <p>Prompts are shown when you open a session and never stored.</p></div>
+          <p>Prompts are read when you open a session or Wrapped, shown in the window, and never stored.</p></div>
         <div><h3>Asks before it scans</h3>
           <p>Nothing on your disk is read until you <a href="permissions/home-folder-scan/">allow it</a>, and you choose what is counted.</p></div>
         <div><h3>Never guesses a link</h3>
@@ -200,6 +201,53 @@
     </div>
   </section>
 
+  <section class="spec" id="wrapped">
+    <h2>How the work went <small>The Wrapped tab</small></h2>
+    <div class="spec-body">
+      <p>Your sessions, told back to you: a few sentences in plain words, charts you can click, and every week, not only the project you worked on last.</p>
+      <figure class="wrapped-fig">
+        <div class="wrapped-fig-head"><span class="wrapped-fig-title">Sessions per week</span><span class="wrapped-legend"><span><i class="key s1"></i>web-app</span><span><i class="key s2"></i>api</span></span></div>
+        <svg class="wrapped-chart" viewBox="0 0 480 156" role="img" aria-labelledby="wrapped-chart-title">
+<title id="wrapped-chart-title">Example: sessions per week over twelve weeks, split between two projects, web-app and api</title>
+<line class="grid" x1="22" x2="480" y1="73.0" y2="73.0" /><text class="tick" x="0" y="76.5">5</text>
+<line class="grid" x1="22" x2="480" y1="14.0" y2="14.0" /><text class="tick" x="0" y="17.5">10</text>
+<g class="wcol" style="--i:0"><title>Week of Sep 1: 3 sessions, 2 in web-app, 1 in api</title><rect class="hit" x="15.4" y="14" width="39.3" height="118" /><rect class="s1" x="22" y="108.4" width="26" height="23.6" /><path class="s2" d="M22 106.4V99.6q0 -3 3 -3h20q3 0 3 3V106.4z" /></g>
+<text class="tick" x="22" y="148">Sep 1</text>
+<g class="wcol" style="--i:1"><title>Week of Sep 8: 5 sessions, 3 in web-app, 2 in api</title><rect class="hit" x="54.7" y="14" width="39.3" height="118" /><rect class="s1" x="61.3" y="96.6" width="26" height="35.4" /><path class="s2" d="M61.3 94.6V76.0q0 -3 3 -3h20q3 0 3 3V94.6z" /></g>
+<g class="wcol" style="--i:2"><title>Week of Sep 15: 4 sessions, 1 in web-app, 3 in api</title><rect class="hit" x="93.9" y="14" width="39.3" height="118" /><rect class="s1" x="100.5" y="120.2" width="26" height="11.8" /><path class="s2" d="M100.5 118.2V87.8q0 -3 3 -3h20q3 0 3 3V118.2z" /></g>
+<g class="wcol" style="--i:3"><title>Week of Sep 22: 5 sessions, 4 in web-app, 1 in api</title><rect class="hit" x="133.2" y="14" width="39.3" height="118" /><rect class="s1" x="139.8" y="84.8" width="26" height="47.2" /><path class="s2" d="M139.8 82.8V76.0q0 -3 3 -3h20q3 0 3 3V82.8z" /></g>
+<g class="wcol" style="--i:4"><title>Week of Sep 29: 5 sessions, 5 in web-app, 0 in api</title><rect class="hit" x="172.5" y="14" width="39.3" height="118" /><path class="s1" d="M179.1 132.0V76.0q0 -3 3 -3h20q3 0 3 3V132.0z" /></g>
+<text class="tick" x="179.1" y="148">Sep 29</text>
+<g class="wcol" style="--i:5"><title>Week of Oct 6: 7 sessions, 3 in web-app, 4 in api</title><rect class="hit" x="211.8" y="14" width="39.3" height="118" /><rect class="s1" x="218.4" y="96.6" width="26" height="35.4" /><path class="s2" d="M218.4 94.6V52.4q0 -3 3 -3h20q3 0 3 3V94.6z" /></g>
+<g class="wcol" style="--i:6"><title>Week of Oct 13: 7 sessions, 2 in web-app, 5 in api</title><rect class="hit" x="251.0" y="14" width="39.3" height="118" /><rect class="s1" x="257.6" y="108.4" width="26" height="23.6" /><path class="s2" d="M257.6 106.4V52.4q0 -3 3 -3h20q3 0 3 3V106.4z" /></g>
+<g class="wcol" style="--i:7"><title>Week of Oct 20: 8 sessions, 6 in web-app, 2 in api</title><rect class="hit" x="290.3" y="14" width="39.3" height="118" /><rect class="s1" x="296.9" y="61.2" width="26" height="70.8" /><path class="s2" d="M296.9 59.2V40.6q0 -3 3 -3h20q3 0 3 3V59.2z" /></g>
+<g class="wcol" style="--i:8"><title>Week of Oct 27: 7 sessions, 4 in web-app, 3 in api</title><rect class="hit" x="329.6" y="14" width="39.3" height="118" /><rect class="s1" x="336.2" y="84.8" width="26" height="47.2" /><path class="s2" d="M336.2 82.8V52.4q0 -3 3 -3h20q3 0 3 3V82.8z" /></g>
+<text class="tick" x="336.2" y="148">Oct 27</text>
+<g class="wcol" style="--i:9"><title>Week of Nov 3: 8 sessions, 7 in web-app, 1 in api</title><rect class="hit" x="368.9" y="14" width="39.3" height="118" /><rect class="s1" x="375.5" y="49.4" width="26" height="82.6" /><path class="s2" d="M375.5 47.4V40.6q0 -3 3 -3h20q3 0 3 3V47.4z" /></g>
+<g class="wcol" style="--i:10"><title>Week of Nov 10: 9 sessions, 3 in web-app, 6 in api</title><rect class="hit" x="408.1" y="14" width="39.3" height="118" /><rect class="s1" x="414.7" y="96.6" width="26" height="35.4" /><path class="s2" d="M414.7 94.6V28.8q0 -3 3 -3h20q3 0 3 3V94.6z" /></g>
+<g class="wcol" style="--i:11"><title>Week of Nov 17: 10 sessions, 8 in web-app, 2 in api</title><rect class="hit" x="447.4" y="14" width="39.3" height="118" /><rect class="s1" x="454" y="37.6" width="26" height="94.4" /><path class="s2" d="M454 35.6V17.0q0 -3 3 -3h20q3 0 3 3V35.6z" /></g>
+<line class="axis" x1="22" x2="480" y1="132" y2="132" />
+</svg>
+        <figcaption>Example numbers. In the app, a week or a project opens that period, and the story is told again for it.</figcaption>
+      </figure>
+      <div class="principles">
+        <div><h3>In plain words</h3>
+          <p>Where the work went, how many requests it took and what stayed, in a few sentences. They say “seems” and “may”, never what you meant.</p></div>
+        <div><h3>Back through time</h3>
+          <p>Every session by week or month and project, so the latest work does not stand for all of it. Pick a week or a month to see just that period.</p></div>
+        <div><h3>Requests and corrections</h3>
+          <p>Prompts that carry on one piece of work count as one request. A correction is read from your wording, so it is an estimate, and the view says so.</p></div>
+        <div><h3>What became of the files</h3>
+          <p>Still as it was left, rewritten in a later session, changed by you while no session ran, or gone, worked out from save times and each session’s recorded writes.</p></div>
+        <div><h3>Skills, languages and notes</h3>
+          <p>The skills a session used and where they came from, the languages it wrote, and the Markdown files it read or wrote.</p></div>
+        <div><h3>Where it got stuck</h3>
+          <p>Failed tool calls, stops, the words you added after a first try, and the tokens it took.</p></div>
+      </div>
+      <p class="note">For Claude Code, Codex, Cursor and Gemini CLI. Prompts are read in memory when you open Wrapped and shown only in the window; none of their text is stored. Claude Code deletes session records after 30 days unless you change <code>cleanupPeriodDays</code>, so older weeks can be empty.</p>
+    </div>
+  </section>
+
   <section class="spec" id="in-your-chat">
     <h2>From inside your AI app <small>Claude Code, Codex, Cursor</small></h2>
     <div class="spec-body">
@@ -230,13 +278,14 @@ What have you left on my disk?</pre>
         </div>
         <div class="app-tier">
           <div class="app-tier-head"><h3>Sessions and prompts</h3><p>Sessions are listed with the prompt that started them. Linking their files to tool calls is not yet supported.</p></div>
-          <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/cursor.svg);mask-image:url(logos/cursor.svg)"></i></span>Cursor</li><li><span class="app-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4C7 4 6 5 6 7v2.5C6 11 5.2 12 4 12c1.2 0 2 1 2 2.5V17c0 2 1 3 3 3" /><path d="M15 4c2 0 3 1 3 3v2.5c0 1.5.8 2.5 2 2.5-1.2 0-2 1-2 2.5V17c0 2-1 3-3 3" /></svg></span>Codex <small>CLI and ChatGPT</small></li></ul>
+          <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/cursor.svg);mask-image:url(logos/cursor.svg)"></i></span>Cursor</li><li><span class="app-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4C7 4 6 5 6 7v2.5C6 11 5.2 12 4 12c1.2 0 2 1 2 2.5V17c0 2 1 3 3 3" /><path d="M15 4c2 0 3 1 3 3v2.5c0 1.5.8 2.5 2 2.5-1.2 0-2 1-2 2.5V17c0 2-1 3-3 3" /></svg></span>Codex <small>CLI and ChatGPT</small></li><li><span class="app-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M7 10l3 2-3 2" /><path d="M12.5 15h4" /></svg></span>Gemini CLI <small>chat logs</small></li></ul>
         </div>
         <div class="app-tier">
           <div class="app-tier-head"><h3>Found by their data</h3><p>Located through their known data folders. Any other app is found by its identifier and name.</p></div>
-          <ul class="app-names"><li>Windsurf <small>now Devin Desktop</small></li><li>GitHub Copilot</li><li>Gemini</li><li>Perplexity</li><li>Ollama</li><li>LM Studio</li><li class="app-any">and any other app</li></ul>
+          <ul class="app-names"><li>Windsurf <small>now Devin Desktop</small></li><li>GitHub Copilot</li><li>Antigravity <small>conversations counted, never opened</small></li><li>Perplexity</li><li>Ollama</li><li>LM Studio</li><li class="app-any">and any other app</li></ul>
         </div>
       </div>
+      <p class="spec-more">Another app that keeps its chats as JSON lines can be added in <strong>Settings → Session records of other apps</strong>: a small definition file says where its records are and which fields hold what. A definition only reads inside the app’s own folders, and what it finds counts as likely, never as recorded.</p>
       <p class="note">Logos are trademarks of their owners, shown only to name the apps. Artifact Atlas is not affiliated with these companies.</p>
     </div>
   </section>
@@ -341,16 +390,16 @@ What have you left on my disk?</pre>
       <span class="footer-mark"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="5" y1="14" x2="10" y2="5" /><line x1="5" y1="14" x2="15.5" y2="12" stroke-dasharray="2.2 1.8" /><circle cx="5" cy="14" r="3" fill="currentColor" /><circle cx="10" cy="5" r="2" fill="var(--surface)" /><circle cx="15.5" cy="12" r="2" fill="var(--surface)" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="#wrapped">Wrapped</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="legal/privacy/">Privacy</a><a href="legal/terms/">Terms</a><a href="legal/notices/">Notices</a></nav>
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
 </footer>
-<script src="icons.js?v=24" defer></script>
-<script src="demo.js?v=24" defer></script>
-<script src="story.js?v=24" defer></script>
-<script src="motion.js?v=24" defer></script>
-<script src="header.js?v=24" defer></script>
+<script src="icons.js?v=25" defer></script>
+<script src="demo.js?v=25" defer></script>
+<script src="story.js?v=25" defer></script>
+<script src="motion.js?v=25" defer></script>
+<script src="header.js?v=25" defer></script>
 </body>
 </html>
