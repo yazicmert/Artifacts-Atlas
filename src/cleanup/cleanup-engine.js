@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { physicalInodeKey } from '../platform/platform-services.js';
+import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
 import {
   RiskCategory,
   ProvenanceConfidence,
@@ -132,6 +132,17 @@ export class CleanupEngine {
         valid: false,
         code: 'NOT_REGULAR_FILE_REJECTED',
         issues: ['Target path is not a regular file.'],
+        warnings
+      };
+    }
+
+    // 6c. An online-only file (a sync app's placeholder) takes no space here, and moving it
+    // would download it first
+    if (isOnlineOnly(lstat, absPath)) {
+      return {
+        valid: false,
+        code: 'ONLINE_ONLY_REJECTED',
+        issues: ['The file is stored online only (for example by OneDrive) and takes no space on this disk; moving it would download it first.'],
         warnings
       };
     }

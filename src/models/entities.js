@@ -204,6 +204,10 @@ export function createArtifactModel(fields) {
     extension: fields.extension || '',
     isDirectory: Boolean(fields.isDirectory),
     sizeBytes: Number(fields.sizeBytes || 0),
+    // Content stored online only (a sync app's placeholder): sizeBytes is 0, the space on this
+    // disk, and onlineBytes its size online. Kept in memory only.
+    onlineOnly: Boolean(fields.onlineOnly),
+    onlineBytes: Number(fields.onlineBytes || 0),
     physicalInodeKey: fields.physicalInodeKey || null,
     hardlinkCount: Number(fields.hardlinkCount || 1),
     isHardlinked: Number(fields.hardlinkCount || 1) > 1,

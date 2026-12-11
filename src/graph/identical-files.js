@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { RiskCategory } from '../models/entities.js';
+import { isOnlineOnly } from '../platform/platform-services.js';
 
 /**
  * Files with identical content, found only when the user asks. Candidates are listed files
@@ -20,9 +21,11 @@ const MAX_GROUPS = 200;
 
 const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
 
+// A regular file whose content is on this disk: an online-only file is never read, since
+// reading it would download it
 function readRegular(filePath) {
   const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  return st && st.isFile() ? st : null;
+  return st && st.isFile() && !isOnlineOnly(st, filePath) ? st : null;
 }
 
 async function hashFile(filePath, { limit = Infinity, signal } = {}) {

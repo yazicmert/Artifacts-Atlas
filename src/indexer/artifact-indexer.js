@@ -50,6 +50,8 @@ export class ArtifactIndexer {
         extension: entry.extension,
         isDirectory: entry.isDirectory,
         sizeBytes: entry.sizeBytes,
+        onlineOnly: entry.onlineOnly,
+        onlineBytes: entry.onlineBytes,
         physicalInodeKey: entry.physicalInodeKey,
         hardlinkCount: Math.max(entry.hardlinkCount, siblingPaths.length),
         mode: entry.mode,

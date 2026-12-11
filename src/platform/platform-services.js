@@ -27,6 +27,18 @@ export function physicalInodeKey(lstat, filePath) {
   }
 }
 
+/**
+ * True for a file that is listed on this disk but whose content is not on it: an online-only
+ * file of a sync app such as OneDrive (a placeholder), which Windows downloads when it is read.
+ * Windows reports no space allocated to it. A small file can hold its content in the volume's
+ * own records with no space allocated either, so only files over 4 KB count. Windows drive
+ * paths only: a WSL distribution's share reports space its own way.
+ */
+export function isOnlineOnly(lstat, filePath, platform = process.platform) {
+  if (platform !== 'win32' || !lstat || typeof filePath !== 'string' || !/^[A-Za-z]:\\/.test(filePath)) return false;
+  return Number(lstat.size) > 4096 && Number(lstat.blocks) === 0;
+}
+
 const SYSTEM_PROTECTED_PREFIXES = [
   '/System',
   '/bin',

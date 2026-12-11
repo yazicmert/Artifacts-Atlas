@@ -1223,6 +1223,11 @@ function renderScanNoticesBanner(state) {
         : `The scan stopped at ${state.scan.maxFilesLimit.toLocaleString()} files. Results and sizes are partial.`
     );
   }
+  if (state.scan.onlineOnly?.fileCount > 0) {
+    notices.push(
+      `${pluralize(state.scan.onlineOnly.fileCount, 'file')} (${formatBytes(state.scan.onlineOnly.bytes)}) ${state.scan.onlineOnly.fileCount === 1 ? 'is' : 'are'} stored online only, for example by OneDrive. ${state.scan.onlineOnly.fileCount === 1 ? 'It takes' : 'They take'} no space on this disk, so ${state.scan.onlineOnly.fileCount === 1 ? 'it is' : 'they are'} counted as 0 bytes, never read (reading would download ${state.scan.onlineOnly.fileCount === 1 ? 'it' : 'them'}) and not offered for cleanup.`
+    );
+  }
   if (state.scan.bulkFolderCount > 0) {
     notices.push(
       `${pluralize(state.scan.bulkFolderCount, 'dependency or Git folder')} ${state.scan.bulkFolderCount === 1 ? 'was' : 'were'} measured as a whole (Dependencies & Git on the map). They are never cleaned up from here.`
@@ -2505,7 +2510,7 @@ function renderNodeInspector(node, trace) {
         ${
           isArtifact
             ? `
-          <div class="kv-item"><span class="kv-key">Size</span><span class="kv-val">${formatBytes(meta.sizeBytes)}</span></div>
+          <div class="kv-item"><span class="kv-key">Size</span><span class="kv-val">${meta.onlineOnly ? `Online only: ${formatBytes(meta.onlineBytes)}, none on this disk` : formatBytes(meta.sizeBytes)}</span></div>
           <div class="kv-item"><span class="kv-key">Modified</span><span class="kv-val">${escapeHtml(formatDate(meta.modifiedAt) || 'Unknown')}</span></div>
           <div class="kv-item"><span class="kv-key">Sessions</span><span class="kv-val">${meta.sessionIds?.length || 0}</span></div>
         `

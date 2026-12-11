@@ -183,7 +183,15 @@ test('WSL7. A real WSL home: sessions, links and kinds as on a Mac', { skip: pro
   try {
     const state = await claude.scanAndAnalyze({ bundlePath: 'atlas-known:claude' });
     const session = state.sessions.find((s) => s.externalSessionId === '11111111-2222-3333-4444-555555555555');
-    assert.ok(session, 'the session recorded inside WSL is found');
+    const seen = () =>
+      JSON.stringify({
+        wslHomes: claude.platformServices.wslHomes,
+        claudeHomes: claude.platformServices.claudeConfigHomes(),
+        roots: state.scan.authorizedRoots,
+        sessions: state.sessions.map((s) => s.sourcePath),
+        limits: state.scan.permissionLimitations.slice(0, 5)
+      });
+    assert.ok(session, `the session recorded inside WSL is found: ${seen()}`);
     assert.ok(session.sourcePath.toLowerCase().startsWith(root.toLowerCase()));
     const write = state.operations.find((o) => o.sessionId === session.id && o.operationType === 'WRITE');
     assert.equal(write.targetPath.toLowerCase(), `${root}\\home\\dev\\app\\x.js`.toLowerCase());
@@ -209,4 +217,15 @@ test('WSL7. A real WSL home: sessions, links and kinds as on a Mac', { skip: pro
     codex.sqliteStore.close();
     fs.rmSync(data, { recursive: true, force: true });
   }
+});
+
+test('WSL8. Online-only files (a sync app’s placeholders) are recognised by their allocation', async () => {
+  const { isOnlineOnly } = await import('../src/platform/platform-services.js');
+  const placeholder = { size: 5 * 1024 * 1024, blocks: 0 };
+  assert.equal(isOnlineOnly(placeholder, 'C:\\Users\\me\\OneDrive\\a.zip', 'win32'), true);
+  assert.equal(isOnlineOnly({ size: 5 * 1024 * 1024, blocks: 10240 }, 'C:\\Users\\me\\OneDrive\\a.zip', 'win32'), false, 'on this disk');
+  assert.equal(isOnlineOnly({ size: 900, blocks: 0 }, 'C:\\Users\\me\\a.txt', 'win32'), false, 'a small file kept in the volume’s records');
+  assert.equal(isOnlineOnly(placeholder, '\\\\wsl.localhost\\Ubuntu\\home\\me\\a', 'win32'), false, 'a WSL share reports space its own way');
+  assert.equal(isOnlineOnly(placeholder, '/Users/me/a.zip', 'darwin'), false);
+  assert.equal(isOnlineOnly(placeholder, 'C:\\a.zip', 'darwin'), false);
 });
