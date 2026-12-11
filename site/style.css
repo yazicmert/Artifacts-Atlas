@@ -2636,6 +2636,100 @@ h3.platform span {
   }
 }
 
+/* ---------- Wrapped illustration: sessions per week, two projects in two inks ---------- */
+
+.wrapped-fig {
+  margin: 4px 0 36px;
+  padding: 18px 20px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+.wrapped-fig-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 18px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.wrapped-fig-title {
+  font-weight: 600;
+}
+.wrapped-legend {
+  display: flex;
+  gap: 14px;
+  color: var(--ink-2);
+}
+.wrapped-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wrapped-legend .key {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.wrapped-legend .key.s1,
+.wrapped-chart .s1 {
+  background: var(--ink);
+  fill: var(--ink);
+}
+.wrapped-legend .key.s2,
+.wrapped-chart .s2 {
+  background: var(--ink-3);
+  fill: var(--ink-3);
+}
+.wrapped-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.wrapped-chart .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.wrapped-chart .axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+.wrapped-chart .tick {
+  fill: var(--ink-3);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+}
+.wrapped-chart .hit {
+  fill: transparent;
+}
+.wrapped-chart .wcol {
+  cursor: default;
+  transition: opacity 0.2s ease;
+}
+.wrapped-chart:hover .wcol:not(:hover) {
+  opacity: 0.35;
+}
+@media (max-width: 640px) {
+  .wrapped-fig {
+    padding: 14px 14px 12px;
+  }
+  .wrapped-chart .tick {
+    font-size: 15px;
+  }
+}
+.spec-more {
+  margin-top: 22px;
+  max-width: 62ch;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+.wrapped-fig figcaption {
+  margin-top: 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
 /* ---------- Scroll motion (only with motion allowed; see motion.js) ---------- */
 
 .motion .reveal {
@@ -2646,6 +2740,17 @@ h3.platform span {
 }
 .motion .reveal.in {
   opacity: 1;
+  transform: none;
+}
+/* Wrapped's example weeks grow from the baseline, one after another */
+.motion .wrapped-fig .wcol {
+  transform: scaleY(0);
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transition: transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
+  transition-delay: calc(var(--i, 0) * 55ms + 150ms), 0s;
+}
+.motion .wrapped-fig.in .wcol {
   transform: none;
 }
 /* Line styles draw themselves; risk dots appear */
