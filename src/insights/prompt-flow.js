@@ -25,6 +25,7 @@ import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/se
 import { codexShellCommand, CODEX_SHELL_TOOLS, shellMarkdownReads } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
+import { linuxPathMapper } from '../platform/wsl.js';
 
 const CHUNK_BYTES = 256 * 1024;
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
@@ -213,18 +214,18 @@ function resolveTarget(p, cwd) {
 }
 
 /** Paths a tool call names as its target (never the content it writes). */
-function targetsOf(input, cwd) {
+function targetsOf(input, cwd, local = (p) => p) {
   if (!input || typeof input !== 'object') return [];
   const out = [];
   for (const key of ['file_path', 'path', 'target_file', 'notebook_path', 'output_file']) {
-    const t = resolveTarget(input[key], cwd);
+    const t = resolveTarget(local(input[key]), cwd);
     if (t) out.push(t);
   }
   // apply_patch (Codex): only the header lines that name a file
   const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
   if (patch) {
     for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
-      const t = resolveTarget(m[1].trim(), cwd);
+      const t = resolveTarget(local(m[1].trim()), cwd);
       if (t) out.push(t);
     }
   }
@@ -308,7 +309,11 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const models = {};
   const times = [];
-  let cwd = typeof startCwd === 'string' ? startCwd : null;
+  // A transcript written inside WSL names Linux paths: read as the Windows paths that reach the
+  // same files (wsl.js). Its commands are not read for Markdown files (the parser reads Windows paths).
+  const fromLinux = typeof transcriptPath === 'string' ? linuxPathMapper(transcriptPath) : null;
+  const local = fromLinux || ((p) => p);
+  let cwd = typeof startCwd === 'string' ? local(startCwd) : null;
   let current = null;
   let toolCalls = 0;
 
@@ -347,14 +352,14 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   };
   const shellReads = (shell, time, subagent) => {
     // The command is read here, in memory, for the Markdown files it reads; only paths leave
-    if (!shell || typeof shell.script !== 'string') return;
+    if (fromLinux || !shell || typeof shell.script !== 'string') return;
     const base = typeof shell.workdir === 'string' && path.isAbsolute(shell.workdir) ? shell.workdir : shell.workdir && cwd ? path.resolve(cwd, shell.workdir) : cwd;
     for (const p of shellMarkdownReads(shell.script, base, { homeDir })) addReadPath(p, 'shell', time, subagent);
   };
 
   const addTool = (name, input, id, time, subagent, shell = null) => {
     const kind = toolKind(name);
-    const tool = { kind, targets: kind === 'shell' ? [] : targetsOf(input, cwd), isError: false, time };
+    const tool = { kind, targets: kind === 'shell' ? [] : targetsOf(input, cwd, local), isError: false, time };
     if (kind === 'write' || kind === 'edit') {
       // Counted from the text the call carries, in memory; only numbers and headings leave here
       for (const w of writtenContentOf(name, input, tool.targets)) writes.push({ ...w, time, subagent });
@@ -381,13 +386,13 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (!a || typeof a !== 'object') return;
     // Paths and names only: the `content` these carry is never read
     if (a.type === 'instructions' && Array.isArray(a.files)) {
-      for (const f of a.files) if (f && typeof f.path === 'string') addDoc(resolveTarget(f.path, cwd), 'loaded', time, subagent);
+      for (const f of a.files) if (f && typeof f.path === 'string') addDoc(resolveTarget(local(f.path), cwd), 'loaded', time, subagent);
     } else if (a.type === 'nested_memory' && typeof a.path === 'string') {
-      addDoc(resolveTarget(a.path, cwd), 'loaded', time, subagent);
+      addDoc(resolveTarget(local(a.path), cwd), 'loaded', time, subagent);
     } else if (a.type === 'invoked_skills' && Array.isArray(a.skills)) {
       for (const sk of a.skills) {
         if (!sk || typeof sk.name !== 'string' || skillPaths[sk.name]) continue;
-        if (typeof sk.path === 'string') skillPaths[sk.name] = sk.path.startsWith('bundled:') ? 'bundled' : resolveTarget(sk.path, cwd) || null;
+        if (typeof sk.path === 'string') skillPaths[sk.name] = sk.path.startsWith('bundled:') ? 'bundled' : resolveTarget(local(sk.path), cwd) || null;
       }
     } else if (a.type === 'skill_listing' && Array.isArray(a.names)) {
       for (const n of a.names) if (typeof n === 'string') listedSkills.add(n.replace(/^\//, ''));
@@ -395,8 +400,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   };
 
   const handle = (record, subagent) => {
-    if (typeof record.cwd === 'string') cwd = record.cwd;
-    if (record.payload && typeof record.payload.cwd === 'string') cwd = record.payload.cwd;
+    if (typeof record.cwd === 'string') cwd = local(record.cwd);
+    if (record.payload && typeof record.payload.cwd === 'string') cwd = local(record.payload.cwd);
     const time = timeOf(record);
     const message = record.message;
     const payload = record.payload;

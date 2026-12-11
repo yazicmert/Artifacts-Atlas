@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ScanStatus, createScanModel } from '../models/entities.js';
 import { isoFromMs } from './iso-time.js';
-import { physicalInodeKey } from '../platform/platform-services.js';
+import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
 
 /** Dependency and version-control folders that are skipped inside project folders. */
 export const PROJECT_BULK_DIRECTORIES = new Set([
@@ -71,6 +71,9 @@ export class Scanner {
       applicationId,
       authorizedRoots: normalizedRoots
     });
+    // Files whose content is online only (a sync app's placeholders): listed, never read, and
+    // counted as taking no space here. Their size online is told apart.
+    scanRecord.onlineOnly = { fileCount: 0, bytes: 0 };
 
     const rawEntries = [];
     const seenInodes = new Map(); // physicalInodeKey -> first canonicalPath
@@ -114,6 +117,11 @@ export class Scanner {
     const measureFile = (lstat, into, filePath) => {
       into.fileCount += 1;
       scanRecord.measuredFileCount += 1;
+      if (isOnlineOnly(lstat, filePath)) {
+        scanRecord.onlineOnly.fileCount += 1;
+        scanRecord.onlineOnly.bytes += lstat.size;
+        return 0;
+      }
       if (Number(lstat.nlink || 1) > 1) {
         const key = physicalInodeKey(lstat, filePath);
         if (seenInodes.has(key) || measuredInodes.has(key)) {
@@ -226,11 +234,17 @@ export class Scanner {
       }
       indexedFilePaths.add(check.canonicalPath);
 
+      const onlineOnly = isOnlineOnly(lstat, check.canonicalPath);
+      const sizeHere = onlineOnly ? 0 : lstat.size;
+      if (onlineOnly) {
+        scanRecord.onlineOnly.fileCount += 1;
+        scanRecord.onlineOnly.bytes += lstat.size;
+      }
       const inodeKey = check.physicalInodeKey;
       const isDuplicatePhysicalInode = seenInodes.has(inodeKey) || measuredInodes.has(inodeKey);
       if (!isDuplicatePhysicalInode) {
         seenInodes.set(inodeKey, check.canonicalPath);
-        scanRecord.totalPhysicalBytes += lstat.size;
+        scanRecord.totalPhysicalBytes += sizeHere;
       } else {
         scanRecord.deduplicatedHardlinkCount += 1;
       }
@@ -244,7 +258,10 @@ export class Scanner {
         parentDir: path.dirname(check.canonicalPath),
         extension: path.extname(fileName).toLowerCase(),
         isDirectory: false,
-        sizeBytes: lstat.size,
+        // Space on this disk: none for an online-only file, whose size online is kept apart
+        sizeBytes: sizeHere,
+        onlineOnly,
+        onlineBytes: onlineOnly ? lstat.size : 0,
         physicalInodeKey: inodeKey,
         hardlinkCount: Math.max(check.hardlinkCount, isDuplicatePhysicalInode ? 2 : 1),
         isDuplicatePhysicalInode,

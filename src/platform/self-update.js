@@ -16,9 +16,9 @@ import { parseVersion } from './update-check.js';
  *   4. Hand over to a small helper that waits for the app to quit, swaps the bundle,
  *      and starts the new version. If the swap fails, the old bundle is put back.
  *
- * Nothing about the user or their files is sent. Without an Apple Developer ID the release
- * cannot be tied to a publisher by signature, so its integrity rests on HTTPS to GitHub and
- * the published digest. Nothing is installed without a click.
+ * Nothing about the user or their files is sent. The release must match the digest published
+ * with it, over HTTPS to GitHub, and pass its own code signature check. Nothing is installed
+ * without a click.
  */
 
 export const APP_BUNDLE_ID = 'com.artifactatlas.desktop';
@@ -215,8 +215,10 @@ export function stageVerifiedBundle({ zipPath, stagingDir, expectedVersion }) {
 
 /**
  * The helper that swaps the bundle once the app has quit. It only ever touches the app
- * bundle and the staging folder, keeps the old bundle until the new one is in place, and
- * restores it if the copy fails.
+ * bundle and the staging folder, keeps the old version until the new one is in place, and
+ * restores it if the swap fails. A copy replaced where it is keeps its bundle folder (only
+ * its Contents are swapped), so the Dock does not follow the old version into the staging
+ * folder and show the app twice.
  */
 export function swapScript() {
   return `#!/bin/bash
@@ -242,28 +244,52 @@ rm -rf "$STAGING/previous"; mkdir -p "$STAGING/previous"
 # REOPEN is what to start again if nothing could be installed (the copy that was running)
 REOPEN="\${6:-$APP}"
 HAD_PREVIOUS=0
-if [ -e "$APP" ]; then
-  HAD_PREVIOUS=1
-  if ! mv "$APP" "$BACKUP"; then
+STATUS=1
+if [ -d "$APP/Contents" ] && [ ! -L "$APP" ] && [ "$(stat -f %d "$APP")" = "$(stat -f %d "$STAGING")" ]; then
+  # Replaced where it is: only its Contents are swapped, so the bundle keeps its path and
+  # identity and the Dock's kept item and Launch Services still point at it
+  mkdir -p "$BACKUP"
+  if ! mv "$APP/Contents" "$BACKUP/Contents"; then
     echo "failed: could not move the installed copy aside"
     [ "$RELAUNCH" = "1" ] && /usr/bin/open "$REOPEN"
     exit 1
   fi
+  if mv "$NEW/Contents" "$APP/Contents"; then
+    echo "installed"
+    STATUS=0
+    REOPEN="$APP"
+  else
+    echo "failed: copy failed, restoring the previous version"
+    [ -e "$APP/Contents" ] && rm -rf "$APP/Contents"
+    mv "$BACKUP/Contents" "$APP/Contents"
+  fi
 else
-  mkdir -p "$(dirname "$APP")"
+  if [ -e "$APP" ]; then
+    HAD_PREVIOUS=1
+    if ! mv "$APP" "$BACKUP"; then
+      echo "failed: could not move the installed copy aside"
+      [ "$RELAUNCH" = "1" ] && /usr/bin/open "$REOPEN"
+      exit 1
+    fi
+  else
+    mkdir -p "$(dirname "$APP")"
+  fi
+  if /usr/bin/ditto "$NEW" "$APP"; then
+    echo "installed"
+    STATUS=0
+    REOPEN="$APP"
+  else
+    echo "failed: copy failed, restoring the previous version"
+    rm -rf "$APP"
+    [ "$HAD_PREVIOUS" = "1" ] && mv "$BACKUP" "$APP"
+  fi
 fi
-if /usr/bin/ditto "$NEW" "$APP"; then
-  echo "installed"
-  STATUS=0
-  REOPEN="$APP"
-else
-  echo "failed: copy failed, restoring the previous version"
-  rm -rf "$APP"
-  [ "$HAD_PREVIOUS" = "1" ] && mv "$BACKUP" "$APP"
-  STATUS=1
+if [ "$STATUS" = "0" ]; then
+  # The previous version is gone before the new one starts, so nothing else answers to its name
+  rm -rf "$STAGING/previous" "$STAGING/unpacked" "$STAGING/${ZIP_ASSET_NAME}"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null
 fi
 [ "$RELAUNCH" = "1" ] && /usr/bin/open "$REOPEN"
-if [ "$STATUS" = "0" ]; then rm -rf "$STAGING/previous" "$STAGING/unpacked" "$STAGING/${ZIP_ASSET_NAME}"; fi
 echo "update finished with status $STATUS"
 exit $STATUS
 `;

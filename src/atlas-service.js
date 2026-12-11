@@ -61,7 +61,8 @@ export class ArtifactAtlasService {
       platform: options.platform,
       env: options.env,
       liveHome: options.liveHome,
-      tempBases: options.tempBases
+      tempBases: options.tempBases,
+      wslHomes: options.wslHomes
     });
     this.adapterRegistry = new AdapterRegistry();
     // The user's own definitions of where other apps keep their session records (app-definitions.js)
@@ -1058,7 +1059,7 @@ export class ArtifactAtlasService {
     // cleanupPeriodDays setting says otherwise: older work may simply not be on disk any more
     wrapped.retention = this.activeState.application && this.activeState.application.adapterId === 'claude-code' ? { defaultDays: 30, setting: 'cleanupPeriodDays' } : null;
     // Where the app's skills came from: only config folders this scan was allowed to read
-    const configHomes = [...this.platformServices.claudeConfigHomes(), this.platformServices.appHome('codex')].filter((home) =>
+    const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes()].filter((home) =>
       this.platformServices.isWithinAuthorizedRoots(home, roots)
     );
     // Markdown files are shown by a name, never by their full path: inside a project, the

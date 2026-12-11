@@ -2621,3 +2621,8 @@ button.viz-ranked-row {
   gap: 8px;
   margin-top: 8px;
 }
+.settings-wsl-add .text-input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.settings-wsl-home { display: inline-flex; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; overflow-wrap: anywhere; }

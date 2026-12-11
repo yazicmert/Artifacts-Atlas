@@ -58,5 +58,7 @@
 - [ ] Separate Intel (`x86_64`) / Universal builds validated on CI.
 - [ ] Developer ID signing & notarization (needs Apple credentials as repository secrets).
 - [x] Windows: `%APPDATA%` / `%LOCALAPPDATA%` locations, Start Menu application list, `ArtifactAtlas.exe` launcher with bundled runtime, ZIP built and verified on CI, tests passing on Windows.
-- [ ] Windows: validate known-app locations against real installs; code signing; in-place update; application icons read from program files.
+- [x] Windows: in-place update; application icons read from program files.
+- [x] Windows: Claude Code and Codex inside WSL, from Linux homes the user adds in Settings; online-only files (OneDrive placeholders) counted as no space and never read.
+- [ ] Windows: validate known-app locations against real installs; code signing.
 - Add Linux (`$XDG_CONFIG_HOME` / `$XDG_CACHE_HOME`) platform path adapters on top of the existing `PlatformServices` abstraction.

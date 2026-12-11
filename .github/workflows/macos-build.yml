@@ -39,11 +39,53 @@ jobs:
       - name: Run Portable Core & Loopback Security Tests
         run: npm test
 
+  wsl-homes-windows:
+    name: Read a Linux Home in WSL (Windows, Node 24)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # A small distribution, imported as WSL 1 (hosted runners have no WSL 2). Its tarball is
+      # checked against the SHA-256 Alpine publishes beside it.
+      - name: Import a Small Linux Distribution
+        shell: pwsh
+        run: |
+          $base = 'https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-minirootfs-3.20.3-x86_64.tar.gz'
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\rootfs.tar.gz" $base
+          $want = ((curl.exe -fsSL "$base.sha256") -split '\s+')[0].ToLower()
+          $got = (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP\rootfs.tar.gz").Hash.ToLower()
+          "rootfs sha256: $got"
+          if ($got -ne $want) { throw "rootfs SHA-256 mismatch: $got vs $want" }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\wsl-test" | Out-Null
+          wsl --import AtlasTest "$env:RUNNER_TEMP\wsl-test" "$env:RUNNER_TEMP\rootfs.tar.gz" --version 1
+
+      - name: Build the Linux Home
+        shell: pwsh
+        run: |
+          (Get-Content -Raw scripts/wsl-test-home.sh) -replace "`r", "" | Set-Content -NoNewline -Encoding ascii "$env:RUNNER_TEMP\wsl-test-home.sh"
+          # D:\a\_temp\x.sh is /mnt/d/a/_temp/x.sh inside the distribution
+          $win = "$env:RUNNER_TEMP\wsl-test-home.sh"
+          $linux = '/mnt/' + $win.Substring(0, 1).ToLower() + ($win.Substring(2) -replace '\\', '/')
+          wsl -d AtlasTest -u root -- sh $linux
+          if ($LASTEXITCODE -ne 0) { throw "Building the Linux home failed ($LASTEXITCODE)" }
+          wsl -d AtlasTest -u root -- ls -la /home/dev/.claude/projects /home/dev/.codex/sessions/2026/12/10
+
+      - name: Run the WSL Tests Against It
+        env:
+          ATLAS_WSL_TEST_HOME: '\\wsl.localhost\AtlasTest\home\dev'
+        run: node --test tests/wsl.test.js
+
   build-and-package-windows:
     name: Test, Build & Verify ArtifactAtlas for Windows (.zip)
     runs-on: windows-latest
     env:
-      APP_VERSION: "0.20.1"
+      APP_VERSION: "0.21.0"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -87,7 +129,7 @@ jobs:
     runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     env:
       TARGET_ARCH: ${{ inputs.target_arch || 'arm64' }}
-      APP_VERSION: "0.20.1"
+      APP_VERSION: "0.21.0"
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Checkout Repository

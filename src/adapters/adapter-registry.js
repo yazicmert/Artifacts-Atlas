@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
+import { linuxPathMapper } from '../platform/wsl.js';
 import {
   ProvenanceConfidence,
   createWorkspaceModel,
@@ -183,11 +184,15 @@ export class ClaudeCodeAdapter {
         malformedRecords.push(...read.malformed);
         const defaultSessionId = path.basename(jsonlPath, '.jsonl');
         let opSeq = 0;
+        // A transcript written inside WSL names Linux paths: read as the Windows paths that reach
+        // the same files. Its commands' outputs are not derived (the parser reads Windows paths).
+        const fromLinux = linuxPathMapper(jsonlPath);
+        const local = fromLinux || ((p) => p);
 
         for (const { lineIdx, record } of read.records) {
 
           const externalSessionId = String(record.sessionId || record.session_id || defaultSessionId);
-          const cwd = record.cwd ? real(record.cwd) : null;
+          const cwd = record.cwd ? real(local(record.cwd)) : null;
           const timestamp = record.timestamp || record.createdAt || null;
 
           let workspace = null;
@@ -263,7 +268,7 @@ export class ClaudeCodeAdapter {
               null;
 
             const normalizedTarget = rawTarget
-              ? normalizeFileUriOrPath(rawTarget, cwd)
+              ? normalizeFileUriOrPath(local(rawTarget), cwd)
               : null;
 
             let operationType = 'TOOL_CALL';
@@ -306,7 +311,7 @@ export class ClaudeCodeAdapter {
 
             // Paths the command names as its output (derived when the transcript was read;
             // the command itself is not kept). INFERRED only, and not a write tool call.
-            if (operationType === 'SHELL' && Array.isArray(input.shellOutputs)) {
+            if (operationType === 'SHELL' && !fromLinux && Array.isArray(input.shellOutputs)) {
               for (const out of input.shellOutputs) {
                 if (!isUsableShellOutput(out, platformServices)) continue;
                 operations.push(
@@ -334,7 +339,7 @@ export class ClaudeCodeAdapter {
                   opSeq += 1;
                   session.operationCount += 1;
                   const resolvedSub = real(
-                    normalizeFileUriOrPath(subPath, cwd)
+                    normalizeFileUriOrPath(local(subPath), cwd)
                   );
                   operations.push(
                     createOperationModel({
@@ -878,7 +883,7 @@ export class CodexAdapter {
   getCandidateDataDirectories({ bundleId, platformServices }) {
     const home = platformServices.homeDir;
     if (platformServices.isWindowsLayout) {
-      return [{ role: 'CODEX_HOME', path: platformServices.appHome('codex') }];
+      return platformServices.codexHomes().map((dir) => ({ role: 'CODEX_HOME', path: dir }));
     }
     return [
       { role: 'CODEX_HOME', path: platformServices.appHome('codex') },
@@ -928,8 +933,8 @@ export class CodexAdapter {
     let recordBytes = 0;
 
     // Live sessions, and the ones Codex archived (same rollout files, in archived_sessions)
-    const codexHome = platformServices.appHome('codex');
-    const candidateRoots = [path.join(codexHome, 'sessions'), path.join(codexHome, 'archived_sessions')];
+    // Codex's own folder, then its folder in each WSL home the user added
+    const candidateRoots = platformServices.codexHomes().flatMap((dir) => [path.join(dir, 'sessions'), path.join(dir, 'archived_sessions')]);
     for (const root of authorizedRoots) {
       for (const name of ['sessions', 'archived_sessions']) {
         const sub = path.join(root, '.codex', name);
@@ -951,9 +956,12 @@ export class CodexAdapter {
         malformedRecords.push(...read.malformed);
         const sourcePath = real(rolloutPath);
         let seq = 0;
+        // A rollout written inside WSL names Linux paths (see the Claude Code reader)
+        const fromLinux = linuxPathMapper(rolloutPath);
+        const local = fromLinux || ((p) => p);
         for (const { lineIdx, rec } of read.records) {
           const sessionId = String(rec.sessionId || read.fileSessionId);
-          const cwd = rec.cwd ? real(rec.cwd) : null;
+          const cwd = rec.cwd ? real(local(rec.cwd)) : null;
           let workspace = null;
           if (cwd) {
             if (!workspacesByPath.has(cwd)) {
@@ -1003,7 +1011,7 @@ export class CodexAdapter {
                 sequence: seq,
                 toolName: op.toolName,
                 operationType: op.operationType,
-                targetPath: real(normalizeFileUriOrPath(op.target, baseDir)),
+                targetPath: real(normalizeFileUriOrPath(local(op.target), baseDir)),
                 timestamp: rec.timestamp || null,
                 sourceRecordRef: `${sourcePath}#L${lineIdx + 1}`,
                 confidence: ProvenanceConfidence.VERIFIED
@@ -1011,7 +1019,7 @@ export class CodexAdapter {
             );
           }
           // Paths a shell command names as its output; the command itself is not kept
-          if (rec.shellOutputs.length > 0) {
+          if (!fromLinux && rec.shellOutputs.length > 0) {
             seq += 1;
             for (const out of rec.shellOutputs) {
               if (!isUsableShellOutput(out, platformServices)) continue;

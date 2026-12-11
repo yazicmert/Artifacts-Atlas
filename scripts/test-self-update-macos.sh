@@ -15,6 +15,8 @@ echo "==> [Update 1/5] Installing a copy of $VERSION to replace..."
 mkdir -p "$WORK/Applications" "$WORK/staging"
 /usr/bin/ditto "$DIST_DIR/ArtifactAtlas.app" "$WORK/Applications/ArtifactAtlas.app"
 touch "$WORK/Applications/ArtifactAtlas.app/Contents/OLD_COPY_MARKER"
+# The Dock and Launch Services know the bundle by its folder: it must stay the same folder
+BUNDLE_INODE="$(stat -f %i "$WORK/Applications/ArtifactAtlas.app")"
 cp "$DIST_DIR/ArtifactAtlas-macOS.zip" "$WORK/staging/ArtifactAtlas-macOS.zip"
 
 sleep 300 &
@@ -42,6 +44,7 @@ grep -q "update finished with status 0" "$WORK/staging/update.log"
 
 if kill -0 "$FAKE_APP_PID" 2>/dev/null; then echo "ERROR: the running app was not stopped"; exit 1; fi
 if [ -e "$WORK/Applications/ArtifactAtlas.app/Contents/OLD_COPY_MARKER" ]; then echo "ERROR: the old copy is still installed"; exit 1; fi
+if [ "$(stat -f %i "$WORK/Applications/ArtifactAtlas.app")" != "$BUNDLE_INODE" ]; then echo "ERROR: the bundle folder was replaced, not updated in place"; exit 1; fi
 /usr/bin/codesign --verify --deep --strict "$WORK/Applications/ArtifactAtlas.app"
 if [ -e "$WORK/staging/previous" ]; then echo "ERROR: the previous copy was not cleaned up"; exit 1; fi
 

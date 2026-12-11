@@ -17,6 +17,7 @@ import {
 import { findKnownAppProfile, findStorePackageProfile, listKnownApplicationsWithData, profileDisplayName } from '../discovery/app-footprint.js';
 import { listStartMenuApplications, listStoreApplications } from '../discovery/windows-apps.js';
 import { PICK_KINDS, pickWithWindowsDialog } from '../platform/windows-picker.js';
+import { normalizeWslHome, normalizeWslHomes, wslDistroOf, MAX_WSL_HOMES } from '../platform/wsl.js';
 import { chooseRevealTarget } from '../graph/reveal-target.js';
 import { summarizeProjectLeftovers, projectBuildOutputIds } from '../graph/project-leftovers.js';
 import { findIdenticalFiles, copiesToSelect } from '../graph/identical-files.js';
@@ -171,7 +172,9 @@ export function createAtlasServer(options = {}) {
         keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
         // What the last scheduled deletion did, told once on the next start
         lastScheduledDeletion:
-          raw.lastScheduledDeletion && typeof raw.lastScheduledDeletion.at === 'string' ? raw.lastScheduledDeletion : null
+          raw.lastScheduledDeletion && typeof raw.lastScheduledDeletion.at === 'string' ? raw.lastScheduledDeletion : null,
+        // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
+        wslHomes: normalizeWslHomes(raw.wslHomes)
       };
     } catch {
       return {
@@ -182,7 +185,8 @@ export function createAtlasServer(options = {}) {
         pendingUpdate: null,
         scanPermissionsReviewedAt: null,
         keptReviewGroups: {},
-        lastScheduledDeletion: null
+        lastScheduledDeletion: null,
+        wslHomes: []
       };
     }
   };
@@ -339,7 +343,8 @@ export function createAtlasServer(options = {}) {
                 ? quarantineRoot
                 : path.join(defaultBaseDir, 'live', 'quarantine-vault'),
               isDemoEnvironment: false,
-              definitionsDir
+              definitionsDir,
+              wslHomes: settings.wslHomes
             })
           : new ArtifactAtlasService({
               homeDir: demoEnv.homeDir,
@@ -1232,6 +1237,57 @@ export function createAtlasServer(options = {}) {
       // never sent anywhere (see src/discovery/diagnostics.js)
       // Definitions of where other apps keep their session records: the shipped ones and the
       // user's own, read now, with the reason a file was left out
+      // Linux homes inside WSL: listed without being read (reading one starts its distribution)
+      if (url.pathname === '/api/wsl' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          ok: true,
+          available: platform === 'win32',
+          max: MAX_WSL_HOMES,
+          homes: settings.wslHomes.map((home, index) => ({ index, path: home, distro: wslDistroOf(home) }))
+        });
+      }
+
+      // Adds a home the user typed or picked. It must be a home in a distribution's share, and
+      // is read once here to see that it is a folder: that starts the distribution if it is stopped.
+      if (url.pathname === '/api/wsl/add' && req.method === 'POST') {
+        if (platform !== 'win32') return sendJson(res, 404, { ok: false, error: 'WSL_ONLY_ON_WINDOWS' });
+        const body = await readJsonBody(req);
+        let chosen = typeof body.path === 'string' ? body.path : null;
+        if (!chosen && body.pick === true) {
+          if (!nativePicker) return sendJson(res, 404, { ok: false, error: 'NO_SYSTEM_PICKER' });
+          try {
+            chosen = await pickImpl('wsl-home', { startMenuDir: '' });
+          } catch (err) {
+            return sendJson(res, 500, { ok: false, error: err.message });
+          }
+          if (!chosen) return sendJson(res, 200, { ok: true, cancelled: true, homes: settings.wslHomes });
+        }
+        const home = normalizeWslHome(chosen);
+        if (!home) return sendJson(res, 400, { ok: false, error: 'NOT_A_WSL_HOME' });
+        if (settings.wslHomes.some((h) => h.toLowerCase() === home.toLowerCase())) {
+          return sendJson(res, 200, { ok: true, homes: settings.wslHomes, added: null });
+        }
+        if (settings.wslHomes.length >= MAX_WSL_HOMES) return sendJson(res, 400, { ok: false, error: 'TOO_MANY_WSL_HOMES' });
+        const st = options.wslStatImpl ? options.wslStatImpl(home) : fs.lstatSync(home, { throwIfNoEntry: false });
+        if (!st || !st.isDirectory()) return sendJson(res, 400, { ok: false, error: 'WSL_HOME_NOT_FOUND' });
+        settings.wslHomes = [...settings.wslHomes, home];
+        saveSettings();
+        if (services.has('live')) services.get('live').platformServices.setWslHomes(settings.wslHomes);
+        return sendJson(res, 200, { ok: true, homes: settings.wslHomes, added: home });
+      }
+
+      if (url.pathname === '/api/wsl/remove' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const index = Number(body.index);
+        if (!Number.isInteger(index) || index < 0 || index >= settings.wslHomes.length) {
+          return sendJson(res, 400, { ok: false, error: 'UNKNOWN_WSL_HOME' });
+        }
+        settings.wslHomes = settings.wslHomes.filter((_, i) => i !== index);
+        saveSettings();
+        if (services.has('live')) services.get('live').platformServices.setWslHomes(settings.wslHomes);
+        return sendJson(res, 200, { ok: true, homes: settings.wslHomes });
+      }
+
       if (url.pathname === '/api/definitions' && req.method === 'GET') {
         const { definitions, rejected, replaced = [] } = activeService().appDefinitions();
         return sendJson(res, 200, {

@@ -261,14 +261,22 @@ test('updater: the swap helper refuses unexpected paths and keeps the previous v
   const script = selfUpdate.swapScript();
   assert.match(script, /case "\$APP" in \*\/ArtifactAtlas\.app\) ;; \*\) echo "refusing/);
   assert.match(script, /case "\$NEW" in "\$STAGING"\/\*\/ArtifactAtlas\.app\) ;;/);
-  // The old bundle is moved aside before the copy and restored if the copy fails
+  // Replaced where it is, the bundle folder stays and only its Contents are swapped, the old
+  // ones moved aside first and put back if the new ones cannot be moved in
+  assert.ok(script.indexOf('mv "$APP/Contents" "$BACKUP/Contents"') < script.indexOf('mv "$NEW/Contents" "$APP/Contents"'));
+  assert.match(script, /copy failed, restoring the previous version[\s\S]*mv "\$BACKUP\/Contents" "\$APP\/Contents"/);
+  assert.match(script, /stat -f %d "\$APP"\)" = "\$\(stat -f %d "\$STAGING"\)/, 'only on the same volume, where a move is a rename');
+  // Otherwise the old bundle is moved aside before the copy and restored if the copy fails
   assert.ok(script.indexOf('mv "$APP" "$BACKUP"') < script.indexOf('ditto "$NEW" "$APP"'));
   assert.match(script, /copy failed, restoring the previous version[\s\S]*mv "\$BACKUP" "\$APP"/);
-  // Every rm stays inside the staging folder or is the half-copied app being replaced
+  // The previous version is removed before the new one is opened
+  assert.ok(script.indexOf('rm -rf "$STAGING/previous" "$STAGING/unpacked"') < script.lastIndexOf('/usr/bin/open "$REOPEN"'));
+  assert.doesNotMatch(script, /open -n/);
+  // Every rm stays inside the staging folder or is the half-copied app or Contents being replaced
   const removals = script.match(/rm -rf [^\n;]+/g) || [];
   assert.ok(removals.length > 0);
   for (const line of removals) {
-    assert.ok(/^rm -rf ("\$STAGING\/[^"]+"( |$))+$/.test(line) || line === 'rm -rf "$APP"', line);
+    assert.ok(/^rm -rf ("\$STAGING\/[^"]+"( |$))+$/.test(line) || line === 'rm -rf "$APP"' || line === 'rm -rf "$APP/Contents"', line);
   }
 });
 
