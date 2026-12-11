@@ -1,0 +1,271 @@
+{
+  "schema": 1,
+  "id": "cline",
+  "name": "Cline",
+  "apps": [
+    "vscode",
+    "cursor",
+    "windsurf",
+    "trae",
+    "kiro",
+    "gemini",
+    "cline"
+  ],
+  "checked": false,
+  "note": "Written from Cline's source: task folders in the editor's globalStorage/saoudrizwan.claude-dev and ~/.cline/data/tasks, and 4.x sessions in ~/.cline/data/sessions. The person's text is what <task>, <feedback> or <user_input> holds; tool calls only when recorded as tool calls (3.35+). Not yet checked against real files.",
+  "records": [
+    {
+      "base": "appData",
+      "folder": "User/globalStorage/saoudrizwan.claude-dev/tasks",
+      "fileName": "^api_conversation_history\\.json$",
+      "maxDepth": 1,
+      "container": "json",
+      "session": {
+        "id": [
+          "$dirName"
+        ]
+      },
+      "message": {
+        "role": [
+          "role"
+        ],
+        "user": [
+          "user"
+        ],
+        "assistant": [
+          "assistant"
+        ],
+        "text": [
+          "content"
+        ],
+        "textTags": [
+          "task",
+          "feedback"
+        ],
+        "time": [
+          "ts"
+        ],
+        "usage": {
+          "input": [
+            "metrics.tokens.prompt"
+          ],
+          "output": [
+            "metrics.tokens.completion"
+          ],
+          "cacheRead": [
+            "metrics.tokens.cached"
+          ]
+        },
+        "toolCalls": "content",
+        "toolName": [
+          "name"
+        ],
+        "toolArgs": [
+          "input"
+        ]
+      },
+      "tools": {
+        "write": [
+          "write_to_file"
+        ],
+        "edit": [
+          "replace_in_file",
+          "apply_patch",
+          "editor"
+        ],
+        "read": [
+          "read_file"
+        ],
+        "shell": [
+          "execute_command"
+        ]
+      },
+      "args": {
+        "path": [
+          "path",
+          "absolutePath",
+          "file_path"
+        ],
+        "content": [
+          "content",
+          "new_text"
+        ],
+        "command": [
+          "command"
+        ],
+        "workdir": [
+          "cwd"
+        ]
+      }
+    },
+    {
+      "base": "home",
+      "folder": ".cline/data/tasks",
+      "fileName": "^api_conversation_history\\.json$",
+      "maxDepth": 1,
+      "container": "json",
+      "session": {
+        "id": [
+          "$dirName"
+        ]
+      },
+      "message": {
+        "role": [
+          "role"
+        ],
+        "user": [
+          "user"
+        ],
+        "assistant": [
+          "assistant"
+        ],
+        "text": [
+          "content"
+        ],
+        "textTags": [
+          "task",
+          "feedback"
+        ],
+        "time": [
+          "ts"
+        ],
+        "usage": {
+          "input": [
+            "metrics.tokens.prompt"
+          ],
+          "output": [
+            "metrics.tokens.completion"
+          ],
+          "cacheRead": [
+            "metrics.tokens.cached"
+          ]
+        },
+        "toolCalls": "content",
+        "toolName": [
+          "name"
+        ],
+        "toolArgs": [
+          "input"
+        ]
+      },
+      "tools": {
+        "write": [
+          "write_to_file"
+        ],
+        "edit": [
+          "replace_in_file",
+          "apply_patch",
+          "editor"
+        ],
+        "read": [
+          "read_file"
+        ],
+        "shell": [
+          "execute_command"
+        ]
+      },
+      "args": {
+        "path": [
+          "path",
+          "absolutePath",
+          "file_path"
+        ],
+        "content": [
+          "content",
+          "new_text"
+        ],
+        "command": [
+          "command"
+        ],
+        "workdir": [
+          "cwd"
+        ]
+      }
+    },
+    {
+      "folder": ".cline/data/sessions",
+      "fileName": "^[0-9]{13}_[0-9a-z]{5}\\.messages\\.json$",
+      "maxDepth": 1,
+      "container": "json",
+      "messages": "messages",
+      "session": {
+        "id": [
+          "sessionId",
+          "$dirName"
+        ]
+      },
+      "message": {
+        "role": [
+          "role"
+        ],
+        "user": [
+          "user"
+        ],
+        "assistant": [
+          "assistant"
+        ],
+        "text": [
+          "content"
+        ],
+        "textTags": [
+          "user_input",
+          "user_command"
+        ],
+        "time": [
+          "ts"
+        ],
+        "usage": {
+          "input": [
+            "metrics.inputTokens"
+          ],
+          "output": [
+            "metrics.outputTokens"
+          ],
+          "cacheRead": [
+            "metrics.cacheReadTokens"
+          ]
+        },
+        "toolCalls": "content",
+        "toolName": [
+          "name"
+        ],
+        "toolArgs": [
+          "input"
+        ]
+      },
+      "tools": {
+        "write": [
+          "write_to_file"
+        ],
+        "edit": [
+          "replace_in_file",
+          "apply_patch",
+          "editor"
+        ],
+        "read": [
+          "read_file"
+        ],
+        "shell": [
+          "execute_command"
+        ]
+      },
+      "args": {
+        "path": [
+          "path",
+          "absolutePath",
+          "file_path"
+        ],
+        "content": [
+          "content",
+          "new_text"
+        ],
+        "command": [
+          "command"
+        ],
+        "workdir": [
+          "cwd"
+        ]
+      }
+    }
+  ]
+}

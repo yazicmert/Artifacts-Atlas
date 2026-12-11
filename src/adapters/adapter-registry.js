@@ -6,6 +6,7 @@ import { shellOutputs, codexShellCommand, CODEX_SHELL_TOOLS } from '../provenanc
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
+import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
 import {
@@ -1232,8 +1233,8 @@ export class GenericMacOSAppAdapter {
    * INFERRED tool calls, never project folders or write operations, so they never widen what
    * the scan reads and never make a file look safer to remove (AGENTS.md rule 3).
    */
-  *parseProvenanceSteps({ application, authorizedRoots = [], platformServices, definitions = null }) {
-    const empty = { workspaces: [], sessions: [], operations: [], malformedRecords: [] };
+  *parseProvenanceSteps({ application, authorizedRoots = [], platformServices, definitions = null, shapes = true }) {
+    const empty = { workspaces: [], sessions: [], operations: [], malformedRecords: [], definitionHealth: [] };
     if (!application || !platformServices) return empty;
     const dataDirs = (application.knownDataDirectories || [])
       .map((d) => d.path)
@@ -1246,25 +1247,38 @@ export class GenericMacOSAppAdapter {
     const files = [];
     const claimed = new Set();
     // By definition: the folders it names, inside the application's data folders only
+    // How many files each record kind matched and how many gave a session: a definition whose
+    // files are there but give nothing may describe a format the application has since changed
+    const health = new Map();
     for (const def of defs) {
       def.records.forEach((spec, index) => {
-        const base = path.join(platformServices.homeDir, ...spec.folder);
-        if (!inDataDirs(base) || !isRealDirectory(base)) return;
-        for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
-          if (!inDataDirs(file) || claimed.has(file)) continue;
-          claimed.add(file);
-          // An older file the application already moved to a new one beside it: read that one only
-          if (spec.replacedBy) {
-            const newer = path.join(path.dirname(file), path.basename(file, path.extname(file)) + spec.replacedBy);
-            const nst = fs.lstatSync(newer, { throwIfNoEntry: false });
-            if (newer !== file && nst && nst.isFile()) continue;
+        // From the home folder, or from each of the application's own data folders (an
+        // extension's records inside the editor it runs in)
+        const starts = spec.base === 'appData' ? dataDirs : [platformServices.homeDir];
+        const bases = [];
+        for (const start of starts) for (const folder of spec.folders || [spec.folder]) bases.push(path.join(start, ...folder));
+        for (const base of [...new Set(bases)]) {
+          if (!inDataDirs(base) || !isRealDirectory(base)) continue;
+          for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
+            if (!inDataDirs(file) || claimed.has(file)) continue;
+            claimed.add(file);
+            // An older file the application already moved to a new one beside it: read that one only
+            if (spec.replacedBy) {
+              const newer = path.join(path.dirname(file), path.basename(file, path.extname(file)) + spec.replacedBy);
+              const nst = fs.lstatSync(newer, { throwIfNoEntry: false });
+              if (newer !== file && nst && nst.isFile()) continue;
+            }
+            const key = `${def.id}#${index}`;
+            if (!health.has(key)) health.set(key, { definitionId: def.id, name: def.name, record: index, user: def.source === 'user', checked: def.checked, files: 0, sessions: 0 });
+            health.get(key).files += 1;
+            files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
           }
-          files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
         }
       });
     }
-    // By shape: a .jsonl or .json whose lines look like session records
-    for (const dir of dataDirs) {
+    // By shape: a .jsonl or .json whose lines look like session records (not for an application
+    // with an adapter of its own, which reads its records itself)
+    for (const dir of shapes ? dataDirs : []) {
       for (const file of walkRecordFiles(dir, SHAPE_MAX_DEPTH, (name) => RECORD_FILE.test(name))) {
         if (claimed.has(file)) continue;
         claimed.add(file);
@@ -1281,83 +1295,100 @@ export class GenericMacOSAppAdapter {
       const st = fs.lstatSync(file, { throwIfNoEntry: false });
       if (!st || !st.isFile()) continue;
       const real = platformServices.resolveRealPathSafe(file);
-      let externalId = null;
-      let first = null;
-      let last = null;
-      const calls = [];
+      // A file read in code by a named reader may hold many sessions (a database): its records
+      // are told apart by their session IDs
+      const reader = source.definition && source.definition.container === 'reader' ? RECORD_READERS[source.definition.reader] : null;
+      const many = Boolean(reader && reader.many);
+      const groups = new Map();
+      const groupOf = (key) => {
+        if (!groups.has(key)) groups.set(key, { externalId: many ? key.slice(0, 120) : null, first: null, last: null, calls: [] });
+        return groups.get(key);
+      };
       let line = 0;
       // A file that is never opened (`opaque`): its name is its session's ID, its dates the session's
       const opaque = Boolean(source.definition && source.definition.container === 'opaque');
       if (opaque) {
-        externalId = path.basename(file, path.extname(file)).slice(0, 120);
+        groupOf('').externalId = (source.definition.session.id[0] === '$dirName' ? path.basename(path.dirname(file)) : path.basename(file, path.extname(file))).slice(0, 120);
         line = 1;
       }
       for (const record of opaque ? [] : readRecordFile(file, source, { withText: false })) {
         line += 1;
-        if (!externalId && record.sessionId) externalId = String(record.sessionId).slice(0, 120);
+        const key = many ? String(record.sessionId || '') : '';
+        if (many && !key) continue;
+        const g = groupOf(key);
+        if (!g.externalId && record.sessionId) g.externalId = String(record.sessionId).slice(0, 120);
         const t = Date.parse(record.timestamp || '');
         if (Number.isFinite(t)) {
-          if (first === null || t < first) first = t;
-          if (last === null || t > last) last = t;
+          if (g.first === null || t < g.first) g.first = t;
+          if (g.last === null || t > g.last) g.last = t;
         }
         if (record.type === 'assistant') {
-          for (const block of record.message.content) calls.push({ block, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
+          for (const block of record.message.content) g.calls.push({ block, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
         }
       }
-      if (!line) continue;
-      if (!externalId) externalId = path.basename(file, path.extname(file));
-      const born = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
-      // An opaque file named like one already read is a copy of that conversation (an app that
-      // moved its folder keeps both): one session, whose dates span both; the copy is linked by
-      // the ID in its name
-      if (opaque && sessionsById.has(externalId) && sessionsById.get(externalId).recordSource.kind === 'definition') {
-        const known = sessionsById.get(externalId);
-        if (born < Date.parse(known.startedAt)) known.startedAt = new Date(Math.round(born)).toISOString();
-        if (st.mtimeMs > Date.parse(known.endedAt)) known.endedAt = new Date(Math.round(st.mtimeMs)).toISOString();
-        continue;
+      if (!line || !groups.size) continue;
+      if (recordSource.kind === 'definition') {
+        const h = health.get(`${recordSource.definitionId}#${recordSource.record}`);
+        if (h) h.sessions += groups.size;
       }
-      // Two files that give the same ID are two sessions
-      if (sessionsById.has(externalId)) externalId = `${externalId}:${path.basename(file)}`;
-      const session = createSessionModel({
-        externalSessionId: externalId,
-        applicationId: application.id,
-        workspaceId: null,
-        title: `Session ${externalId.slice(0, 8)}`,
-        startedAt: new Date(Math.round(first ?? born)).toISOString(),
-        endedAt: new Date(Math.round(last ?? st.mtimeMs)).toISOString(),
-        sourcePath: real,
-        adapterId: this.id,
-        operationCount: 0
-      });
-      // Recognised, not verified: the window and the provenance engine say so
-      session.recordSource = recordSource;
-      session.recordUnverified = true;
-      sessionsById.set(externalId, session);
-      for (const { block, time, line: at } of calls) {
-        const operationType = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
-        const raw = typeof block.input.file_path === 'string' ? block.input.file_path : null;
-        const target = raw && path.isAbsolute(raw) ? platformServices.resolveRealPathSafe(raw) : null;
-        session.operationCount += 1;
-        operations.push(
-          createOperationModel({
-            sessionId: session.id,
-            applicationId: application.id,
-            workspaceId: null,
-            sequence: session.operationCount,
-            toolName: String(block.name || 'tool').slice(0, 80),
-            operationType,
-            targetPath: target,
-            timestamp: time,
-            sourceRecordRef: `${real}#${at}`,
-            confidence: ProvenanceConfidence.INFERRED
-          })
-        );
+      const born = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
+      for (const g of groups.values()) {
+        let externalId = g.externalId || path.basename(file, path.extname(file));
+        // A file named like one already read is a copy of that conversation (an app that moved
+        // its folder keeps both, or imported its older files into a database and left them): one
+        // session, whose dates span both; an opaque copy is linked by the ID in its name
+        const known = sessionsById.get(externalId);
+        if ((opaque || reader) && known && known.recordSource.kind === 'definition' && known.recordSource.definitionId === recordSource.definitionId) {
+          const from = g.first ?? born;
+          const to = g.last ?? st.mtimeMs;
+          if (from < Date.parse(known.startedAt)) known.startedAt = new Date(Math.round(from)).toISOString();
+          if (to > Date.parse(known.endedAt)) known.endedAt = new Date(Math.round(to)).toISOString();
+          continue;
+        }
+        // Two files that give the same ID are two sessions
+        if (known) externalId = `${externalId}:${path.basename(file)}`;
+        const session = createSessionModel({
+          externalSessionId: externalId,
+          applicationId: application.id,
+          workspaceId: null,
+          title: `Session ${externalId.slice(0, 8)}`,
+          startedAt: new Date(Math.round(g.first ?? born)).toISOString(),
+          endedAt: new Date(Math.round(g.last ?? st.mtimeMs)).toISOString(),
+          sourcePath: real,
+          adapterId: this.id,
+          operationCount: 0
+        });
+        // Recognised, not verified: the window and the provenance engine say so. A session of a
+        // file that holds many is read again by its key
+        session.recordSource = many ? { ...recordSource, sessionKey: g.externalId } : recordSource;
+        session.recordUnverified = true;
+        sessionsById.set(externalId, session);
+        for (const { block, time, line: at } of g.calls) {
+          const operationType = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
+          const raw = typeof block.input.file_path === 'string' ? block.input.file_path : null;
+          const target = raw && path.isAbsolute(raw) ? platformServices.resolveRealPathSafe(raw) : null;
+          session.operationCount += 1;
+          operations.push(
+            createOperationModel({
+              sessionId: session.id,
+              applicationId: application.id,
+              workspaceId: null,
+              sequence: session.operationCount,
+              toolName: String(block.name || 'tool').slice(0, 80),
+              operationType,
+              targetPath: target,
+              timestamp: time,
+              sourceRecordRef: `${real}#${at}`,
+              confidence: ProvenanceConfidence.INFERRED
+            })
+          );
+        }
       }
       recordsDone += 1;
       recordBytes += st.size;
       yield { recordsDone, recordBytes };
     }
-    return { workspaces: [], sessions: Array.from(sessionsById.values()), operations, malformedRecords: [] };
+    return { workspaces: [], sessions: Array.from(sessionsById.values()), operations, malformedRecords: [], definitionHealth: [...health.values()] };
   }
 }
 

@@ -219,7 +219,24 @@ export const KNOWN_APP_PROFILES = [
   { id: 'continue', ai: true, bundleIdPrefixes: [], names: ['continue'], extraLocations: ['.continue'] },
   { id: 'aider', ai: true, bundleIdPrefixes: [], names: ['aider'], extraLocations: ['.aider'] },
   { id: 'trae', ai: true, bundleIdPrefixes: [], names: ['trae'], extraLocations: ['.trae'] },
-  { id: 'kiro', ai: true, bundleIdPrefixes: [], names: ['kiro'], extraLocations: ['.kiro'] }
+  { id: 'kiro', ai: true, bundleIdPrefixes: [], names: ['kiro'], extraLocations: ['.kiro'] },
+  // Qwen Code keeps everything in ~/.qwen on every system, moved by QWEN_HOME (QwenLM/qwen-code,
+  // packages/core/src/config/storage.ts: os.homedir() joined with '.qwen')
+  { id: 'qwen', ai: true, bundleIdPrefixes: [], names: ['qwen code', 'qwen'], extraLocations: ['.qwen'] },
+  // Cline's command line and its 4.x sessions keep their data in ~/.cline on every system, moved
+  // by CLINE_DIR (cline/cline, sdk/packages/shared/src/storage/paths.ts); in an editor it runs
+  // inside the editor's own folder
+  { id: 'cline', ai: true, bundleIdPrefixes: [], names: ['cline'], extraLocations: ['.cline'] },
+  // OpenCode keeps its database in ~/.local/share/opencode on every system, Windows and macOS
+  // included (anomalyco/opencode, packages/util/src/global-roots.ts: os.homedir() joined with
+  // .local/share unless XDG_DATA_HOME is set)
+  { id: 'opencode', ai: true, bundleIdPrefixes: [], names: ['opencode'], extraLocations: ['.local/share/opencode'] },
+  // Kilo Code 7 and its command line (an OpenCode fork) keep theirs in ~/.local/share/kilo
+  // (Kilo-Org/kilocode, packages/opencode/src/storage/db.ts)
+  { id: 'kilo', ai: true, bundleIdPrefixes: [], names: ['kilo code', 'kilo'], extraLocations: ['.local/share/kilo'] },
+  // Goose uses the XDG layout on macOS and Linux and %APPDATA%\Block\goose\data on Windows
+  // (block/goose, crates/goose/src/config/paths.rs with etcetera's choose_app_strategy)
+  { id: 'goose', ai: true, bundleIdPrefixes: [], names: ['goose'], extraLocations: ['.local/share/goose'], windowsLocations: ['AppData/Roaming/Block/goose'] }
 ];
 
 /** Every location a known application may keep data in, for the given home layout. */
@@ -238,7 +255,8 @@ export function profileDisplayName(profile) {
     gpt4all: 'GPT4All',
     vscode: 'Visual Studio Code',
     copilot: 'GitHub Copilot',
-    gemini: 'Antigravity'
+    gemini: 'Antigravity',
+    opencode: 'OpenCode'
   };
   return special[profile.id] || profile.names[0].replace(/\b[a-z]/g, (c) => c.toUpperCase());
 }

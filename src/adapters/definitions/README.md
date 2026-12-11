@@ -28,6 +28,11 @@ matches your app.
   The AI's replies, tool results and any other field are never read.
 - A file that does not follow the rules below is left out. Settings shows the reason.
   Each file may be at most 64 KB, and at most 50 files are read.
+- A definition also applies to an app that Atlas reads by itself (Claude Code, Cursor,
+  Codex), for records that app's own reader does not know, such as an extension's.
+- When a definition finds files but none of them gives a session, the scan says so:
+  the app may have changed how it keeps its records, and the definition needs
+  updating.
 
 ## Format
 
@@ -83,9 +88,11 @@ Give at least one of these:
 | Key | Meaning |
 | --- | --- |
 | `folder` | A folder inside your home folder, written with `/`. No `..`, no leading `/`, no drive letter. |
+| `folders` | Instead of `folder`: one to six folders, for an app that keeps its records in a different place on each system or version. Those that are not there are skipped. |
+| `base` | Where `folder` starts. `home` (the default) is your home folder. `appData` is each of the app's own data folders, the ones Atlas lists for it, such as `~/Library/Application Support/Code` on a Mac, `%APPDATA%\Code` on Windows or `~/.config/Code` on Linux. Use it for an extension, whose records sit inside the editor it runs in: `"base": "appData", "folder": "User/globalStorage/publisher.extension/tasks"`, with `apps` naming the editors. |
 | `fileName` | A pattern for the file names to read, at most 200 characters. |
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
-| `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). |
+| `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). `reader`: a format Atlas reads in its own code, named by `reader` (see below). |
 | `messages` | For `json` only. The field holding the list of messages. If it is not set, Atlas uses the file itself when it is a list, or its `messages` field. |
 | `replacedBy` | An extension such as `.jsonl`. A file is skipped when a file with the same name and this extension sits beside it, for an app that moved its older files to a new format. |
 | `log` | For `jsonl` only. The file is a log of changes; see below. |
@@ -97,12 +104,35 @@ or binary file. With `"container": "opaque"`:
 
 - Atlas never opens the file.
 - One file is one session. Its ID is the file name without its extension, so `session`
-  must be `{ "id": ["$fileStem"] }`. Its dates are the file's dates.
+  must be `{ "id": ["$fileStem"] }`, or the name of the folder it is in with
+  `{ "id": ["$dirName"] }`. Its dates are the file's dates.
 - `messages`, `log`, `message`, `tools` and `args` are not allowed.
 - Files of the app whose path holds that ID (such as `brain/<id>/plan.md`) are shown
   as likely belonging to the session.
 - When two folders hold a file with the same ID, the first record kind's file is the
   session's record and the other counts as a copy.
+
+### `reader`
+
+Some formats cannot be described field by field: a database that holds many sessions,
+or a log of changes to one object. Atlas reads a few of them in its own code
+(`src/adapters/record-readers.js`), and a definition can name one with
+`"container": "reader"` and `"reader": "<name>"`. The definition then says only where
+the files are (`folder` or `folders`, `base`, `fileName`, `maxDepth`, `replacedBy`);
+`session`, `message`, `messages`, `log`, `tools` and `args` are not allowed.
+
+| `reader` | Reads |
+| --- | --- |
+| `opencode-db` | OpenCode's database (`opencode.db`) and Kilo Code 7's (`kilo.db`): its 2.x and 1.x tables, each session once. One file holds many sessions. |
+| `goose-db` | Goose's `sessions.db`. One file holds many sessions. |
+| `goose-jsonl` | Goose's older `<id>.jsonl` session files. |
+| `vscode-chat` | VS Code's chat sessions, where GitHub Copilot Chat works: `<id>.json` and the `<id>.jsonl` change log. |
+
+A database is opened read-only. Only the fields a reader names are taken from it (the
+person's text, tool names and the arguments Atlas keeps, times, token counts), so the
+AI's text, its thinking and tool results never leave the database. A session found
+both in a database and in an older file the app imported and left beside it is one
+session.
 
 ### `log`
 
@@ -124,7 +154,7 @@ read from those details.
 
 | Key | Meaning |
 | --- | --- |
-| `session.id` | Fields that hold the session ID, tried in order. `$fileStem` means the file name without its extension. |
+| `session.id` | Fields that hold the session ID, tried in order. `$fileStem` means the file name without its extension; `$dirName` the name of the folder the file is in, for an app that keeps each session in a folder of its own (`tasks/<id>/history.json`). |
 | `session.time` | Fields that hold the session's start time. |
 
 ### `message`
@@ -133,6 +163,8 @@ read from those details.
 | --- | --- |
 | `role` | Fields that say who wrote a message. |
 | `user`, `assistant` | The values of `role` that mean the user and the AI. |
+| `textTags` | Up to six tag names. The person's text is then only what those tags hold in a user message (`<task>…</task>`, `<user_input mode="act">…</user_input>`), for an app that wraps it in its own text (environment details, tool results written as text). A message with none of them gives no prompt. |
+| `skip` | Up to eight fields that leave a message out: a field name leaves it out when the field is set at all, and `{ "field": …, "values": [...] }` when it holds one of those values. For messages that carry the user's role but are not the person's (an automatic follow-up, an injected message, another agent's or a subagent's). |
 | `text` | Fields that hold the user's text. |
 | `time` | Fields that hold the message's time. |
 | `cwd` | Fields that hold the folder the message ran in. |

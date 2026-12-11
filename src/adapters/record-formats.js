@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cursorTranscriptRecord } from '../insights/cursor-records.js';
 import { findDefinition } from './app-definitions.js';
+import { RECORD_READERS } from './record-readers.js';
 
 const SNIFF_BYTES = 64 * 1024;
 const SNIFF_LINES = 60;
@@ -334,16 +335,39 @@ function fromChatShape(o, sessionId) {
 /** Cursor's agent transcripts and files written like them; its tool names are mapped there. */
 const fromCursorShape = (o, sessionId) => cursorTranscriptRecord(o, { sessionId });
 
+/**
+ * The person's text in a user message: its text parts, or with `textTags` only what those tags
+ * hold (`<task>…</task>`), so the app's own text around it (environment details, tool results
+ * written as text) is never taken. A text block is read whole only to find the tags.
+ */
+function userTextOf(m, msg) {
+  const raw = msg.text && msg.text.length ? firstPath(m, msg.text) : undefined;
+  if (!msg.textTags) return textOf(raw).trim();
+  const parts = Array.isArray(raw) ? raw.map((p) => textOf([p])) : [textOf(raw)];
+  const found = [];
+  for (const part of parts) {
+    for (const tag of msg.textTags) {
+      const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'g');
+      for (const hit of part.matchAll(re)) if (hit[1].trim()) found.push(hit[1].trim());
+    }
+  }
+  return found.join('\n').trim();
+}
+
+/** A field that is there and says something: not missing, null, false or empty. */
+const isSet = (v) => v !== undefined && v !== null && v !== false && v !== '';
+
 /** One message of a definition's records as a Claude-shaped record, or null. */
 function fromDefinition(m, spec, sessionId, sessionTime) {
   if (!m || typeof m !== 'object') return null;
   const msg = spec.message;
+  if ((msg.skip || []).some((rule) => (rule.values ? rule.values.includes(getPath(m, rule.field)) : isSet(getPath(m, rule.field))))) return null;
   const role = firstPath(m, msg.role);
   const time = isoTime(firstPath(m, msg.time || [])) || sessionTime;
   const cwd = msg.cwd ? firstPath(m, msg.cwd) : undefined;
   const base = { sessionId, timestamp: time, ...(typeof cwd === 'string' && path.isAbsolute(cwd) ? { cwd } : {}) };
   if ((msg.user || []).includes(role)) {
-    const text = textOf(firstPath(m, msg.text || [])).trim();
+    const text = userTextOf(m, msg);
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
   }
   if (!(msg.assistant || []).includes(role)) return null;
@@ -419,6 +443,7 @@ function pickMessage(m, spec, withText) {
     }
   };
   copy(spec.log ? spec.log.messageId : []);
+  copy((msg.skip || []).map((rule) => rule.field));
   copy(msg.role);
   copy(msg.time);
   copy(msg.cwd);
@@ -426,7 +451,7 @@ function pickMessage(m, spec, withText) {
   if ((msg.user || []).includes(role)) {
     // The scan keeps no text: a mark stands in for it so the message still counts, with its time
     if (withText) copy(msg.text);
-    else if (msg.text && msg.text.length && firstPath(m, msg.text) !== undefined) setPath(out, msg.text[0], '-');
+    else if (msg.text && msg.text.length && userTextOf(m, msg)) setPath(out, msg.text[0], msg.textTags ? `<${msg.textTags[0]}>-</${msg.textTags[0]}>` : '-');
   }
   if ((msg.assistant || []).includes(role)) {
     copy(msg.model);
@@ -530,8 +555,10 @@ function readLog(filePath, spec, withText) {
  * @param {{shape?: string, container?: string, definition?: object}} source  from sniffRecordShape, or { definition: recordSpec }
  * @param {{withText?: boolean}} options  false for the scan: no text of any kind is returned
  */
-export function* readRecordFile(filePath, source, { withText = true } = {}) {
+export function* readRecordFile(filePath, source, { withText = true, sessionId = null } = {}) {
   const stem = path.basename(filePath, path.extname(filePath));
+  // An ID from the file's place: its name, or the name of the folder it is in (a task folder)
+  const place = (p) => (p === '$fileStem' ? stem : p === '$dirName' ? path.basename(path.dirname(filePath)) : undefined);
   const emit = function* (record) {
     if (!record) return;
     const failed = record.failedToolIds || [];
@@ -547,8 +574,16 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
     const spec = source.definition;
     // An opaque file is never opened: it names its session and holds nothing Atlas reads
     if (spec.container === 'opaque') return;
+    // A format read in code, by name: only the records of one session when it is asked for
+    if (spec.container === 'reader') {
+      const reader = RECORD_READERS[spec.reader];
+      if (!reader) return;
+      const toolCall = (name, args, opts) => genericToolCall(name, parseArgs(args), opts);
+      for (const record of reader.read(filePath, { withText, sessionId: sessionId || null, toolCall })) yield* emit(record);
+      return;
+    }
     const one = (root, messages) => {
-      const sid = String(spec.session.id.reduce((v, p) => v ?? (p === '$fileStem' ? stem : firstPath(root, [p])), undefined) ?? stem);
+      const sid = String(spec.session.id.reduce((v, p) => v ?? place(p) ?? firstPath(root, [p]), undefined) ?? stem);
       const sessionTime = isoTime(firstPath(root || {}, spec.session.time || []));
       return { sid, sessionTime, messages };
     };
@@ -564,7 +599,7 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
       for (const m of messages) yield* emit(fromDefinition(m, spec, sid, sessionTime));
     } else {
       for (const m of jsonLines(filePath)) {
-        const sid = String(firstPath(m, spec.session.id.filter((p) => p !== '$fileStem')) ?? stem);
+        const sid = String(firstPath(m, spec.session.id.filter((p) => place(p) === undefined)) ?? spec.session.id.map(place).find((v) => v !== undefined) ?? stem);
         yield* emit(fromDefinition(m, spec, sid, null));
       }
     }
@@ -595,5 +630,6 @@ export function recordsOfSession(session, { withText = true, definitions = undef
     const spec = def && def.records[rs.record];
     if (spec) source = { definition: spec };
   }
-  return source ? readRecordFile(session.sourcePath, source, { withText }) : null;
+  // A file that holds many sessions (a database): only this one's records
+  return source ? readRecordFile(session.sourcePath, source, { withText, sessionId: rs.sessionKey || null }) : null;
 }

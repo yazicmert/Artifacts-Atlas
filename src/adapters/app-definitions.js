@@ -60,9 +60,37 @@ function replacedByOf(r, where) {
   return r.replacedBy;
 }
 
+/** The readers record-readers.js has, by name (kept here so this module reads no code of theirs). */
+export const READERS = Object.freeze(['opencode-db', 'goose-db', 'goose-jsonl', 'vscode-chat']);
+
+/** Where a record's folders start: the home folder, or each of the application's own data folders. */
+const BASES = ['home', 'appData'];
+/** Session IDs that come from the file's place: its name without extension, or its folder's name. */
+const PLACE_IDS = ['$fileStem', '$dirName'];
+
+/** Fields that leave a message out: set at all (a field name), or set to one of some values. */
+function skipRules(v, where) {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > 8) fail(where, 'must be a list of at most 8 fields');
+  return v.map((rule, i) => {
+    if (typeof rule === 'string') return { field: field(rule, `${where}[${i}]`, true), values: null };
+    onlyKeys(rule, ['field', 'values'], `${where}[${i}]`);
+    return { field: field(rule.field, `${where}[${i}].field`, true), values: strings(rule.values, `${where}[${i}].values`, { required: true, max: 8 }) };
+  });
+}
+
 function recordSpec(r, where) {
-  onlyKeys(r, ['folder', 'fileName', 'maxDepth', 'container', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
-  const folder = homeFolder(r.folder, `${where}.folder`);
+  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'maxDepth', 'container', 'reader', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
+  // One folder, or a few the application uses on different systems or versions; those not there are skipped
+  if ((r.folder === undefined) === (r.folders === undefined)) fail(where, 'must have either folder or folders');
+  const folders = r.folder !== undefined ? [homeFolder(r.folder, `${where}.folder`)] : null;
+  if (r.folders !== undefined) {
+    if (!Array.isArray(r.folders) || r.folders.length === 0 || r.folders.length > 6) fail(`${where}.folders`, 'must list 1–6 folders');
+  }
+  const allFolders = folders || r.folders.map((f, i) => homeFolder(f, `${where}.folders[${i}]`));
+  const folder = allFolders[0];
+  const base = r.base === undefined ? 'home' : r.base;
+  if (!BASES.includes(base)) fail(`${where}.base`, 'must be "home" or "appData"');
   if (typeof r.fileName !== 'string' || !r.fileName || r.fileName.length > 200) fail(`${where}.fileName`, 'must be a pattern of at most 200 characters');
   let fileName;
   try {
@@ -74,13 +102,20 @@ function recordSpec(r, where) {
   if (/\([^)]*[+*][^)]*\)[+*{]/.test(r.fileName)) fail(`${where}.fileName`, 'must not repeat a repeated group');
   const maxDepth = r.maxDepth === undefined ? 3 : r.maxDepth;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 8) fail(`${where}.maxDepth`, 'must be a whole number from 0 to 8');
-  if (!['jsonl', 'json', 'opaque'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json" or "opaque"');
+  if (!['jsonl', 'json', 'opaque', 'reader'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json", "opaque" or "reader"');
+  // A format Atlas reads in code (record-readers.js), named here; the definition says only where
+  if (r.container === 'reader') {
+    for (const k of ['messages', 'log', 'session', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not used with a "reader": it reads its format itself');
+    if (!READERS.includes(r.reader)) fail(`${where}.reader`, `must be one of ${READERS.join(', ')}`);
+    return Object.freeze({ folder, folders: allFolders, base, fileName, maxDepth, container: 'reader', reader: r.reader, messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [], time: [] }, message: null, tools: null, args: null });
+  }
+  if (r.reader !== undefined) fail(`${where}.reader`, 'is only for the "reader" container');
   // A file whose contents are never read: one file is one session, named by the file
   if (r.container === 'opaque') {
     for (const k of ['messages', 'log', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not read from an "opaque" file');
     onlyKeys(r.session, ['id'], `${where}.session`);
-    if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || r.session.id[0] !== '$fileStem') fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"]');
-    return Object.freeze({ folder, fileName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: ['$fileStem'], time: [] }, message: null, tools: null, args: null });
+    if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || !PLACE_IDS.includes(r.session.id[0])) fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"] or ["$dirName"]');
+    return Object.freeze({ folder, folders: allFolders, base, fileName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [r.session.id[0]], time: [] }, message: null, tools: null, args: null });
   }
   if (r.container === 'jsonl' && r.messages !== undefined) fail(`${where}.messages`, 'is only for "json" files');
   replacedByOf(r, where);
@@ -100,8 +135,8 @@ function recordSpec(r, where) {
   }
   onlyKeys(r.session, ['id', 'time'], `${where}.session`);
   const sessionIdFields = strings(r.session.id, `${where}.session.id`, { required: true, max: 4 });
-  for (const f of sessionIdFields) if (f !== '$fileStem') field(f, `${where}.session.id`);
-  onlyKeys(r.message, ['role', 'user', 'assistant', 'text', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
+  for (const f of sessionIdFields) if (!PLACE_IDS.includes(f)) field(f, `${where}.session.id`);
+  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'textTags', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
   const m = r.message;
   const fields = (v, w, required) => {
     const list = strings(v, w, { required, max: 6 });
@@ -112,6 +147,11 @@ function recordSpec(r, where) {
     role: fields(m.role, `${where}.message.role`, true),
     user: strings(m.user, `${where}.message.user`, { required: true, max: 6 }),
     assistant: strings(m.assistant, `${where}.message.assistant`, { required: true, max: 6 }),
+    // A message with any of these fields set is not the person's, or not the main session's
+    // (an automatic follow-up, an injected message, a subagent's): it is left out
+    skip: skipRules(m.skip, `${where}.message.skip`),
+    // The person's text is only what these tags hold (an app that wraps it among its own text)
+    textTags: strings(m.textTags, `${where}.message.textTags`, { max: 6, pattern: /^[A-Za-z][A-Za-z0-9_-]{0,30}$/ }) || null,
     text: fields(m.text, `${where}.message.text`, false) || [],
     time: fields(m.time, `${where}.message.time`, false) || [],
     cwd: fields(m.cwd, `${where}.message.cwd`, false),
@@ -154,6 +194,8 @@ function recordSpec(r, where) {
   }
   return Object.freeze({
     folder,
+    folders: allFolders,
+    base,
     fileName,
     maxDepth,
     container: r.container,
@@ -296,6 +338,10 @@ export function describeDefinition(d) {
     apps: d.apps,
     names: d.names,
     bundleIds: d.bundleIds,
-    records: d.records.map((r) => ({ folder: ['~', ...r.folder].join('/'), container: r.container }))
+    records: d.records.map((r) => ({
+      folder: [r.base === 'appData' ? '<app data>' : '~', ...r.folder].join('/'),
+      folders: r.folders.map((f) => [r.base === 'appData' ? '<app data>' : '~', ...f].join('/')),
+      container: r.container
+    }))
   };
 }

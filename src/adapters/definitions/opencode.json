@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "opencode",
+  "name": "OpenCode",
+  "apps": [
+    "opencode"
+  ],
+  "checked": false,
+  "note": "Written from OpenCode's source (anomalyco/opencode): its database in ~/.local/share/opencode on every system, with the 2.x tables and the 1.x tables 2.x copies and leaves (a session in both is read once), read by Atlas's opencode-db reader. The JSON files of 1.1 and earlier are not read. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".local/share/opencode",
+      "fileName": "^opencode(-[A-Za-z0-9._-]+)?\\.db$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "opencode-db"
+    }
+  ]
+}

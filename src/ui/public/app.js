@@ -1199,8 +1199,12 @@ function renderScanNoticesBanner(state) {
   const notices = [];
 
   if (state.application && !state.application.isSupportedAIApp) {
+    // Sessions recognised from records the app keeps (a definition or a known shape): likely, not verified
+    const recognised = state.scan.recognisedSessionCount || 0;
     notices.push(
-      `Files are linked to ${state.application.name} as a whole. Linking them to individual sessions is not available for this app.`
+      recognised > 0
+        ? `${pluralize(recognised, 'session')} of ${state.application.name} ${recognised === 1 ? 'was' : 'were'} recognised from the records it keeps. Their links are likely, not verified; other files are linked to ${state.application.name} as a whole.`
+        : `Files are linked to ${state.application.name} as a whole: no session records of it were recognised. If it keeps its conversations in files, a definition can tell Atlas where and how (Settings → Session records of other apps).`
     );
   }
   if (state.application && (state.application.unreadableContainers || []).length > 0) {
@@ -1226,6 +1230,13 @@ function renderScanNoticesBanner(state) {
   if (state.scan.onlineOnly?.fileCount > 0) {
     notices.push(
       `${pluralize(state.scan.onlineOnly.fileCount, 'file')} (${formatBytes(state.scan.onlineOnly.bytes)}) ${state.scan.onlineOnly.fileCount === 1 ? 'is' : 'are'} stored online only, for example by OneDrive. ${state.scan.onlineOnly.fileCount === 1 ? 'It takes' : 'They take'} no space on this disk, so ${state.scan.onlineOnly.fileCount === 1 ? 'it is' : 'they are'} counted as 0 bytes, never read (reading would download ${state.scan.onlineOnly.fileCount === 1 ? 'it' : 'them'}) and not offered for cleanup.`
+    );
+  }
+  // A definition whose files are there but give no session: the app may keep them another way now
+  const staleDefinitions = [...new Set((state.scan.definitionHealth || []).filter((h) => h.stale).map((h) => h.name))];
+  if (staleDefinitions.length) {
+    notices.push(
+      `Session records of ${staleDefinitions.join(', ')} were found but none could be read. The app may have changed how it keeps them. Its files are still listed; Settings → Session records of other apps shows the definition, and Collect Diagnostics there gives the shape of the records it knows (field names only) to report it.`
     );
   }
   if (state.scan.bulkFolderCount > 0) {
