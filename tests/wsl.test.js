@@ -200,8 +200,12 @@ test('WSL7. A real WSL home: sessions, links and kinds as on a Mac', { skip: pro
     const transcript = state.artifacts.find((a) => a.canonicalPath === session.sourcePath);
     assert.equal(transcript.artifactType, 'SESSION_HISTORY');
     assert.ok(transcript.physicalInodeKey.startsWith(root.toLowerCase()));
-    // Nothing outside the app's own folder was listed
-    assert.ok(state.artifacts.every((a) => !a.canonicalPath.toLowerCase().startsWith(root.toLowerCase()) || a.canonicalPath.toLowerCase().includes('\\.claude\\')));
+    // Nothing else of the distribution was listed: the app's own folder and the files its sessions recorded writing
+    const written = new Set(state.operations.filter((o) => o.operationType === 'WRITE').map((o) => o.targetPath.toLowerCase()));
+    const stray = state.artifacts
+      .map((a) => a.canonicalPath.toLowerCase())
+      .filter((p) => p.startsWith(root.toLowerCase()) && !p.includes('\\.claude\\') && !written.has(p));
+    assert.deepEqual(stray, []);
   } finally {
     claude.sqliteStore.close();
   }
