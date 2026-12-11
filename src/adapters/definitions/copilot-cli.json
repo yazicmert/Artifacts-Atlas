@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "copilot-cli",
+  "name": "GitHub Copilot CLI",
+  "apps": ["copilot"],
+  "checked": false,
+  "note": "Written from the session event schema and code in @github/copilot 1.0.63 (session-state/<id>/events.jsonl); later versions ship native code and are assumed unchanged. Only the person's prompts and the tool calls are read; automatic follow-ups, injected and subagent messages are left out. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".copilot/session-state",
+      "fileName": "^events\\.jsonl$",
+      "maxDepth": 1,
+      "container": "jsonl",
+      "session": { "id": ["$dirName"] },
+      "message": {
+        "role": ["type"],
+        "user": ["user.message"],
+        "assistant": ["assistant.message"],
+        "skip": ["agentId", "data.isAutopilotContinuation", "data.source", "data.parentToolCallId"],
+        "text": ["data.content"],
+        "time": ["timestamp"],
+        "model": ["data.model"],
+        "toolCalls": "data.toolRequests",
+        "toolName": ["name"],
+        "toolArgs": ["arguments"]
+      },
+      "tools": { "write": ["create"], "edit": ["edit", "apply_patch"], "read": ["view"], "shell": ["bash", "powershell"] },
+      "args": { "path": ["path"], "content": ["file_text", "new_str"], "command": ["command"] }
+    }
+  ]
+}

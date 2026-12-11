@@ -219,7 +219,10 @@ export const KNOWN_APP_PROFILES = [
   { id: 'continue', ai: true, bundleIdPrefixes: [], names: ['continue'], extraLocations: ['.continue'] },
   { id: 'aider', ai: true, bundleIdPrefixes: [], names: ['aider'], extraLocations: ['.aider'] },
   { id: 'trae', ai: true, bundleIdPrefixes: [], names: ['trae'], extraLocations: ['.trae'] },
-  { id: 'kiro', ai: true, bundleIdPrefixes: [], names: ['kiro'], extraLocations: ['.kiro'] }
+  { id: 'kiro', ai: true, bundleIdPrefixes: [], names: ['kiro'], extraLocations: ['.kiro'] },
+  // Qwen Code keeps everything in ~/.qwen on every system, moved by QWEN_HOME (QwenLM/qwen-code,
+  // packages/core/src/config/storage.ts: os.homedir() joined with '.qwen')
+  { id: 'qwen', ai: true, bundleIdPrefixes: [], names: ['qwen code', 'qwen'], extraLocations: ['.qwen'] }
 ];
 
 /** Every location a known application may keep data in, for the given home layout. */

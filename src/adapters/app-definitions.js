@@ -65,6 +65,17 @@ const BASES = ['home', 'appData'];
 /** Session IDs that come from the file's place: its name without extension, or its folder's name. */
 const PLACE_IDS = ['$fileStem', '$dirName'];
 
+/** Fields that leave a message out: set at all (a field name), or set to one of some values. */
+function skipRules(v, where) {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > 8) fail(where, 'must be a list of at most 8 fields');
+  return v.map((rule, i) => {
+    if (typeof rule === 'string') return { field: field(rule, `${where}[${i}]`, true), values: null };
+    onlyKeys(rule, ['field', 'values'], `${where}[${i}]`);
+    return { field: field(rule.field, `${where}[${i}].field`, true), values: strings(rule.values, `${where}[${i}].values`, { required: true, max: 8 }) };
+  });
+}
+
 function recordSpec(r, where) {
   onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'maxDepth', 'container', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
   // One folder, or a few the application uses on different systems or versions; those not there are skipped
@@ -115,7 +126,7 @@ function recordSpec(r, where) {
   onlyKeys(r.session, ['id', 'time'], `${where}.session`);
   const sessionIdFields = strings(r.session.id, `${where}.session.id`, { required: true, max: 4 });
   for (const f of sessionIdFields) if (!PLACE_IDS.includes(f)) field(f, `${where}.session.id`);
-  onlyKeys(r.message, ['role', 'user', 'assistant', 'text', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
+  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
   const m = r.message;
   const fields = (v, w, required) => {
     const list = strings(v, w, { required, max: 6 });
@@ -126,6 +137,9 @@ function recordSpec(r, where) {
     role: fields(m.role, `${where}.message.role`, true),
     user: strings(m.user, `${where}.message.user`, { required: true, max: 6 }),
     assistant: strings(m.assistant, `${where}.message.assistant`, { required: true, max: 6 }),
+    // A message with any of these fields set is not the person's, or not the main session's
+    // (an automatic follow-up, an injected message, a subagent's): it is left out
+    skip: skipRules(m.skip, `${where}.message.skip`),
     text: fields(m.text, `${where}.message.text`, false) || [],
     time: fields(m.time, `${where}.message.time`, false) || [],
     cwd: fields(m.cwd, `${where}.message.cwd`, false),

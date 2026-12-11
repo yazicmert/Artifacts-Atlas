@@ -208,3 +208,85 @@ test('Shipped definitions: Windsurf and LM Studio conversations are never opened
     }
   }
 });
+
+test('Shipped definitions: GitHub Copilot CLI (session event schema of @github/copilot)', () => {
+  const sid = '7c9e6679-7425-40de-944b-e07fc1f9fake';
+  const ev = (n, type, data, extra = {}) => ({ id: `e${n}`, timestamp: `2026-12-11T09:00:0${n}.000Z`, parentId: n ? `e${n - 1}` : null, type, data, ...extra });
+  const lines = [
+    ev(0, 'session.start', { sessionId: sid, startTime: '2026-12-11T09:00:00.000Z', context: { cwd: '/Users/alex/code/demo' } }),
+    ev(1, 'user.message', { content: 'Create hello.txt that says hi', transformedContent: 'COPILOT_WRAPPED_TEXT' }),
+    ev(2, 'assistant.message', { messageId: 'm1', model: 'fake-model-1', content: 'COPILOT_REPLY', reasoningText: 'COPILOT_THINKING', toolRequests: [{ toolCallId: 'c1', name: 'create', arguments: { path: '/Users/alex/code/demo/hello.txt', file_text: 'hi\n' } }] }),
+    ev(3, 'tool.execution_complete', { toolCallId: 'c1', success: true, result: { content: 'COPILOT_TOOL_RESULT' } }),
+    // Not the person's: an automatic follow-up, an injected message, a subagent's
+    ev(4, 'user.message', { content: 'AUTOPILOT_TEXT', isAutopilotContinuation: true }),
+    ev(5, 'user.message', { content: 'INJECTED_TEXT', source: 'skill-pdf' }),
+    ev(6, 'user.message', { content: 'SUBAGENT_TEXT' }, { agentId: 'sub-1' }),
+    ev(7, 'assistant.message', { messageId: 'm2', content: 'COPILOT_REPLY', toolRequests: [{ toolCallId: 'c2', name: 'bash', arguments: { command: 'ls' } }] }, { agentId: 'sub-1' })
+  ];
+  const { root, file } = sample(`.copilot/session-state/${sid}/events.jsonl`, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  try {
+    const { records } = recordsOf('copilot-cli', file);
+    assert.deepEqual(records.map((r) => r.type), ['user', 'assistant']);
+    assert.ok(records.every((r) => r.sessionId === sid));
+    assert.equal(records[0].message.content, 'Create hello.txt that says hi');
+    assert.equal(records[1].message.content[0].name, 'Write');
+    assert.equal(records[1].message.content[0].input.file_path, '/Users/alex/code/demo/hello.txt');
+    const shown = JSON.stringify(records);
+    for (const text of ['COPILOT_WRAPPED_TEXT', 'COPILOT_REPLY', 'COPILOT_THINKING', 'COPILOT_TOOL_RESULT', 'AUTOPILOT_TEXT', 'INJECTED_TEXT', 'SUBAGENT_TEXT']) assert.ok(!shown.includes(text), text);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Shipped definitions: Qwen Code, current and older records (QwenLM/qwen-code)', () => {
+  const sid = '3f2b8c1e-0000-4000-8000-00000000fa4e';
+  const base = (n, type, extra) => ({ uuid: `u${n}`, parentUuid: n ? `u${n - 1}` : null, sessionId: sid, timestamp: `2026-12-11T09:00:0${n}.000Z`, type, cwd: '/Users/alex/code/demo', ...extra });
+  const lines = [
+    base(0, 'user', { provenance: 'real_user', message: { role: 'user', parts: [{ text: 'EXPANDED_FILE_TEXT' }] }, systemPayload: { displayText: 'Create hello.txt that says hi', hookContext: 'HOOK_TEXT' } }),
+    base(1, 'assistant', {
+      provenance: 'assistant_output',
+      model: 'fake-model-1',
+      message: { role: 'model', parts: [{ text: 'QWEN_THINKING', thought: true }, { functionCall: { id: 'c1', name: 'write_file', args: { file_path: '/Users/alex/code/demo/hello.txt', content: 'hi\n' } } }] },
+      usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 20, cachedContentTokenCount: 100 }
+    }),
+    base(2, 'tool_result', { provenance: 'tool_result', message: { role: 'user', parts: [{ functionResponse: { id: 'c1', response: { output: 'QWEN_TOOL_RESULT' } } }] }, toolCallResult: { callId: 'c1', status: 'success' } }),
+    base(3, 'assistant', { provenance: 'assistant_output', message: { role: 'model', parts: [{ text: 'QWEN_REPLY' }] } }),
+    // Not the person's prompts
+    base(4, 'user', { subtype: 'agent_message', message: { role: 'user', parts: [{ text: 'AGENT_MESSAGE_TEXT' }] } }),
+    base(5, 'user', { provenance: 'mod_prompt', message: { role: 'user', parts: [{ text: 'MOD_TEXT' }] } }),
+    // An older record with no provenance is the person's
+    base(6, 'user', { message: { role: 'user', parts: [{ text: 'Now add a README' }] } })
+  ];
+  const cur = sample(`.qwen/projects/-Users-alex-code-demo/chats/${sid}.jsonl`, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const old = sample(
+    '.qwen/tmp/0123abcd/chats/session-2025-08-01T10-00-3f2b8c1e.json',
+    JSON.stringify({
+      sessionId: 'old-qwen-1',
+      startTime: '2025-08-01T10:00:00.000Z',
+      messages: [
+        { id: 'a', timestamp: '2025-08-01T10:00:00.000Z', type: 'user', content: 'Explain the project' },
+        { id: 'b', timestamp: '2025-08-01T10:00:05.000Z', type: 'qwen', content: 'QWEN_OLD_REPLY', toolCalls: [{ id: 't', name: 'read_file', args: { absolute_path: '/Users/alex/code/demo/README.md' }, result: 'QWEN_OLD_RESULT', status: 'success' }] }
+      ]
+    })
+  );
+  try {
+    const { records } = recordsOf('qwen-code', cur.file);
+    assert.deepEqual(records.map((r) => r.type), ['user', 'assistant', 'user']);
+    assert.equal(records[0].message.content, 'Create hello.txt that says hi');
+    assert.equal(records[0].cwd, '/Users/alex/code/demo');
+    assert.equal(records[1].message.content[0].name, 'Write');
+    assert.deepEqual(records[1].message.usage, { input_tokens: 20, output_tokens: 20, cache_read_input_tokens: 100 });
+    assert.equal(records[2].message.content, 'Now add a README');
+    const shown = JSON.stringify(records);
+    for (const text of ['EXPANDED_FILE_TEXT', 'HOOK_TEXT', 'QWEN_THINKING', 'QWEN_TOOL_RESULT', 'QWEN_REPLY', 'AGENT_MESSAGE_TEXT', 'MOD_TEXT']) assert.ok(!shown.includes(text), text);
+
+    const older = recordsOf('qwen-code', old.file).records;
+    assert.deepEqual(older.map((r) => r.type), ['user', 'assistant']);
+    assert.equal(older[0].sessionId, 'old-qwen-1');
+    assert.equal(older[1].message.content[0].name, 'Read');
+    assert.ok(!JSON.stringify(older).includes('QWEN_OLD'));
+  } finally {
+    fs.rmSync(cur.root, { recursive: true, force: true });
+    fs.rmSync(old.root, { recursive: true, force: true });
+  }
+});

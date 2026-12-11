@@ -141,6 +141,7 @@ read from those details.
 | --- | --- |
 | `role` | Fields that say who wrote a message. |
 | `user`, `assistant` | The values of `role` that mean the user and the AI. |
+| `skip` | Up to eight fields that leave a message out: a field name leaves it out when the field is set at all, and `{ "field": …, "values": [...] }` when it holds one of those values. For messages that carry the user's role but are not the person's (an automatic follow-up, an injected message, another agent's or a subagent's). |
 | `text` | Fields that hold the user's text. |
 | `time` | Fields that hold the message's time. |
 | `cwd` | Fields that hold the folder the message ran in. |

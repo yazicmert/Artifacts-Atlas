@@ -334,10 +334,14 @@ function fromChatShape(o, sessionId) {
 /** Cursor's agent transcripts and files written like them; its tool names are mapped there. */
 const fromCursorShape = (o, sessionId) => cursorTranscriptRecord(o, { sessionId });
 
+/** A field that is there and says something: not missing, null, false or empty. */
+const isSet = (v) => v !== undefined && v !== null && v !== false && v !== '';
+
 /** One message of a definition's records as a Claude-shaped record, or null. */
 function fromDefinition(m, spec, sessionId, sessionTime) {
   if (!m || typeof m !== 'object') return null;
   const msg = spec.message;
+  if ((msg.skip || []).some((rule) => (rule.values ? rule.values.includes(getPath(m, rule.field)) : isSet(getPath(m, rule.field))))) return null;
   const role = firstPath(m, msg.role);
   const time = isoTime(firstPath(m, msg.time || [])) || sessionTime;
   const cwd = msg.cwd ? firstPath(m, msg.cwd) : undefined;
@@ -419,6 +423,7 @@ function pickMessage(m, spec, withText) {
     }
   };
   copy(spec.log ? spec.log.messageId : []);
+  copy((msg.skip || []).map((rule) => rule.field));
   copy(msg.role);
   copy(msg.time);
   copy(msg.cwd);
