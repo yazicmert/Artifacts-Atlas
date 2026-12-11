@@ -1228,6 +1228,13 @@ function renderScanNoticesBanner(state) {
       `${pluralize(state.scan.onlineOnly.fileCount, 'file')} (${formatBytes(state.scan.onlineOnly.bytes)}) ${state.scan.onlineOnly.fileCount === 1 ? 'is' : 'are'} stored online only, for example by OneDrive. ${state.scan.onlineOnly.fileCount === 1 ? 'It takes' : 'They take'} no space on this disk, so ${state.scan.onlineOnly.fileCount === 1 ? 'it is' : 'they are'} counted as 0 bytes, never read (reading would download ${state.scan.onlineOnly.fileCount === 1 ? 'it' : 'them'}) and not offered for cleanup.`
     );
   }
+  // A definition whose files are there but give no session: the app may keep them another way now
+  const staleDefinitions = [...new Set((state.scan.definitionHealth || []).filter((h) => h.stale).map((h) => h.name))];
+  if (staleDefinitions.length) {
+    notices.push(
+      `Session records of ${staleDefinitions.join(', ')} were found but none could be read. The app may have changed how it keeps them. Its files are still listed; Settings → Session records of other apps shows the definition, and Collect Diagnostics there gives the shape of the records it knows (field names only) to report it.`
+    );
+  }
   if (state.scan.bulkFolderCount > 0) {
     notices.push(
       `${pluralize(state.scan.bulkFolderCount, 'dependency or Git folder')} ${state.scan.bulkFolderCount === 1 ? 'was' : 'were'} measured as a whole (Dependencies & Git on the map). They are never cleaned up from here.`

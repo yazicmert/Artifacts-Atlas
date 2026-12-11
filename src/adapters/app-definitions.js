@@ -60,9 +60,23 @@ function replacedByOf(r, where) {
   return r.replacedBy;
 }
 
+/** Where a record's folders start: the home folder, or each of the application's own data folders. */
+const BASES = ['home', 'appData'];
+/** Session IDs that come from the file's place: its name without extension, or its folder's name. */
+const PLACE_IDS = ['$fileStem', '$dirName'];
+
 function recordSpec(r, where) {
-  onlyKeys(r, ['folder', 'fileName', 'maxDepth', 'container', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
-  const folder = homeFolder(r.folder, `${where}.folder`);
+  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'maxDepth', 'container', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
+  // One folder, or a few the application uses on different systems or versions; those not there are skipped
+  if ((r.folder === undefined) === (r.folders === undefined)) fail(where, 'must have either folder or folders');
+  const folders = r.folder !== undefined ? [homeFolder(r.folder, `${where}.folder`)] : null;
+  if (r.folders !== undefined) {
+    if (!Array.isArray(r.folders) || r.folders.length === 0 || r.folders.length > 6) fail(`${where}.folders`, 'must list 1–6 folders');
+  }
+  const allFolders = folders || r.folders.map((f, i) => homeFolder(f, `${where}.folders[${i}]`));
+  const folder = allFolders[0];
+  const base = r.base === undefined ? 'home' : r.base;
+  if (!BASES.includes(base)) fail(`${where}.base`, 'must be "home" or "appData"');
   if (typeof r.fileName !== 'string' || !r.fileName || r.fileName.length > 200) fail(`${where}.fileName`, 'must be a pattern of at most 200 characters');
   let fileName;
   try {
@@ -79,8 +93,8 @@ function recordSpec(r, where) {
   if (r.container === 'opaque') {
     for (const k of ['messages', 'log', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not read from an "opaque" file');
     onlyKeys(r.session, ['id'], `${where}.session`);
-    if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || r.session.id[0] !== '$fileStem') fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"]');
-    return Object.freeze({ folder, fileName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: ['$fileStem'], time: [] }, message: null, tools: null, args: null });
+    if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || !PLACE_IDS.includes(r.session.id[0])) fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"] or ["$dirName"]');
+    return Object.freeze({ folder, folders: allFolders, base, fileName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [r.session.id[0]], time: [] }, message: null, tools: null, args: null });
   }
   if (r.container === 'jsonl' && r.messages !== undefined) fail(`${where}.messages`, 'is only for "json" files');
   replacedByOf(r, where);
@@ -100,7 +114,7 @@ function recordSpec(r, where) {
   }
   onlyKeys(r.session, ['id', 'time'], `${where}.session`);
   const sessionIdFields = strings(r.session.id, `${where}.session.id`, { required: true, max: 4 });
-  for (const f of sessionIdFields) if (f !== '$fileStem') field(f, `${where}.session.id`);
+  for (const f of sessionIdFields) if (!PLACE_IDS.includes(f)) field(f, `${where}.session.id`);
   onlyKeys(r.message, ['role', 'user', 'assistant', 'text', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
   const m = r.message;
   const fields = (v, w, required) => {
@@ -154,6 +168,8 @@ function recordSpec(r, where) {
   }
   return Object.freeze({
     folder,
+    folders: allFolders,
+    base,
     fileName,
     maxDepth,
     container: r.container,
@@ -296,6 +312,10 @@ export function describeDefinition(d) {
     apps: d.apps,
     names: d.names,
     bundleIds: d.bundleIds,
-    records: d.records.map((r) => ({ folder: ['~', ...r.folder].join('/'), container: r.container }))
+    records: d.records.map((r) => ({
+      folder: [r.base === 'appData' ? '<app data>' : '~', ...r.folder].join('/'),
+      folders: r.folders.map((f) => [r.base === 'appData' ? '<app data>' : '~', ...f].join('/')),
+      container: r.container
+    }))
   };
 }

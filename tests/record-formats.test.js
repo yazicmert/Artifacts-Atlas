@@ -286,7 +286,7 @@ test("The user's own definitions: read from Atlas's data folder, replace a shipp
     let list = await (await fetch(`${url}/api/definitions`, { headers })).json();
     assert.deepEqual(list.definitions.map((d) => [d.id, d.source]), [['antigravity', 'builtin'], ['gemini-cli', 'builtin']]);
     assert.deepEqual(list.definitions[0].records.map((r) => r.container), ['opaque', 'opaque', 'opaque']);
-    assert.deepEqual(list.definitions[1].records, [{ folder: '~/.gemini/tmp', container: 'jsonl' }, { folder: '~/.gemini/tmp', container: 'json' }]);
+    assert.deepEqual(list.definitions[1].records, [{ folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'jsonl' }, { folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'json' }]);
 
     // The folder is made on first use, with the format's description
     const opened = await (await fetch(`${url}/api/definitions/reveal`, { method: 'POST', headers, body: '{}' })).json();

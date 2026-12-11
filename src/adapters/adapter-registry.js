@@ -1232,8 +1232,8 @@ export class GenericMacOSAppAdapter {
    * INFERRED tool calls, never project folders or write operations, so they never widen what
    * the scan reads and never make a file look safer to remove (AGENTS.md rule 3).
    */
-  *parseProvenanceSteps({ application, authorizedRoots = [], platformServices, definitions = null }) {
-    const empty = { workspaces: [], sessions: [], operations: [], malformedRecords: [] };
+  *parseProvenanceSteps({ application, authorizedRoots = [], platformServices, definitions = null, shapes = true }) {
+    const empty = { workspaces: [], sessions: [], operations: [], malformedRecords: [], definitionHealth: [] };
     if (!application || !platformServices) return empty;
     const dataDirs = (application.knownDataDirectories || [])
       .map((d) => d.path)
@@ -1246,25 +1246,38 @@ export class GenericMacOSAppAdapter {
     const files = [];
     const claimed = new Set();
     // By definition: the folders it names, inside the application's data folders only
+    // How many files each record kind matched and how many gave a session: a definition whose
+    // files are there but give nothing may describe a format the application has since changed
+    const health = new Map();
     for (const def of defs) {
       def.records.forEach((spec, index) => {
-        const base = path.join(platformServices.homeDir, ...spec.folder);
-        if (!inDataDirs(base) || !isRealDirectory(base)) return;
-        for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
-          if (!inDataDirs(file) || claimed.has(file)) continue;
-          claimed.add(file);
-          // An older file the application already moved to a new one beside it: read that one only
-          if (spec.replacedBy) {
-            const newer = path.join(path.dirname(file), path.basename(file, path.extname(file)) + spec.replacedBy);
-            const nst = fs.lstatSync(newer, { throwIfNoEntry: false });
-            if (newer !== file && nst && nst.isFile()) continue;
+        // From the home folder, or from each of the application's own data folders (an
+        // extension's records inside the editor it runs in)
+        const starts = spec.base === 'appData' ? dataDirs : [platformServices.homeDir];
+        const bases = [];
+        for (const start of starts) for (const folder of spec.folders || [spec.folder]) bases.push(path.join(start, ...folder));
+        for (const base of [...new Set(bases)]) {
+          if (!inDataDirs(base) || !isRealDirectory(base)) continue;
+          for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
+            if (!inDataDirs(file) || claimed.has(file)) continue;
+            claimed.add(file);
+            // An older file the application already moved to a new one beside it: read that one only
+            if (spec.replacedBy) {
+              const newer = path.join(path.dirname(file), path.basename(file, path.extname(file)) + spec.replacedBy);
+              const nst = fs.lstatSync(newer, { throwIfNoEntry: false });
+              if (newer !== file && nst && nst.isFile()) continue;
+            }
+            const key = `${def.id}#${index}`;
+            if (!health.has(key)) health.set(key, { definitionId: def.id, name: def.name, record: index, user: def.source === 'user', checked: def.checked, files: 0, sessions: 0 });
+            health.get(key).files += 1;
+            files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
           }
-          files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
         }
       });
     }
-    // By shape: a .jsonl or .json whose lines look like session records
-    for (const dir of dataDirs) {
+    // By shape: a .jsonl or .json whose lines look like session records (not for an application
+    // with an adapter of its own, which reads its records itself)
+    for (const dir of shapes ? dataDirs : []) {
       for (const file of walkRecordFiles(dir, SHAPE_MAX_DEPTH, (name) => RECORD_FILE.test(name))) {
         if (claimed.has(file)) continue;
         claimed.add(file);
@@ -1289,7 +1302,7 @@ export class GenericMacOSAppAdapter {
       // A file that is never opened (`opaque`): its name is its session's ID, its dates the session's
       const opaque = Boolean(source.definition && source.definition.container === 'opaque');
       if (opaque) {
-        externalId = path.basename(file, path.extname(file)).slice(0, 120);
+        externalId = (source.definition.session.id[0] === '$dirName' ? path.basename(path.dirname(file)) : path.basename(file, path.extname(file))).slice(0, 120);
         line = 1;
       }
       for (const record of opaque ? [] : readRecordFile(file, source, { withText: false })) {
@@ -1305,6 +1318,10 @@ export class GenericMacOSAppAdapter {
         }
       }
       if (!line) continue;
+      if (recordSource.kind === 'definition') {
+        const h = health.get(`${recordSource.definitionId}#${recordSource.record}`);
+        if (h) h.sessions += 1;
+      }
       if (!externalId) externalId = path.basename(file, path.extname(file));
       const born = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
       // An opaque file named like one already read is a copy of that conversation (an app that
@@ -1357,7 +1374,7 @@ export class GenericMacOSAppAdapter {
       recordBytes += st.size;
       yield { recordsDone, recordBytes };
     }
-    return { workspaces: [], sessions: Array.from(sessionsById.values()), operations, malformedRecords: [] };
+    return { workspaces: [], sessions: Array.from(sessionsById.values()), operations, malformedRecords: [], definitionHealth: [...health.values()] };
   }
 }
 

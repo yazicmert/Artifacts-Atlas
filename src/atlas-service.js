@@ -39,7 +39,7 @@ import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { recordsOfSession } from './adapters/record-formats.js';
-import { combinedDefinitions } from './adapters/app-definitions.js';
+import { combinedDefinitions, definitionsForApplication } from './adapters/app-definitions.js';
 import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -216,6 +216,22 @@ export class ArtifactAtlasService {
       parsedRecords = adapter.parseProvenanceRecords(recordArgs);
     }
     if (signal.aborted) throw new Error('SCAN_CANCELLED');
+    // An application with an adapter of its own may also hold records a definition describes:
+    // an extension's, kept inside the editor it runs in (Cline in Cursor). Those are read as for
+    // any application without an adapter: inside its own data folders, recognised, not verified.
+    if (application && adapter !== this.adapterRegistry.fallbackAdapter && definitionsForApplication(application, definitions).length) {
+      const extra = await this.adapterRegistry.fallbackAdapter.parseProvenanceRecordsAsync({ ...recordArgs, shapes: false }, { signal });
+      const known = new Set(parsedRecords.sessions.map((sess) => sess.externalSessionId));
+      const kept = extra.sessions.filter((sess) => !known.has(sess.externalSessionId));
+      const keptIds = new Set(kept.map((sess) => sess.id));
+      parsedRecords = {
+        ...parsedRecords,
+        sessions: [...parsedRecords.sessions, ...kept],
+        operations: [...parsedRecords.operations, ...extra.operations.filter((op) => keptIds.has(op.sessionId))],
+        definitionHealth: extra.definitionHealth || []
+      };
+    }
+    if (signal.aborted) throw new Error('SCAN_CANCELLED');
 
     // Project folders named in session transcripts hold the user's own work. By default only
     // the files a session's tool calls name are read there. With the "whole project folders"
@@ -301,6 +317,9 @@ export class ArtifactAtlasService {
       }
     });
 
+    // Definitions whose files were found but gave no session: the application may have changed
+    // how it keeps them (names and counts only)
+    scan.definitionHealth = (parsedRecords.definitionHealth || []).map((h) => ({ ...h, stale: h.files > 0 && h.sessions === 0 }));
     // What this scan was allowed to read, so the result can say what it left out
     scan.scope = {
       ...scope,

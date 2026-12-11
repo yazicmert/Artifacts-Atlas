@@ -28,6 +28,11 @@ matches your app.
   The AI's replies, tool results and any other field are never read.
 - A file that does not follow the rules below is left out. Settings shows the reason.
   Each file may be at most 64 KB, and at most 50 files are read.
+- A definition also applies to an app that Atlas reads by itself (Claude Code, Cursor,
+  Codex), for records that app's own reader does not know, such as an extension's.
+- When a definition finds files but none of them gives a session, the scan says so:
+  the app may have changed how it keeps its records, and the definition needs
+  updating.
 
 ## Format
 
@@ -83,6 +88,8 @@ Give at least one of these:
 | Key | Meaning |
 | --- | --- |
 | `folder` | A folder inside your home folder, written with `/`. No `..`, no leading `/`, no drive letter. |
+| `folders` | Instead of `folder`: one to six folders, for an app that keeps its records in a different place on each system or version. Those that are not there are skipped. |
+| `base` | Where `folder` starts. `home` (the default) is your home folder. `appData` is each of the app's own data folders, the ones Atlas lists for it, such as `~/Library/Application Support/Code` on a Mac, `%APPDATA%\Code` on Windows or `~/.config/Code` on Linux. Use it for an extension, whose records sit inside the editor it runs in: `"base": "appData", "folder": "User/globalStorage/publisher.extension/tasks"`, with `apps` naming the editors. |
 | `fileName` | A pattern for the file names to read, at most 200 characters. |
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
 | `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). |
@@ -97,7 +104,8 @@ or binary file. With `"container": "opaque"`:
 
 - Atlas never opens the file.
 - One file is one session. Its ID is the file name without its extension, so `session`
-  must be `{ "id": ["$fileStem"] }`. Its dates are the file's dates.
+  must be `{ "id": ["$fileStem"] }`, or the name of the folder it is in with
+  `{ "id": ["$dirName"] }`. Its dates are the file's dates.
 - `messages`, `log`, `message`, `tools` and `args` are not allowed.
 - Files of the app whose path holds that ID (such as `brain/<id>/plan.md`) are shown
   as likely belonging to the session.
@@ -124,7 +132,7 @@ read from those details.
 
 | Key | Meaning |
 | --- | --- |
-| `session.id` | Fields that hold the session ID, tried in order. `$fileStem` means the file name without its extension. |
+| `session.id` | Fields that hold the session ID, tried in order. `$fileStem` means the file name without its extension; `$dirName` the name of the folder the file is in, for an app that keeps each session in a folder of its own (`tasks/<id>/history.json`). |
 | `session.time` | Fields that hold the session's start time. |
 
 ### `message`

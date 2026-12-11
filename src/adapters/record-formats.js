@@ -532,6 +532,8 @@ function readLog(filePath, spec, withText) {
  */
 export function* readRecordFile(filePath, source, { withText = true } = {}) {
   const stem = path.basename(filePath, path.extname(filePath));
+  // An ID from the file's place: its name, or the name of the folder it is in (a task folder)
+  const place = (p) => (p === '$fileStem' ? stem : p === '$dirName' ? path.basename(path.dirname(filePath)) : undefined);
   const emit = function* (record) {
     if (!record) return;
     const failed = record.failedToolIds || [];
@@ -548,7 +550,7 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
     // An opaque file is never opened: it names its session and holds nothing Atlas reads
     if (spec.container === 'opaque') return;
     const one = (root, messages) => {
-      const sid = String(spec.session.id.reduce((v, p) => v ?? (p === '$fileStem' ? stem : firstPath(root, [p])), undefined) ?? stem);
+      const sid = String(spec.session.id.reduce((v, p) => v ?? place(p) ?? firstPath(root, [p]), undefined) ?? stem);
       const sessionTime = isoTime(firstPath(root || {}, spec.session.time || []));
       return { sid, sessionTime, messages };
     };
@@ -564,7 +566,7 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
       for (const m of messages) yield* emit(fromDefinition(m, spec, sid, sessionTime));
     } else {
       for (const m of jsonLines(filePath)) {
-        const sid = String(firstPath(m, spec.session.id.filter((p) => p !== '$fileStem')) ?? stem);
+        const sid = String(firstPath(m, spec.session.id.filter((p) => place(p) === undefined)) ?? spec.session.id.map(place).find((v) => v !== undefined) ?? stem);
         yield* emit(fromDefinition(m, spec, sid, null));
       }
     }
