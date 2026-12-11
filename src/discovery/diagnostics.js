@@ -206,7 +206,10 @@ function stateDbShapes(dbPath) {
       // Keys first; a value is read only for the few samples of each pattern
       const patterns = new Map();
       const valueOf = db.prepare(`SELECT value FROM ${table} WHERE key = ? LIMIT 1`);
-      for (const row of db.prepare(`SELECT key FROM ${table} LIMIT 20000`).iterate()) {
+      // Keys are read in full first (at most 20,000): a statement left unreferenced while it is
+      // iterated can be collected mid-loop on older Node versions, which ended the read early
+      const keys = db.prepare(`SELECT key FROM ${table} LIMIT 20000`).all();
+      for (const row of keys) {
         const pattern = normalizeKey(row.key);
         const entry = patterns.get(pattern) || { count: 0, shape: null, samples: 0 };
         entry.count += 1;
