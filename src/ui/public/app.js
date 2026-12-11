@@ -4982,7 +4982,7 @@ async function loadWslHomes() {
     box.innerHTML = res.homes.length
       ? res.homes
           .map(
-            (h) => `<div class="kv-item"><span class="kv-key">${escapeHtml(h.distro || 'WSL')}</span><span class="kv-val"><span class="mono">${escapeHtml(h.path)}</span> <button class="link-btn" type="button" data-wsl-remove="${h.index}">Remove</button></span></div>`
+            (h) => `<div class="kv-item"><span class="kv-key">${escapeHtml(h.distro || 'WSL')}</span><span class="kv-val settings-wsl-home"><span class="mono">${escapeHtml(h.path)}</span><button class="link-btn" type="button" data-wsl-remove="${h.index}">Remove</button></span></div>`
           )
           .join('')
       : '<div class="kv-item"><span class="kv-key">None added</span></div>';
