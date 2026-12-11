@@ -77,6 +77,11 @@ const GENERIC_NAME_TOKENS = new Set([
 /**
  * Applications with data in places the generic name / bundle-id matching cannot derive.
  * `ai: true` only drives ordering in the application picker; it never affects provenance.
+ *
+ * `extraLocations` are home-relative and read on every layout (a dot-folder such as `.codex`
+ * is `%USERPROFILE%\.codex` on Windows); `windowsLocations` are added on a Windows home. Only
+ * locations an application's own documentation or source names are listed; the source is
+ * cited next to each Windows one.
  */
 export const KNOWN_APP_PROFILES = [
   {
@@ -85,7 +90,20 @@ export const KNOWN_APP_PROFILES = [
     bundleIdPrefixes: ['com.anthropic.'],
     names: ['claude', 'claude code'],
     extraLocations: ['.claude', '.claude.json', '.config/claude'],
-    windowsLocations: ['AppData/Roaming/Claude', 'AppData/Local/claude-cli-nodejs']
+    // Claude Desktop keeps its data in %APPDATA%\Claude (claude_desktop_config.json and logs\,
+    // per modelcontextprotocol.io, "Connect to local MCP servers" and "Debugging"). Installed as
+    // an MSIX package, Windows keeps what it writes in the package's folder
+    // %LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc (LocalCache\Roaming, LocalCache\Local);
+    // with third-party inference its data is %LOCALAPPDATA%\Claude-3p, %APPDATA%\Claude-3p
+    // before version 1.5186.0 (Anthropic, "User identity and local data",
+    // claude.com/docs/third-party/claude-desktop/data-storage).
+    windowsLocations: [
+      'AppData/Roaming/Claude',
+      'AppData/Local/claude-cli-nodejs',
+      'AppData/Local/Packages/Claude_pzs8sxrjxfjjc',
+      'AppData/Local/Claude-3p',
+      'AppData/Roaming/Claude-3p'
+    ]
   },
   {
     id: 'cursor',
@@ -105,6 +123,7 @@ export const KNOWN_APP_PROFILES = [
     // ChatGPT Classic also uses. Whether the new ChatGPT app keeps the Codex app's bundle
     // identifier has not been confirmed on a real install.
     names: ['codex', 'codex cli'],
+    // CODEX_HOME, else ~/.codex on every system (openai/codex, codex-rs/utils/home-dir: dirs::home_dir().join(".codex"))
     extraLocations: ['.codex']
   },
   {
@@ -137,7 +156,9 @@ export const KNOWN_APP_PROFILES = [
     ai: true,
     bundleIdPrefixes: ['com.electron.ollama', 'com.ollama.'],
     names: ['ollama'],
-    extraLocations: ['.ollama']
+    extraLocations: ['.ollama'],
+    // Logs and downloaded updates; models stay in %HOMEPATH%\.ollama (ollama/ollama, docs/windows.md)
+    windowsLocations: ['AppData/Local/Ollama']
   },
   {
     id: 'lmstudio',
@@ -155,9 +176,19 @@ export const KNOWN_APP_PROFILES = [
     extraLocations: ['Library/Application Support/nomic.ai'],
     windowsLocations: ['AppData/Roaming/nomic.ai', 'AppData/Local/nomic.ai']
   },
-  { id: 'zed', ai: true, bundleIdPrefixes: ['dev.zed.'], names: ['zed'], extraLocations: [] },
+  {
+    id: 'zed',
+    ai: true,
+    bundleIdPrefixes: ['dev.zed.'],
+    names: ['zed'],
+    extraLocations: [],
+    // Settings in %APPDATA%\Zed, data (database, logs, extensions) in %LOCALAPPDATA%\Zed
+    // (zed-industries/zed, crates/paths/src/paths.rs: config_dir and data_dir on Windows)
+    windowsLocations: ['AppData/Roaming/Zed', 'AppData/Local/Zed']
+  },
   // Antigravity: Google's app and its CLI (`agy`, which replaced Gemini CLI in 2026). They share
-  // ~/.gemini (conversations in antigravity/, antigravity-ide/ for the 2.x IDE, antigravity-cli/;
+  // ~/.gemini, %USERPROFILE%\.gemini on Windows (google-gemini/gemini-cli, packages/core/src/utils/paths.ts
+  // and config/storage.ts: os.homedir() joined with '.gemini') (conversations in antigravity/, antigravity-ide/ for the 2.x IDE, antigravity-cli/;
   // Gemini CLI's chats in tmp/). Built on VS Code, it keeps its extensions in ~/.antigravity like
   // Cursor's ~/.cursor, and its window state where VS Code does, as Antigravity or Antigravity IDE.
   // The id stays `gemini`: definitions name it.
@@ -169,8 +200,16 @@ export const KNOWN_APP_PROFILES = [
     extraLocations: ['.gemini', '.antigravity', '.antigravity-ide', 'Library/Application Support/Antigravity', 'Library/Application Support/Antigravity IDE'],
     windowsLocations: ['AppData/Roaming/Antigravity', 'AppData/Roaming/Antigravity IDE']
   },
-  // Microsoft's own Copilot app is a different product; its Store package is not GitHub Copilot
-  { id: 'copilot', ai: true, bundleIdPrefixes: [], names: ['copilot', 'github copilot'], extraLocations: ['.config/github-copilot'], notStorePublishers: ['microsoft'] },
+  // Microsoft's own Copilot app is a different product; its Store package is not GitHub Copilot.
+  // GitHub Copilot CLI keeps its user settings in ~/.copilot on every system (github/copilot-cli, README.md).
+  {
+    id: 'copilot',
+    ai: true,
+    bundleIdPrefixes: [],
+    names: ['copilot', 'github copilot'],
+    extraLocations: ['.config/github-copilot', '.copilot'],
+    notStorePublishers: ['microsoft']
+  },
   { id: 'jan', ai: true, bundleIdPrefixes: ['jan.ai.'], names: ['jan'], extraLocations: [] },
   { id: 'perplexity', ai: true, bundleIdPrefixes: ['ai.perplexity.'], names: ['perplexity'], extraLocations: [] },
   { id: 'msty', ai: true, bundleIdPrefixes: [], names: ['msty'], extraLocations: [] },

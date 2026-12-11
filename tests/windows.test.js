@@ -384,3 +384,36 @@ test('W9. Windows file dialogs: only two kinds, the picked path is returned, not
     fs.rmSync(env.root, { recursive: true, force: true });
   }
 });
+
+test('W10. Known apps on Windows: the folders their own documentation or source names', async () => {
+  const { listKnownApplicationsWithData, discoverApplicationFootprint } = await import('../src/discovery/app-footprint.js');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-winknown-')));
+  try {
+    const home = path.join(root, 'me');
+    const local = path.join(home, 'AppData', 'Local');
+    const roaming = path.join(home, 'AppData', 'Roaming');
+    // Claude Desktop installed as an MSIX package: only its package folder exists
+    writeFile(path.join(local, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json'), '{}');
+    writeFile(path.join(local, 'Ollama', 'app.log'), 'log');
+    writeFile(path.join(roaming, 'Zed', 'settings.json'), '{}');
+    writeFile(path.join(local, 'Zed', 'db', 'x.db'), 'db');
+    writeFile(path.join(home, '.copilot', 'config.json'), '{}');
+    const platformServices = new PlatformServices({ homeDir: home, platform: 'win32' });
+    const found = Object.fromEntries(listKnownApplicationsWithData({ platformServices }).map((f) => [f.profileId, f.location]));
+    assert.equal(found.claude, path.join(local, 'Packages', 'Claude_pzs8sxrjxfjjc'));
+    assert.equal(found.ollama, path.join(local, 'Ollama'));
+    assert.equal(found.zed, path.join(roaming, 'Zed'));
+    assert.equal(found.copilot, path.join(home, '.copilot'));
+    const zed = discoverApplicationFootprint({ name: 'Zed', bundleId: null, platformServices });
+    const zedPaths = zed.locations.map((l) => l.path);
+    assert.ok(zedPaths.includes(path.join(roaming, 'Zed')) && zedPaths.includes(path.join(local, 'Zed')));
+    // Windows-only locations are not looked for in a Mac home
+    const mac = new PlatformServices({ homeDir: home, platform: 'darwin' });
+    const onMac = Object.fromEntries(listKnownApplicationsWithData({ platformServices: mac }).map((f) => [f.profileId, f.location]));
+    assert.equal(onMac.claude, undefined);
+    assert.equal(onMac.zed, undefined);
+    assert.equal(onMac.copilot, path.join(home, '.copilot'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
