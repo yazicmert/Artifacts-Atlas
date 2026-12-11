@@ -1,0 +1,66 @@
+name: Probe WSL Access on Windows (Publishes Nothing)
+
+# Shows how Node on Windows sees a WSL distribution's files, to check the WSL reader against a
+# real distribution. Uses no secrets and publishes nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "claude/**"
+    paths:
+      - scripts/probe-wsl.mjs
+      - scripts/wsl-probe-fixture.sh
+      - .github/workflows/windows-wsl-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe WSL (Windows, Node 24)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Import a Small Linux Distribution (WSL 1)
+        shell: pwsh
+        run: |
+          wsl --status
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\rootfs.tar.gz" https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-minirootfs-3.20.3-x86_64.tar.gz
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\wsl-probe" | Out-Null
+          wsl --import Probe "$env:RUNNER_TEMP\wsl-probe" "$env:RUNNER_TEMP\rootfs.tar.gz" --version 1
+          wsl -l -v
+
+      - name: Build the Linux Home
+        shell: pwsh
+        run: |
+          Get-Content -Raw scripts/wsl-probe-fixture.sh | ForEach-Object { $_ -replace "`r", "" } | Set-Content -NoNewline -Encoding ascii "$env:RUNNER_TEMP\fixture.sh"
+          $linux = wsl -d Probe -u root -- wslpath -a "$env:RUNNER_TEMP\fixture.sh"
+          if (-not $linux) { $linux = '/mnt/' + "$env:RUNNER_TEMP".Substring(0,1).ToLower() + ("$env:RUNNER_TEMP".Substring(2) -replace '\\','/') + '/fixture.sh' }
+          wsl -d Probe -u root -- sh $linux
+
+      - name: Probe From Node
+        run: node scripts/probe-wsl.mjs Probe dev
+
+      - name: Scan the Linux Home With the CLI
+        shell: pwsh
+        run: |
+          node src/cli.js leftovers --app claude --home '\\wsl.localhost\Probe\home\dev' --platform darwin --details --json
+          node src/cli.js leftovers --app codex --home '\\wsl.localhost\Probe\home\dev' --platform darwin --json
+
+      - name: Does Reading Start a Stopped Distribution?
+        shell: pwsh
+        run: |
+          wsl --terminate Probe
+          Start-Sleep -Seconds 3
+          "running before:"; wsl -l --running
+          node -e "for (const s of ['\\\\wsl.localhost\\', '\\\\wsl$\\']) { try { console.log(s, require('fs').readdirSync(s)) } catch (e) { console.log(s, e.code) } }"
+          "running after listing:"; wsl -l --running
+          node -e "try { console.log(require('fs').readdirSync('\\\\wsl.localhost\\Probe\\home')) } catch (e) { console.log(e.code) }"
+          "running after reading:"; wsl -l --running
