@@ -67,11 +67,11 @@ The skill only looks; cleanup stays in the app, through the Quarantine. It reads
 
 ## Install
 
-**macOS** 14 or later, Apple silicon. Open the [disk image](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg), drag the app into Applications, and on first launch choose **Open Anyway** in System Settings → Privacy & Security.
+**macOS** 14 or later, Apple silicon. Open the [disk image](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg), and drag the app into Applications. It opens like any other app.
 
 **Windows** 10 or 11. Extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start `ArtifactAtlas.exe`. At *Windows protected your PC*, choose **More info**, then **Run anyway**. Nothing is installed.
 
-The builds are not yet notarized or signed with a certificate, which is why each system asks once. Every release lists the SHA-256 of its downloads, and the app updates itself in place when you click its update button.
+The Mac app is signed with a Developer ID and notarized by Apple. The Windows app is not yet signed with a certificate, which is why Windows asks once. Every release lists the SHA-256 of its downloads, and the app updates itself in place when you click its update button.
 
 ## Run from source
 

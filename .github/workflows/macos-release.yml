@@ -138,6 +138,14 @@ jobs:
           fi
           ./scripts/package-macos.sh
 
+      - name: Require a Notarized Mac App
+        # The site and README say the Mac app opens without a warning, so a release never ships without it.
+        run: |
+          if [[ "$(cat dist/.signing 2>/dev/null)" != "notarized" ]]; then
+            echo "::error::The Mac app was not signed with the Developer ID and notarized; nothing is published."
+            exit 1
+          fi
+
       - name: Remove Temporary Signing Keychain
         if: always() && steps.signing.outputs.enabled == 'true'
         run: security delete-keychain "$RUNNER_TEMP/release-signing.keychain-db"
