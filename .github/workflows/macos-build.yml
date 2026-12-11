@@ -85,7 +85,7 @@ jobs:
     name: Test, Build & Verify ArtifactAtlas for Windows (.zip)
     runs-on: windows-latest
     env:
-      APP_VERSION: "0.20.1"
+      APP_VERSION: "0.21.0"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -129,7 +129,7 @@ jobs:
     runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     env:
       TARGET_ARCH: ${{ inputs.target_arch || 'arm64' }}
-      APP_VERSION: "0.20.1"
+      APP_VERSION: "0.21.0"
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Checkout Repository
