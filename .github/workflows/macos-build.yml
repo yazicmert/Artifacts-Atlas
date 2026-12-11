@@ -69,8 +69,12 @@ jobs:
         shell: pwsh
         run: |
           (Get-Content -Raw scripts/wsl-test-home.sh) -replace "`r", "" | Set-Content -NoNewline -Encoding ascii "$env:RUNNER_TEMP\wsl-test-home.sh"
-          $linux = wsl -d AtlasTest -u root -- wslpath -a "$env:RUNNER_TEMP\wsl-test-home.sh"
+          # D:\a\_temp\x.sh is /mnt/d/a/_temp/x.sh inside the distribution
+          $win = "$env:RUNNER_TEMP\wsl-test-home.sh"
+          $linux = '/mnt/' + $win.Substring(0, 1).ToLower() + ($win.Substring(2) -replace '\\', '/')
           wsl -d AtlasTest -u root -- sh $linux
+          if ($LASTEXITCODE -ne 0) { throw "Building the Linux home failed ($LASTEXITCODE)" }
+          wsl -d AtlasTest -u root -- ls -la /home/dev/.claude/projects /home/dev/.codex/sessions/2026/12/10
 
       - name: Run the WSL Tests Against It
         env:

@@ -170,7 +170,9 @@ export const KNOWN_APP_PROFILES = [
     windowsLocations: ['AppData/Roaming/Antigravity', 'AppData/Roaming/Antigravity IDE']
   },
   // Microsoft's own Copilot app is a different product; its Store package is not GitHub Copilot
-  { id: 'copilot', ai: true, bundleIdPrefixes: [], names: ['copilot', 'github copilot'], extraLocations: ['.config/github-copilot'], notStorePublishers: ['microsoft'] },
+  // Its editor plugins keep their sign-in and settings in ~/.config/github-copilot, on Windows in
+  // %LOCALAPPDATA%\github-copilot (a name its app's name does not give)
+  { id: 'copilot', ai: true, bundleIdPrefixes: [], names: ['copilot', 'github copilot'], extraLocations: ['.config/github-copilot'], windowsLocations: ['AppData/Local/github-copilot'], notStorePublishers: ['microsoft'] },
   { id: 'jan', ai: true, bundleIdPrefixes: ['jan.ai.'], names: ['jan'], extraLocations: [] },
   { id: 'perplexity', ai: true, bundleIdPrefixes: ['ai.perplexity.'], names: ['perplexity'], extraLocations: [] },
   { id: 'msty', ai: true, bundleIdPrefixes: [], names: ['msty'], extraLocations: [] },
