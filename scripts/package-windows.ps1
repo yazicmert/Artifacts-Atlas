@@ -3,11 +3,16 @@
 # Produces:
 #   dist\ArtifactAtlas\                 the application folder
 #   dist\ArtifactAtlas-Windows.zip      that folder, zipped
-#   dist\SHA256SUMS-Windows.txt         SHA-256 of the ZIP
+#   dist\SHA256SUMS-Windows.txt         SHA-256 of the ZIP (and of the installer, once built)
 #
 # The folder holds ArtifactAtlas.exe (a small launcher compiled here from
 # packaging\windows\Launcher.cs), the official Node.js runtime, and the app's source.
+# The installer is built from the same folder by package-windows-installer.ps1.
+#
+# -ZipOnly makes the ZIP and its SHA-256 again from the folder already in dist\, without
+# building anything: the release runs it after ArtifactAtlas.exe has been signed.
 # ==============================================================================
+param([switch]$ZipOnly)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -22,6 +27,15 @@ $NodeArch = if ($env:TARGET_ARCH -eq 'arm64') { 'arm64' } else { 'x64' }
 $Dist = Join-Path $Root 'dist'
 $AppDir = Join-Path $Dist 'ArtifactAtlas'
 $ZipPath = Join-Path $Dist 'ArtifactAtlas-Windows.zip'
+
+if ($ZipOnly) {
+  if (-not (Test-Path (Join-Path $AppDir 'ArtifactAtlas.exe'))) { throw "No app folder to zip at $AppDir; run this script without -ZipOnly first" }
+  Write-Host '==> Making ArtifactAtlas-Windows.zip again from dist\ArtifactAtlas'
+  Remove-Item $ZipPath -Force -ErrorAction SilentlyContinue
+  Compress-Archive -Path $AppDir -DestinationPath $ZipPath -CompressionLevel Optimal
+  & (Join-Path $PSScriptRoot 'windows-checksums.ps1')
+  exit 0
+}
 
 Write-Host "==> [1/6] Cleaning $Dist"
 if (Test-Path $Dist) { Remove-Item $Dist -Recurse -Force }
@@ -80,9 +94,7 @@ if ($LASTEXITCODE -ne 0) { throw "The packaged app failed its end-to-end check (
 
 Write-Host "==> [6/6] Creating ArtifactAtlas-Windows.zip and its SHA-256"
 Compress-Archive -Path $AppDir -DestinationPath $ZipPath -CompressionLevel Optimal
-$ZipHash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLower()
-# Same line format as shasum, with a Unix line ending, so the lists can be joined
-[System.IO.File]::WriteAllText((Join-Path $Dist 'SHA256SUMS-Windows.txt'), "$ZipHash  ArtifactAtlas-Windows.zip`n")
+& (Join-Path $PSScriptRoot 'windows-checksums.ps1') | Out-Null
 
 Write-Host '==================================================================='
 Write-Host '  Windows packaging complete'

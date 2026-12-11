@@ -2,14 +2,17 @@ Artifact Atlas for Windows
 ==========================
 
 Start
-  Double-click ArtifactAtlas.exe. Keep it in this folder: it needs the "runtime" and
-  "app" folders next to it. You can move the whole folder anywhere and make a shortcut
-  to ArtifactAtlas.exe.
+  Installed with ArtifactAtlas-Windows-Setup.exe: start Artifact Atlas from the Start Menu.
+  The installer puts it in %LOCALAPPDATA%\Programs\ArtifactAtlas for your account only and
+  needs no administrator rights. Remove it in Settings > Apps > Installed apps.
+
+  From the ZIP: double-click ArtifactAtlas.exe. Keep it in this folder: it needs the
+  "runtime" and "app" folders next to it. You can move the whole folder anywhere and make a
+  shortcut to ArtifactAtlas.exe. Nothing is installed.
 
 First start
-  Windows may show "Windows protected your PC" because this build is not signed with a
-  paid certificate. Choose "More info", then "Run anyway". You can compare the ZIP file's
-  SHA-256 with the one published on the release page first.
+  If Windows shows "Windows protected your PC", choose "More info", then "Run anyway".
+  You can compare the download's SHA-256 with the one published on the release page first.
 
 What it does
   Artifact Atlas shows what an application left on this PC (caches, logs, models, session
@@ -22,9 +25,15 @@ Window
   The interface opens in a window of its own using Microsoft Edge (or Chrome), with a
   separate profile kept in the app's data folder. Closing the window quits Artifact Atlas.
 
+Updates
+  The update button in the app replaces this copy in place, wherever it is, after checking
+  the download against the SHA-256 published with the release. A copy in a folder you cannot
+  write to is installed in %LOCALAPPDATA%\Programs\ArtifactAtlas instead.
+
 Data
   Settings, the index and the Quarantine folder are kept in
-  %LOCALAPPDATA%\ArtifactAtlas. Deleting this program folder does not delete them.
+  %LOCALAPPDATA%\ArtifactAtlas. Uninstalling, or deleting this program folder, does not
+  delete them.
 
 More
   https://yazicmert.github.io/Artifacts-Atlas/

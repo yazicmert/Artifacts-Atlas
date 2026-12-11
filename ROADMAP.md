@@ -58,5 +58,8 @@
 - [ ] Separate Intel (`x86_64`) / Universal builds validated on CI.
 - [ ] Developer ID signing & notarization (needs Apple credentials as repository secrets).
 - [x] Windows: `%APPDATA%` / `%LOCALAPPDATA%` locations, Start Menu application list, `ArtifactAtlas.exe` launcher with bundled runtime, ZIP built and verified on CI, tests passing on Windows.
-- [ ] Windows: validate known-app locations against real installs; code signing; in-place update; application icons read from program files.
+- [x] Windows: in-place update; application icons read from program files; per-user installer (`ArtifactAtlas-Windows-Setup.exe`, no administrator rights, same folder as the updater) installed, updated and uninstalled on CI.
+- [x] Windows: known-app locations checked against the apps' own documentation and source (Claude Desktop's MSIX and third-party folders, Ollama, Zed, GitHub Copilot CLI).
+- [ ] Windows: code signing (prepared with Azure Artifact Signing in the manual workflows; needs the owner's signing account, see `packaging/windows/README.md`).
+- [ ] Windows: validate known-app locations against real installs (a winget install on CI would not create the apps' data folders without running them, and GitHub's Windows runners do not include winget).
 - Add Linux (`$XDG_CONFIG_HOME` / `$XDG_CACHE_HOME`) platform path adapters on top of the existing `PlatformServices` abstraction.
