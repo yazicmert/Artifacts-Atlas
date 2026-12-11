@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "lmstudio",
+  "name": "LM Studio",
+  "apps": ["lmstudio"],
+  "checked": false,
+  "note": "LM Studio keeps each chat as a JSON file in its conversations folder (its documentation, which says not to rely on the file's structure), so Atlas never opens it: one file is one session, with the file's dates. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [".lmstudio/conversations", ".cache/lm-studio/conversations"],
+      "fileName": "^[A-Za-z0-9_-]{1,80}\\.conversation\\.json$",
+      "maxDepth": 3,
+      "container": "opaque",
+      "session": { "id": ["$fileStem"] }
+    }
+  ]
+}

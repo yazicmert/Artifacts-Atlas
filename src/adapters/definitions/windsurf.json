@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "windsurf-cascade",
+  "name": "Windsurf Cascade",
+  "apps": ["windsurf"],
+  "checked": false,
+  "note": "Windsurf keeps Cascade conversations in ~/.codeium/windsurf/cascade (its documentation), reportedly one encoded .pb file per conversation. Atlas never opens them: one file is one session, with the file's dates. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".codeium/windsurf/cascade",
+      "fileName": "^[A-Za-z0-9_-]{8,80}\\.pb$",
+      "maxDepth": 0,
+      "container": "opaque",
+      "session": { "id": ["$fileStem"] }
+    }
+  ]
+}

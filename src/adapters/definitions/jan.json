@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "jan",
+  "name": "Jan",
+  "apps": ["jan"],
+  "checked": false,
+  "note": "Written from Jan's source (janhq/jan: threads/<id>/messages.jsonl, ThreadMessage with tool_call content items since v0.8.0); not yet checked against real files. Only the user's text and tool calls are read.",
+  "records": [
+    {
+      "folders": ["Library/Application Support/Jan/data/threads", "AppData/Roaming/Jan/data/threads"],
+      "fileName": "^messages\\.jsonl$",
+      "maxDepth": 1,
+      "container": "jsonl",
+      "session": { "id": ["$dirName", "thread_id"] },
+      "message": {
+        "role": ["role"],
+        "user": ["user"],
+        "assistant": ["assistant"],
+        "text": ["content.0.text.value"],
+        "time": ["created_at"],
+        "toolCalls": "content",
+        "toolName": ["tool_name"],
+        "toolArgs": ["input"]
+      },
+      "tools": { "write": ["write", "skill_write"], "edit": ["edit"], "read": ["read"], "shell": ["shell"] },
+      "args": { "path": ["path"], "content": ["content"], "command": ["command"] }
+    }
+  ]
+}

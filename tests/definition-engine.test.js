@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateDefinition } from '../src/adapters/app-definitions.js';
+import { validateDefinition, loadAppDefinitions } from '../src/adapters/app-definitions.js';
+import { readRecordFile } from '../src/adapters/record-formats.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { WRITE_OPERATION_TYPES } from '../src/models/entities.js';
 
@@ -129,5 +130,81 @@ test('An extension inside an editor with an adapter of its own: read by definiti
   } finally {
     service.close?.();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Records built from each application's own source, as its definition reads them
+function recordsOf(definitionId, file, withText = true) {
+  const def = loadAppDefinitions().definitions.find((d) => d.id === definitionId);
+  assert.ok(def, definitionId);
+  const spec = def.records.find((r) => r.fileName.test(path.basename(file)));
+  assert.ok(spec, `${definitionId} reads ${path.basename(file)}`);
+  return { spec, records: [...readRecordFile(file, { definition: spec }, { withText })] };
+}
+
+function sample(rel, body) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-def-')));
+  const file = path.join(root, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  return { root, file };
+}
+
+test('Shipped definitions: Jan (janhq/jan, ThreadMessage with tool_call content items)', () => {
+  const thread = '01JFAKE0000000000000000000';
+  const lines = [
+    { id: 'm1', object: 'thread.message', thread_id: thread, role: 'user', content: [{ type: 'text', text: { value: 'Create notes/todo.md with three items', annotations: [] } }], status: 'ready', created_at: 1764583200000 },
+    {
+      id: 'm2',
+      object: 'thread.message',
+      thread_id: thread,
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: { value: 'JAN_THINKING', annotations: [] } },
+        { type: 'tool_call', tool_call_id: 'call_1', tool_name: 'write', input: { path: '/Users/sample/demo/notes/todo.md', content: '- a\n- b\n- c\n' }, output: 'JAN_TOOL_RESULT' },
+        { type: 'text', text: { value: 'JAN_REPLY', annotations: [] } }
+      ],
+      status: 'ready',
+      created_at: 1764583204512
+    }
+  ];
+  const { root, file } = sample(`Library/Application Support/Jan/data/threads/${thread}/messages.jsonl`, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  try {
+    const { records } = recordsOf('jan', file);
+    assert.equal(records.length, 2);
+    assert.deepEqual(records.map((r) => r.sessionId), [thread, thread]);
+    assert.equal(records[0].message.content, 'Create notes/todo.md with three items');
+    assert.equal(records[0].timestamp, new Date(1764583200000).toISOString());
+    const calls = records[1].message.content;
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].name, 'Write');
+    assert.equal(calls[0].input.file_path, '/Users/sample/demo/notes/todo.md');
+    const shown = JSON.stringify(records);
+    for (const text of ['JAN_THINKING', 'JAN_TOOL_RESULT', 'JAN_REPLY']) assert.ok(!shown.includes(text), text);
+    // The scan keeps no text at all
+    const scan = JSON.stringify(recordsOf('jan', file, false).records);
+    assert.ok(!scan.includes('three items'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Shipped definitions: Windsurf and LM Studio conversations are never opened', () => {
+  for (const [id, rel] of [
+    ['windsurf-cascade', '.codeium/windsurf/cascade/0d6f4c2e-9b1a-4e7d-8c35-5a2b1f0e9d47.pb'],
+    ['lmstudio', '.lmstudio/conversations/1764583200000.conversation.json']
+  ]) {
+    const def = loadAppDefinitions().definitions.find((d) => d.id === id);
+    const spec = def.records[0];
+    assert.equal(spec.container, 'opaque');
+    assert.ok(spec.fileName.test(path.basename(rel)), rel);
+    assert.ok(spec.folders.some((f) => rel.startsWith(f.join('/') + '/')), rel);
+    // A file that is never opened gives no records
+    const { root, file } = sample(rel, 'NOT_READ');
+    try {
+      assert.deepEqual(recordsOf(id, file).records, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }
 });
