@@ -1,9 +1,11 @@
-name: Check macOS Signing & Notarization (Manual Only, Publishes Nothing)
+name: Check macOS & Windows Signing (Manual Only, Publishes Nothing)
 
 # Builds the Mac app as the release does, signs it with the Developer ID, has Apple notarize the
-# app and the disk image, staples them and asks Gatekeeper, then throws everything away. Run it
-# after setting or renewing the signing secrets, before a release. Like the release workflow it
-# is started by hand only, so the secrets are never exposed to push or pull request runs.
+# app and the disk image, staples them and asks Gatekeeper, then throws everything away. The
+# Windows job does the same for ArtifactAtlas.exe and the installer with Azure Artifact Signing,
+# and only says it skipped when the Windows signing secrets are not set. Run it after setting or
+# renewing the signing secrets, before a release. Like the release workflow it is started by
+# hand only, so the secrets are never exposed to push or pull request runs.
 on:
   workflow_dispatch:
 
@@ -91,3 +93,109 @@ jobs:
       - name: Remove Temporary Signing Keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/release-signing.keychain-db" || true
+
+  windows-signing-check:
+    name: Sign & Check Windows ArtifactAtlas.exe and Installer (No Release)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # Which secrets are set, never their values; none set means the owner has not set up
+      # Windows signing yet, and the remaining steps are skipped with a notice
+      - name: Check for the Windows Signing Secrets (Names Only)
+        id: winsign
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_TENANT_ID: ${{ secrets.WINDOWS_SIGNING_TENANT_ID }}
+          WINDOWS_SIGNING_CLIENT_ID: ${{ secrets.WINDOWS_SIGNING_CLIENT_ID }}
+          WINDOWS_SIGNING_CLIENT_SECRET: ${{ secrets.WINDOWS_SIGNING_CLIENT_SECRET }}
+          WINDOWS_SIGNING_ENDPOINT: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          WINDOWS_SIGNING_ACCOUNT: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          WINDOWS_SIGNING_PROFILE: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+        run: ./scripts/windows-signing-secrets.ps1
+
+      - name: Build ArtifactAtlas.exe, Bundle the Runtime, ZIP
+        if: steps.winsign.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $env:APP_VERSION = node -p 'require("./package.json").version'
+          ./scripts/package-windows.ps1
+
+      - name: Sign ArtifactAtlas.exe (Azure Artifact Signing)
+        if: steps.winsign.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.WINDOWS_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ secrets.WINDOWS_SIGNING_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.WINDOWS_SIGNING_CLIENT_SECRET }}
+          endpoint: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\ArtifactAtlas\ArtifactAtlas.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: false
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Zip Again & Build the Installer
+        if: steps.winsign.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          ./scripts/package-windows.ps1 -ZipOnly
+          ./scripts/package-windows-installer.ps1
+
+      - name: Sign the Installer (Azure Artifact Signing)
+        if: steps.winsign.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.WINDOWS_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ secrets.WINDOWS_SIGNING_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.WINDOWS_SIGNING_CLIENT_SECRET }}
+          endpoint: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\ArtifactAtlas-Windows-Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: false
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Check the Signatures, the ZIP and the Installer
+        if: steps.winsign.outputs.enabled == 'true'
+        shell: powershell
+        env:
+          EXPECT_WINDOWS_SIGNATURE: "true"
+        run: |
+          foreach ($File in 'dist\ArtifactAtlas\ArtifactAtlas.exe', 'dist\ArtifactAtlas-Windows-Setup.exe') {
+            $Signature = Get-AuthenticodeSignature -LiteralPath $File
+            Write-Host "$File : $($Signature.Status), $($Signature.SignerCertificate.Subject), timestamped by $($Signature.TimeStamperCertificate.Subject)"
+            if ($Signature.Status -ne 'Valid') { throw "$File is not validly signed" }
+            if (-not $Signature.TimeStamperCertificate) { throw "$File has no timestamp" }
+          }
+          ./scripts/windows-checksums.ps1
+          ./scripts/test-windows-installer.ps1
+          Write-Host 'Signed with Azure Artifact Signing, timestamped, installed and removed. Nothing was published.'
