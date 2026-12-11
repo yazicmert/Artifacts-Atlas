@@ -2621,3 +2621,7 @@ button.viz-ranked-row {
   gap: 8px;
   margin-top: 8px;
 }
+.settings-wsl-add .text-input {
+  flex: 1 1 220px;
+  min-width: 0;
+}

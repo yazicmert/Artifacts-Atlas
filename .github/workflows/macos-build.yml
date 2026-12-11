@@ -39,6 +39,44 @@ jobs:
       - name: Run Portable Core & Loopback Security Tests
         run: npm test
 
+  wsl-homes-windows:
+    name: Read a Linux Home in WSL (Windows, Node 24)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # A small distribution, imported as WSL 1 (hosted runners have no WSL 2). Its tarball is
+      # checked against the SHA-256 Alpine publishes beside it.
+      - name: Import a Small Linux Distribution
+        shell: pwsh
+        run: |
+          $base = 'https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-minirootfs-3.20.3-x86_64.tar.gz'
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\rootfs.tar.gz" $base
+          $want = ((curl.exe -fsSL "$base.sha256") -split '\s+')[0].ToLower()
+          $got = (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP\rootfs.tar.gz").Hash.ToLower()
+          "rootfs sha256: $got"
+          if ($got -ne $want) { throw "rootfs SHA-256 mismatch: $got vs $want" }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\wsl-test" | Out-Null
+          wsl --import AtlasTest "$env:RUNNER_TEMP\wsl-test" "$env:RUNNER_TEMP\rootfs.tar.gz" --version 1
+
+      - name: Build the Linux Home
+        shell: pwsh
+        run: |
+          (Get-Content -Raw scripts/wsl-test-home.sh) -replace "`r", "" | Set-Content -NoNewline -Encoding ascii "$env:RUNNER_TEMP\wsl-test-home.sh"
+          $linux = wsl -d AtlasTest -u root -- wslpath -a "$env:RUNNER_TEMP\wsl-test-home.sh"
+          wsl -d AtlasTest -u root -- sh $linux
+
+      - name: Run the WSL Tests Against It
+        env:
+          ATLAS_WSL_TEST_HOME: '\\wsl.localhost\AtlasTest\home\dev'
+        run: node --test tests/wsl.test.js
+
   build-and-package-windows:
     name: Test, Build & Verify ArtifactAtlas for Windows (.zip)
     runs-on: windows-latest

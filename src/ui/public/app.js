@@ -4961,6 +4961,44 @@ async function loadDefinitionsList() {
   }
 }
 
+/** Linux homes inside WSL the user added (Windows only). Listed without being read. */
+const WSL_ERRORS = {
+  NOT_A_WSL_HOME: 'That is not a Linux home in WSL. It looks like \\\\wsl.localhost\\Ubuntu\\home\\you.',
+  WSL_HOME_NOT_FOUND: 'That folder could not be found. Check the distribution and user names.',
+  TOO_MANY_WSL_HOMES: 'No more homes can be added. Remove one first.',
+  NO_SYSTEM_PICKER: 'The folder dialog is not available here. Type the path instead.'
+};
+
+async function loadWslHomes() {
+  const box = document.getElementById('settings-wsl-homes');
+  if (!box) return;
+  try {
+    const res = await apiRequest('/api/wsl');
+    box.innerHTML = res.homes.length
+      ? res.homes
+          .map(
+            (h) => `<div class="kv-item"><span class="kv-key">${escapeHtml(h.distro || 'WSL')}</span><span class="kv-val"><span class="mono">${escapeHtml(h.path)}</span> <button class="link-btn" type="button" data-wsl-remove="${h.index}">Remove</button></span></div>`
+          )
+          .join('')
+      : '<div class="kv-item"><span class="kv-key">None added</span></div>';
+  } catch (err) {
+    box.innerHTML = `<div class="kv-item"><span class="kv-key">Could not list them: ${escapeHtml(err.message)}</span></div>`;
+  }
+}
+
+async function addWslHome(body) {
+  try {
+    const res = await apiRequest('/api/wsl/add', 'POST', body);
+    if (res.cancelled) return;
+    const input = document.getElementById('settings-wsl-path');
+    if (input) input.value = '';
+    showToast(res.added ? 'Added. It is read at the next scan.' : 'That home is already in the list.');
+    loadWslHomes();
+  } catch (err) {
+    showToast(WSL_ERRORS[err.message] || `Could not add it: ${err.message}`);
+  }
+}
+
 function openSettingsModal() {
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-modal-body');
@@ -4987,6 +5025,16 @@ function openSettingsModal() {
       </label>
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
+    ${isWindows() ? `<div class="inspector-section">
+      <div class="inspector-section-title">Linux (WSL)</div>
+      <p class="inspector-note">Claude Code and Codex run inside WSL keep their sessions in your Linux home. Add it to read them in scans of this PC, like the ones in your Windows home. Only their own folders there (<span class="mono">.claude</span>, <span class="mono">.codex</span>) are read, and nothing in Linux is run. Windows starts the Linux distribution when it is read, if it is not running.</p>
+      <div id="settings-wsl-homes" class="kv-list" aria-live="polite"><div class="kv-item"><span class="kv-key">Loading…</span></div></div>
+      <div class="settings-actions settings-wsl-add">
+        <input id="settings-wsl-path" class="text-input mono" type="text" spellcheck="false" autocomplete="off" placeholder="\\\\wsl.localhost\\Ubuntu\\home\\you" aria-label="Linux home in WSL" />
+        <button id="settings-wsl-add" class="secondary-btn" type="button">Add</button>
+        ${boot.systemPicker ? '<button id="settings-wsl-browse" class="secondary-btn" type="button">Browse…</button>' : ''}
+      </div>
+    </div>` : ''}
     <div class="inspector-section">
       <div class="inspector-section-title">Session records of other apps</div>
       <p class="inspector-note">For an app Atlas has no adapter for, a small definition file says where it keeps its session records and which fields hold what. Add your own to the definitions folder; it is read at the next scan. A definition only reads inside the app's own folders, and what it finds counts as likely, never verified.</p>
@@ -5007,6 +5055,29 @@ function openSettingsModal() {
     </div>
   `;
   modal.classList.remove('hidden');
+
+  if (isWindows()) {
+    loadWslHomes();
+    document.getElementById('settings-wsl-homes').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-wsl-remove]');
+      if (!btn) return;
+      try {
+        await apiRequest('/api/wsl/remove', 'POST', { index: Number(btn.dataset.wslRemove) });
+        loadWslHomes();
+      } catch (err) {
+        showToast(`Could not remove it: ${err.message}`);
+      }
+    });
+    document.getElementById('settings-wsl-add').addEventListener('click', () => {
+      const value = document.getElementById('settings-wsl-path').value.trim();
+      if (value) addWslHome({ path: value });
+    });
+    document.getElementById('settings-wsl-path').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('settings-wsl-add').click();
+    });
+    const browse = document.getElementById('settings-wsl-browse');
+    if (browse) browse.addEventListener('click', () => addWslHome({ pick: true }));
+  }
 
   loadDefinitionsList();
   document.getElementById('settings-definitions-reload').addEventListener('click', () => loadDefinitionsList());

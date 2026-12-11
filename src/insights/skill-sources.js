@@ -11,6 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { linuxPathMapper } from '../platform/wsl.js';
 
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_GIT_CONFIG_BYTES = 64 * 1024;
@@ -186,7 +187,10 @@ export function readSkillSources(configHomes) {
         const label = m.label || (plugin.marketplace ? `Marketplace ${plugin.marketplace}` : 'Unknown source');
         const source = sourceFor(`${m.kind}:${label}`, m.kind, label);
         source.plugins += 1;
-        for (const installPath of plugin.installPaths) {
+        // Claude Code inside WSL records Linux paths: read as the Windows paths to the same folders
+        const fromLinux = linuxPathMapper(home);
+        for (const recorded of plugin.installPaths) {
+          const installPath = fromLinux ? fromLinux(recorded) : recorded;
           if (!isInside(path.resolve(installPath), home)) continue;
           for (const skill of skillNamesIn(path.join(installPath, 'skills'), home)) addSkill(source, `${plugin.name}:${skill}`);
         }

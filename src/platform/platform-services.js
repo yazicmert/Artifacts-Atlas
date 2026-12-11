@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { wslRootOf, linuxPathOf, normalizeWslHomes } from './wsl.js';
 
 /**
  * A file's physical identity, `${dev}:${ino}`. Node gives `ino` as a plain number, which
@@ -11,6 +12,12 @@ import { execFile } from 'node:child_process';
  * files would look like one hardlinked file. Such an ID is read again exactly, as a BigInt.
  */
 export function physicalInodeKey(lstat, filePath) {
+  // Files in a WSL distribution all report device 0: the distribution stands in for it, so two
+  // distributions' files never look like one
+  if (Number(lstat.dev) === 0) {
+    const root = wslRootOf(filePath);
+    if (root) return `${root.toLowerCase()}:${lstat.ino}`;
+  }
   if (Number.isSafeInteger(lstat.ino) && Number.isSafeInteger(lstat.dev)) return `${lstat.dev}:${lstat.ino}`;
   try {
     const exact = fs.lstatSync(filePath, { bigint: true });
@@ -102,6 +109,35 @@ export class PlatformServices {
     this.overridesCache = null;
     // Tests name their own temp folders; otherwise this machine's are used
     this.tempBases = Array.isArray(options.tempBases) ? options.tempBases : null;
+    this.setWslHomes(options.wslHomes);
+  }
+
+  /**
+   * Linux homes inside WSL that the user added in Settings (see wsl.js). Read only with the
+   * live home of a Windows user on Windows; their Claude Code and Codex folders are read like
+   * ~/.claude and ~/.codex.
+   */
+  setWslHomes(list) {
+    this.wslHomesWanted = normalizeWslHomes(list);
+    this.claudeHomesCache = null;
+    this.codexHomesCache = null;
+  }
+
+  get wslHomes() {
+    if (!this.wslHomesWanted || this.wslHomesWanted.length === 0) return [];
+    if (this.platform !== 'win32' || process.platform !== 'win32' || !this.isLiveHome) return [];
+    return this.wslHomesWanted;
+  }
+
+  /** A real folder (not a link, not protected) named `name` in each WSL home that has one. */
+  wslAppFolders(name) {
+    const out = [];
+    for (const home of this.wslHomes) {
+      const dir = path.join(home, name);
+      const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+      if (st && st.isDirectory() && !this.isProtectedSystemPath(dir)) out.push(dir);
+    }
+    return out;
   }
 
   /**
@@ -189,9 +225,35 @@ export class PlatformServices {
       const projects = st && st.isDirectory() ? fs.lstatSync(path.join(dir, 'projects'), { throwIfNoEntry: false }) : null;
       if (projects && projects.isDirectory()) homes.push(dir);
     }
+    // Claude Code run inside WSL: its folders in each Linux home the user added, by the same rules
+    for (const wslHome of this.wslHomes) {
+      let wslNames = [];
+      try {
+        wslNames = fs.readdirSync(wslHome).sort();
+      } catch {
+        wslNames = [];
+      }
+      for (const name of wslNames) {
+        if (name !== '.claude' && !/^\.claude-./.test(name)) continue;
+        const dir = path.join(wslHome, name);
+        if (homes.includes(dir) || this.isProtectedSystemPath(dir)) continue;
+        const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+        const projects = st && st.isDirectory() ? fs.lstatSync(path.join(dir, 'projects'), { throwIfNoEntry: false }) : null;
+        if (projects && projects.isDirectory()) homes.push(dir);
+      }
+    }
     this.claudeHomesCache = homes;
     this.claudeHomesAt = now;
     return homes;
+  }
+
+  /** Codex's folders: its own (appHome), then `.codex` in each WSL home the user added. */
+  codexHomes() {
+    const now = Date.now();
+    if (this.codexHomesCache && now - this.codexHomesAt < 2000) return this.codexHomesCache;
+    this.codexHomesCache = [this.appHome('codex'), ...this.wslAppFolders('.codex')];
+    this.codexHomesAt = now;
+    return this.codexHomesCache;
   }
 
   /**
@@ -211,6 +273,16 @@ export class PlatformServices {
       this.claudeSiblingPrefix = `${this.claudeHomePath}-`;
     }
     const claudeHome = this.claudeHomePath;
+    // Inside a WSL home: its Claude Code and Codex folders read as ~/.claude and ~/.codex
+    if (p.startsWith('\\\\') && this.wslHomes.length > 0) {
+      for (const dir of this.claudeConfigHomes()) {
+        if (dir !== claudeHome && wslRootOf(dir) && (p === dir || p.startsWith(dir + path.sep))) return claudeHome + p.slice(dir.length);
+      }
+      for (const dir of this.codexHomes().slice(1)) {
+        if (p === dir || p.startsWith(dir + path.sep)) return path.join(this.homeDir, '.codex') + p.slice(dir.length);
+      }
+      return p;
+    }
     if (p.startsWith(this.claudeSiblingPrefix)) {
       for (const dir of this.claudeConfigHomes()) {
         if (dir !== claudeHome && p.startsWith(dir + path.sep)) {
@@ -347,6 +419,23 @@ export class PlatformServices {
       return true;
     }
 
+    // Inside a WSL distribution: the places a Mac or Linux home protects, as Linux names them
+    const linux = linuxPathOf(resolved);
+    if (linux !== null) {
+      if (linux === '/' || linux === '/home' || /^\/home\/[^/]+$/.test(linux) || linux === '/root') return true;
+      for (const prefix of SYSTEM_PROTECTED_PREFIXES) {
+        if (linux === prefix || linux.startsWith(prefix + '/')) return true;
+      }
+      const home = /^\/home\/[^/]+|^\/root/.exec(linux);
+      if (home) {
+        const rel = linux.slice(home[0].length + 1);
+        for (const prot of HOME_PROTECTED_RELATIVES) {
+          if (rel === prot || rel.startsWith(prot + '/')) return true;
+        }
+      }
+      return false;
+    }
+
     if (isWindowsPath(resolved)) {
       if (resolved.toLowerCase() === this.homeDir.toLowerCase()) {
         return true;
@@ -387,7 +476,7 @@ export class PlatformServices {
    * inside a protected path has a protected parent. Windows paths keep the full check.
    */
   isProtectedChildPath(childPath) {
-    if (isWindowsPath(childPath)) return this.isProtectedSystemPath(childPath);
+    if (isWindowsPath(childPath) || childPath.startsWith('\\\\')) return this.isProtectedSystemPath(childPath);
     if (!this.exactProtected) {
       this.exactProtected = new Set([...SYSTEM_PROTECTED_PREFIXES, this.homeDir, ...HOME_PROTECTED_RELATIVES.map((rel) => path.join(this.homeDir, rel))]);
     }
