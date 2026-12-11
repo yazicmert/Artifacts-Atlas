@@ -45,6 +45,20 @@ jobs:
           if (-not $linux) { $linux = '/mnt/' + "$env:RUNNER_TEMP".Substring(0,1).ToLower() + ("$env:RUNNER_TEMP".Substring(2) -replace '\\','/') + '/fixture.sh' }
           wsl -d Probe -u root -- sh $linux
 
+      - name: How lstat Reports Space on NTFS (Normal, Tiny, Sparse)
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\ntfs-probe"; New-Item -ItemType Directory -Force $d | Out-Null
+          fsutil file createnew "$d\normal.bin" 2097152 | Out-Null
+          [IO.File]::WriteAllBytes("$d\normal.bin", (New-Object byte[] 2097152))
+          Set-Content -NoNewline "$d\tiny.txt" "hi"
+          [IO.File]::WriteAllBytes("$d\mid.bin", (New-Object byte[] 3000))
+          fsutil file createnew "$d\sparse.bin" 0 | Out-Null
+          fsutil sparse setflag "$d\sparse.bin"
+          fsutil file seteof "$d\sparse.bin" 10485760
+          fsutil sparse setrange "$d\sparse.bin" 0 10485760
+          node -e "const fs=require('fs');for(const f of ['normal.bin','tiny.txt','mid.bin','sparse.bin']){const s=fs.lstatSync(process.argv[1]+'\\'+f);console.log(f,'size',s.size,'blocks',s.blocks,'blksize',s.blksize)}" "$d"
+
       - name: Probe From Node
         run: node scripts/probe-wsl.mjs Probe dev
 
