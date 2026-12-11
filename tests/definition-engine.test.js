@@ -137,7 +137,10 @@ test('An extension inside an editor with an adapter of its own: read by definiti
 function recordsOf(definitionId, file, withText = true) {
   const def = loadAppDefinitions().definitions.find((d) => d.id === definitionId);
   assert.ok(def, definitionId);
-  const spec = def.records.find((r) => r.fileName.test(path.basename(file)));
+  // The record whose file name and folder fit the file
+  const inFolder = (r) => r.folders.some((f) => file.split(path.sep).join('/').includes(`/${f.join('/')}/`));
+  const named = def.records.filter((r) => r.fileName.test(path.basename(file)));
+  const spec = named.find(inFolder) || named[0];
   assert.ok(spec, `${definitionId} reads ${path.basename(file)}`);
   return { spec, records: [...readRecordFile(file, { definition: spec }, { withText })] };
 }
@@ -288,5 +291,74 @@ test('Shipped definitions: Qwen Code, current and older records (QwenLM/qwen-cod
   } finally {
     fs.rmSync(cur.root, { recursive: true, force: true });
     fs.rmSync(old.root, { recursive: true, force: true });
+  }
+});
+
+test('Shipped definitions: Cline, Roo Code and Kilo Code tasks inside the editor, and Cline 4 sessions', () => {
+  const env = { type: 'text', text: '<environment_details>\n# Current Working Directory (/Users/alex/demo) Files\nENV_DETAILS_TEXT\n</environment_details>' };
+  const reply = { type: 'text', text: 'EXT_AI_REPLY' };
+  const write = (id) => ({ type: 'tool_use', id, name: 'write_to_file', input: { path: '/Users/alex/demo/hello.sh', content: '#!/bin/sh\necho hello\n' } });
+  const result = (id) => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: "[write_to_file for 'hello.sh'] Result: EXT_TOOL_RESULT" }] });
+  const task = (tag, later) => [
+    { role: 'user', content: [{ type: 'text', text: `<${tag}>\nAdd a hello script\n</${tag}>` }, env] },
+    { role: 'assistant', ts: 1765400003000, content: [reply, write('t1')], metrics: { tokens: { prompt: 1200, completion: 40, cached: 0 } } },
+    result('t1'),
+    { role: 'user', content: [{ type: 'text', text: `[TASK RESUMPTION] EXT_RESUME_TEXT\n<${later}>\nAlso make it executable\n</${later}>` }, env] }
+  ];
+  const cases = [
+    ['cline', 'Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/tasks/1765400000000/api_conversation_history.json', 'task', 'feedback', '1765400000000'],
+    ['cline', '.cline/data/tasks/1765400000001/api_conversation_history.json', 'task', 'feedback', '1765400000001'],
+    ['roo-code', 'Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/tasks/01936b2e-7c4a-7f00-8a00-000000000001/api_conversation_history.json', 'user_message', 'user_message', '01936b2e-7c4a-7f00-8a00-000000000001'],
+    ['kilo-code', 'Library/Application Support/Code/User/globalStorage/kilocode.kilo-code/tasks/01936b2e-7c4a-7f00-8a00-000000000002/api_conversation_history.json', 'task', 'user_message', '01936b2e-7c4a-7f00-8a00-000000000002']
+  ];
+  for (const [id, rel, tag, later, sid] of cases) {
+    const { root, file } = sample(rel, JSON.stringify(task(tag, later)));
+    try {
+      const { spec, records } = recordsOf(id, file);
+      const where = spec.base === 'appData' ? rel.slice('Library/Application Support/Code/'.length) : rel;
+      assert.ok(spec.folders.some((f) => where.startsWith(f.join('/') + '/')), `${id}: ${rel}`);
+      assert.deepEqual(records.map((r) => r.type), ['user', 'assistant', 'user'], id);
+      assert.ok(records.every((r) => r.sessionId === sid), id);
+      assert.equal(records[0].message.content, 'Add a hello script', id);
+      assert.equal(records[1].message.content[0].name, 'Write', id);
+      assert.equal(records[1].message.content[0].input.file_path, '/Users/alex/demo/hello.sh', id);
+      assert.equal(records[2].message.content, 'Also make it executable', id);
+      const shown = JSON.stringify(records);
+      for (const text of ['ENV_DETAILS_TEXT', 'EXT_AI_REPLY', 'EXT_TOOL_RESULT', 'EXT_RESUME_TEXT']) assert.ok(!shown.includes(text), `${id}: ${text}`);
+      // The scan keeps a mark, not the text, and still counts the prompt
+      const scan = recordsOf(id, file, false).records;
+      assert.equal(scan.filter((r) => r.type === 'user').length, 2, id);
+      assert.ok(!JSON.stringify(scan).includes('hello script'), id);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  // Cline 4 (the SDK): sessions with the person's text inside <user_input>
+  const sid = '1765400000000_ab12c';
+  const { root, file } = sample(
+    `.cline/data/sessions/${sid}/${sid}.messages.json`,
+    JSON.stringify({
+      version: 1,
+      sessionId: sid,
+      messages: [
+        { role: 'user', ts: 1765400000000, content: [{ type: 'text', text: '<mode_notice>MODE_NOTICE_TEXT</mode_notice><user_input mode="act">Add a hello script</user_input>' }] },
+        { role: 'assistant', ts: 1765400003000, content: [reply, { type: 'tool_use', id: 'c1', name: 'editor', input: { path: '/Users/alex/demo/hello.sh', new_text: '#!/bin/sh\necho hello\n' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', name: 'editor', content: 'EXT_TOOL_RESULT' }] },
+        { role: 'user', ts: 1765400009000, content: 'Warning: this is a legacy conversation, LEGACY_TEXT' }
+      ]
+    })
+  );
+  try {
+    const { records } = recordsOf('cline', file);
+    assert.deepEqual(records.map((r) => r.type), ['user', 'assistant']);
+    assert.ok(records.every((r) => r.sessionId === sid));
+    assert.equal(records[0].message.content, 'Add a hello script');
+    assert.equal(records[0].timestamp, new Date(1765400000000).toISOString());
+    assert.equal(records[1].message.content[0].input.file_path, '/Users/alex/demo/hello.sh');
+    const shown = JSON.stringify(records);
+    for (const text of ['MODE_NOTICE_TEXT', 'EXT_AI_REPLY', 'EXT_TOOL_RESULT', 'LEGACY_TEXT']) assert.ok(!shown.includes(text), text);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

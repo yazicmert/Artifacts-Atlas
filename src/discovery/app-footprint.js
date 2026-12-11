@@ -222,7 +222,11 @@ export const KNOWN_APP_PROFILES = [
   { id: 'kiro', ai: true, bundleIdPrefixes: [], names: ['kiro'], extraLocations: ['.kiro'] },
   // Qwen Code keeps everything in ~/.qwen on every system, moved by QWEN_HOME (QwenLM/qwen-code,
   // packages/core/src/config/storage.ts: os.homedir() joined with '.qwen')
-  { id: 'qwen', ai: true, bundleIdPrefixes: [], names: ['qwen code', 'qwen'], extraLocations: ['.qwen'] }
+  { id: 'qwen', ai: true, bundleIdPrefixes: [], names: ['qwen code', 'qwen'], extraLocations: ['.qwen'] },
+  // Cline's command line and its 4.x sessions keep their data in ~/.cline on every system, moved
+  // by CLINE_DIR (cline/cline, sdk/packages/shared/src/storage/paths.ts); in an editor it runs
+  // inside the editor's own folder
+  { id: 'cline', ai: true, bundleIdPrefixes: [], names: ['cline'], extraLocations: ['.cline'] }
 ];
 
 /** Every location a known application may keep data in, for the given home layout. */

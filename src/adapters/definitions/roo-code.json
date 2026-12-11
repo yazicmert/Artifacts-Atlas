@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "id": "roo-code",
+  "name": "Roo Code",
+  "apps": [
+    "vscode",
+    "cursor",
+    "windsurf",
+    "trae",
+    "kiro",
+    "gemini"
+  ],
+  "checked": false,
+  "note": "Written from Roo Code's source (RooCodeInc/Roo-Code): task folders in the editor's globalStorage/rooveterinaryinc.roo-cline (api_conversation_history.json). The person's text is what <task> (to 3.41) or <user_message> (3.42+) holds; tool calls are read when Roo recorded them as tool calls (native, the default from 3.36.13), not from the AI's text. Not yet checked against real files.",
+  "records": [
+    {
+      "base": "appData",
+      "folder": "User/globalStorage/rooveterinaryinc.roo-cline/tasks",
+      "fileName": "^api_conversation_history\\.json$",
+      "maxDepth": 1,
+      "container": "json",
+      "session": {
+        "id": [
+          "$dirName"
+        ]
+      },
+      "message": {
+        "role": [
+          "role"
+        ],
+        "user": [
+          "user"
+        ],
+        "assistant": [
+          "assistant"
+        ],
+        "text": [
+          "content"
+        ],
+        "textTags": [
+          "task",
+          "user_message"
+        ],
+        "time": [
+          "ts"
+        ],
+        "usage": {
+          "input": [
+            "metrics.tokens.prompt"
+          ],
+          "output": [
+            "metrics.tokens.completion"
+          ],
+          "cacheRead": [
+            "metrics.tokens.cached"
+          ]
+        },
+        "toolCalls": "content",
+        "toolName": [
+          "name"
+        ],
+        "toolArgs": [
+          "input"
+        ]
+      },
+      "tools": {
+        "write": [
+          "write_to_file"
+        ],
+        "edit": [
+          "apply_diff",
+          "edit_file",
+          "search_replace",
+          "edit",
+          "apply_patch"
+        ],
+        "read": [
+          "read_file"
+        ],
+        "shell": [
+          "execute_command"
+        ]
+      },
+      "args": {
+        "path": [
+          "path",
+          "file_path"
+        ],
+        "content": [
+          "content",
+          "new_string"
+        ],
+        "command": [
+          "command"
+        ],
+        "workdir": [
+          "cwd"
+        ]
+      }
+    }
+  ]
+}

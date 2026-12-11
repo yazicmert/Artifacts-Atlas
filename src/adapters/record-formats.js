@@ -334,6 +334,25 @@ function fromChatShape(o, sessionId) {
 /** Cursor's agent transcripts and files written like them; its tool names are mapped there. */
 const fromCursorShape = (o, sessionId) => cursorTranscriptRecord(o, { sessionId });
 
+/**
+ * The person's text in a user message: its text parts, or with `textTags` only what those tags
+ * hold (`<task>…</task>`), so the app's own text around it (environment details, tool results
+ * written as text) is never taken. A text block is read whole only to find the tags.
+ */
+function userTextOf(m, msg) {
+  const raw = msg.text && msg.text.length ? firstPath(m, msg.text) : undefined;
+  if (!msg.textTags) return textOf(raw).trim();
+  const parts = Array.isArray(raw) ? raw.map((p) => textOf([p])) : [textOf(raw)];
+  const found = [];
+  for (const part of parts) {
+    for (const tag of msg.textTags) {
+      const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'g');
+      for (const hit of part.matchAll(re)) if (hit[1].trim()) found.push(hit[1].trim());
+    }
+  }
+  return found.join('\n').trim();
+}
+
 /** A field that is there and says something: not missing, null, false or empty. */
 const isSet = (v) => v !== undefined && v !== null && v !== false && v !== '';
 
@@ -347,7 +366,7 @@ function fromDefinition(m, spec, sessionId, sessionTime) {
   const cwd = msg.cwd ? firstPath(m, msg.cwd) : undefined;
   const base = { sessionId, timestamp: time, ...(typeof cwd === 'string' && path.isAbsolute(cwd) ? { cwd } : {}) };
   if ((msg.user || []).includes(role)) {
-    const text = textOf(firstPath(m, msg.text || [])).trim();
+    const text = userTextOf(m, msg);
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
   }
   if (!(msg.assistant || []).includes(role)) return null;
@@ -431,7 +450,7 @@ function pickMessage(m, spec, withText) {
   if ((msg.user || []).includes(role)) {
     // The scan keeps no text: a mark stands in for it so the message still counts, with its time
     if (withText) copy(msg.text);
-    else if (msg.text && msg.text.length && firstPath(m, msg.text) !== undefined) setPath(out, msg.text[0], '-');
+    else if (msg.text && msg.text.length && userTextOf(m, msg)) setPath(out, msg.text[0], msg.textTags ? `<${msg.textTags[0]}>-</${msg.textTags[0]}>` : '-');
   }
   if ((msg.assistant || []).includes(role)) {
     copy(msg.model);

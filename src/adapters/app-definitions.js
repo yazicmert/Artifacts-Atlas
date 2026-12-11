@@ -126,7 +126,7 @@ function recordSpec(r, where) {
   onlyKeys(r.session, ['id', 'time'], `${where}.session`);
   const sessionIdFields = strings(r.session.id, `${where}.session.id`, { required: true, max: 4 });
   for (const f of sessionIdFields) if (!PLACE_IDS.includes(f)) field(f, `${where}.session.id`);
-  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
+  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'textTags', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
   const m = r.message;
   const fields = (v, w, required) => {
     const list = strings(v, w, { required, max: 6 });
@@ -140,6 +140,8 @@ function recordSpec(r, where) {
     // A message with any of these fields set is not the person's, or not the main session's
     // (an automatic follow-up, an injected message, a subagent's): it is left out
     skip: skipRules(m.skip, `${where}.message.skip`),
+    // The person's text is only what these tags hold (an app that wraps it among its own text)
+    textTags: strings(m.textTags, `${where}.message.textTags`, { max: 6, pattern: /^[A-Za-z][A-Za-z0-9_-]{0,30}$/ }) || null,
     text: fields(m.text, `${where}.message.text`, false) || [],
     time: fields(m.time, `${where}.message.time`, false) || [],
     cwd: fields(m.cwd, `${where}.message.cwd`, false),

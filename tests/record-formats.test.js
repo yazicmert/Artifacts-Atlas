@@ -94,7 +94,8 @@ test('Definitions: the shipped ones validate; a bad one is refused with the reas
   const gemini = definitions.find((d) => d.id === 'gemini-cli');
   assert.ok(gemini);
   assert.equal(gemini.checked, false);
-  assert.deepEqual(definitionsForProfile('gemini').map((d) => d.id), ['antigravity', 'gemini-cli']);
+  // Antigravity's editor runs the VS Code extensions too
+  assert.deepEqual(definitionsForProfile('gemini').map((d) => d.id), ['antigravity', 'cline', 'gemini-cli', 'kilo-code', 'roo-code']);
   assert.deepEqual(definitionsForProfile('nothing'), []);
 
   const good = JSON.parse(fs.readFileSync(new URL('../src/adapters/definitions/gemini-cli.json', import.meta.url), 'utf8'));

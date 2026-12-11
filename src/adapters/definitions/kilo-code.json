@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "id": "kilo-code",
+  "name": "Kilo Code",
+  "apps": [
+    "vscode",
+    "cursor",
+    "windsurf",
+    "trae",
+    "kiro",
+    "gemini"
+  ],
+  "checked": false,
+  "note": "Written from Kilo Code's source (Kilo-Org/kilocode) for 4.x to 5.x, a fork of Roo Code: task folders in the editor's globalStorage/kilocode.kilo-code (api_conversation_history.json), the person's text in <task> or <user_message>. Kilo Code 7.x keeps its sessions in a database (~/.local/share/kilo/kilo.db), not read by this definition. Not yet checked against real files.",
+  "records": [
+    {
+      "base": "appData",
+      "folder": "User/globalStorage/kilocode.kilo-code/tasks",
+      "fileName": "^api_conversation_history\\.json$",
+      "maxDepth": 1,
+      "container": "json",
+      "session": {
+        "id": [
+          "$dirName"
+        ]
+      },
+      "message": {
+        "role": [
+          "role"
+        ],
+        "user": [
+          "user"
+        ],
+        "assistant": [
+          "assistant"
+        ],
+        "text": [
+          "content"
+        ],
+        "textTags": [
+          "task",
+          "user_message"
+        ],
+        "time": [
+          "ts"
+        ],
+        "usage": {
+          "input": [
+            "metrics.tokens.prompt"
+          ],
+          "output": [
+            "metrics.tokens.completion"
+          ],
+          "cacheRead": [
+            "metrics.tokens.cached"
+          ]
+        },
+        "toolCalls": "content",
+        "toolName": [
+          "name"
+        ],
+        "toolArgs": [
+          "input"
+        ]
+      },
+      "tools": {
+        "write": [
+          "write_to_file"
+        ],
+        "edit": [
+          "apply_diff",
+          "edit_file",
+          "search_replace",
+          "edit",
+          "apply_patch"
+        ],
+        "read": [
+          "read_file"
+        ],
+        "shell": [
+          "execute_command"
+        ]
+      },
+      "args": {
+        "path": [
+          "path",
+          "file_path"
+        ],
+        "content": [
+          "content",
+          "new_string"
+        ],
+        "command": [
+          "command"
+        ],
+        "workdir": [
+          "cwd"
+        ]
+      }
+    }
+  ]
+}

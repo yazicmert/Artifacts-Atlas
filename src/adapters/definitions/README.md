@@ -141,6 +141,7 @@ read from those details.
 | --- | --- |
 | `role` | Fields that say who wrote a message. |
 | `user`, `assistant` | The values of `role` that mean the user and the AI. |
+| `textTags` | Up to six tag names. The person's text is then only what those tags hold in a user message (`<task>…</task>`, `<user_input mode="act">…</user_input>`), for an app that wraps it in its own text (environment details, tool results written as text). A message with none of them gives no prompt. |
 | `skip` | Up to eight fields that leave a message out: a field name leaves it out when the field is set at all, and `{ "field": …, "values": [...] }` when it holds one of those values. For messages that carry the user's role but are not the person's (an automatic follow-up, an injected message, another agent's or a subagent's). |
 | `text` | Fields that hold the user's text. |
 | `time` | Fields that hold the message's time. |
