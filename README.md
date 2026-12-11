@@ -69,9 +69,9 @@ The skill only looks; cleanup stays in the app, through the Quarantine. It reads
 
 **macOS** 14 or later, Apple silicon. Open the [disk image](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg), and drag the app into Applications. It opens like any other app.
 
-**Windows** 10 or 11. Extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start `ArtifactAtlas.exe`. At *Windows protected your PC*, choose **More info**, then **Run anyway**. Nothing is installed.
+**Windows** 10 or 11. Run `ArtifactAtlas-Windows-Setup.exe` from the [latest release](https://github.com/yazicmert/Artifacts-Atlas/releases/latest): it installs the app for your account only (no administrator rights) in `%LOCALAPPDATA%\Programs\ArtifactAtlas`, with a Start Menu shortcut, and removes it again from *Settings → Apps*, leaving your data and Quarantine alone. Or extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start `ArtifactAtlas.exe`; nothing is installed. At *Windows protected your PC*, choose **More info**, then **Run anyway**.
 
-The Mac app is signed with a Developer ID and notarized by Apple. The Windows app is not yet signed with a certificate, which is why Windows asks once. Every release lists the SHA-256 of its downloads, and the app updates itself in place when you click its update button.
+The Mac app is signed with a Developer ID and notarized by Apple. The Windows app is not yet signed with a certificate, which is why Windows asks once. Every release lists the SHA-256 of its downloads, and the app updates itself in place when you click its update button, installed or not.
 
 ## Run from source
 
@@ -100,9 +100,13 @@ npm run verify:macos    # mounts the disk image and checks it end to end
 **Windows** (10 or 11, nothing extra installed)
 
 ```powershell
-./scripts/package-windows.ps1        # runtime, ArtifactAtlas.exe, ZIP and its SHA-256
-./scripts/verify-windows-bundle.ps1  # extracts the ZIP and checks it end to end
+./scripts/package-windows.ps1            # runtime, ArtifactAtlas.exe, ZIP and its SHA-256
+./scripts/verify-windows-bundle.ps1      # extracts the ZIP and checks it end to end
+./scripts/package-windows-installer.ps1  # the installer, from the same folder (needs Inno Setup 6)
+./scripts/test-windows-installer.ps1     # installs silently, updates in place, uninstalls
 ```
+
+Windows code signing is prepared but off until it is set up; [packaging/windows/README.md](packaging/windows/README.md) says how.
 
 Continuous integration tests every change on Linux, Windows and macOS, including the in-place update on each system.
 

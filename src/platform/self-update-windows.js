@@ -21,6 +21,15 @@ export const WINDOWS_ZIP_ASSET_NAME = 'ArtifactAtlas-Windows.zip';
 export const WINDOWS_PACKAGE_NAME = 'artifact-atlas';
 /** What the app's install folder holds. Only these are ever replaced; the folder is kept. */
 export const WINDOWS_INSTALL_ENTRIES = ['ArtifactAtlas.exe', 'runtime', 'app', 'README.txt', 'LICENSE.txt'];
+/**
+ * The uninstall entry the installer (packaging/windows/ArtifactAtlas.iss, Inno Setup, per
+ * user) writes under HKCU, named by its AppId. The installer puts the app in the folder this
+ * updater uses (%LOCALAPPDATA%\Programs\ArtifactAtlas), and its uninstaller keeps the files
+ * it did not install out of the way. After an update of that copy the helper sets the
+ * entry's DisplayVersion, so Windows' list of installed apps shows the version installed;
+ * only when the entry's InstallLocation is the folder just updated, and nothing else in it.
+ */
+export const WINDOWS_UNINSTALL_KEY = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{F2973FD4-72F3-4DB3-8417-C147B86E457A}_is1';
 
 /** The install folder (the one holding ArtifactAtlas.exe) this backend runs from, or null. */
 export function findRunningWindowsInstall(modulePath) {
@@ -175,6 +184,23 @@ if ($Relaunch -eq '1') {
   if (Test-Path -LiteralPath $Exe) { Start-Process -FilePath $Exe }
 }
 if ($Status -eq 0) {
+  # A copy the installer put here: its entry in Windows' list of installed apps shows the new version
+  try {
+    $Key = '${WINDOWS_UNINSTALL_KEY}'
+    if (Test-Path -LiteralPath $Key) {
+      $Listed = [string](Get-ItemProperty -LiteralPath $Key).InstallLocation
+      $Here = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\\')
+      if ($Listed -and ([System.IO.Path]::GetFullPath($Listed).TrimEnd('\\') -ieq $Here)) {
+        $NewVersion = [string](Get-Content -LiteralPath (Join-Path $InstallDir 'app\\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+        if ($NewVersion -match '^[0-9][0-9A-Za-z.+-]*$') {
+          Set-ItemProperty -LiteralPath $Key -Name 'DisplayVersion' -Value $NewVersion
+          Write-Log ('listed version ' + $NewVersion)
+        }
+      }
+    }
+  } catch {
+    Write-Log ('could not update the listed version: ' + $_.Exception.Message)
+  }
   Remove-Item -LiteralPath $Previous -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath (Join-Path $Staging 'unpacked') -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath (Join-Path $Staging '${WINDOWS_ZIP_ASSET_NAME}') -Force -ErrorAction SilentlyContinue

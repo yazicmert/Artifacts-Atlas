@@ -1,4 +1,4 @@
-name: Build, Test & Package (macOS DMG, Windows ZIP)
+name: Build, Test & Package (macOS DMG, Windows ZIP & Installer)
 
 on:
   push:
@@ -82,7 +82,7 @@ jobs:
         run: node --test tests/wsl.test.js
 
   build-and-package-windows:
-    name: Test, Build & Verify ArtifactAtlas for Windows (.zip)
+    name: Test, Build & Verify ArtifactAtlas for Windows (.zip & Setup.exe)
     runs-on: windows-latest
     env:
       APP_VERSION: "0.21.0"
@@ -114,12 +114,23 @@ jobs:
         shell: powershell
         run: ./scripts/test-windows-launch.ps1
 
-      - name: Upload ArtifactAtlas-Windows.zip Artifact
+      # Push and pull request builds are never signed: the Windows signing secrets are used only
+      # by the manually triggered release and signing-check workflows.
+      - name: Build ArtifactAtlas-Windows-Setup.exe from the Same Folder (Inno Setup) & SHA-256
+        shell: pwsh
+        run: ./scripts/package-windows-installer.ps1
+
+      - name: Install Silently per User, Check Files, Shortcut & Entry, Update in Place, Uninstall
+        shell: powershell
+        run: ./scripts/test-windows-installer.ps1
+
+      - name: Upload ArtifactAtlas-Windows.zip & Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ArtifactAtlas-Windows-zip
           path: |
             dist/ArtifactAtlas-Windows.zip
+            dist/ArtifactAtlas-Windows-Setup.exe
             dist/SHA256SUMS-Windows.txt
           if-no-files-found: error
           retention-days: 30

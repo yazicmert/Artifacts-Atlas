@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Package & Verify Windows ZIP
+    name: Package, Sign (When Configured) & Verify Windows ZIP and Installer
     runs-on: windows-latest
     permissions:
       contents: read
@@ -51,8 +51,56 @@ jobs:
         shell: pwsh
         run: ./scripts/package-windows.ps1
 
-      - name: Verify the ZIP (Extract, End-to-End Check, Launcher Smoke Test)
+      # Authenticode signing with Azure Artifact Signing (formerly Trusted Signing). Runs only
+      # when all of its secrets are set (see packaging/windows/README.md), and only in this
+      # manually started workflow, like the Apple secrets. Without them the release is built
+      # unsigned, as before, with a notice; with only some of them it stops.
+      - name: Check for the Windows Signing Secrets (Names Only)
+        id: winsign
         shell: pwsh
+        env:
+          WINDOWS_SIGNING_TENANT_ID: ${{ secrets.WINDOWS_SIGNING_TENANT_ID }}
+          WINDOWS_SIGNING_CLIENT_ID: ${{ secrets.WINDOWS_SIGNING_CLIENT_ID }}
+          WINDOWS_SIGNING_CLIENT_SECRET: ${{ secrets.WINDOWS_SIGNING_CLIENT_SECRET }}
+          WINDOWS_SIGNING_ENDPOINT: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          WINDOWS_SIGNING_ACCOUNT: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          WINDOWS_SIGNING_PROFILE: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+        run: ./scripts/windows-signing-secrets.ps1
+
+      - name: Sign ArtifactAtlas.exe (Azure Artifact Signing, Only When Configured)
+        if: steps.winsign.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.WINDOWS_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ secrets.WINDOWS_SIGNING_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.WINDOWS_SIGNING_CLIENT_SECRET }}
+          endpoint: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\ArtifactAtlas\ArtifactAtlas.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: false
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Zip the Signed ArtifactAtlas.exe Again & SHA-256
+        if: steps.winsign.outputs.enabled == 'true'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -ZipOnly
+
+      - name: Verify the ZIP (Extract, End-to-End Check, Launcher Smoke Test, Signature When Signed)
+        shell: pwsh
+        env:
+          EXPECT_WINDOWS_SIGNATURE: ${{ steps.winsign.outputs.enabled }}
         run: ./scripts/verify-windows-bundle.ps1
 
       - name: Verify the In-Place Update on Windows PowerShell 5.1 (Swap, Restore, Refusals)
@@ -63,13 +111,66 @@ jobs:
         shell: powershell
         run: ./scripts/test-windows-launch.ps1
 
-      - name: Hand the Verified ZIP to the Publish Job
+      - name: Build ArtifactAtlas-Windows-Setup.exe from the Same Folder (Inno Setup) & SHA-256
+        shell: pwsh
+        run: ./scripts/package-windows-installer.ps1
+
+      - name: Sign the Installer (Azure Artifact Signing, Only When Configured)
+        if: steps.winsign.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.WINDOWS_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ secrets.WINDOWS_SIGNING_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.WINDOWS_SIGNING_CLIENT_SECRET }}
+          endpoint: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\ArtifactAtlas-Windows-Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: false
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      # Signing changes the installer's digest, so the list is written again
+      - name: SHA-256 of the Signed Installer
+        if: steps.winsign.outputs.enabled == 'true'
+        shell: pwsh
+        run: ./scripts/windows-checksums.ps1
+
+      - name: Install Silently per User, Check Files, Shortcut & Entry, Update in Place, Uninstall
+        shell: powershell
+        env:
+          EXPECT_WINDOWS_SIGNATURE: ${{ steps.winsign.outputs.enabled }}
+        run: ./scripts/test-windows-installer.ps1
+
+      # Tells the publish job what to say about the first launch
+      - name: Record Whether the Windows Downloads Are Signed
+        shell: pwsh
+        env:
+          SIGNED: ${{ steps.winsign.outputs.enabled }}
+        run: |
+          $State = if ($env:SIGNED -eq 'true') { 'signed' } else { 'unsigned' }
+          [System.IO.File]::WriteAllText('dist/windows-signing.txt', "$State`n")
+          Write-Host "Windows downloads: $State"
+
+      - name: Hand the Verified ZIP & Installer to the Publish Job
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
           path: |
             dist/ArtifactAtlas-Windows.zip
+            dist/ArtifactAtlas-Windows-Setup.exe
             dist/SHA256SUMS-Windows.txt
+            dist/windows-signing.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -156,18 +257,20 @@ jobs:
       - name: Verify In-Place Update (Stage, Check, Swap)
         run: ./scripts/test-self-update-macos.sh
 
-      - name: Fetch the Verified Windows ZIP
+      - name: Fetch the Verified Windows ZIP & Installer
         uses: actions/download-artifact@v4
         with:
           name: windows-release
           path: windows-release
 
-      # One checksum list covers every download; the Windows ZIP is checked against the
-      # digest its own job computed before its line is added.
-      - name: Add the Windows ZIP to the Release Files
+      # One checksum list covers every download; the Windows ZIP and installer are checked
+      # against the digests their own job computed before their lines are added.
+      - name: Add the Windows ZIP & Installer to the Release Files
         run: |
           (cd windows-release && shasum -a 256 -c SHA256SUMS-Windows.txt)
-          cp windows-release/ArtifactAtlas-Windows.zip dist/
+          grep -q '  ArtifactAtlas-Windows.zip$' windows-release/SHA256SUMS-Windows.txt
+          grep -q '  ArtifactAtlas-Windows-Setup.exe$' windows-release/SHA256SUMS-Windows.txt
+          cp windows-release/ArtifactAtlas-Windows.zip windows-release/ArtifactAtlas-Windows-Setup.exe dist/
           cat windows-release/SHA256SUMS-Windows.txt >> dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
 
@@ -191,16 +294,23 @@ jobs:
           else
             MAC_FIRST="The Mac app is not notarized: on first launch, choose *Open Anyway* in System Settings → Privacy & Security."
           fi
+          # The Windows job says whether it signed the Windows downloads (windows-signing.txt)
+          if [[ "$(cat windows-release/windows-signing.txt 2>/dev/null)" == "signed" ]]; then
+            WINDOWS_FIRST="The Windows app and its installer are signed (Authenticode). Until the signature has built up reputation, Windows may still ask once: choose *More info*, then *Run anyway*."
+          else
+            WINDOWS_FIRST="The Windows app is not signed with a certificate yet: choose *More info*, then *Run anyway*."
+          fi
 
           cat <<EOF | gh release create "$TAG" \
             dist/ArtifactAtlas-macOS.dmg \
             dist/ArtifactAtlas-macOS.zip \
+            dist/ArtifactAtlas-Windows-Setup.exe \
             dist/ArtifactAtlas-Windows.zip \
             dist/SHA256SUMS.txt \
             "${FLAGS[@]}"
-          Download for **[macOS](https://github.com/yazicmert/Artifacts-Atlas/releases/download/${TAG}/ArtifactAtlas-macOS.dmg)** (14 or later, Apple silicon) or **[Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/download/${TAG}/ArtifactAtlas-Windows.zip)** (10 or 11). If you already have the app, its update button installs this version.
+          Download for **[macOS](https://github.com/yazicmert/Artifacts-Atlas/releases/download/${TAG}/ArtifactAtlas-macOS.dmg)** (14 or later, Apple silicon) or **[Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/download/${TAG}/ArtifactAtlas-Windows-Setup.exe)** (10 or 11; an installer for your account, no administrator rights; or the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/download/${TAG}/ArtifactAtlas-Windows.zip), nothing installed). If you already have the app, its update button installs this version.
 
-          **First launch.** ${MAC_FIRST} The Windows app is not signed with a certificate yet: choose *More info*, then *Run anyway*.
+          **First launch.** ${MAC_FIRST} ${WINDOWS_FIRST}
 
           Both downloads carry their own runtime; nothing else has to be installed.
 
