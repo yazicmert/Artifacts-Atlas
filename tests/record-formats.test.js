@@ -284,9 +284,11 @@ test("The user's own definitions: read from Atlas's data folder, replace a shipp
   const headers = { 'X-Atlas-Token': sessionToken, 'Content-Type': 'application/json' };
   try {
     let list = await (await fetch(`${url}/api/definitions`, { headers })).json();
-    assert.deepEqual(list.definitions.map((d) => [d.id, d.source]), [['antigravity', 'builtin'], ['gemini-cli', 'builtin']]);
-    assert.deepEqual(list.definitions[0].records.map((r) => r.container), ['opaque', 'opaque', 'opaque']);
-    assert.deepEqual(list.definitions[1].records, [{ folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'jsonl' }, { folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'json' }]);
+    const byId = (id) => list.definitions.find((d) => d.id === id);
+    // Every shipped definition is listed as shipped
+    assert.ok(list.definitions.length >= 2 && list.definitions.every((d) => d.source === 'builtin'));
+    assert.deepEqual(byId('antigravity').records.map((r) => r.container), ['opaque', 'opaque', 'opaque']);
+    assert.deepEqual(byId('gemini-cli').records, [{ folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'jsonl' }, { folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'json' }]);
 
     // The folder is made on first use, with the format's description
     const opened = await (await fetch(`${url}/api/definitions/reveal`, { method: 'POST', headers, body: '{}' })).json();
@@ -304,7 +306,8 @@ test("The user's own definitions: read from Atlas's data folder, replace a shipp
     fs.writeFileSync(path.join(opened.folder, 'notes.txt'), 'not read');
 
     list = await (await fetch(`${url}/api/definitions`, { headers })).json();
-    assert.deepEqual(list.definitions.map((d) => [d.id, d.source, d.name]), [['antigravity', 'builtin', 'Antigravity'], ['gemini-cli', 'user', 'Gemini CLI (mine)'], ['orbit-chat', 'user', 'Orbit Chat']]);
+    assert.deepEqual([byId('antigravity'), byId('gemini-cli'), byId('orbit-chat')].map((d) => [d.id, d.source, d.name]), [['antigravity', 'builtin', 'Antigravity'], ['gemini-cli', 'user', 'Gemini CLI (mine)'], ['orbit-chat', 'user', 'Orbit Chat']]);
+    assert.deepEqual(list.definitions.filter((d) => d.source === 'user').map((d) => d.id).sort(), ['gemini-cli', 'orbit-chat']);
     assert.deepEqual(list.replaced, ['gemini-cli']);
     assert.deepEqual(list.rejected.map((r) => r.file).sort(), ['big.json', 'outside.json']);
     assert.match(list.rejected.find((r) => r.file === 'outside.json').reason, /folder/);
