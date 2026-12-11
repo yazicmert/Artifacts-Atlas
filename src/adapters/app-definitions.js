@@ -60,6 +60,9 @@ function replacedByOf(r, where) {
   return r.replacedBy;
 }
 
+/** The readers record-readers.js has, by name (kept here so this module reads no code of theirs). */
+export const READERS = Object.freeze(['opencode-db', 'goose-db', 'goose-jsonl', 'vscode-chat']);
+
 /** Where a record's folders start: the home folder, or each of the application's own data folders. */
 const BASES = ['home', 'appData'];
 /** Session IDs that come from the file's place: its name without extension, or its folder's name. */
@@ -77,7 +80,7 @@ function skipRules(v, where) {
 }
 
 function recordSpec(r, where) {
-  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'maxDepth', 'container', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
+  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'maxDepth', 'container', 'reader', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
   // One folder, or a few the application uses on different systems or versions; those not there are skipped
   if ((r.folder === undefined) === (r.folders === undefined)) fail(where, 'must have either folder or folders');
   const folders = r.folder !== undefined ? [homeFolder(r.folder, `${where}.folder`)] : null;
@@ -99,7 +102,14 @@ function recordSpec(r, where) {
   if (/\([^)]*[+*][^)]*\)[+*{]/.test(r.fileName)) fail(`${where}.fileName`, 'must not repeat a repeated group');
   const maxDepth = r.maxDepth === undefined ? 3 : r.maxDepth;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 8) fail(`${where}.maxDepth`, 'must be a whole number from 0 to 8');
-  if (!['jsonl', 'json', 'opaque'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json" or "opaque"');
+  if (!['jsonl', 'json', 'opaque', 'reader'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json", "opaque" or "reader"');
+  // A format Atlas reads in code (record-readers.js), named here; the definition says only where
+  if (r.container === 'reader') {
+    for (const k of ['messages', 'log', 'session', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not used with a "reader": it reads its format itself');
+    if (!READERS.includes(r.reader)) fail(`${where}.reader`, `must be one of ${READERS.join(', ')}`);
+    return Object.freeze({ folder, folders: allFolders, base, fileName, maxDepth, container: 'reader', reader: r.reader, messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [], time: [] }, message: null, tools: null, args: null });
+  }
+  if (r.reader !== undefined) fail(`${where}.reader`, 'is only for the "reader" container');
   // A file whose contents are never read: one file is one session, named by the file
   if (r.container === 'opaque') {
     for (const k of ['messages', 'log', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not read from an "opaque" file');

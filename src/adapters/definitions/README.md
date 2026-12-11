@@ -92,7 +92,7 @@ Give at least one of these:
 | `base` | Where `folder` starts. `home` (the default) is your home folder. `appData` is each of the app's own data folders, the ones Atlas lists for it, such as `~/Library/Application Support/Code` on a Mac, `%APPDATA%\Code` on Windows or `~/.config/Code` on Linux. Use it for an extension, whose records sit inside the editor it runs in: `"base": "appData", "folder": "User/globalStorage/publisher.extension/tasks"`, with `apps` naming the editors. |
 | `fileName` | A pattern for the file names to read, at most 200 characters. |
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
-| `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). |
+| `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). `reader`: a format Atlas reads in its own code, named by `reader` (see below). |
 | `messages` | For `json` only. The field holding the list of messages. If it is not set, Atlas uses the file itself when it is a list, or its `messages` field. |
 | `replacedBy` | An extension such as `.jsonl`. A file is skipped when a file with the same name and this extension sits beside it, for an app that moved its older files to a new format. |
 | `log` | For `jsonl` only. The file is a log of changes; see below. |
@@ -111,6 +111,28 @@ or binary file. With `"container": "opaque"`:
   as likely belonging to the session.
 - When two folders hold a file with the same ID, the first record kind's file is the
   session's record and the other counts as a copy.
+
+### `reader`
+
+Some formats cannot be described field by field: a database that holds many sessions,
+or a log of changes to one object. Atlas reads a few of them in its own code
+(`src/adapters/record-readers.js`), and a definition can name one with
+`"container": "reader"` and `"reader": "<name>"`. The definition then says only where
+the files are (`folder` or `folders`, `base`, `fileName`, `maxDepth`, `replacedBy`);
+`session`, `message`, `messages`, `log`, `tools` and `args` are not allowed.
+
+| `reader` | Reads |
+| --- | --- |
+| `opencode-db` | OpenCode's database (`opencode.db`) and Kilo Code 7's (`kilo.db`): its 2.x and 1.x tables, each session once. One file holds many sessions. |
+| `goose-db` | Goose's `sessions.db`. One file holds many sessions. |
+| `goose-jsonl` | Goose's older `<id>.jsonl` session files. |
+| `vscode-chat` | VS Code's chat sessions, where GitHub Copilot Chat works: `<id>.json` and the `<id>.jsonl` change log. |
+
+A database is opened read-only. Only the fields a reader names are taken from it (the
+person's text, tool names and the arguments Atlas keeps, times, token counts), so the
+AI's text, its thinking and tool results never leave the database. A session found
+both in a database and in an older file the app imported and left beside it is one
+session.
 
 ### `log`
 

@@ -362,3 +362,39 @@ test('Shipped definitions: Cline, Roo Code and Kilo Code tasks inside the editor
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Shipped definitions: Continue sessions (continuedev/continue, Session and ChatHistoryItem)', () => {
+  const sid = '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607';
+  const args = { filepath: '/Users/alex/demo/hello.sh', contents: '#!/bin/sh\necho hello\n' };
+  const call = { id: 'c1', type: 'function', function: { name: 'create_new_file', arguments: JSON.stringify(args) } };
+  const session = {
+    sessionId: sid,
+    title: 'Hello script',
+    workspaceDirectory: 'file:///Users/alex/demo',
+    history: [
+      { message: { role: 'user', content: [{ type: 'text', text: 'Add a hello script' }] }, contextItems: [{ content: 'CONTEXT_FILE_TEXT' }], editorState: { text: 'EDITOR_TEXT' }, promptLogs: [{ prompt: 'PROMPT_LOG_TEXT' }] },
+      { message: { role: 'thinking', content: 'CONTINUE_THINKING' } },
+      {
+        message: { role: 'assistant', content: 'CONTINUE_REPLY', toolCalls: [call] },
+        contextItems: [],
+        reasoning: { text: 'CONTINUE_REASONING' },
+        toolCallStates: [{ toolCallId: 'c1', toolCall: call, status: 'done', parsedArgs: args, output: [{ content: 'CONTINUE_TOOL_RESULT' }] }]
+      },
+      { message: { role: 'tool', content: 'CONTINUE_TOOL_RESULT', toolCallId: 'c1' }, contextItems: [] }
+    ],
+    mode: 'agent'
+  };
+  const { root, file } = sample(`.continue/sessions/${sid}.json`, JSON.stringify(session));
+  try {
+    const { records } = recordsOf('continue', file);
+    assert.deepEqual(records.map((r) => r.type), ['user', 'assistant']);
+    assert.ok(records.every((r) => r.sessionId === sid));
+    assert.equal(records[0].message.content, 'Add a hello script');
+    assert.equal(records[1].message.content[0].name, 'Write');
+    assert.equal(records[1].message.content[0].input.file_path, '/Users/alex/demo/hello.sh');
+    const shown = JSON.stringify(records);
+    for (const text of ['CONTEXT_FILE_TEXT', 'EDITOR_TEXT', 'PROMPT_LOG_TEXT', 'CONTINUE_THINKING', 'CONTINUE_REPLY', 'CONTINUE_REASONING', 'CONTINUE_TOOL_RESULT']) assert.ok(!shown.includes(text), text);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

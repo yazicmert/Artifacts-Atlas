@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "goose",
+  "name": "Goose",
+  "apps": [
+    "goose"
+  ],
+  "checked": false,
+  "note": "Written from Goose's source (block/goose, session_manager.rs and legacy.rs): sessions.db from 1.10, and the older <id>.jsonl files it imported and left beside it (a session in both is read once). Its older editor tool writes, edits or reads by its command. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        ".local/share/goose/sessions",
+        "AppData/Roaming/Block/goose/data/sessions"
+      ],
+      "fileName": "^sessions\\.db$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "goose-db"
+    },
+    {
+      "folders": [
+        ".local/share/goose/sessions",
+        "AppData/Roaming/Block/goose/data/sessions"
+      ],
+      "fileName": "^[A-Za-z0-9_-]{1,80}\\.jsonl$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "goose-jsonl"
+    }
+  ]
+}

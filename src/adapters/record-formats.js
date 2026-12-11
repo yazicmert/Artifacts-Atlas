@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cursorTranscriptRecord } from '../insights/cursor-records.js';
 import { findDefinition } from './app-definitions.js';
+import { RECORD_READERS } from './record-readers.js';
 
 const SNIFF_BYTES = 64 * 1024;
 const SNIFF_LINES = 60;
@@ -554,7 +555,7 @@ function readLog(filePath, spec, withText) {
  * @param {{shape?: string, container?: string, definition?: object}} source  from sniffRecordShape, or { definition: recordSpec }
  * @param {{withText?: boolean}} options  false for the scan: no text of any kind is returned
  */
-export function* readRecordFile(filePath, source, { withText = true } = {}) {
+export function* readRecordFile(filePath, source, { withText = true, sessionId = null } = {}) {
   const stem = path.basename(filePath, path.extname(filePath));
   // An ID from the file's place: its name, or the name of the folder it is in (a task folder)
   const place = (p) => (p === '$fileStem' ? stem : p === '$dirName' ? path.basename(path.dirname(filePath)) : undefined);
@@ -573,6 +574,14 @@ export function* readRecordFile(filePath, source, { withText = true } = {}) {
     const spec = source.definition;
     // An opaque file is never opened: it names its session and holds nothing Atlas reads
     if (spec.container === 'opaque') return;
+    // A format read in code, by name: only the records of one session when it is asked for
+    if (spec.container === 'reader') {
+      const reader = RECORD_READERS[spec.reader];
+      if (!reader) return;
+      const toolCall = (name, args, opts) => genericToolCall(name, parseArgs(args), opts);
+      for (const record of reader.read(filePath, { withText, sessionId: sessionId || null, toolCall })) yield* emit(record);
+      return;
+    }
     const one = (root, messages) => {
       const sid = String(spec.session.id.reduce((v, p) => v ?? place(p) ?? firstPath(root, [p]), undefined) ?? stem);
       const sessionTime = isoTime(firstPath(root || {}, spec.session.time || []));
@@ -621,5 +630,6 @@ export function recordsOfSession(session, { withText = true, definitions = undef
     const spec = def && def.records[rs.record];
     if (spec) source = { definition: spec };
   }
-  return source ? readRecordFile(session.sourcePath, source, { withText }) : null;
+  // A file that holds many sessions (a database): only this one's records
+  return source ? readRecordFile(session.sourcePath, source, { withText, sessionId: rs.sessionKey || null }) : null;
 }

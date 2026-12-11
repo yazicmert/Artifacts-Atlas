@@ -8,7 +8,8 @@
     "windsurf",
     "trae",
     "kiro",
-    "gemini"
+    "gemini",
+    "kilo"
   ],
   "checked": false,
   "note": "Written from Kilo Code's source (Kilo-Org/kilocode) for 4.x to 5.x, a fork of Roo Code: task folders in the editor's globalStorage/kilocode.kilo-code (api_conversation_history.json), the person's text in <task> or <user_message>. Kilo Code 7.x keeps its sessions in a database (~/.local/share/kilo/kilo.db), not read by this definition. Not yet checked against real files.",
@@ -97,6 +98,13 @@
           "cwd"
         ]
       }
+    },
+    {
+      "folder": ".local/share/kilo",
+      "fileName": "^(kilo|opencode)(-[A-Za-z0-9._-]+)?\\.db$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "opencode-db"
     }
   ]
 }

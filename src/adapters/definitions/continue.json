@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "continue",
+  "name": "Continue",
+  "apps": ["continue"],
+  "checked": false,
+  "note": "Written from Continue's source (continuedev/continue, core/util/paths.ts and core/index.d.ts): one file per session in ~/.continue/sessions, for its VS Code and JetBrains extensions and its cn command line. Messages carry no time, so the file's dates place a session. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".continue/sessions",
+      "fileName": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.json$",
+      "maxDepth": 0,
+      "container": "json",
+      "messages": "history",
+      "session": { "id": ["sessionId", "$fileStem"] },
+      "message": {
+        "role": ["message.role"],
+        "user": ["user"],
+        "assistant": ["assistant"],
+        "text": ["message.content"],
+        "toolCalls": "toolCallStates",
+        "toolName": ["toolCall.function.name"],
+        "toolArgs": ["parsedArgs", "toolCall.function.arguments"],
+        "toolFailed": { "field": "status", "values": ["errored", "canceled"] }
+      },
+      "tools": {
+        "write": ["create_new_file"],
+        "edit": ["edit_existing_file", "single_find_and_replace", "multi_edit"],
+        "read": ["read_file", "read_file_range"],
+        "shell": ["run_terminal_command"]
+      },
+      "args": {
+        "path": ["filepath"],
+        "content": ["contents", "new_string", "changes"],
+        "command": ["command"]
+      }
+    }
+  ]
+}

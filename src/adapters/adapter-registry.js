@@ -6,6 +6,7 @@ import { shellOutputs, codexShellCommand, CODEX_SHELL_TOOLS } from '../provenanc
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
+import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
 import {
@@ -1294,81 +1295,94 @@ export class GenericMacOSAppAdapter {
       const st = fs.lstatSync(file, { throwIfNoEntry: false });
       if (!st || !st.isFile()) continue;
       const real = platformServices.resolveRealPathSafe(file);
-      let externalId = null;
-      let first = null;
-      let last = null;
-      const calls = [];
+      // A file read in code by a named reader may hold many sessions (a database): its records
+      // are told apart by their session IDs
+      const reader = source.definition && source.definition.container === 'reader' ? RECORD_READERS[source.definition.reader] : null;
+      const many = Boolean(reader && reader.many);
+      const groups = new Map();
+      const groupOf = (key) => {
+        if (!groups.has(key)) groups.set(key, { externalId: many ? key.slice(0, 120) : null, first: null, last: null, calls: [] });
+        return groups.get(key);
+      };
       let line = 0;
       // A file that is never opened (`opaque`): its name is its session's ID, its dates the session's
       const opaque = Boolean(source.definition && source.definition.container === 'opaque');
       if (opaque) {
-        externalId = (source.definition.session.id[0] === '$dirName' ? path.basename(path.dirname(file)) : path.basename(file, path.extname(file))).slice(0, 120);
+        groupOf('').externalId = (source.definition.session.id[0] === '$dirName' ? path.basename(path.dirname(file)) : path.basename(file, path.extname(file))).slice(0, 120);
         line = 1;
       }
       for (const record of opaque ? [] : readRecordFile(file, source, { withText: false })) {
         line += 1;
-        if (!externalId && record.sessionId) externalId = String(record.sessionId).slice(0, 120);
+        const key = many ? String(record.sessionId || '') : '';
+        if (many && !key) continue;
+        const g = groupOf(key);
+        if (!g.externalId && record.sessionId) g.externalId = String(record.sessionId).slice(0, 120);
         const t = Date.parse(record.timestamp || '');
         if (Number.isFinite(t)) {
-          if (first === null || t < first) first = t;
-          if (last === null || t > last) last = t;
+          if (g.first === null || t < g.first) g.first = t;
+          if (g.last === null || t > g.last) g.last = t;
         }
         if (record.type === 'assistant') {
-          for (const block of record.message.content) calls.push({ block, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
+          for (const block of record.message.content) g.calls.push({ block, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
         }
       }
-      if (!line) continue;
+      if (!line || !groups.size) continue;
       if (recordSource.kind === 'definition') {
         const h = health.get(`${recordSource.definitionId}#${recordSource.record}`);
-        if (h) h.sessions += 1;
+        if (h) h.sessions += groups.size;
       }
-      if (!externalId) externalId = path.basename(file, path.extname(file));
       const born = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
-      // An opaque file named like one already read is a copy of that conversation (an app that
-      // moved its folder keeps both): one session, whose dates span both; the copy is linked by
-      // the ID in its name
-      if (opaque && sessionsById.has(externalId) && sessionsById.get(externalId).recordSource.kind === 'definition') {
+      for (const g of groups.values()) {
+        let externalId = g.externalId || path.basename(file, path.extname(file));
+        // A file named like one already read is a copy of that conversation (an app that moved
+        // its folder keeps both, or imported its older files into a database and left them): one
+        // session, whose dates span both; an opaque copy is linked by the ID in its name
         const known = sessionsById.get(externalId);
-        if (born < Date.parse(known.startedAt)) known.startedAt = new Date(Math.round(born)).toISOString();
-        if (st.mtimeMs > Date.parse(known.endedAt)) known.endedAt = new Date(Math.round(st.mtimeMs)).toISOString();
-        continue;
-      }
-      // Two files that give the same ID are two sessions
-      if (sessionsById.has(externalId)) externalId = `${externalId}:${path.basename(file)}`;
-      const session = createSessionModel({
-        externalSessionId: externalId,
-        applicationId: application.id,
-        workspaceId: null,
-        title: `Session ${externalId.slice(0, 8)}`,
-        startedAt: new Date(Math.round(first ?? born)).toISOString(),
-        endedAt: new Date(Math.round(last ?? st.mtimeMs)).toISOString(),
-        sourcePath: real,
-        adapterId: this.id,
-        operationCount: 0
-      });
-      // Recognised, not verified: the window and the provenance engine say so
-      session.recordSource = recordSource;
-      session.recordUnverified = true;
-      sessionsById.set(externalId, session);
-      for (const { block, time, line: at } of calls) {
-        const operationType = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
-        const raw = typeof block.input.file_path === 'string' ? block.input.file_path : null;
-        const target = raw && path.isAbsolute(raw) ? platformServices.resolveRealPathSafe(raw) : null;
-        session.operationCount += 1;
-        operations.push(
-          createOperationModel({
-            sessionId: session.id,
-            applicationId: application.id,
-            workspaceId: null,
-            sequence: session.operationCount,
-            toolName: String(block.name || 'tool').slice(0, 80),
-            operationType,
-            targetPath: target,
-            timestamp: time,
-            sourceRecordRef: `${real}#${at}`,
-            confidence: ProvenanceConfidence.INFERRED
-          })
-        );
+        if ((opaque || reader) && known && known.recordSource.kind === 'definition' && known.recordSource.definitionId === recordSource.definitionId) {
+          const from = g.first ?? born;
+          const to = g.last ?? st.mtimeMs;
+          if (from < Date.parse(known.startedAt)) known.startedAt = new Date(Math.round(from)).toISOString();
+          if (to > Date.parse(known.endedAt)) known.endedAt = new Date(Math.round(to)).toISOString();
+          continue;
+        }
+        // Two files that give the same ID are two sessions
+        if (known) externalId = `${externalId}:${path.basename(file)}`;
+        const session = createSessionModel({
+          externalSessionId: externalId,
+          applicationId: application.id,
+          workspaceId: null,
+          title: `Session ${externalId.slice(0, 8)}`,
+          startedAt: new Date(Math.round(g.first ?? born)).toISOString(),
+          endedAt: new Date(Math.round(g.last ?? st.mtimeMs)).toISOString(),
+          sourcePath: real,
+          adapterId: this.id,
+          operationCount: 0
+        });
+        // Recognised, not verified: the window and the provenance engine say so. A session of a
+        // file that holds many is read again by its key
+        session.recordSource = many ? { ...recordSource, sessionKey: g.externalId } : recordSource;
+        session.recordUnverified = true;
+        sessionsById.set(externalId, session);
+        for (const { block, time, line: at } of g.calls) {
+          const operationType = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
+          const raw = typeof block.input.file_path === 'string' ? block.input.file_path : null;
+          const target = raw && path.isAbsolute(raw) ? platformServices.resolveRealPathSafe(raw) : null;
+          session.operationCount += 1;
+          operations.push(
+            createOperationModel({
+              sessionId: session.id,
+              applicationId: application.id,
+              workspaceId: null,
+              sequence: session.operationCount,
+              toolName: String(block.name || 'tool').slice(0, 80),
+              operationType,
+              targetPath: target,
+              timestamp: time,
+              sourceRecordRef: `${real}#${at}`,
+              confidence: ProvenanceConfidence.INFERRED
+            })
+          );
+        }
       }
       recordsDone += 1;
       recordBytes += st.size;
