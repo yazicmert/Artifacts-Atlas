@@ -25,6 +25,16 @@ $Install = Join-Path $Work 'Programs\ArtifactAtlas'
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 Write-Host "PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition)), version under test $Version"
 
+# A log the update helper may be writing: a locked file reads as not yet (Windows refuses the
+# read while the writer holds it), so a wait never fails on that alone
+function Read-LogText([string]$Path) {
+  for ($try = 0; $try -lt 20; $try++) {
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    try { return [System.IO.File]::ReadAllText($Path) } catch { Start-Sleep -Milliseconds 100 }
+  }
+  return ''
+}
+
 function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
   for ($i = 0; $i -lt ($Seconds * 10); $i++) { if (& $Condition) { return $true }; Start-Sleep -Milliseconds 100 }
   return [bool](& $Condition)
@@ -102,9 +112,11 @@ await launchWindowsSwap({ installDir: target.targetPath, stagedDir: staged, appP
   & $Node $Runner (Join-Path $Staging 'ArtifactAtlas-Windows.zip') $Staging $Install $Fake.Id $Version
   if ($LASTEXITCODE -ne 0) { throw "staging failed ($LASTEXITCODE)" }
   $Log = Join-Path $Staging 'update.log'
-  $Done = Wait-Until { (Test-Path $Log) -and (Select-String -Path $Log -Pattern 'update finished' -Quiet) } 90
-  if (Test-Path $Log) { Get-Content $Log }
-  if (-not $Done -or -not (Select-String -Path $Log -Pattern 'update finished with status 0' -Quiet)) { throw 'the update helper did not finish with status 0' }
+  $Done = Wait-Until { (Read-LogText $Log).Contains('update finished') } 90
+  Start-Sleep -Milliseconds 300
+  $LogText = Read-LogText $Log
+  if ($LogText) { Write-Host $LogText }
+  if (-not $Done -or -not $LogText.Contains('update finished with status 0')) { throw 'the update helper did not finish with status 0' }
   if (Test-Path -LiteralPath (Join-Path $Install 'app\OLD_COPY_MARKER')) { throw 'the old copy is still installed' }
   if (-not (Test-Path -LiteralPath (Join-Path $Install 'unins000.exe'))) { throw 'the update removed the uninstaller' }
   $Listed = (Get-ItemProperty -LiteralPath $Key).DisplayVersion
