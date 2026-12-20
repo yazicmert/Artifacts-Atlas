@@ -17,7 +17,7 @@
 <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-<link rel="stylesheet" href="../../style.css?v=25" />
+<link rel="stylesheet" href="../../style.css?v=27" />
 </head>
 <body class="doc">
 <div class="topbar">
@@ -48,6 +48,7 @@
   <h2>What happens when they are included</h2>
   <p>Each such folder is <strong>measured as a whole</strong>: its files are counted and their size is added to the total, but none of them is listed. On the map they appear under one mark, <em>Dependencies &amp; Git (measured)</em>, which opens by project and then by folder. Files shared through hardlinks (as pnpm does) are counted once.</p>
   <p>Because they are not listed, they keep a scan fast and small, and nothing in them can be selected or moved to Quarantine.</p>
+  <p>With this on, the small Git files that say where a worktree's repository is (a <code>.git</code> file, <code>HEAD</code>) are also read, so the Insights tab can list a project's worktrees. Git itself is never run, so whether a branch was merged or has uncommitted work is never claimed.</p>
   <h2>Why they are left out by default</h2>
   <ul>
     <li>Measuring them still means visiting every file, which can make a scan much slower.</li>
@@ -75,7 +76,7 @@
       <span class="footer-mark"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="5" y1="14" x2="10" y2="5" /><line x1="5" y1="14" x2="15.5" y2="12" stroke-dasharray="2.2 1.8" /><circle cx="5" cy="14" r="3" fill="currentColor" /><circle cx="10" cy="5" r="2" fill="var(--surface)" /><circle cx="15.5" cy="12" r="2" fill="var(--surface)" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../#wrapped">Wrapped</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
   </div>

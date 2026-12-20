@@ -17,7 +17,7 @@
 <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-<link rel="stylesheet" href="../../style.css?v=25" />
+<link rel="stylesheet" href="../../style.css?v=27" />
 </head>
 <body class="doc">
 <div class="topbar">
@@ -47,11 +47,11 @@
   <p>Several places where applications leave data are protected by macOS: other apps' sandbox containers in <code>~/Library/Containers</code> and <code>~/Library/Group Containers</code>, and some folders in <code>~/Library</code>. Without Full Disk Access those folders look empty or unreadable, so leftovers stored there are missing from the scan. When that happens during a scan, Artifact Atlas stops and lists the folders it could not read: turn on Full Disk Access, choose <strong>Try Again</strong> and the scan goes on with them, or choose <strong>Skip</strong> to go on without them. If they are still unreadable after you allow it, macOS may need Artifact Atlas to be reopened.</p>
   <p>Granting it also covers the two on-demand permissions (<a href="../app-data/">Data from other apps</a> and <a href="../files-and-folders/">Desktop, Documents and Downloads</a>), so you are not interrupted by prompts during a scan.</p>
   <h2>What is read</h2>
-  <p>The same things as the home folder scan: names, sizes and timestamps of files inside the dropped application's data folders. Full Disk Access only widens <em>which folders can be listed</em>. Artifact Atlas still scans only the folders that belong to the application you drop.</p>
+  <p>The same things as the home folder scan: names, sizes and timestamps of files inside the dropped application's data folders. Full Disk Access only widens <em>which folders can be listed</em>. Artifact Atlas still scans only the folders that belong to the application you drop and the project folders its sessions worked in.</p>
   <h2>What never happens</h2>
   <ul>
     <li>It does not scan Mail, Messages, Safari, Keychains or the privacy database itself. Those locations are permanently excluded in the app.</li>
-    <li>It does not read file contents beyond AI session metadata.</li>
+    <li>It does not read more file contents than the <a href="../home-folder-scan/">home folder scan</a> does: the AI apps' session records, for their structure, and the prompts shown in the window.</li>
   </ul>
   <h2>How to grant it</h2>
   <ol>
@@ -73,7 +73,7 @@
       <span class="footer-mark"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="5" y1="14" x2="10" y2="5" /><line x1="5" y1="14" x2="15.5" y2="12" stroke-dasharray="2.2 1.8" /><circle cx="5" cy="14" r="3" fill="currentColor" /><circle cx="10" cy="5" r="2" fill="var(--surface)" /><circle cx="15.5" cy="12" r="2" fill="var(--surface)" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../#wrapped">Wrapped</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
   </div>

@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg"><strong>Download for macOS</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip"><strong>Download for Windows</strong></a>
+  <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe"><strong>Download for Windows</strong></a>
   &nbsp;·&nbsp;
   <a href="https://yazicmert.github.io/Artifacts-Atlas/">Website</a>
 </p>
@@ -44,7 +44,7 @@ AI coding tools leave far more on disk than the code you asked for: installs, ca
 
 |  |  |
 |---|---|
-| **Every file, traced to its prompt** | Claude Code files are linked to the session and the tool call that wrote them, including each session's working files in the temp folder. Cursor, Codex and Gemini CLI sessions show the prompt that started them. Antigravity's conversations are counted without being opened. Any other app is found by its own data folders, and you can describe where it keeps its session records. |
+| **Every file, traced to its prompt** | Claude Code, Codex and Cursor files are linked to the session and the tool call that wrote them, including each Claude Code session's working files in the temp folder. Gemini CLI, Cline, OpenCode and other apps whose records it recognises show their sessions and prompts. Antigravity's conversations are counted without being opened. Any other app is found by its own data folders, and you can describe where it keeps its session records. |
 | **What each prompt cost** | Each session shows what it left behind beyond the work it delivered, in files and bytes. |
 | **A risk for every file** | Safe to remove, review first, high risk or protected, judged by where a file lives and how it is used. Never by its extension alone. Review-first files are grouped by folder, so you decide a folder at a time. |
 | **Cleanup you can undo** | Files go to a Quarantine first and can be put back. The app suggests the folders it has left untouched, and you clear the ones you tick in one step: they are deleted after 7 days unless their app makes them again. |
@@ -67,7 +67,7 @@ The skill only looks; cleanup stays in the app, through the Quarantine. It reads
 
 ## Install
 
-**macOS** 14 or later, Apple silicon. Open the [disk image](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg), and drag the app into Applications. It opens like any other app.
+**macOS** 14 or later, Apple silicon. Open the [disk image](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg), and drag the app into Applications.
 
 **Windows** 10 or 11. Run `ArtifactAtlas-Windows-Setup.exe` from the [latest release](https://github.com/yazicmert/Artifacts-Atlas/releases/latest): it installs the app for your account only (no administrator rights) in `%LOCALAPPDATA%\Programs\ArtifactAtlas`, with a Start Menu shortcut, and removes it again from *Settings → Apps*, leaving your data and Quarantine alone. Or extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start `ArtifactAtlas.exe`; nothing is installed. At *Windows protected your PC*, choose **More info**, then **Run anyway**.
 

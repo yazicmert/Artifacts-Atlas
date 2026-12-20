@@ -1118,8 +1118,20 @@ export class ArtifactAtlasService {
       return path.basename(p);
     };
     for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
-    wrapped.skillSources = skillUseBySource(wrapped.numbers.skills, readSkillSources(configHomes), {
-      projects: (this.activeState.workspaces || []).map((w) => ({ name: w.name, path: w.canonicalPath }))
+    // A project's own skills: only in project folders this scan walked (the project-folders
+    // permission), in the folder the app reads them from
+    const projectList = (this.activeState.workspaces || []).map((w) => ({ name: w.name, path: w.canonicalPath }));
+    const adapterId = this.activeState.application?.adapterId;
+    const projectSkillDir = adapterId === 'claude-code' ? ['.claude', 'skills'] : adapterId === 'codex' ? ['.agents', 'skills'] : null;
+    const walked = new Set((this.activeState.scan?.scannedLocations || []).map((p) => path.resolve(p)));
+    const projectSkillFolders = projectSkillDir
+      ? projectList
+          .map((p, index) => ({ index, name: p.name, root: p.path, dir: p.path ? path.join(p.path, ...projectSkillDir) : null }))
+          .filter((p) => p.root && roots.some((r) => path.resolve(r) === path.resolve(p.root)) && walked.has(path.resolve(p.root)) &&
+            !this.platformServices.isProtectedSystemPath(p.root))
+      : [];
+    wrapped.skillSources = skillUseBySource(wrapped.numbers.skills, readSkillSources(configHomes, { projectSkillFolders }), {
+      projects: projectList
     });
     return wrapped;
   }
