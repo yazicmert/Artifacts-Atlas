@@ -341,6 +341,22 @@ test('Review first by folder: groups instead of files, a group selects its files
     assert.ok((await call('/api/review-groups')).data.review.kept.some((g) => g.id === work.id));
     const again = (await call('/api/review-groups/keep', { groupId: work.id, keep: false })).data.review;
     assert.ok(again.groups.some((g) => g.id === work.id));
+
+    // Settings → Cleanup lists kept groups by app and forgets them by their place in the list
+    await call('/api/review-groups/keep', { groupId: work.id });
+    const cleanup = (await call('/api/settings/cleanup')).data.cleanup;
+    assert.equal(cleanup.kept.length, 1);
+    assert.equal(cleanup.kept[0].name, 'Claude Code', 'shown by the app\'s name');
+    assert.ok(cleanup.kept[0].groups[0].label.endsWith('/.claude/work/*/out'));
+    assert.equal(cleanup.quarantine.heldCount, 0);
+    assert.equal(cleanup.quarantine.scheduled.count, 0);
+    assert.equal(cleanup.scheduledDeletions, null);
+    assert.equal((await call('/api/settings/kept-groups/forget', { app: 5 })).status, 404);
+    assert.equal((await call('/api/settings/kept-groups/forget', { app: 0, group: 9 })).status, 404);
+    assert.equal((await call('/api/settings/kept-groups/forget', { app: '../x' })).status, 404);
+    const forgotten = (await call('/api/settings/kept-groups/forget', { app: 0, group: 0 })).data.cleanup;
+    assert.equal(forgotten.kept.length, 0);
+    assert.ok((await call('/api/review-groups')).data.review.groups.some((g) => g.id === work.id), 'offered again');
   } finally {
     await shutdown();
     fs.rmSync(sandboxRoot, { recursive: true, force: true });
@@ -519,5 +535,29 @@ test('Sample mode: a sample app named through a link is the same app; any other 
       }
     }
     fs.rmSync(realRoot, { recursive: true, force: true });
+  }
+});
+
+test('Settings → Cleanup keeps what scheduled deletions did, after the one-time notice is told', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-cleanup-settings-'));
+  fs.writeFileSync(
+    path.join(dataDir, 'settings.json'),
+    JSON.stringify({
+      lastScheduledDeletion: { at: '2026-12-01T10:00:00.000Z', deleted: 3, freedBytes: 300, neededAgain: 1 },
+      scheduledDeletionTotals: { lastAt: '2026-12-01T10:00:00.000Z', deleted: 12, freedBytes: 4096, neededAgain: 2 }
+    })
+  );
+  const { server, shutdown, sessionToken } = createAtlasServer({ sandboxRoot: path.join(dataDir, 'sandbox'), dataDir, scheduledDeletions: false });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = async (p) => (await fetch(`${base}${p}`, { headers: { 'X-Atlas-Token': sessionToken } })).json();
+  try {
+    assert.equal((await get('/api/bootstrap')).lastScheduledDeletion?.deleted, 3, 'the notice is told once');
+    assert.equal((await get('/api/bootstrap')).lastScheduledDeletion, null);
+    const totals = (await get('/api/settings/cleanup')).cleanup.scheduledDeletions;
+    assert.deepEqual(totals, { lastAt: '2026-12-01T10:00:00.000Z', deleted: 12, freedBytes: 4096, neededAgain: 2 });
+  } finally {
+    await shutdown();
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

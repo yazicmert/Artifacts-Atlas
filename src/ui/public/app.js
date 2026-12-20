@@ -5051,6 +5051,128 @@ async function addWslHome(body) {
   }
 }
 
+// Settings is split in a few sections, so each stays short; the last one opened is opened again
+const SETTINGS_TABS = [
+  { id: 'general', label: 'General' },
+  { id: 'cleanup', label: 'Cleanup' },
+  { id: 'apps', label: 'Other Apps' },
+  { id: 'help', label: 'Help' }
+];
+
+function wireSettingsTabs(body) {
+  const tabs = [...body.querySelectorAll('[data-settings-tab]')];
+  const select = (id, focus) => {
+    uiState.settingsTab = id;
+    for (const t of tabs) {
+      const on = t.dataset.settingsTab === id;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on && focus) t.focus();
+    }
+    for (const p of body.querySelectorAll('.settings-panel')) p.hidden = p.id !== `settings-panel-${id}`;
+    body.scrollTop = 0;
+  };
+  for (const t of tabs) {
+    t.addEventListener('click', () => select(t.dataset.settingsTab));
+    t.addEventListener('keydown', (e) => {
+      const at = tabs.indexOf(t);
+      const next = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
+      if (next === null) return;
+      e.preventDefault();
+      select(tabs[(next + tabs.length) % tabs.length].dataset.settingsTab, true);
+    });
+  }
+}
+
+// Settings → Cleanup: what the Quarantine holds, what scheduled deletions did, and the review
+// groups kept per app, each of which can be forgotten so the group is offered again.
+async function loadCleanupSettings() {
+  const box = document.getElementById('settings-cleanup');
+  if (!box) return;
+  try {
+    renderCleanupSettings((await apiRequest('/api/settings/cleanup')).cleanup);
+  } catch (err) {
+    box.innerHTML = `<p class="inspector-note">Could not read the Quarantine: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function renderCleanupSettings(c) {
+  const box = document.getElementById('settings-cleanup');
+  if (!box || !c) return;
+  const q = c.quarantine || {};
+  const day = (iso) => {
+    const t = Date.parse(iso || '');
+    return Number.isFinite(t) ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  };
+  const sched = q.scheduled || { count: 0 };
+  const done = c.scheduledDeletions;
+  const kept = c.kept || [];
+  box.innerHTML = `
+    <div class="inspector-section">
+      <div class="inspector-section-title">Quarantine</div>
+      <div class="kv-list">
+        <div class="kv-item"><span class="kv-key">Held now</span><span class="kv-val">${q.heldCount ? `${formatBytes(q.heldBytes)} in ${pluralize(q.heldCount, 'file')}` : 'Nothing'}</span></div>
+        ${q.heldCount && q.oldestHeldAt ? `<div class="kv-item"><span class="kv-key">Waiting since</span><span class="kv-val">${escapeHtml(day(q.oldestHeldAt))}</span></div>` : ''}
+        <div class="kv-item"><span class="kv-key">Due for deletion</span><span class="kv-val">${sched.count ? `${pluralize(sched.count, 'file')}${sched.nextDueAt ? `, first on ${escapeHtml(day(sched.nextDueAt))}` : ''}` : 'Nothing scheduled'}</span></div>
+        <div class="kv-item"><span class="kv-key">Freed by emptying</span><span class="kv-val">${q.purgedCount ? `${formatBytes(q.purgedBytes)} in ${pluralize(q.purgedCount, 'file')}` : 'Nothing yet'}</span></div>
+      </div>
+      <p class="inspector-note">Files you move stay in the Quarantine until you empty it; only those that waited 30 days can be emptied. Leftovers you scheduled are deleted 7 days later, unless their app makes them again. These waits cannot be shortened.</p>
+      <div class="settings-actions">
+        <button id="settings-open-quarantine" class="secondary-btn" type="button">Open Quarantine Tab</button>
+      </div>
+    </div>
+    <div class="inspector-section">
+      <div class="inspector-section-title">Scheduled deletions</div>
+      ${done
+        ? `<div class="kv-list">
+        <div class="kv-item"><span class="kv-key">Deleted so far</span><span class="kv-val">${formatBytes(done.freedBytes)} in ${pluralize(done.deleted, 'file')}</span></div>
+        <div class="kv-item"><span class="kv-key">Made again, kept</span><span class="kv-val">${pluralize(done.neededAgain, 'file')}</span></div>
+        <div class="kv-item"><span class="kv-key">Last run</span><span class="kv-val">${escapeHtml(day(done.lastAt))}</span></div>
+      </div>`
+        : '<p class="inspector-note">None has run yet. The check runs every hour while the app is open.</p>'}
+    </div>
+    <div class="inspector-section">
+      <div class="inspector-section-title">Groups you kept</div>
+      <p class="inspector-note">Review groups you chose to keep are not offered again for that app. Forget one to see it in the review again; nothing is moved.</p>
+      ${kept.length
+        ? kept
+            .map(
+              (a) => `<div class="settings-kept-app">
+          <div class="settings-kept-head"><strong>${escapeHtml(a.name)}</strong><button class="ghost-btn" type="button" data-forget-app="${a.index}">Forget All</button></div>
+          <div class="kv-list">${a.groups
+            .map((g) => `<div class="kv-item settings-kept-row"><span class="mono settings-kept-path" title="${escapeHtml(g.label)}">${escapeHtml(shortPath(g.label))}</span><button class="ghost-btn" type="button" data-forget-app="${a.index}" data-forget-group="${g.index}">Forget</button></div>`)
+            .join('')}</div>
+        </div>`
+            )
+            .join('')
+        : '<p class="inspector-note">None kept.</p>'}
+    </div>`;
+  document.getElementById('settings-open-quarantine').addEventListener('click', () => {
+    document.getElementById('settings-modal').classList.add('hidden');
+    if (typeof uiState.switchTab === 'function' && !document.getElementById('tab-quarantine-btn')?.closest('.hidden')) uiState.switchTab('quarantine');
+    else showToast('Choose an app first; the Quarantine is one of its tabs.');
+  });
+  // One handler, replaced on each render rather than added again
+  box.onclick = onForgetKeptGroup;
+}
+
+async function onForgetKeptGroup(e) {
+  const btn = e.target.closest('[data-forget-app]');
+  if (!btn) return;
+  const payload = { app: Number(btn.dataset.forgetApp) };
+  if (btn.dataset.forgetGroup !== undefined) payload.group = Number(btn.dataset.forgetGroup);
+  btn.disabled = true;
+  try {
+    const res = await apiRequest('/api/settings/kept-groups/forget', 'POST', payload);
+    renderCleanupSettings(res.cleanup);
+    showToast('Forgotten. The group is offered again at the next review.');
+  } catch (err) {
+    btn.disabled = false;
+    showToast(`Could not forget it: ${err.message}`);
+  }
+}
+
 function openSettingsModal() {
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-modal-body');
@@ -5058,7 +5180,12 @@ function openSettingsModal() {
 
   const isLive = boot.mode === 'live';
   document.getElementById('reset-demo-sandbox-btn').classList.toggle('hidden', isLive);
+  const tab = SETTINGS_TABS.some((t) => t.id === uiState.settingsTab) ? uiState.settingsTab : 'general';
   body.innerHTML = `
+    <div class="view-mode-tabs settings-tabs" role="tablist" aria-label="Settings sections">
+      ${SETTINGS_TABS.map((t) => `<button type="button" class="view-tab${t.id === tab ? ' active' : ''}" role="tab" id="settings-tab-${t.id}" aria-controls="settings-panel-${t.id}" aria-selected="${t.id === tab}" tabindex="${t.id === tab ? 0 : -1}" data-settings-tab="${t.id}">${t.label}</button>`).join('')}
+    </div>
+    <div class="settings-panel" id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general"${tab === 'general' ? '' : ' hidden'}>
     <div class="kv-list">
       <div class="kv-item"><span class="kv-key">Showing</span><span class="kv-val">${isLive ? (isWindows() ? 'Your PC' : 'Your Mac') : 'Sample data'}</span></div>
       <div class="kv-item"><span class="kv-key">Home folder</span><span class="kv-val mono">${escapeHtml(boot.homeDir || '')}</span></div>
@@ -5077,6 +5204,11 @@ function openSettingsModal() {
       </label>
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
+    </div>
+    <div class="settings-panel" id="settings-panel-cleanup" role="tabpanel" aria-labelledby="settings-tab-cleanup"${tab === 'cleanup' ? '' : ' hidden'}>
+      <div id="settings-cleanup" aria-live="polite"><p class="inspector-note">Loading…</p></div>
+    </div>
+    <div class="settings-panel" id="settings-panel-apps" role="tabpanel" aria-labelledby="settings-tab-apps"${tab === 'apps' ? '' : ' hidden'}>
     ${isWindows() ? `<div class="inspector-section">
       <div class="inspector-section-title">Linux (WSL)</div>
       <p class="inspector-note">Claude Code and Codex run inside WSL keep their sessions in your Linux home. Add it to read them in scans of this PC, like the ones in your Windows home. Only their own folders there (<span class="mono">.claude</span>, <span class="mono">.codex</span>) are read, and nothing in Linux is run. Windows starts the Linux distribution when it is read, if it is not running.</p>
@@ -5096,6 +5228,8 @@ function openSettingsModal() {
         <button id="settings-definitions-reload" class="secondary-btn" type="button">Read Again</button>
       </div>
     </div>
+    </div>
+    <div class="settings-panel" id="settings-panel-help" role="tabpanel" aria-labelledby="settings-tab-help"${tab === 'help' ? '' : ' hidden'}>
     <div class="inspector-section">
       <div class="inspector-section-title">Help support more apps</div>
       <p class="inspector-note">Collects where the largest unclassified files are, and the layout of Cursor's and Codex's records: field names and types only, never a prompt, a reply or a value. Nothing is sent; you copy it and share it if you want to.</p>
@@ -5105,8 +5239,11 @@ function openSettingsModal() {
         <button id="settings-diagnostics-copy" class="secondary-btn" type="button">Copy</button>
       </div>
     </div>
+    </div>
   `;
   modal.classList.remove('hidden');
+  wireSettingsTabs(body);
+  loadCleanupSettings();
 
   if (isWindows()) {
     loadWslHomes();

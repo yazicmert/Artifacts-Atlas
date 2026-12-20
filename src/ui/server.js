@@ -171,9 +171,15 @@ export function createAtlasServer(options = {}) {
           typeof raw.scanPermissionsReviewedAt === 'string' ? raw.scanPermissionsReviewedAt : null,
         // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
         keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
+        // The app name each of those keys belongs to, for Settings
+        keptReviewGroupNames:
+          raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
         // What the last scheduled deletion did, told once on the next start
         lastScheduledDeletion:
           raw.lastScheduledDeletion && typeof raw.lastScheduledDeletion.at === 'string' ? raw.lastScheduledDeletion : null,
+        // Everything scheduled deletions did so far, kept for Settings (numbers only)
+        scheduledDeletionTotals:
+          raw.scheduledDeletionTotals && typeof raw.scheduledDeletionTotals.lastAt === 'string' ? raw.scheduledDeletionTotals : null,
         // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
         wslHomes: normalizeWslHomes(raw.wslHomes)
       };
@@ -186,7 +192,9 @@ export function createAtlasServer(options = {}) {
         pendingUpdate: null,
         scanPermissionsReviewedAt: null,
         keptReviewGroups: {},
+        keptReviewGroupNames: {},
         lastScheduledDeletion: null,
+        scheduledDeletionTotals: null,
         wslHomes: []
       };
     }
@@ -656,6 +664,13 @@ export function createAtlasServer(options = {}) {
         freedBytes: prev.freedBytes + total.freedBytes,
         neededAgain: prev.neededAgain + total.neededAgain
       };
+      const all = settings.scheduledDeletionTotals || { deleted: 0, freedBytes: 0, neededAgain: 0 };
+      settings.scheduledDeletionTotals = {
+        lastAt: settings.lastScheduledDeletion.at,
+        deleted: all.deleted + total.deleted,
+        freedBytes: all.freedBytes + total.freedBytes,
+        neededAgain: all.neededAgain + total.neededAgain
+      };
       saveSettings();
     }
     return total;
@@ -718,6 +733,37 @@ export function createAtlasServer(options = {}) {
   // Review-first groups the user kept, for the app now scanned
   const appKeyOf = (state) => state?.application?.bundleId || state?.application?.name || 'none';
   const keptGroupsOf = (state) => new Set(Array.isArray(settings.keptReviewGroups?.[appKeyOf(state)]) ? settings.keptReviewGroups[appKeyOf(state)] : []);
+  // Apps with kept review groups, in a stable order: the list Settings shows and forgets by
+  const keptGroupApps = () =>
+    Object.entries(settings.keptReviewGroups || {})
+      .filter(([, keys]) => Array.isArray(keys) && keys.length)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([app, keys]) => ({ app, name: settings.keptReviewGroupNames?.[app] || app, keys: keys.filter((k) => typeof k === 'string') }));
+  const cleanupSettingsView = () => {
+    const q = activeService().quarantineView();
+    const waiting = (q.batches || []).reduce(
+      (acc, b) => {
+        // Files still due for deletion; those the app made again stay and are not counted
+        acc.count += Math.max(0, (b.waitingCount || 0) - (b.keptCount || 0));
+        acc.batches += 1;
+        if (b.dueAt && (!acc.nextDueAt || b.dueAt < acc.nextDueAt)) acc.nextDueAt = b.dueAt;
+        return acc;
+      },
+      { count: 0, batches: 0, nextDueAt: null }
+    );
+    return {
+      quarantine: {
+        heldCount: q.heldCount,
+        heldBytes: q.heldBytes,
+        oldestHeldAt: q.oldestHeldAt,
+        purgedCount: q.purgedCount,
+        purgedBytes: q.purgedBytes,
+        scheduled: waiting
+      },
+      scheduledDeletions: settings.scheduledDeletionTotals || null,
+      kept: keptGroupApps().map((a, index) => ({ index, name: a.name, groups: a.keys.map((label, i) => ({ index: i, label })) }))
+    };
+  };
   const reviewGroupsOf = (service) => service.reviewGroups({ kept: keptGroupsOf(service.activeState), now: clock() });
   const findReviewGroup = (service, id) => {
     const r = reviewGroupsOf(service);
@@ -1355,8 +1401,41 @@ export function createAtlasServer(options = {}) {
         if (body.keep === false) keys.delete(group.key);
         else keys.add(group.key);
         settings.keptReviewGroups = { ...(settings.keptReviewGroups || {}), [app]: [...keys].slice(0, 500) };
+        const appName = service.activeState?.application?.name;
+        if (appName) settings.keptReviewGroupNames = { ...(settings.keptReviewGroupNames || {}), [app]: String(appName).slice(0, 120) };
         saveSettings();
         return sendJson(res, 200, { ok: true, review: reviewGroupsForClient(reviewGroupsOf(service)) });
+      }
+
+      // Settings → Cleanup: the Quarantine's totals, what scheduled deletions did, and the
+      // groups kept per app. A kept group is forgotten by its place in this list, never by a key
+      // the window sends.
+      if (url.pathname === '/api/settings/cleanup' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, cleanup: cleanupSettingsView() });
+      }
+      if (url.pathname === '/api/settings/kept-groups/forget' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const apps = keptGroupApps();
+        const entry = apps[Number(body.app)];
+        if (!Number.isInteger(Number(body.app)) || !entry) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_APP' });
+        const keys = [...entry.keys];
+        if (body.group === undefined || body.group === null) keys.length = 0;
+        else {
+          const at = Number(body.group);
+          if (!Number.isInteger(at) || at < 0 || at >= keys.length) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_GROUP' });
+          keys.splice(at, 1);
+        }
+        const kept = { ...(settings.keptReviewGroups || {}) };
+        const names = { ...(settings.keptReviewGroupNames || {}) };
+        if (keys.length) kept[entry.app] = keys;
+        else {
+          delete kept[entry.app];
+          delete names[entry.app];
+        }
+        settings.keptReviewGroups = kept;
+        settings.keptReviewGroupNames = names;
+        saveSettings();
+        return sendJson(res, 200, { ok: true, cleanup: cleanupSettingsView() });
       }
 
       if (url.pathname === '/api/insights/shared-caches' && req.method === 'GET') {
