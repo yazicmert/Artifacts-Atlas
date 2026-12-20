@@ -461,6 +461,7 @@ function renderPermissionCard(perm, payload) {
       if (action === 'open-docs') {
         await openSystemTarget(`docs:${perm.id}`);
       } else if (action === 'open-settings') {
+        noteSettingsOpened(perm.id);
         await openSystemTarget(`settings:${perm.id}`);
       } else if (action === 'grant-home' || action === 'revoke-home') {
         await setHomeScanConsent(action === 'grant-home');
@@ -475,11 +476,126 @@ function renderPermissionCard(perm, payload) {
 async function openPermissionsModal() {
   try {
     const payload = await apiRequest('/api/permissions');
+    rememberPermissionStatus(payload);
     renderPermissionsModal(payload);
+    renderReopenHints(Boolean(uiState.settingsOpenedAt) && uiState.fullDiskAccess !== 'GRANTED');
     document.getElementById('permissions-modal').classList.remove('hidden');
   } catch (err) {
     showToast(`Could not load permissions: ${err.message}`);
   }
+}
+
+/* =========================================================================
+   Full Disk Access turned on in System Settings: noticed without being asked
+   ========================================================================= */
+
+// While the Permissions window or a scan waiting on folders is open, the window looks again
+// when it is back in front and every few seconds. Turning Full Disk Access on updates the
+// Permissions window and lets a waiting scan try those folders again. Looking is listing one
+// folder (probeFullDiskAccess); it never makes macOS ask anything.
+const PERMISSION_WATCH_MS = 3000;
+
+function fullDiskAccessStatus(payload) {
+  return payload?.permissions?.find((p) => p.id === 'full-disk-access')?.status || null;
+}
+
+function rememberPermissionStatus(payload) {
+  uiState.fullDiskAccess = fullDiskAccessStatus(payload);
+  uiState.canReopen = Boolean(payload?.canReopen);
+}
+
+function noteSettingsOpened(permissionId) {
+  if (permissionId === 'full-disk-access' || permissionId === 'app-data' || permissionId === 'files-and-folders') {
+    uiState.settingsOpenedAt = Date.now();
+  }
+}
+
+function permissionWatchActive() {
+  const visible = (id) => !document.getElementById(id)?.classList.contains('hidden');
+  return visible('permissions-modal') || (visible('scan-permission-modal') && uiState.scanPermissionMac);
+}
+
+async function checkPermissionsAgain({ returned = false } = {}) {
+  if (!permissionWatchActive() || uiState.permissionCheckRunning) return;
+  uiState.permissionCheckRunning = true;
+  try {
+    const payload = await apiRequest('/api/permissions');
+    const before = uiState.fullDiskAccess;
+    rememberPermissionStatus(payload);
+    const now = uiState.fullDiskAccess;
+    const permissionsOpen = !document.getElementById('permissions-modal').classList.contains('hidden');
+    if (now === 'GRANTED' && before && before !== 'GRANTED') {
+      uiState.settingsOpenedAt = null;
+      renderReopenHints();
+      if (permissionsOpen) renderPermissionsModal(payload);
+      if (uiState.scanPermissionId && uiState.scanPermissionMac) {
+        showToast('Full Disk Access is on. Reading those folders again.', 6000);
+        answerScanPermission('retry');
+      } else {
+        showToast('Full Disk Access is on.', 5000);
+      }
+      return;
+    }
+    // Back from System Settings and still not on: macOS may apply it only after a reopen
+    if (returned && now !== 'GRANTED' && uiState.settingsOpenedAt) renderReopenHints(true);
+  } catch {
+    // The next look tries again
+  } finally {
+    uiState.permissionCheckRunning = false;
+  }
+}
+
+function renderReopenHints(show = false) {
+  for (const id of ['permissions-reopen', 'scan-permission-reopen']) {
+    const box = document.getElementById(id);
+    if (!box) continue;
+    if (!show || !uiState.canReopen) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      continue;
+    }
+    const scanning = id === 'scan-permission-reopen';
+    box.innerHTML = `<p>Turned on Full Disk Access? macOS may apply it only after Artifact Atlas is reopened.${scanning ? ' Reopening stops this scan; start it again afterwards.' : ''}</p><button type="button" class="secondary-btn">Reopen Artifact Atlas</button>`;
+    const btn = box.querySelector('button');
+    btn.addEventListener('click', () => reopenApp(btn, scanning));
+    box.classList.remove('hidden');
+  }
+}
+
+// The first click asks, the second quits Artifact Atlas and opens it again
+async function reopenApp(btn, scanning) {
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = scanning ? 'Stop the Scan and Reopen?' : 'Reopen Now?';
+    setTimeout(() => {
+      if (btn.isConnected && btn.dataset.armed) {
+        delete btn.dataset.armed;
+        btn.textContent = 'Reopen Artifact Atlas';
+      }
+    }, 8000);
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Reopening…';
+  try {
+    await apiRequest('/api/app/reopen', 'POST', {});
+  } catch (err) {
+    btn.disabled = false;
+    delete btn.dataset.armed;
+    btn.textContent = 'Reopen Artifact Atlas';
+    showToast(`Artifact Atlas could not reopen itself (${err.message}). Quit it and open it again.`, 10000);
+  }
+}
+
+function bindPermissionWatch() {
+  setInterval(() => {
+    if (!document.hidden) checkPermissionsAgain();
+  }, PERMISSION_WATCH_MS);
+  const back = () => {
+    if (!document.hidden) checkPermissionsAgain({ returned: true });
+  };
+  window.addEventListener('focus', back);
+  document.addEventListener('visibilitychange', back);
 }
 
 function closePermissionsModal() {
@@ -608,6 +724,7 @@ function resetToEmptyWorkspace() {
 
 function bindPermissionsEvents() {
   const close = closePermissionsModal;
+  bindPermissionWatch();
   document.getElementById('permissions-btn').addEventListener('click', () => {
     uiState.pendingScan = null;
     openPermissionsModal();
@@ -1113,12 +1230,23 @@ function showScanPermission(request) {
   const modal = document.getElementById('scan-permission-modal');
   if (!request) {
     uiState.scanPermissionId = null;
+    uiState.scanPermissionMac = false;
     modal.classList.add('hidden');
     return;
   }
   if (uiState.scanPermissionId === request.id) return;
   uiState.scanPermissionId = request.id;
   const mac = Boolean(request.settingsTarget);
+  uiState.scanPermissionMac = mac;
+  if (mac) {
+    // What Full Disk Access is now, so turning it on is noticed
+    apiRequest('/api/permissions')
+      .then((payload) => {
+        rememberPermissionStatus(payload);
+        renderReopenHints(Boolean(uiState.settingsOpenedAt) && uiState.fullDiskAccess !== 'GRANTED');
+      })
+      .catch(() => {});
+  }
   document.getElementById('scan-permission-body').innerHTML = `
     <p class="inspector-note">${
       mac
@@ -1147,7 +1275,10 @@ function bindScanPermissionEvents() {
   document.getElementById('scan-permission-retry').addEventListener('click', () => answerScanPermission('retry'));
   document.getElementById('scan-permission-skip').addEventListener('click', () => answerScanPermission('skip'));
   document.getElementById('scan-permission-skip-all').addEventListener('click', () => answerScanPermission('skip-all'));
-  document.getElementById('scan-permission-settings').addEventListener('click', () => openSystemTarget('settings:full-disk-access'));
+  document.getElementById('scan-permission-settings').addEventListener('click', () => {
+    noteSettingsOpened('full-disk-access');
+    openSystemTarget('settings:full-disk-access');
+  });
 }
 
 /* Back to what was on screen before the scan: the last scan's map, or the start. */

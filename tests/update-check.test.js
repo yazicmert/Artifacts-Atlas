@@ -498,3 +498,63 @@ test('updater: the window is told when this copy runs from the disk image, and w
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('reopen: only this app\'s own bundle is opened, after it quits, and only from the Mac app', async () => {
+  const calls = [];
+  const spawnImpl = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return { unref() {} };
+  };
+  selfUpdate.launchReopen({ appBundlePath: '/Applications/ArtifactAtlas.app', appPid: 4321, spawnImpl });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, '/bin/bash');
+  assert.equal(calls[0].args[0], '-c');
+  assert.match(calls[0].args[1], /kill -TERM "\$1"/);
+  assert.match(calls[0].args[1], /\/usr\/bin\/open "\$2"$/);
+  assert.deepEqual(calls[0].args.slice(2), ['atlas-reopen', '4321', '/Applications/ArtifactAtlas.app']);
+  assert.equal(calls[0].opts.detached, true);
+  assert.throws(() => selfUpdate.launchReopen({ appBundlePath: 'relative/ArtifactAtlas.app', appPid: 4321, spawnImpl }), /NOT_PACKAGED/);
+  assert.throws(() => selfUpdate.launchReopen({ appBundlePath: '/Applications/Other', appPid: 4321, spawnImpl }), /NOT_PACKAGED/);
+  assert.throws(() => selfUpdate.launchReopen({ appBundlePath: '/Applications/ArtifactAtlas.app', appPid: 1, spawnImpl }), /NO_APP_PROCESS/);
+  assert.equal(calls.length, 1);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reopen-'));
+  const reopened = [];
+  const start = (extra) =>
+    createAtlasServer({
+      sandboxRoot: path.join(root, 'sandbox'),
+      dataDir: root,
+      appVersion: '0.5.0',
+      updateFetch: async () => releaseResponse({ tag_name: 'v0.5.0' }),
+      launchReopen: (args) => reopened.push(args),
+      ...extra
+    });
+  const call = async (atlas) => {
+    await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${atlas.server.address().port}`;
+    const headers = { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' };
+    const permissions = await (await fetch(`${base}/api/permissions`, { headers })).json();
+    const res = await fetch(`${base}/api/app/reopen`, { method: 'POST', headers, body: '{}' });
+    const body = await res.json();
+    await atlas.shutdown();
+    return { canReopen: permissions.canReopen, status: res.status, body };
+  };
+  try {
+    // Run from source or on another system: nothing to reopen
+    assert.deepEqual(await call(start({ platform: 'linux', appBundlePath: null })), {
+      canReopen: false,
+      status: 409,
+      body: { ok: false, error: 'REOPEN_NOT_AVAILABLE' }
+    });
+    assert.equal(reopened.length, 0);
+    // The Mac app reopens its own bundle
+    assert.deepEqual(await call(start({ platform: 'darwin', appBundlePath: '/Applications/ArtifactAtlas.app', appPid: 4321 })), {
+      canReopen: true,
+      status: 200,
+      body: { ok: true }
+    });
+    assert.deepEqual(reopened, [{ appBundlePath: '/Applications/ArtifactAtlas.app', appPid: 4321 }]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
