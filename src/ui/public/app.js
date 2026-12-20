@@ -5488,6 +5488,14 @@ function appCopyNoticeText(update) {
       body: `Quit it, drag ArtifactAtlas.app from the disk image to Applications, eject the disk image, then open the copy in Applications and keep it in the Dock (${keepSteps}). A Dock icon from the disk image keeps opening this version, even after an update.`
     };
   }
+  const images = Array.isArray(copy.mountedImages) ? copy.mountedImages : [];
+  if (images.length) {
+    const names = images.map((image) => `“${image.volume}”${image.version ? ` (${image.version})` : ''}`).join(', ');
+    return {
+      title: images.length === 1 ? 'The Artifact Atlas disk image is still open' : 'Artifact Atlas disk images are still open',
+      body: `${names} ${images.length === 1 ? 'holds' : 'hold'} another copy of the app. Spotlight, Launchpad or a Dock icon may open ${images.length === 1 ? 'it' : 'one of them'} instead of this one, and an update started there installs beside this copy, so the Dock shows two icons. Eject ${images.length === 1 ? 'it' : 'them'} in Finder (the ⏏ button in the sidebar) and keep this copy in the Dock (${keepSteps}).`
+    };
+  }
   return null;
 }
 

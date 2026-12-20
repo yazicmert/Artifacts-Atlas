@@ -55,6 +55,7 @@ import {
   canInstallInPlace,
   resolveInstallTarget,
   installedCopy,
+  mountedDiskImageCopies,
   readSwapFailure,
   downloadVerifiedRelease,
   stageVerifiedBundle,
@@ -289,6 +290,9 @@ export function createAtlasServer(options = {}) {
       installed: onDiskImage
         ? installedCopy({ appBundlePath, homeDir: liveHomeDir, systemApplicationsDir: options.systemApplicationsDir || '/Applications' })
         : null,
+      // The app's disk images still mounted while another copy runs: Spotlight, Launchpad or a
+      // Dock icon may open their old copy, which then installs updates beside this one
+      mountedImages: onDiskImage ? [] : mountedDiskImageCopies({ volumesDir: options.volumesDir || '/Volumes' }),
       relocatedFrom
     };
   };

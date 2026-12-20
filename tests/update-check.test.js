@@ -419,6 +419,8 @@ test('updater: the window is told when this copy runs from the disk image, and w
   };
   const home = path.join(root, 'home');
   fs.mkdirSync(home);
+  const volumesDir = path.join(root, 'Volumes');
+  fs.mkdirSync(volumesDir);
   try {
     // No copy in Applications yet
     assert.equal(selfUpdate.installedCopy({ appBundlePath: '/Volumes/Artifact Atlas/ArtifactAtlas.app', homeDir: home, systemApplicationsDir: applications }), null);
@@ -440,6 +442,7 @@ test('updater: the window is told when this copy runs from the disk image, and w
         liveHomeDir: home,
         appBundlePath,
         systemApplicationsDir: applications,
+        volumesDir,
         updateFetch: async () => releaseResponse({ tag_name: 'v0.6.0' })
       });
     const copyOf = async (atlas) => {
@@ -455,6 +458,7 @@ test('updater: the window is told when this copy runs from the disk image, and w
       path: '/Volumes/Artifact Atlas/ArtifactAtlas.app',
       onDiskImage: true,
       installed,
+      mountedImages: [],
       relocatedFrom: null
     });
 
@@ -469,9 +473,27 @@ test('updater: the window is told when this copy runs from the disk image, and w
       path: installed.path,
       onDiskImage: false,
       installed: null,
+      mountedImages: [],
       relocatedFrom: '/Volumes/Artifact Atlas/ArtifactAtlas.app'
     });
     assert.equal((await copyOf(start('0.6.0', installed.path))).relocatedFrom, null);
+
+    // The app's disk images still mounted while the copy in Applications runs: only volumes
+    // named like its disk image are looked at, and only a bundle with this app's identifier counts
+    writeBundle(path.join(volumesDir, 'Artifact Atlas', 'ArtifactAtlas.app'), 'com.artifactatlas.desktop', '0.5.0');
+    writeBundle(path.join(volumesDir, 'Artifact Atlas 1', 'ArtifactAtlas.app'), 'com.artifactatlas.desktop', '0.4.0');
+    writeBundle(path.join(volumesDir, 'Backup Disk', 'ArtifactAtlas.app'), 'com.artifactatlas.desktop', '0.3.0');
+    writeBundle(path.join(volumesDir, 'Artifact Atlas 2', 'ArtifactAtlas.app'), 'com.example.other', '0.2.0');
+    fs.mkdirSync(path.join(volumesDir, 'Artifact Atlas 3'));
+    const mounted = [
+      { volume: 'Artifact Atlas', path: path.join(volumesDir, 'Artifact Atlas', 'ArtifactAtlas.app'), version: '0.5.0' },
+      { volume: 'Artifact Atlas 1', path: path.join(volumesDir, 'Artifact Atlas 1', 'ArtifactAtlas.app'), version: '0.4.0' }
+    ];
+    assert.deepEqual(selfUpdate.mountedDiskImageCopies({ volumesDir }), mounted);
+    assert.deepEqual(selfUpdate.mountedDiskImageCopies({ volumesDir: path.join(root, 'missing') }), []);
+    assert.deepEqual((await copyOf(start('0.6.0', installed.path))).mountedImages, mounted);
+    // A copy running from the disk image is told about that instead
+    assert.deepEqual((await copyOf(start('0.5.0', '/Volumes/Artifact Atlas/ArtifactAtlas.app'))).mountedImages, []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

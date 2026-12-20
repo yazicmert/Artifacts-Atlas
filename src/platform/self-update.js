@@ -174,6 +174,40 @@ export function installedCopy({ appBundlePath, homeDir = os.homedir(), systemApp
   return null;
 }
 
+/**
+ * Copies of this app on disk images that are still mounted, as [{ volume, path, version }].
+ * Only volumes named like this app's disk image ("Artifact Atlas", "Artifact Atlas 1", …) are
+ * looked at, so no other volume (a network share, another disk) is touched. Each is a real
+ * .app folder (not a link) whose Info.plist names this app's bundle identifier; it is never
+ * opened, and the disk image is never ejected by the app.
+ */
+export function mountedDiskImageCopies({ volumesDir = '/Volumes', limit = 8 } = {}) {
+  let names;
+  try {
+    names = fs.readdirSync(volumesDir);
+  } catch {
+    return [];
+  }
+  const copies = [];
+  for (const volume of names.filter((name) => /^Artifact Atlas( \d+)?$/.test(name)).sort()) {
+    if (copies.length >= limit) break;
+    const mount = path.join(volumesDir, volume);
+    const mountStat = fs.lstatSync(mount, { throwIfNoEntry: false });
+    if (!mountStat || !mountStat.isDirectory()) continue;
+    const bundle = path.join(mount, 'ArtifactAtlas.app');
+    const stat = fs.lstatSync(bundle, { throwIfNoEntry: false });
+    if (!stat || !stat.isDirectory()) continue;
+    try {
+      const xml = fs.readFileSync(path.join(bundle, 'Contents', 'Info.plist'), 'utf8');
+      if (plistString(xml, 'CFBundleIdentifier') !== APP_BUNDLE_ID) continue;
+      copies.push({ volume, path: bundle, version: plistString(xml, 'CFBundleShortVersionString') });
+    } catch {
+      // Not readable: not reported
+    }
+  }
+  return copies;
+}
+
 /** Download URLs for a version. Only the project's own release path is ever used. */
 export function releaseAssetUrls(version, assetName = ZIP_ASSET_NAME) {
   const parsed = parseVersion(version);
