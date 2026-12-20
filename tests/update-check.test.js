@@ -172,6 +172,25 @@ test('updater: release URLs, digest parsing and where the app can replace itself
   assert.equal(can('/Volumes/Artifact Atlas/ArtifactAtlas.app'), 'RUNNING_FROM_DISK_IMAGE');
   assert.equal(can('/private/var/folders/x/AppTranslocation/ABC/d/ArtifactAtlas.app'), 'TRANSLOCATED');
   assert.equal(can('/nonexistent-dir/ArtifactAtlas.app'), 'FOLDER_NOT_WRITABLE');
+
+  // A standard account cannot write to Applications, but its own copy there can still be
+  // updated where it is: only the bundle's Contents are swapped, on the same volume
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-inplace-')));
+  try {
+    const apps = path.join(root, 'Applications');
+    const bundle = path.join(apps, 'ArtifactAtlas.app');
+    fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
+    const notWritable = (blocked) => (p) => !blocked.includes(p);
+    const check = (blocked, stagingBase = root) =>
+      selfUpdate.canInstallInPlace({ appBundlePath: bundle, platform: 'darwin', stagingBase, writable: notWritable(blocked) });
+    assert.deepEqual(check([]), { ok: true, reason: null });
+    assert.deepEqual(check([apps]), { ok: true, reason: null }, 'the folder holding it need not be writable');
+    assert.equal(check([bundle]).reason, 'FOLDER_NOT_WRITABLE', 'the bundle itself must be');
+    assert.equal(check([path.join(bundle, 'Contents')]).reason, 'FOLDER_NOT_WRITABLE', 'and its Contents');
+    assert.equal(check([apps], path.join(root, 'missing')).reason, 'FOLDER_NOT_WRITABLE', 'a staging folder that cannot be compared is refused');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('updater: a download is kept only when it matches the published digest and comes from GitHub', async () => {
@@ -291,7 +310,7 @@ test('updater: a copy that cannot be replaced where it is goes into an Applicati
 
     // A copy in a writable folder is replaced where it is
     const installed = path.join(root, 'Tools', 'ArtifactAtlas.app');
-    fs.mkdirSync(installed, { recursive: true });
+    fs.mkdirSync(path.join(installed, 'Contents'), { recursive: true });
     assert.deepEqual(resolve(installed), { ok: true, reason: null, targetPath: installed, relocates: false });
 
     // Opened from the disk image, with no Applications folder at all: the user's own one is used

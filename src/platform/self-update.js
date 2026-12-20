@@ -43,16 +43,36 @@ export function findRunningAppBundle(modulePath) {
  * A copy run from the disk image, from a quarantine translocation, or from a folder the user
  * cannot write to has to be updated by hand.
  */
-export function canInstallInPlace({ appBundlePath, platform = process.platform }) {
+export function canInstallInPlace({
+  appBundlePath,
+  platform = process.platform,
+  stagingBase = os.tmpdir(),
+  writable = (p) => {
+    try {
+      fs.accessSync(p, fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}) {
   if (platform !== 'darwin') return { ok: false, reason: 'NOT_MACOS' };
   if (!appBundlePath) return { ok: false, reason: 'NOT_PACKAGED' };
   if (appBundlePath.includes('/AppTranslocation/')) return { ok: false, reason: 'TRANSLOCATED' };
   if (appBundlePath.startsWith('/Volumes/')) return { ok: false, reason: 'RUNNING_FROM_DISK_IMAGE' };
-  try {
-    fs.accessSync(path.dirname(appBundlePath), fs.constants.W_OK);
-    fs.accessSync(appBundlePath, fs.constants.W_OK);
-  } catch {
+  // The helper swaps only the bundle's Contents, so the bundle keeps its place and the Dock's
+  // item: that needs the bundle and its Contents to be writable, not the folder holding it.
+  // A folder the user cannot write to (Applications, for a standard account) is fine as long
+  // as the staging folder is on the same volume, where Contents can be moved rather than copied.
+  if (!writable(appBundlePath) || !writable(path.join(appBundlePath, 'Contents'))) {
     return { ok: false, reason: 'FOLDER_NOT_WRITABLE' };
+  }
+  if (!writable(path.dirname(appBundlePath))) {
+    try {
+      if (fs.statSync(appBundlePath).dev !== fs.statSync(stagingBase).dev) return { ok: false, reason: 'FOLDER_NOT_WRITABLE' };
+    } catch {
+      return { ok: false, reason: 'FOLDER_NOT_WRITABLE' };
+    }
   }
   return { ok: true, reason: null };
 }
@@ -266,6 +286,8 @@ echo "update started $(date)"
 
 # The app folder may carry another name (a second download becomes "ArtifactAtlas 2.app")
 case "$APP" in /*.app) ;; *) echo "refusing: unexpected app path"; exit 2;; esac
+echo "installing into: $APP"
+echo "running copy: \${6:-$APP}"
 case "$NEW" in "$STAGING"/*/ArtifactAtlas.app) ;; *) echo "refusing: unexpected staged path"; exit 2;; esac
 [ -d "$NEW" ] || { echo "staged bundle missing"; exit 2; }
 
@@ -300,6 +322,7 @@ if [ -d "$APP/Contents" ] && [ ! -L "$APP" ] && [ "$(stat -f %d "$APP")" = "$(st
     mv "$BACKUP/Contents" "$APP/Contents"
   fi
 else
+  echo "replacing the whole bundle (no Contents to swap, or another volume)"
   if [ -e "$APP" ]; then
     HAD_PREVIOUS=1
     if ! mv "$APP" "$BACKUP"; then
