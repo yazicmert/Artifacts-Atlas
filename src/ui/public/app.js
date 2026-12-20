@@ -4058,9 +4058,11 @@ function scanSearchActive() {
 async function runScanSearch() {
   const box = document.getElementById('search-results');
   if (!box) return;
+  const mapNote = document.getElementById('map-search-note');
   if (!scanSearchActive() || !uiState.activeState) {
     box.classList.add('hidden');
     box.innerHTML = '';
+    if (mapNote) mapNote.classList.add('hidden');
     return;
   }
   const description = { query: uiState.searchQuery, risk: uiState.filterRisk, origin: uiState.filterConfidence };
@@ -4074,6 +4076,16 @@ async function runScanSearch() {
   // A newer search may have started meanwhile
   if (description.query !== uiState.searchQuery || description.risk !== uiState.filterRisk || description.origin !== uiState.filterConfidence) return;
   box.classList.remove('hidden');
+  // The results are at the top of the side panel, which may be scrolled down
+  const inspector = document.getElementById('provenance-inspector');
+  if (inspector) inspector.scrollTop = 0;
+  if (mapNote) {
+    const what = description.query ? `“${description.query}”` : 'these filters';
+    mapNote.textContent = res.total === 0
+      ? `No files in this scan match ${what}. Files already moved to the Quarantine are not searched: look in the Quarantine tab.`
+      : `${pluralize(res.total, 'file')} match ${what}: they are listed on the right. The map shows only marks whose own name matches.`;
+    mapNote.classList.remove('hidden');
+  }
   const rows = res.results
     .map(
       (n, i) => `
