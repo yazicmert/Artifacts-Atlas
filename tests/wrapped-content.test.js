@@ -388,3 +388,64 @@ test('shellMarkdownReads: only Markdown a reader names, never a guess', () => {
   assert.equal(isMarkdownPath('/r/.cursor/rules/a.mdc'), true);
   assert.equal(languageOf('/r/.cursor/rules/a.mdc'), 'Markdown');
 });
+
+test('a project\'s own skills: read only from project folders the scan walked', async () => {
+  const { createDeterministicDemoEnvironment } = await import('../src/fixtures/demo-environment.js');
+  const { ArtifactAtlasService } = await import('../src/atlas-service.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-project-skills-'));
+  let service = null;
+  try {
+    const demo = createDeterministicDemoEnvironment(root);
+    const skills = path.join(demo.workspaceDir, '.claude', 'skills');
+    for (const name of ['deploy-check', 'schema-notes']) {
+      fs.mkdirSync(path.join(skills, name), { recursive: true });
+      fs.writeFileSync(path.join(skills, name, 'SKILL.md'), '---\nname: x\n---\n');
+    }
+    fs.mkdirSync(path.join(skills, 'no-skill-file'));
+    service = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+
+    // Without the project-folders permission the project folder is not read
+    await service.scanAndAnalyze({ bundlePath: demo.appBundles.claude.bundlePath });
+    let w = await service.wrappedView();
+    assert.equal(w.skillSources.some((s) => s.kind === 'project' && s.skills > 0), false);
+
+    await service.scanAndAnalyze({ bundlePath: demo.appBundles.claude.bundlePath, scanScope: { projectFolders: true } });
+    w = await service.wrappedView();
+    const own = w.skillSources.find((s) => s.kind === 'project' && s.skills > 0);
+    assert.ok(own, 'the project\'s skills are a source');
+    assert.equal(own.label, 'neural-search-engine');
+    assert.deepEqual(own.skillNames.sort(), ['deploy-check', 'schema-notes']);
+    assert.match(own.id, /^project:\d+$/, 'named by its place, never by its path');
+    assert.deepEqual(own.unusedNames.sort(), ['deploy-check', 'schema-notes']);
+    assert.equal(JSON.stringify(w.skillSources).includes(demo.workspaceDir), false);
+  } finally {
+    if (service) service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('project skills: a folder outside its project is not read, and uses join the project\'s source', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-project-skills-unit-'));
+  try {
+    const project = path.join(root, 'proj');
+    const dir = path.join(project, '.claude', 'skills');
+    fs.mkdirSync(path.join(dir, 'lint-rules'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'lint-rules', 'SKILL.md'), 'x');
+    const elsewhere = path.join(root, 'elsewhere', 'skills');
+    fs.mkdirSync(path.join(elsewhere, 'sneaky'), { recursive: true });
+    fs.writeFileSync(path.join(elsewhere, 'sneaky', 'SKILL.md'), 'x');
+    const read = readSkillSources([], {
+      projectSkillFolders: [
+        { index: 0, name: 'proj', root: project, dir },
+        { index: 1, name: 'other', root: project, dir: elsewhere }
+      ]
+    });
+    assert.deepEqual(read.sources.map((s) => [s.id, s.skillNames]), [['project:0', ['lint-rules']]]);
+    const use = skillUseBySource([{ name: 'lint-rules', calls: 2, where: path.join(dir, 'lint-rules') }], read, { projects: [{ name: 'proj', path: project }] });
+    assert.equal(use.length, 1, 'one source for the project, not two');
+    assert.equal(use[0].calls, 2);
+    assert.deepEqual(use[0].unusedNames, []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -155,9 +155,12 @@ function pluginEntries(installed) {
 
 /**
  * @param {string[]} configHomes the app's config folders (~/.claude and its siblings, ~/.codex)
+ * @param {{projectSkillFolders?: {index: number, name: string, root: string, dir: string}[]}} options
+ *   a project's own skills folder, read only when it is inside its project folder; `index` is
+ *   the project's place in the list skillUseBySource gets, so its id never carries a path
  * @returns {{sources: Array<{id:string, kind:string, label:string, skills:number, plugins:number, skillNames:string[]}>, sourceOfSkill: Record<string,string>}}
  */
-export function readSkillSources(configHomes) {
+export function readSkillSources(configHomes, { projectSkillFolders = [] } = {}) {
   const sources = new Map();
   const sourceOfSkill = {};
   const sourceFor = (id, kind, label) => {
@@ -223,6 +226,31 @@ export function readSkillSources(configHomes) {
         if (origin) addSkill(sourceFor(`${origin.host === 'github.com' ? 'github' : 'git'}:${origin.label}`, origin.host === 'github.com' ? 'github' : 'git', origin.label), name);
         else addSkill(sourceFor('own', 'own', 'Added to the skills folder'), name);
       }
+    }
+  }
+  // A project's own skills (`.claude/skills` for Claude Code), only in project folders the scan
+  // was allowed to walk; a source per project, named by its place in the list the caller gave
+  for (const { index, name, root, dir } of projectSkillFolders) {
+    if (!root || !dir || !isInside(path.resolve(dir), path.resolve(root)) || !realFolderInside(dir, root)) continue;
+    const source = sourceFor(`project:${index}`, 'project', name || 'A project');
+    let names = [];
+    try {
+      names = fs.readdirSync(dir).sort().slice(0, MAX_SKILLS_PER_FOLDER);
+    } catch {
+      names = [];
+    }
+    for (const skill of names) {
+      if (skill.startsWith('.')) continue;
+      const st = lstat(path.join(dir, skill));
+      if (!st) continue;
+      // A linked skill is listed by its name; the link is not followed
+      if (st.isSymbolicLink()) {
+        addSkill(source, skill);
+        continue;
+      }
+      if (!st.isDirectory()) continue;
+      const skillFile = lstat(path.join(dir, skill, 'SKILL.md'));
+      if (skillFile && skillFile.isFile()) addSkill(source, skill);
     }
   }
   const list = [...sources.values()]
@@ -293,7 +321,9 @@ export function skillUseBySource(skillCalls, { sources, sourceOfSkill }, { proje
     const at = typeof where === 'string' ? projects.findIndex((p) => p && p.path && isInside(where, p.path)) : -1;
     if (at >= 0) {
       // Named by its place in the list: the id goes to the window, a path must not
-      addTo(extraSource(`project:${at}`, 'project', projects[at].name || 'A project'), name, calls);
+      const own = bySource.get(`project:${at}`);
+      if (own) own.calls += calls;
+      else addTo(extraSource(`project:${at}`, 'project', projects[at].name || 'A project'), name, calls);
       continue;
     }
     addTo(extraSource('none', 'none', 'Built in, or not installed now'), name, calls);
