@@ -17,7 +17,7 @@
 <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-<link rel="stylesheet" href="../../style.css?v=25" />
+<link rel="stylesheet" href="../../style.css?v=27" />
 </head>
 <body class="doc">
 <div class="topbar">
@@ -49,9 +49,13 @@
   <ul>
     <li>File and folder names, sizes, timestamps and permissions inside the dropped application's data folders, including a folder you moved them to with <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code>. For Claude Code also the folders of other accounts in your home folder (<code>.claude-&lt;name&gt;</code> with a <code>projects</code> folder) and the copies it leaves of <code>.claude.json</code> (a backup or a half-finished save), by name only.</li>
     <li>For Claude Code, its own folder in the system temp folder (<code>claude-&lt;user id&gt;</code>, which holds each session's command output and scratch files) and its <code>claude-code-*.diag.log</code> logs there. Nothing else in the temp folder is read.</li>
-    <li>For Claude Code, Cursor and Codex: session IDs, timestamps, tool names and the file paths those tools wrote, so files can be linked to the session that created them.</li>
+    <li>For Claude Code, Cursor and Codex: session IDs, timestamps, tool names and the file paths those tools wrote, so files can be linked to the session that created them. A command a session ran is read only for the paths it clearly creates; the command itself is never kept.</li>
+    <li>For other apps (such as Gemini CLI, Cline or OpenCode): the session records a definition names inside the app's own folders, for the same structure only. A database is opened read-only. Files an app keeps encoded, such as Antigravity's conversations, are counted and never opened.</li>
     <li>In the project folders those sessions worked in: the files their tool calls named. The rest of a project folder is counted only if you <a href="../project-folders/">include whole project folders</a>.</li>
     <li>When you open the sessions on the map or select an item: the first prompt of each session shown, read from the session's own record and used to label it on the map and in the details panel. It is not stored.</li>
+    <li>When you open Wrapped: the prompts and tool calls of the sessions it covers, read in memory to work out its numbers, with excerpts shown only in the window. For Claude Code sessions whose record is gone, its prompt history (<code>history.jsonl</code>): the prompt as typed, its time, project and session ID; pasted content is never read. Nothing of their text is stored.</li>
+    <li>When you search for identical files: the contents of files of the same size, to compare them.</li>
+    <li>On Windows, a Linux home inside WSL only if you add it in Settings, and there only Claude Code's and Codex's folders.</li>
   </ul>
   <h2>What never happens</h2>
   <ul>
@@ -79,7 +83,7 @@
       <span class="footer-mark"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="5" y1="14" x2="10" y2="5" /><line x1="5" y1="14" x2="15.5" y2="12" stroke-dasharray="2.2 1.8" /><circle cx="5" cy="14" r="3" fill="currentColor" /><circle cx="10" cy="5" r="2" fill="var(--surface)" /><circle cx="15.5" cy="12" r="2" fill="var(--surface)" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../#wrapped">Wrapped</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
   </div>

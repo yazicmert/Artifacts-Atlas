@@ -3636,7 +3636,7 @@ async function renderWrappedView() {
     bindWrappedActions(body);
     body.innerHTML = insightCard(
       `Nothing in ${wrappedPeriodLabel(w)}`,
-      `${wrappedFilterBarHtml(w)}<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor).</p>${wrappedTimelineHtml(w)}`,
+      `${wrappedFilterBarHtml(w)}<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor, Gemini CLI and the other apps whose records it recognises).</p>${wrappedTimelineHtml(w)}`,
       { wide: true }
     );
     return;

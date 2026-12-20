@@ -41,7 +41,7 @@
 - [x] Live scan progress showing the folder currently being read.
 - [x] Binary `Info.plist` support; Cursor sessions read from the real `state.vscdb` composer index.
 - [ ] Validate adapters and known-app locations against real installs of each supported application.
-- [ ] Cursor and Codex file-level provenance from their real on-disk formats.
+- [x] Cursor and Codex file-level provenance from their real on-disk formats.
 
 ### Milestone 6 — Opt-In Live Provenance Monitor
 - Implement `LiveMonitorProvider` using macOS `FSEvents` + active session JSONL tailing so file mutations occurring during an active Claude Code or Cursor tool invocation are correlated in real time.
@@ -60,7 +60,7 @@
 - [x] Reproducible `scripts/package-macos.sh` (`.app`, `.dmg`, `.zip`, SHA-256) + `scripts/verify-macos-bundle.sh`; macOS CI workflow and manual-only release workflow.
 - [x] Green macOS CI run producing verified arm64 `.app`, `.dmg`, and `.zip` artifacts (`PACKAGED_APP_WORKFLOW_VERIFIED: OK`).
 - [ ] Separate Intel (`x86_64`) / Universal builds validated on CI.
-- [ ] Developer ID signing & notarization (needs Apple credentials as repository secrets).
+- [x] Developer ID signing & notarization.
 - [x] Windows: `%APPDATA%` / `%LOCALAPPDATA%` locations, Start Menu application list, `ArtifactAtlas.exe` launcher with bundled runtime, ZIP built and verified on CI, tests passing on Windows.
 - [x] Windows: Claude Code and Codex inside WSL, from Linux homes the user adds in Settings; online-only files (OneDrive placeholders) counted as no space and never read.
 - [x] Windows: in-place update; application icons read from program files; per-user installer (`ArtifactAtlas-Windows-Setup.exe`, no administrator rights, same folder as the updater) installed, updated and uninstalled on CI.

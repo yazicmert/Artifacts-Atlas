@@ -2354,6 +2354,7 @@ h3.platform span {
   padding: 0;
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 6px 0;
   font-size: 15px;
   line-height: 1.6;
