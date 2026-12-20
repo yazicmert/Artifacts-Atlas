@@ -135,6 +135,20 @@ export function isAppContainerCachePath(lowerPath) {
   return APP_CONTAINER_CACHE_DIRS.some((dir) => insideContainer.includes(dir));
 }
 
+// Claude Code's background jobs (`claude agents`): ~/.claude/jobs/<id>/ holds the job's record
+// (its state, and a copy of the transcript it started from) and tmp/, the job's own temp folder,
+// which it uses instead of /tmp and "is cleaned up when the job is deleted" (read from the
+// published package). Packages a build fetched into it are checkouts it fetches again.
+const JOB_RECORD_RX = /\/\.claude(?:-[^/]+)?\/jobs\/[^/]+\/[^/]+$/;
+const JOB_TEMP_RX = /\/\.claude(?:-[^/]+)?\/jobs\/[^/]+\/tmp\//;
+const DEPENDENCY_CHECKOUT_RX = /\/(?:sourcepackages\/checkouts|\.build\/checkouts|carthage\/checkouts|node_modules|pods)\//;
+
+/** For a '/'-separated lower-case path: whether it is in a background job's temp folder, and in a fetched package there. */
+export function jobTempContext(lowerPath) {
+  if (!JOB_TEMP_RX.test(lowerPath)) return null;
+  return { dependency: DEPENDENCY_CHECKOUT_RX.test(lowerPath.slice(lowerPath.search(JOB_TEMP_RX))) };
+}
+
 export class ClassificationEngine {
   constructor(options = {}) {
     this.platformServices = options.platformServices || new PlatformServices();
@@ -215,6 +229,21 @@ export class ClassificationEngine {
     );
     result.gitRepositoryRoot = gitRepositoryRoot;
 
+    // A Git working copy in a background job's temp folder that is not a package a build fetched
+    // may hold commits that exist nowhere else: kept like the user's own work
+    const logicalKey = (p) => toPathKey(this.platformServices?.logicalPath ? this.platformServices.logicalPath(p) : p).toLowerCase();
+    const jobTemp = jobTempContext(logicalKey(artifact.canonicalPath));
+    if (jobTemp && !jobTemp.dependency && gitRepositoryRoot && jobTempContext(`${logicalKey(gitRepositoryRoot)}/`) &&
+        (result.riskCategory === RiskCategory.LOW || result.riskCategory === RiskCategory.REVIEW)) {
+      return {
+        ...result,
+        artifactType: ArtifactType.USER_CONTENT,
+        riskCategory: RiskCategory.HIGH,
+        explanation: 'In a Git working copy inside the temp folder of a Claude Code background job. It may hold changes or commits that were never pushed.',
+        consequences: 'Removing it can lose work that exists nowhere else; push or copy what you need first.'
+      };
+    }
+
     if (result.riskCategory !== RiskCategory.LOW) {
       return result;
     }
@@ -268,8 +297,11 @@ export class ClassificationEngine {
     const hasSharedDeps = artifact.sharedDependencyIndicators.length > 0;
     const isMultiSession = artifact.sessionIds.length > 1;
 
-    // 1. Git repository & Git metadata -> PROTECTED
-    if (canonical.includes('/.git/') || lowerName === '.git' || lowerName === '.gitignore') {
+    const jobTemp = jobTempContext(lowerPath);
+
+    // 1. Git repository & Git metadata -> PROTECTED (but a package a build fetched into a
+    // background job's temp folder is fetched again: rule 2c below)
+    if ((canonical.includes('/.git/') || lowerName === '.git' || lowerName === '.gitignore') && !jobTemp?.dependency) {
       return {
         artifactType: ArtifactType.USER_CONTENT,
         riskCategory: RiskCategory.PROTECTED,
@@ -299,6 +331,19 @@ export class ClassificationEngine {
         explanation:
           'A copy Claude Code made of its settings file (.claude.json): it can hold MCP server keys and your account details.',
         consequences: 'Removing it loses that copy of your settings and of the keys in it.'
+      };
+    }
+
+    // 2c. The temp folder of a Claude Code background job: made for the job and deleted with it,
+    // so reviewable whatever the files are named; never LOW, since the job may still use it
+    if (jobTemp) {
+      return {
+        artifactType: jobTemp.dependency ? ArtifactType.DERIVED_DATA : ArtifactType.TEMP_FILE,
+        riskCategory: RiskCategory.REVIEW,
+        explanation: jobTemp.dependency
+          ? 'A package a build fetched into the temp folder of a Claude Code background job (claude agents). Claude Code deletes this folder with the job, and the build fetches the package again.'
+          : 'In the temp folder of a Claude Code background job (claude agents), which the job uses instead of /tmp and Claude Code deletes with the job. Kept for review: the job may still be using it.',
+        consequences: 'If the job is still running or is resumed, it may need these files again. They stay in the Quarantine until it is emptied.'
       };
     }
 
@@ -337,6 +382,8 @@ export class ClassificationEngine {
       (lowerPath.includes('/.codex/') && (/^state(_\d+)?\.sqlite(-wal|-shm)?$/.test(lowerName) || lowerName === 'history.jsonl')) ||
       // Claude Code's prompt history: what is left of a session after its record was deleted
       /\/\.claude(-[^/]+)?\/history\.jsonl$/.test(lowerPath) ||
+      // A background job's record: its state and the transcript it started from
+      (JOB_RECORD_RX.test(lowerPath) && lowerName !== 'tmp') ||
       (lowerPath.includes('/.cursor/projects/') && lowerPath.includes('/agent-transcripts/')) ||
       ((lowerPath.includes('/cursor/user/globalstorage/') || lowerPath.includes('/cursor/user/workspacestorage/')) &&
         /^state\.vscdb(\.backup)?(-wal|-shm)?$/.test(lowerName));
@@ -350,8 +397,9 @@ export class ClassificationEngine {
       return {
         artifactType: ArtifactType.SESSION_HISTORY,
         riskCategory: RiskCategory.HIGH,
-        explanation:
-          'Authoritative AI conversation history and tool operation ledger. Contains irreplaceable local session records and provenance ground truth.',
+        explanation: JOB_RECORD_RX.test(lowerPath)
+          ? 'The record of a Claude Code background job (claude agents): its state and the conversation it started from.'
+          : 'Authoritative AI conversation history and tool operation ledger. Contains irreplaceable local session records and provenance ground truth.',
         consequences:
           'Quarantining this file removes local conversation history and breaks verified provenance links for files created in this session.'
       };

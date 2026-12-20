@@ -24,6 +24,7 @@
 4. **Never Classify Deletion Safety by File Extension Alone**:
    - `ClassificationEngine` must inspect canonical path context, parent directory semantics, Git repository presence, provenance confidence, and shared dependency count.
    - Source code, `.git` directories, session transcripts, model weights/checkpoints, credentials, and multi-session shared files must never be classified as `LOW` risk.
+   - Claude Code's background jobs (`claude agents`) keep a folder each, `~/.claude/jobs/<id>/`: the files directly in it (the job's state, `parent-transcript.jsonl`) are its record, `SESSION_HISTORY` / `HIGH`; `tmp/` is the job's own temp folder, which Claude Code deletes with the job, so its files are `REVIEW` whatever they are named (never `LOW`; credentials stay `PROTECTED`, and a Git working copy there that is not a package a build fetched is `HIGH`, its `.git` `PROTECTED`). They have no recorded origin, so the suggested cleanup never schedules them.
 5. **Respect Symlink Boundaries & Physical Inodes**:
    - Always use `lstat` (not `stat`) when walking directories.
    - Verify symlink targets with `realpath` against authorized scan roots before any optional resolution.
