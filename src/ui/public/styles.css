@@ -199,8 +199,18 @@ button {
 }
 
 .window-app-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 13px;
   font-weight: 600;
+}
+.window-app-logo {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  /* Drawn on the baseline's line with the badge beside it */
+  transform: translateY(2px);
 }
 
 .env-pill {
@@ -1252,6 +1262,46 @@ button {
 }
 .update-pill:hover {
   opacity: 0.86;
+}
+.settings-tabs {
+  align-self: flex-start;
+}
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-panel[hidden] {
+  display: none;
+}
+/* A panel's first section needs no rule above it: the tabs already divide */
+.settings-panel > .inspector-section:first-child,
+#settings-cleanup > .inspector-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.settings-kept-app + .settings-kept-app {
+  margin-top: 10px;
+}
+.settings-kept-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.settings-kept-row {
+  align-items: center;
+}
+.settings-kept-path {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.settings-kept-app .ghost-btn {
+  flex: none;
 }
 .settings-check {
   display: flex;
