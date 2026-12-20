@@ -71,6 +71,28 @@ public struct BundledRuntimeResolver {
     }
 }
 
+/// Where a translocated app was opened from. macOS runs an app opened from its download folder
+/// from a read-only copy under `AppTranslocation`; the system's own function gives the original
+/// path. Looked up at run time, as it is not in the public headers; nil when not translocated
+/// or when the function is not there.
+public enum AppTranslocation {
+    public static func originalBundlePath(for bundleURL: URL) -> String? {
+        #if os(macOS)
+        guard bundleURL.path.contains("/AppTranslocation/") else { return nil }
+        guard let handle = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY) else { return nil }
+        defer { dlclose(handle) }
+        guard let symbol = dlsym(handle, "SecTranslocateCreateOriginalPathForURL") else { return nil }
+        typealias CreateOriginalPath = @convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
+        let create = unsafeBitCast(symbol, to: CreateOriginalPath.self)
+        guard let original = create(bundleURL as CFURL, nil)?.takeRetainedValue() else { return nil }
+        let path = (original as URL).standardizedFileURL.path
+        return path.contains("/AppTranslocation/") || !path.hasSuffix(".app") ? nil : path
+        #else
+        return nil
+        #endif
+    }
+}
+
 /// Launches, monitors, authenticates, and cleanly terminates the local loopback backend process.
 public final class BackendProcessManager {
     private var process: Process?
@@ -134,6 +156,13 @@ public final class BackendProcessManager {
         env["ATLAS_API_TOKEN"] = apiToken
         env["ATLAS_DATA_DIR"] = dataDirectoryURL.path
         env["NO_UPDATE_NOTIFIER"] = "1"
+        // Opened from where it was downloaded, macOS runs a read-only copy; the backend updates
+        // the copy the user opened (the one the Dock keeps), after checking it is this app
+        if let original = AppTranslocation.originalBundlePath(for: Bundle.main.bundleURL) {
+            env["ATLAS_ORIGINAL_APP_BUNDLE"] = original
+        } else {
+            env.removeValue(forKey: "ATLAS_ORIGINAL_APP_BUNDLE")
+        }
         proc.environment = env
 
         let inPipe = Pipe()

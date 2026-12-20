@@ -259,7 +259,7 @@ test('updater: a copy that cannot replace itself reports why, and the install ro
 
 test('updater: the swap helper refuses unexpected paths and keeps the previous version until done', () => {
   const script = selfUpdate.swapScript();
-  assert.match(script, /case "\$APP" in \*\/ArtifactAtlas\.app\) ;; \*\) echo "refusing/);
+  assert.match(script, /case "\$APP" in \/\*\.app\) ;; \*\) echo "refusing/);
   assert.match(script, /case "\$NEW" in "\$STAGING"\/\*\/ArtifactAtlas\.app\) ;;/);
   // Replaced where it is, the bundle folder stays and only its Contents are swapped, the old
   // ones moved aside first and put back if the new ones cannot be moved in
@@ -308,6 +308,25 @@ test('updater: a copy that cannot be replaced where it is goes into an Applicati
     const translocated = '/private/var/folders/x/AppTranslocation/ABC/d/ArtifactAtlas.app';
     assert.equal(resolve(translocated).targetPath, path.join(systemApps, 'ArtifactAtlas.app'));
     assert.equal(resolve(translocated).reason, 'TRANSLOCATED');
+
+    // Opened from Downloads (translocated): the copy it was opened from is replaced where it
+    // is, so the Dock's copy is the one updated, whatever its folder is called
+    const plist = (id) => `<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>${id}</string></dict></plist>`;
+    const downloaded = path.join(root, 'Downloads', 'ArtifactAtlas 2.app');
+    fs.mkdirSync(path.join(downloaded, 'Contents'), { recursive: true });
+    fs.writeFileSync(path.join(downloaded, 'Contents', 'Info.plist'), plist(selfUpdate.APP_BUNDLE_ID));
+    assert.deepEqual(resolve(translocated, { originalBundlePath: downloaded }), { ok: true, reason: null, targetPath: downloaded, relocates: false });
+    // Never another app, a link, a relative path, a disk image or a translocated path
+    const other = path.join(root, 'Downloads', 'Other.app');
+    fs.mkdirSync(path.join(other, 'Contents'), { recursive: true });
+    fs.writeFileSync(path.join(other, 'Contents', 'Info.plist'), plist('com.example.other'));
+    const link = path.join(root, 'Downloads', 'Link.app');
+    fs.symlinkSync(downloaded, link);
+    for (const bad of [other, link, 'Downloads/ArtifactAtlas.app', '/Volumes/X/ArtifactAtlas.app', translocated, `${downloaded}/../ArtifactAtlas 2.app`, path.join(root, 'Downloads'), null]) {
+      assert.equal(resolve(translocated, { originalBundlePath: bad }).relocates, true, `not used: ${bad}`);
+    }
+    // Only for a translocated copy
+    assert.equal(resolve(fromImage, { originalBundlePath: downloaded }).targetPath, path.join(systemApps, 'ArtifactAtlas.app'));
 
     // Something that is not an app folder at the target is never replaced
     fs.rmSync(path.join(systemApps, 'ArtifactAtlas.app'), { recursive: true });

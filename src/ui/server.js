@@ -246,7 +246,10 @@ export function createAtlasServer(options = {}) {
           appBundlePath,
           platform,
           homeDir: liveHomeDir,
-          systemApplicationsDir: options.systemApplicationsDir || '/Applications'
+          systemApplicationsDir: options.systemApplicationsDir || '/Applications',
+          // Where a translocated copy was opened from, as the Mac app read it from the system
+          originalBundlePath:
+            options.originalBundlePath !== undefined ? options.originalBundlePath : process.env.ATLAS_ORIGINAL_APP_BUNDLE || null
         });
   // An update that was started before this launch: if this is still the old version, the
   // helper did not finish, and its log says why. Reported once.
