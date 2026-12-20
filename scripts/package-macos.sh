@@ -186,9 +186,9 @@ echo "==> [7/8] Running End-to-End Packaged Application Workflow Verification...
 "$MACOS_DIR/ArtifactAtlasApp" --verify-workflow
 
 # Apple notarization, when a Developer ID and notarytool credentials are provided. The app is
-# notarized and its ticket stapled before the ZIP and the disk image are made from it, so the
-# app opens without a warning however it arrives (the in-app update unpacks the ZIP); the disk
-# image is then signed, notarized and stapled too. A submission Apple does not accept stops the
+# notarized and its ticket stapled before the ZIP and the disk image are made from it, so
+# however it arrives (the in-app update unpacks the ZIP) macOS only asks once whether to open
+# an app downloaded from the internet; the disk image is then signed, notarized and stapled too. A submission Apple does not accept stops the
 # build with Apple's log, so nothing unnotarized is published as notarized.
 NOTARIZE=0
 if [[ -n "${APPLE_DEVELOPER_ID_APPLICATION:-}" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]]; then

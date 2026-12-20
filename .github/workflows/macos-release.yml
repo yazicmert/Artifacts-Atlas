@@ -240,7 +240,7 @@ jobs:
           ./scripts/package-macos.sh
 
       - name: Require a Notarized Mac App
-        # The site and README say the Mac app opens without a warning, so a release never ships without it.
+        # The site and README say the Mac app is notarized, so a release never ships without it.
         run: |
           if [[ "$(cat dist/.signing 2>/dev/null)" != "notarized" ]]; then
             echo "::error::The Mac app was not signed with the Developer ID and notarized; nothing is published."
@@ -290,7 +290,7 @@ jobs:
           fi
           # The packaging script says whether Apple notarized this build (dist/.signing)
           if [[ "$(cat dist/.signing 2>/dev/null)" == "notarized" ]]; then
-            MAC_FIRST="The Mac app is signed with a Developer ID and notarized by Apple, so it opens without a warning."
+            MAC_FIRST="The Mac app is signed with a Developer ID and notarized by Apple. On first launch macOS asks once whether to open an app downloaded from the internet, noting that Apple checked it for malicious software; choose *Open*."
           else
             MAC_FIRST="The Mac app is not notarized: on first launch, choose *Open Anyway* in System Settings → Privacy & Security."
           fi
