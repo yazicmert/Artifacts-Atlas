@@ -162,7 +162,13 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       .filter((s) => s.skills > 0 || s.plugins > 0 || s.calls > 0)
       .sort((a, b) => b.skills - a.skills || b.calls - a.calls)
       .slice(0, 12)
-      .map((s) => ({ id: s.id, kind: s.kind, label: s.label, skills: s.skills, plugins: s.plugins, calls: s.calls, skillNames: s.skillNames.slice(0, 8), moreSkills: Math.max(0, s.skillNames.length - 8) })),
+      .map((s) => ({
+        id: s.id, kind: s.kind, label: s.label, skills: s.skills, plugins: s.plugins, calls: s.calls,
+        skillNames: s.skillNames.slice(0, 8), moreSkills: Math.max(0, s.skillNames.length - 8),
+        unused: s.unused || 0, unusedNames: (s.unusedNames || []).slice(0, 12), moreUnused: Math.max(0, (s.unused || 0) - 12)
+      })),
+    // Installed skills that no use in this period names, over every source
+    skillsUnused: (wrapped.skillSources || []).reduce((n, s) => n + (s.unused || 0), 0),
     dayChoices: WRAPPED_DAY_CHOICES
   };
   // What the numbers say, in a few plain sentences, and what the words mean

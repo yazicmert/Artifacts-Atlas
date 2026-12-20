@@ -169,6 +169,17 @@ test('skill sources: marketplaces, Git addresses without credentials, links not 
     assert.equal(usedBy['acme/agent-kit'], 4, 'a plugin skill called by its own name counts too');
     assert.equal(usedBy['Added to the skills folder'], 2);
     assert.equal(usedBy['Built in, or not installed now'], 4);
+    // Installed but named by no use: a plugin skill used by its own name is used, so is a
+    // skill whose name differs only in case or separators
+    const unusedBy = Object.fromEntries(use.map((s) => [s.label, s.unusedNames]));
+    assert.deepEqual(unusedBy['acme/agent-kit'], []);
+    assert.deepEqual(unusedBy['someone/cool-skills'], ['cloned']);
+    assert.deepEqual(unusedBy['Added to the skills folder'], []);
+    assert.equal(use.find((s) => s.label === 'someone/cool-skills').unused, 1);
+    assert.equal(JSON.stringify(use).includes('invokeNames'), false, 'the full name list stays in the reader');
+    const none = skillUseBySource([{ name: 'Cloned', calls: 1 }], read);
+    assert.deepEqual(none.find((s) => s.label === 'someone/cool-skills').unusedNames, [], 'case does not matter');
+    assert.deepEqual(none.find((s) => s.label === 'Added to the skills folder').unusedNames, ['mine']);
 
     assert.deepEqual(cleanSourceAddress('https://github.com/a/b.git'), { host: 'github.com', repo: 'a/b', label: 'a/b' });
     assert.equal(cleanSourceAddress('file:///etc/passwd'), null);

@@ -3494,11 +3494,29 @@ function wrappedSkillsHtml(w) {
   }));
   const how = howParts(w.skillsByHow, SKILL_HOW);
   const howTotal = how.reduce((n, p) => n + p.value, 0);
+  // Installed but named by no use in this period (only said when the period has sessions)
+  const unusedSources = (w.numbers?.sessionCount || 0) > 0 ? sources.filter((s) => s.unused > 0) : [];
+  const unusedRows = unusedSources.map((s) => ({
+    name: s.label,
+    logo: logoFor('forSkillSource', s),
+    value: s.unused,
+    figure: `${formatCount(s.unused)} of ${formatCount(s.skills)}`,
+    note: SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind,
+    sub: `${s.unusedNames.map(escapeHtml).join(', ')}${s.moreUnused ? ` and ${formatCount(s.moreUnused)} more` : ''}`
+  }));
+  const unusedHtml = unusedRows.length
+    ? `<div class="insight-subtitle">Installed, not used in this period</div>
+       <div class="insight-meta">${pluralize(w.skillsUnused || unusedRows.reduce((n, r) => n + r.value, 0), 'installed skill')} no session of this period used</div>
+       ${rankedBarsHtml(unusedRows, { unit: 'skills', stacked: true })}
+       ${vizTableHtml(['Source', 'Not used', 'Installed'], unusedSources.map((s) => [s.label, s.unused, s.skills]), 'Show as a table', { logos: unusedSources.map((s) => logoFor('forSkillSource', s)) })}
+       <p class="insight-quiet">From the session records still on disk. Apps delete old records (Claude Code after cleanupPeriodDays), so a skill used before that, or typed as a /command in a session known only from the prompt history, shows here too. A skill counts as used when a use names it as the app calls it.</p>`
+    : '';
   return insightCard(
     'Skills',
     `${how.length ? `<div class="insight-subtitle">How they were started</div>${segmentedBarHtml(how, { label: `Skill uses by how they started: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'uses' })}` : ''}
      ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}` : '<p class="insight-quiet">No skill was used in this period.</p>'}
      ${sources.length ? `<div class="insight-subtitle">Where they came from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
+     ${unusedHtml}
      ${vizTableHtml(['Skill', 'Uses', 'Sessions', ...SKILL_HOW.map(([, name]) => name)], used.map((u) => [u.name, u.calls, u.sessions || 1, ...SKILL_HOW.map(([key]) => u.via?.[key] || 0)]), 'Show uses as a table')}
      ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table', { logos: sources.map((s) => logoFor('forSkillSource', s)) })}
      <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command, or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address and the path the app loaded a skill from; nothing is fetched.</p>`
