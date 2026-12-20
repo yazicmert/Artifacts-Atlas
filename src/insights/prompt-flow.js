@@ -948,7 +948,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (!flow || flow.numbers.promptCount === 0) continue;
       if (from !== null && flow.numbers.endedAt !== null && flow.numbers.endedAt < from) continue;
       if (to !== null && flow.numbers.startedAt !== null && flow.numbers.startedAt > to) continue;
-      flows.push({ sessionId: session.id, title: session.title || null, workspaceId: session.workspaceId || null, ...flow });
+      flows.push({ sessionId: session.id, title: session.title || null, workspaceId: session.workspaceId || null, ...(session.fromPromptHistory ? { fromPromptHistory: true } : {}), ...flow });
       await new Promise((resolve) => setImmediate(resolve));
     }
   } finally {

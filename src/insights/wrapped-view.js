@@ -89,6 +89,8 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
         id: flow.sessionId,
         label: sessionLabel(flow),
         project: flow.project ? flow.project.name : null,
+        // Known only from the prompt history: prompts and times, no tool calls or files
+        fromPromptHistory: Boolean(flow.fromPromptHistory),
         startedAt: flow.numbers.startedAt,
         prompts: flow.numbers.promptCount,
         steps: flow.numbers.stepCount,

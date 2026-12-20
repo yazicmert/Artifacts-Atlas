@@ -323,7 +323,8 @@ export class ClassificationEngine {
       lowerName.includes('chat.history');
 
     // Records an app keeps of its conversations, read by where they are, never by their text:
-    // Codex's thread database and prompt history, Cursor's chat databases and agent transcripts
+    // Codex's thread database and prompt history, Claude Code's prompt history, Cursor's chat
+    // databases and agent transcripts
     // Gemini CLI keeps saved chats and logs per project under ~/.gemini/tmp/<hash>/; Antigravity
     // (the app, its 2.x IDE and its CLI: antigravity/, antigravity-ide/, antigravity-cli/) keeps
     // each conversation under conversations/, the plans and notes its agent wrote for it under
@@ -334,6 +335,8 @@ export class ClassificationEngine {
     const isSessionStore =
       isGeminiRecord ||
       (lowerPath.includes('/.codex/') && (/^state(_\d+)?\.sqlite(-wal|-shm)?$/.test(lowerName) || lowerName === 'history.jsonl')) ||
+      // Claude Code's prompt history: what is left of a session after its record was deleted
+      /\/\.claude(-[^/]+)?\/history\.jsonl$/.test(lowerPath) ||
       (lowerPath.includes('/.cursor/projects/') && lowerPath.includes('/agent-transcripts/')) ||
       ((lowerPath.includes('/cursor/user/globalstorage/') || lowerPath.includes('/cursor/user/workspacestorage/')) &&
         /^state\.vscdb(\.backup)?(-wal|-shm)?$/.test(lowerName));

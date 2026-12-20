@@ -37,6 +37,7 @@ import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
+import { promptHistorySessions } from './insights/prompt-history.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { recordsOfSession } from './adapters/record-formats.js';
 import { combinedDefinitions, definitionsForApplication } from './adapters/app-definitions.js';
@@ -1007,11 +1008,29 @@ export class ArtifactAtlasService {
    * and words are on the result for the window and kept nowhere (AGENTS.md rule 6).
    * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project.
    */
-  async wrappedView({ from = null, to = null, projectPath = null, signal = null } = {}) {
+  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, signal = null } = {}) {
     const roots = this.activeState.authorizedRoots || [];
     const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
-    const readable = (this.activeState.sessions || []).filter((s) => s.sourcePath && this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots));
+    const scanned = (this.activeState.sessions || []).filter((s) => s.sourcePath && this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots));
+    // Claude Code deletes a session's record after a while; the sessions it deleted are added
+    // from its prompt history, as prompts and times only (prompt-history.js, AGENTS.md rule 6).
+    // Wrapped's only: they are not added to the scan
+    const fromHistory = this.activeState.application && this.activeState.application.adapterId === 'claude-code'
+      ? promptHistorySessions(
+          this.platformServices.claudeConfigHomes().filter((home) => this.platformServices.isWithinAuthorizedRoots(home, roots)),
+          { knownSessionIds: new Set((this.activeState.sessions || []).map((s) => s.externalSessionId).filter(Boolean)), platformServices: this.platformServices, roots }
+        )
+      : { sessions: [], projects: [] };
+    for (const p of fromHistory.projects) {
+      // A project folder the scan already knows keeps its own entry
+      const known = (this.activeState.workspaces || []).find((w) => w.canonicalPath === p.canonicalPath);
+      if (known) {
+        for (const s of fromHistory.sessions) if (s.workspaceId === p.id) s.workspaceId = known.id;
+      } else workspaces.set(p.id, p);
+    }
+    const readable = scanned.concat(fromHistory.sessions);
     const sessions = readable.filter((s) => {
+      if (projectKey) return s.workspaceId === projectKey;
       if (!projectPath) return true;
       const ws = workspaces.get(s.workspaceId);
       return Boolean(ws && ws.canonicalPath === projectPath);
@@ -1040,7 +1059,7 @@ export class ArtifactAtlasService {
         ...s,
         cursor: cursorOf(s),
         // An application without an adapter: its records, read as the scan recognised them
-        readRecords: s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
+        readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
         // A title made up from the session ID says nothing; the window names it by its prompt
         title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
       })),
@@ -1078,7 +1097,9 @@ export class ArtifactAtlasService {
     wrapped.timeline = sessionTimeline(readable, workspaces);
     // Claude Code deletes a session's record 30 days after its last activity unless its
     // cleanupPeriodDays setting says otherwise: older work may simply not be on disk any more
-    wrapped.retention = this.activeState.application && this.activeState.application.adapterId === 'claude-code' ? { defaultDays: 30, setting: 'cleanupPeriodDays' } : null;
+    wrapped.retention = this.activeState.application && this.activeState.application.adapterId === 'claude-code'
+      ? { defaultDays: 30, setting: 'cleanupPeriodDays', historySessions: fromHistory.sessions.length, historyOldest: fromHistory.sessions.length ? Date.parse(fromHistory.sessions[0].startedAt) : null }
+      : null;
     // Where the app's skills came from: only config folders this scan was allowed to read
     const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes()].filter((home) =>
       this.platformServices.isWithinAuthorizedRoots(home, roots)

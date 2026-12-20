@@ -3047,8 +3047,14 @@ function wrappedTimelineHtml(w) {
     .map((p) => `<button type="button" class="viz-legend-item viz-legend-btn${w.projectId === p.id ? ' is-picked' : ''}" ${p.id ? `data-wrapped-project="${escapeHtml(p.id)}"` : 'disabled'} data-tip="${escapeHtml(`${p.name || 'No project'}: ${pluralize(p.sessions, 'session')}${p.id ? '. Click to see only this project.' : ''}`)}"><span class="viz-swatch viz-s-${p.slot}"></span>${escapeHtml(p.name || 'No project')}</button>`)
     .concat(t.projects.length > named.length ? [`<span class="viz-legend-item"><span class="viz-swatch viz-s-other"></span>${pluralize(t.projects.length - named.length, 'other project')}</span>`] : [])
     .join('');
+  const app = escapeHtml(w.application?.name || 'The app');
+  const fromHistory = w.retention && w.retention.historySessions > 0;
   const retention = w.retention
-    ? `<p class="wrapped-note">${escapeHtml(w.application?.name || 'The app')} deletes a session's record ${w.retention.defaultDays} days after it was last used, unless <code>${escapeHtml(w.retention.setting)}</code> in its settings keeps them longer. Older work is no longer on disk, so it cannot be shown here.</p>`
+    ? `<p class="wrapped-note">${app} deletes a session's record ${w.retention.defaultDays} days after it was last used, unless <code>${escapeHtml(w.retention.setting)}</code> in its settings keeps them longer. ${
+        fromHistory
+          ? `${pluralize(w.retention.historySessions, 'session')} whose record is gone ${w.retention.historySessions === 1 ? 'is' : 'are'} shown from its prompt history (<code>history.jsonl</code>)${w.retention.historyOldest ? `, back to ${escapeHtml(shortDate(w.retention.historyOldest))}` : ''}: the prompts you typed and when, without tool calls, files or tokens. Newer versions prune that history after the same period, so work older than what is left cannot be shown.`
+          : 'Older work is no longer on disk, so it cannot be shown here.'
+      }</p>`
     : '';
   return `<div class="wrapped-timeline">
       <div class="insight-subtitle">Sessions by ${unitWord} and project · records from ${escapeHtml(shortDate(t.oldest))} to ${escapeHtml(shortDate(t.newest))}</div>
@@ -3322,7 +3328,7 @@ function wrappedProjectsHtml(w) {
 function wrappedSessionsHtml(w) {
   if (!w.sessions.length) return '';
   const rows = w.sessions
-    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}</span><span class="insight-num">${s.prompts} prompts · ${s.steps} steps · ${s.corrections} corrections · ${s.filesKept}/${s.filesWritten} kept · ${formatCount(s.tokens)} tokens</span></div>`)
+    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${s.fromPromptHistory ? `${s.prompts} prompts · ${s.steps} steps · ${s.corrections} corrections` : `${s.prompts} prompts · ${s.steps} steps · ${s.corrections} corrections · ${s.filesKept}/${s.filesWritten} kept · ${formatCount(s.tokens)} tokens`}</span></div>`)
     .join('');
   const more = w.sessionCount > w.sessions.length ? `<p class="insight-quiet">The ${w.sessions.length} sessions with the most prompts of ${w.sessionCount}.</p>` : '';
   return insightCard('Sessions', rows + more, { wide: true });

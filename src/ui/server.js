@@ -47,6 +47,7 @@ import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
+import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
 import { checkForUpdate, UPDATE_CHECK_INTERVAL_MS } from '../platform/update-check.js';
 import {
@@ -1395,8 +1396,10 @@ export function createAtlasServer(options = {}) {
             ? { from: rangeFrom, to: rangeTo }
             : null;
         const projectId = url.searchParams.get('project') || null;
-        const project = projectId ? (service.activeState.workspaces || []).find((w) => w.id === projectId) : null;
-        if (projectId && !project) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_PROJECT' });
+        // A project folder named only by the prompt history has a key made from its path
+        const historyKey = projectId && HISTORY_PROJECT_KEY.test(projectId) ? projectId : null;
+        const project = projectId && !historyKey ? (service.activeState.workspaces || []).find((w) => w.id === projectId) : null;
+        if (projectId && !project && !historyKey) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_PROJECT' });
         if (wrappedAbort) wrappedAbort.abort();
         const abort = (wrappedAbort = new AbortController());
         try {
@@ -1404,9 +1407,10 @@ export function createAtlasServer(options = {}) {
             from: range ? range.from : WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
             to: range ? range.to : null,
             projectPath: project ? project.canonicalPath : null,
+            projectKey: historyKey,
             signal: abort.signal
           });
-          return sendJson(res, 200, { ok: true, wrapped: { ...wrappedForWindow(wrapped), days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : null } });
+          return sendJson(res, 200, { ok: true, wrapped: { ...wrappedForWindow(wrapped), days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });
         } catch (err) {
           if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
           throw err;
