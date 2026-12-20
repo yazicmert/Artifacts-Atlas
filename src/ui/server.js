@@ -1760,6 +1760,12 @@ export function createAtlasServer(options = {}) {
       });
     }
   });
+  // The window polls while a long move or scan runs, and the end of a move (saving records,
+  // rebuilding the map) can keep the server busy for seconds. With Node's 5-second default the
+  // server could close an idle connection just as the window reuses it, which the window sees
+  // as a reset. This server only listens on loopback, so idle connections are kept longer.
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
 
   const shutdown = async () => {
     clearTimeout(scheduledDeletionTimer);
