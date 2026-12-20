@@ -151,6 +151,29 @@ export function translocatedOriginal(candidate) {
   return canInstallInPlace({ appBundlePath: value, platform: 'darwin' }).ok ? value : null;
 }
 
+/**
+ * The copy of this app in an Applications folder other than the running one, as
+ * { path, version }, or null. Used to tell someone running the disk image's copy that the
+ * Dock should keep the installed one. Only its Info.plist is read (a real .app folder, not a
+ * link, with this app's bundle identifier); it is never opened.
+ */
+export function installedCopy({ appBundlePath, homeDir = os.homedir(), systemApplicationsDir = '/Applications' }) {
+  for (const dir of [systemApplicationsDir, path.join(homeDir, 'Applications')]) {
+    const candidate = path.join(dir, 'ArtifactAtlas.app');
+    if (candidate === appBundlePath) continue;
+    const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+    if (!stat || !stat.isDirectory()) continue;
+    try {
+      const xml = fs.readFileSync(path.join(candidate, 'Contents', 'Info.plist'), 'utf8');
+      if (plistString(xml, 'CFBundleIdentifier') !== APP_BUNDLE_ID) continue;
+      return { path: candidate, version: plistString(xml, 'CFBundleShortVersionString') };
+    } catch {
+      // Not readable: not offered
+    }
+  }
+  return null;
+}
+
 /** Download URLs for a version. Only the project's own release path is ever used. */
 export function releaseAssetUrls(version, assetName = ZIP_ASSET_NAME) {
   const parsed = parseVersion(version);

@@ -406,3 +406,73 @@ test('updater: an update that did not finish is reported once, with the helper\'
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('updater: the window is told when this copy runs from the disk image, and which copy an update moved', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-copy-notice-'));
+  const applications = path.join(root, 'Applications');
+  const writeBundle = (bundle, id, version) => {
+    fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(bundle, 'Contents', 'Info.plist'),
+      `<plist><dict><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`
+    );
+  };
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home);
+  try {
+    // No copy in Applications yet
+    assert.equal(selfUpdate.installedCopy({ appBundlePath: '/Volumes/Artifact Atlas/ArtifactAtlas.app', homeDir: home, systemApplicationsDir: applications }), null);
+    // Another app's bundle under the same name is not offered
+    writeBundle(path.join(applications, 'ArtifactAtlas.app'), 'com.example.other', '9.9.9');
+    assert.equal(selfUpdate.installedCopy({ appBundlePath: '/Volumes/Artifact Atlas/ArtifactAtlas.app', homeDir: home, systemApplicationsDir: applications }), null);
+    writeBundle(path.join(applications, 'ArtifactAtlas.app'), 'com.artifactatlas.desktop', '0.6.0');
+    const installed = { path: path.join(applications, 'ArtifactAtlas.app'), version: '0.6.0' };
+    assert.deepEqual(selfUpdate.installedCopy({ appBundlePath: '/Volumes/Artifact Atlas/ArtifactAtlas.app', homeDir: home, systemApplicationsDir: applications }), installed);
+    // The running copy itself is not "another copy"
+    assert.equal(selfUpdate.installedCopy({ appBundlePath: installed.path, homeDir: home, systemApplicationsDir: applications }), null);
+
+    const start = (appVersion, appBundlePath) =>
+      createAtlasServer({
+        sandboxRoot: path.join(root, 'sandbox'),
+        dataDir: root,
+        appVersion,
+        platform: 'darwin',
+        liveHomeDir: home,
+        appBundlePath,
+        systemApplicationsDir: applications,
+        updateFetch: async () => releaseResponse({ tag_name: 'v0.6.0' })
+      });
+    const copyOf = async (atlas) => {
+      await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+      const res = await fetch(`http://127.0.0.1:${atlas.server.address().port}/api/update`, { headers: { 'X-Atlas-Token': atlas.sessionToken } });
+      const data = await res.json();
+      await atlas.shutdown();
+      return data.update.install.copy;
+    };
+
+    // Running the disk image's copy while one is in Applications
+    assert.deepEqual(await copyOf(start('0.5.0', '/Volumes/Artifact Atlas/ArtifactAtlas.app')), {
+      path: '/Volumes/Artifact Atlas/ArtifactAtlas.app',
+      onDiskImage: true,
+      installed,
+      relocatedFrom: null
+    });
+
+    // An update moved the disk image's copy into Applications: said once, by the new version
+    const staging = path.join(root, 'staging');
+    fs.mkdirSync(staging);
+    fs.writeFileSync(
+      path.join(root, 'settings.json'),
+      JSON.stringify({ pendingUpdate: { version: '0.6.0', stagingDir: staging, relocatedFrom: '/Volumes/Artifact Atlas/ArtifactAtlas.app' } })
+    );
+    assert.deepEqual(await copyOf(start('0.6.0', installed.path)), {
+      path: installed.path,
+      onDiskImage: false,
+      installed: null,
+      relocatedFrom: '/Volumes/Artifact Atlas/ArtifactAtlas.app'
+    });
+    assert.equal((await copyOf(start('0.6.0', installed.path))).relocatedFrom, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

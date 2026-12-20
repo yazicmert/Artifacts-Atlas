@@ -5455,9 +5455,53 @@ async function checkForAppUpdate() {
       const failure = res.update.install.lastFailure;
       showToast(`Version ${failure.version} could not be installed: ${failure.detail}. This is still ${res.update.currentVersion}.`, 12000);
     }
+    if (firstLook) renderAppCopyNotice(res.update);
   } catch {
     // Offline or blocked: stay quiet
   }
+}
+
+// The Dock keeps an app by where it is. A copy opened from the disk image is never updated
+// where it is, so its Dock icon keeps opening the old version beside the updated one in
+// Applications. Says which copy to keep, when this copy runs from the disk image or an update
+// has just moved it.
+function appCopyNoticeText(update) {
+  const copy = update?.install?.copy;
+  if (!copy) return null;
+  const keepSteps = 'Control-click its icon in the Dock, then choose Options › Keep in Dock';
+  if (copy.relocatedFrom) {
+    const from = copy.relocatedFrom.startsWith('/Volumes/') ? 'the disk image' : shortPath(copy.relocatedFrom);
+    return {
+      title: `Version ${update.currentVersion} was installed in Applications`,
+      body: `This is the new copy. The Dock icon you opened Artifact Atlas from belongs to the old copy on ${from} and keeps opening the old version: remove it (Control-click it, then Options › Remove from Dock)${copy.relocatedFrom.startsWith('/Volumes/') ? ', eject the disk image' : ''}, and keep this one (${keepSteps}).`
+    };
+  }
+  if (copy.onDiskImage) {
+    if (copy.installed) {
+      return {
+        title: 'This copy runs from the disk image',
+        body: `${copy.installed.version ? `Version ${copy.installed.version}` : 'A copy'} is already in ${shortPath(copy.installed.path.replace(/\/ArtifactAtlas\.app$/, ''))}. Quit this copy, eject the disk image, open the one in Applications and keep it in the Dock (${keepSteps}). Updates replace that copy; a Dock icon from the disk image keeps opening the old version.`
+      };
+    }
+    return {
+      title: 'This copy runs from the disk image',
+      body: `Quit it, drag ArtifactAtlas.app from the disk image to Applications, eject the disk image, then open the copy in Applications and keep it in the Dock (${keepSteps}). A Dock icon from the disk image keeps opening this version, even after an update.`
+    };
+  }
+  return null;
+}
+
+function renderAppCopyNotice(update) {
+  const box = document.getElementById('app-copy-notice');
+  if (!box) return;
+  const text = appCopyNoticeText(update);
+  if (!text) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.innerHTML = `<div><div class="app-copy-notice-title">${escapeHtml(text.title)}</div><div>${escapeHtml(text.body)}</div></div><button type="button" class="chip-btn">Got It</button>`;
+  box.querySelector('button').onclick = () => box.classList.add('hidden');
+  box.classList.remove('hidden');
 }
 
 window.addEventListener('DOMContentLoaded', () => {

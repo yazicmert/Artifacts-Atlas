@@ -54,6 +54,7 @@ import {
   findRunningAppBundle,
   canInstallInPlace,
   resolveInstallTarget,
+  installedCopy,
   readSwapFailure,
   downloadVerifiedRelease,
   stageVerifiedBundle,
@@ -165,7 +166,11 @@ export function createAtlasServer(options = {}) {
         scanScope: normalizeScanScope(raw.scanScope),
         pendingUpdate:
           raw.pendingUpdate && typeof raw.pendingUpdate.version === 'string' && typeof raw.pendingUpdate.stagingDir === 'string'
-            ? { version: raw.pendingUpdate.version, stagingDir: raw.pendingUpdate.stagingDir }
+            ? {
+                version: raw.pendingUpdate.version,
+                stagingDir: raw.pendingUpdate.stagingDir,
+                ...(typeof raw.pendingUpdate.relocatedFrom === 'string' ? { relocatedFrom: raw.pendingUpdate.relocatedFrom } : {})
+              }
             : null,
         scanPermissionsReviewedAt:
           typeof raw.scanPermissionsReviewedAt === 'string' ? raw.scanPermissionsReviewedAt : null,
@@ -254,12 +259,17 @@ export function createAtlasServer(options = {}) {
   // An update that was started before this launch: if this is still the old version, the
   // helper did not finish, and its log says why. Reported once.
   let lastFailure = null;
+  // An update that installed this copy somewhere else (from the disk image into Applications):
+  // the Dock icon the user opened it from still names the old copy. Reported once.
+  let relocatedFrom = null;
   if (settings.pendingUpdate) {
     if (settings.pendingUpdate.version !== appVersion) {
       lastFailure = {
         version: settings.pendingUpdate.version,
         detail: readSwapFailure(settings.pendingUpdate.stagingDir) || 'the app was reopened before the new version was in place'
       };
+    } else if (settings.pendingUpdate.relocatedFrom && settings.pendingUpdate.relocatedFrom !== appBundlePath) {
+      relocatedFrom = settings.pendingUpdate.relocatedFrom;
     }
     settings.pendingUpdate = null;
     try {
@@ -268,8 +278,23 @@ export function createAtlasServer(options = {}) {
       // The notice is still shown for this launch
     }
   }
+  // Where this copy runs, so the window can say which copy the Dock should keep: the disk
+  // image's copy is never updated in place, and one in Applications may already exist.
+  const runningCopy = () => {
+    if (isWindowsUpdate || platform !== 'darwin' || !appBundlePath) return null;
+    const onDiskImage = appBundlePath.startsWith('/Volumes/');
+    return {
+      path: appBundlePath,
+      onDiskImage,
+      installed: onDiskImage
+        ? installedCopy({ appBundlePath, homeDir: liveHomeDir, systemApplicationsDir: options.systemApplicationsDir || '/Applications' })
+        : null,
+      relocatedFrom
+    };
+  };
   const installStatus = () => ({
     ...installTarget(),
+    copy: runningCopy(),
     lastFailure,
     phase: installState.phase,
     error: installState.error,
@@ -299,7 +324,11 @@ export function createAtlasServer(options = {}) {
         : stageVerifiedBundle({ zipPath, stagingDir, expectedVersion: status.latestVersion });
       installState.phase = 'restarting';
       // The helper waits for the app (this backend's parent) to quit, swaps it and reopens it
-      settings.pendingUpdate = { version: status.latestVersion, stagingDir };
+      settings.pendingUpdate = {
+        version: status.latestVersion,
+        stagingDir,
+        ...(possible.relocates && !isWindowsUpdate ? { relocatedFrom: appBundlePath } : {})
+      };
       saveSettings();
       if (isWindowsUpdate) {
         await launchWindowsSwap({
