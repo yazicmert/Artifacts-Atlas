@@ -1110,6 +1110,32 @@ button {
   gap: 6px;
   pointer-events: none;
 }
+/* Which copy of the app is running: the disk image's, or the one an update moved */
+.app-copy-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 150;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: min(620px, 92vw);
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.app-copy-notice-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.app-copy-notice .chip-btn {
+  flex: none;
+}
 .toast-item {
   max-width: min(520px, 90vw);
   padding: 8px 14px;
