@@ -163,7 +163,7 @@ export function readSkillSources(configHomes) {
   const sourceFor = (id, kind, label) => {
     let s = sources.get(id);
     if (!s) {
-      s = { id, kind, label, skills: 0, plugins: 0, skillNames: [] };
+      s = { id, kind, label, skills: 0, plugins: 0, skillNames: [], invokeNames: [] };
       sources.set(id, s);
     }
     return s;
@@ -172,6 +172,7 @@ export function readSkillSources(configHomes) {
     if (source.skillNames.includes(shownName)) return;
     source.skills += 1;
     source.skillNames.push(shownName);
+    source.invokeNames.push(invokeName);
     if (!(invokeName in sourceOfSkill)) sourceOfSkill[invokeName] = source.id;
   };
 
@@ -235,18 +236,34 @@ export function readSkillSources(configHomes) {
  * A skill the app loaded from inside itself (`bundled`) counts under "Built into the app", one
  * loaded from a project's folder under that project (from the path the app recorded; the
  * project folder is not read). A use whose skill is in no source counts under "Not found now".
+ * Each installed source also says which of its skills no use in these sessions names
+ * (`unused`, `unusedNames`): installed but not used in the period.
  *
  * @param {{name: string, calls: number, where?: string|null}[]} skillCalls
  * @param {{sources: object[], sourceOfSkill: object}} installed  from readSkillSources
  * @param {{projects?: {name: string, path: string}[]}} options
  */
 export function skillUseBySource(skillCalls, { sources, sourceOfSkill }, { projects = [] } = {}) {
-  const bySource = new Map(sources.map((s) => [s.id, { ...s, calls: 0 }]));
+  // Installed skills no use in these sessions names: matched like the uses below, by the name
+  // the app calls a skill by (a plugin's skill also by its own name), case and -/_/space aside
+  const norm = (n) => String(n).toLowerCase().replace(/[\s_]+/g, '-');
+  const usedNames = new Set(skillCalls.filter((c) => c.calls > 0).map((c) => norm(c.name)));
+  const isUsed = (invokeName) => {
+    const n = norm(invokeName);
+    return usedNames.has(n) || (n.includes(':') && usedNames.has(n.slice(n.indexOf(':') + 1)));
+  };
+  const bySource = new Map(
+    sources.map((s) => {
+      const { invokeNames = [], ...rest } = s;
+      const unused = invokeNames.filter((n) => !isUsed(n));
+      return [s.id, { ...rest, calls: 0, unused: unused.length, unusedNames: unused.slice(0, 40) }];
+    })
+  );
   const extra = new Map();
   const extraSource = (id, kind, label) => {
     let s = extra.get(id);
     if (!s) {
-      s = { id, kind, label, skills: 0, plugins: 0, skillNames: [], calls: 0 };
+      s = { id, kind, label, skills: 0, plugins: 0, skillNames: [], calls: 0, unused: 0, unusedNames: [] };
       extra.set(id, s);
     }
     return s;
