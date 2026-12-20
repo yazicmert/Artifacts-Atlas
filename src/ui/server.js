@@ -60,6 +60,7 @@ import {
   downloadVerifiedRelease,
   stageVerifiedBundle,
   launchSwap,
+  launchReopen,
   createStagingDir
 } from '../platform/self-update.js';
 import {
@@ -424,6 +425,8 @@ export function createAtlasServer(options = {}) {
     // False until the user has answered the questions asked before the first real scan
     scanPermissionsReviewed: Boolean(settings.scanPermissionsReviewedAt),
     scanScope: settings.scanScope,
+    // The Mac app can be reopened from the window, so macOS applies Full Disk Access
+    canReopen: platform === 'darwin' && Boolean(appBundlePath) && !isWindowsUpdate,
     permissions: describePermissions({
       platform,
       homeDir: liveHomeDir,
@@ -1171,6 +1174,20 @@ export function createAtlasServer(options = {}) {
 
       if (url.pathname === '/api/permissions' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, ...permissionsPayload() });
+      }
+
+      // Quit and open the app again, so macOS applies a privacy permission just turned on.
+      // Only this app's own bundle is opened, after it has quit.
+      if (url.pathname === '/api/app/reopen' && req.method === 'POST') {
+        if (platform !== 'darwin' || !appBundlePath || isWindowsUpdate) {
+          return sendJson(res, 409, { ok: false, error: 'REOPEN_NOT_AVAILABLE' });
+        }
+        try {
+          (options.launchReopen || launchReopen)({ appBundlePath, appPid: options.appPid || process.ppid });
+        } catch (err) {
+          return sendJson(res, 409, { ok: false, error: err.message });
+        }
+        return sendJson(res, 200, { ok: true });
       }
 
       // Grant or revoke the in-app consent to scan the real home folder

@@ -412,6 +412,26 @@ exit $STATUS
 }
 
 /** Starts the swap helper detached from this process, which is about to be stopped. */
+/**
+ * Quits this app and opens it again, so macOS applies a privacy permission (Full Disk Access)
+ * the user has just turned on. Only this app's own bundle is opened, after it has quit; nothing
+ * else is started. A detached helper asks the app to quit, waits for it, then opens the bundle.
+ */
+export function launchReopen({ appBundlePath, appPid, spawnImpl = spawn }) {
+  if (typeof appBundlePath !== 'string' || !/^\/.+\.app$/.test(appBundlePath)) throw new Error('NOT_PACKAGED');
+  const pid = Number(appPid);
+  if (!Number.isInteger(pid) || pid <= 1) throw new Error('NO_APP_PROCESS');
+  const script =
+    'kill -TERM "$1" 2>/dev/null; ' +
+    'for _ in $(seq 1 150); do kill -0 "$1" 2>/dev/null || break; sleep 0.1; done; ' +
+    'kill -0 "$1" 2>/dev/null && exit 1; sleep 0.3; /usr/bin/open "$2"';
+  const child = spawnImpl('/bin/bash', ['-c', script, 'atlas-reopen', String(pid), appBundlePath], {
+    detached: true,
+    stdio: 'ignore'
+  });
+  child.unref();
+}
+
 export function launchSwap({ appBundlePath, stagedBundle, appPid, stagingDir, relaunch = true, runningBundlePath = null }) {
   const scriptPath = path.join(stagingDir, 'swap.sh');
   fs.writeFileSync(scriptPath, swapScript(), { mode: 0o700 });

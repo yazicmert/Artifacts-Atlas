@@ -1110,6 +1110,19 @@ button {
   gap: 6px;
   pointer-events: none;
 }
+/* Full Disk Access turned on but not applied yet: reopen the app */
+.reopen-hint {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font-size: 12.5px;
+}
+.reopen-hint p {
+  margin: 0 0 8px;
+}
+
 /* Which copy of the app is running: the disk image's, or the one an update moved */
 .app-copy-notice {
   position: fixed;
