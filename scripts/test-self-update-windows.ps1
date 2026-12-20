@@ -49,14 +49,29 @@ await launchWindowsSwap({ installDir: install, stagedDir: staged, appPid: Number
 
   Write-Host '==> [Update 3/5] Waiting for the helper'
   $Log = Join-Path $Staging 'update.log'
+  # The helper may be writing the log while it is read; a locked file counts as not yet and is
+  # read again a moment later (Windows refuses the read while the writer holds it)
+  function Read-UpdateLog {
+    for ($try = 0; $try -lt 20; $try++) {
+      if (-not (Test-Path -LiteralPath $Log)) { return $null }
+      try { return [System.IO.File]::ReadAllText($Log) } catch { Start-Sleep -Milliseconds 100 }
+    }
+    return $null
+  }
+  $LogText = $null
   for ($i = 0; $i -lt 900; $i++) {
-    if ((Test-Path $Log) -and (Select-String -Path $Log -Pattern 'update finished' -Quiet)) { break }
+    $LogText = Read-UpdateLog
+    if ($LogText -and $LogText.Contains('update finished')) { break }
     Start-Sleep -Milliseconds 100
   }
-  if (Test-Path $Log) { Get-Content $Log } else { Write-Host 'no update.log was written' }
+  # Read once more so the last lines the helper wrote are shown too
+  Start-Sleep -Milliseconds 300
+  $Final = Read-UpdateLog
+  if ($Final) { $LogText = $Final }
+  if ($LogText) { Write-Host $LogText } else { Write-Host 'no update.log was written' }
   $Output = Join-Path $Staging 'helper-output.txt'
   if (Test-Path $Output) { Write-Host '--- helper output ---'; Get-Content $Output }
-  if (-not (Test-Path $Log) -or -not (Select-String -Path $Log -Pattern 'update finished with status 0' -Quiet)) { throw 'the helper did not finish with status 0' }
+  if (-not $LogText -or -not $LogText.Contains('update finished with status 0')) { throw 'the helper did not finish with status 0' }
   if (Get-Process -Id $Fake.Id -ErrorAction SilentlyContinue) { throw 'the running app was not stopped' }
   if (Test-Path (Join-Path $Install 'app\OLD_COPY_MARKER')) { throw 'the old copy is still installed' }
   if (-not (Test-Path (Join-Path $Install 'my-notes.txt'))) { throw 'a file that is not part of the app was removed' }

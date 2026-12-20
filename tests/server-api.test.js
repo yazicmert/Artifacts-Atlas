@@ -253,6 +253,9 @@ test('A large move runs in the background: the server keeps answering, other cle
     return { status: res.status, data: await res.json() };
   };
   try {
+    // Kept-alive connections outlast a busy end of a move, so the window's polling is not reset
+    assert.ok(server.keepAliveTimeout >= 30_000);
+    assert.ok(server.headersTimeout > server.keepAliveTimeout);
     const boot = (await call('/api/bootstrap')).data;
     const claude = boot.availableBundles.find((b) => b.name === 'Claude Code');
     // Many safe cache files in the sample, so the move takes a while
