@@ -505,6 +505,23 @@ button {
   cursor: grabbing;
 }
 
+/* While a search or filter is on, the map shows only marks whose name matches: say where the files are */
+.map-search-note {
+  position: absolute;
+  left: 50%;
+  top: 72px;
+  transform: translateX(-50%);
+  max-width: min(460px, calc(100% - 32px));
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, var(--bg));
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+}
 .graph-legend {
   position: absolute;
   left: 16px;
