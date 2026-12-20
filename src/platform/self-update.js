@@ -64,10 +64,23 @@ export function canInstallInPlace({ appBundlePath, platform = process.platform }
  * the user's own Applications folder when that one is not writable.
  * Returns { ok, reason, targetPath, relocates }.
  */
-export function resolveInstallTarget({ appBundlePath, platform = process.platform, homeDir = os.homedir(), systemApplicationsDir = '/Applications' }) {
+export function resolveInstallTarget({
+  appBundlePath,
+  platform = process.platform,
+  homeDir = os.homedir(),
+  systemApplicationsDir = '/Applications',
+  originalBundlePath = null
+}) {
   const inPlace = canInstallInPlace({ appBundlePath, platform });
   if (inPlace.ok) {
     return { ok: true, reason: null, targetPath: appBundlePath, relocates: false };
+  }
+  // Opened from where it was downloaded, macOS runs the app from a read-only copy. The copy
+  // the user opened (the one the Dock keeps) is replaced where it is, when the app says where
+  // it is and that folder is really this app and can be written to.
+  if (inPlace.reason === 'TRANSLOCATED') {
+    const original = translocatedOriginal(originalBundlePath);
+    if (original) return { ok: true, reason: null, targetPath: original, relocates: false };
   }
   if (inPlace.reason === 'NOT_MACOS' || inPlace.reason === 'NOT_PACKAGED') {
     return { ok: false, reason: inPlace.reason, targetPath: null, relocates: false };
@@ -94,6 +107,28 @@ export function resolveInstallTarget({ appBundlePath, platform = process.platfor
     }
   }
   return { ok: false, reason: inPlace.reason, targetPath: null, relocates: false };
+}
+
+/**
+ * The copy a translocated app was opened from, as the Mac app read it from the system
+ * (SecTranslocateCreateOriginalPathForURL), or null unless it is an absolute path to a real
+ * .app folder (not a link), outside any disk image or translocation, whose Info.plist names
+ * this app's bundle identifier, and which can be replaced where it is.
+ */
+export function translocatedOriginal(candidate) {
+  const value = typeof candidate === 'string' ? candidate : '';
+  if (!value || !path.isAbsolute(value) || path.normalize(value) !== value.replace(/\/+$/, '')) return null;
+  if (!/\.app$/.test(value) || value.includes('/AppTranslocation/') || value.startsWith('/Volumes/')) return null;
+  const stat = fs.lstatSync(value, { throwIfNoEntry: false });
+  if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return null;
+  try {
+    const plist = fs.readFileSync(path.join(value, 'Contents', 'Info.plist'), 'utf8');
+    const id = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]*)<\/string>/.exec(plist);
+    if (!id || id[1] !== APP_BUNDLE_ID) return null;
+  } catch {
+    return null;
+  }
+  return canInstallInPlace({ appBundlePath: value, platform: 'darwin' }).ok ? value : null;
 }
 
 /** Download URLs for a version. Only the project's own release path is ever used. */
@@ -229,7 +264,8 @@ LOG="$STAGING/update.log"
 exec >>"$LOG" 2>&1
 echo "update started $(date)"
 
-case "$APP" in */ArtifactAtlas.app) ;; *) echo "refusing: unexpected app path"; exit 2;; esac
+# The app folder may carry another name (a second download becomes "ArtifactAtlas 2.app")
+case "$APP" in /*.app) ;; *) echo "refusing: unexpected app path"; exit 2;; esac
 case "$NEW" in "$STAGING"/*/ArtifactAtlas.app) ;; *) echo "refusing: unexpected staged path"; exit 2;; esac
 [ -d "$NEW" ] || { echo "staged bundle missing"; exit 2; }
 

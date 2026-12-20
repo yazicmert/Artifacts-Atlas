@@ -2,6 +2,14 @@ import XCTest
 @testable import ArtifactAtlasCore
 
 final class ArtifactAtlasCoreTests: XCTestCase {
+    func testTranslocationOriginalIsOnlyLookedUpForATranslocatedCopy() {
+        // A copy that runs where it is has no other place to update
+        XCTAssertNil(AppTranslocation.originalBundlePath(for: URL(fileURLWithPath: "/Applications/ArtifactAtlas.app")))
+        XCTAssertNil(AppTranslocation.originalBundlePath(for: URL(fileURLWithPath: "/Volumes/Artifact Atlas/ArtifactAtlas.app")))
+        // A path that only looks translocated is not one the system knows: no original is given
+        XCTAssertNil(AppTranslocation.originalBundlePath(for: URL(fileURLWithPath: "/private/var/folders/xx/T/AppTranslocation/NOT-A-MOUNT/d/ArtifactAtlas.app")))
+    }
+
     func testIdentifyMockClaudeAppBundleWithoutExecuting() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let bundleURL = tempDir.appendingPathComponent("Claude.app")
