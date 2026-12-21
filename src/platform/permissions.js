@@ -111,31 +111,39 @@ export function listPermissionDefinitions(platform = null) {
   }));
 }
 
+// The system's own privacy folder, on every Mac: listable only with Full Disk Access
+export const SYSTEM_TCC_DIR = '/Library/Application Support/com.apple.TCC';
+
 /**
- * Detects Full Disk Access without prompting: the per-user TCC directory is only listable by
- * processes that hold it. Reading a directory listing never raises a consent dialog.
+ * Detects Full Disk Access without prompting: macOS's privacy folders (the user's and the
+ * system's com.apple.TCC) are only listable by processes that hold it. Listing a folder never
+ * raises a consent dialog, and no file in it is opened. The user's folder may not exist on
+ * every Mac, so the system's is looked at too: either one listed means granted, either one
+ * refused (and none listed) means not granted.
  */
-export function probeFullDiskAccess({ platform, homeDir }) {
+export function probeFullDiskAccess({ platform, homeDir, systemTccDir = SYSTEM_TCC_DIR, readdir = fs.readdirSync }) {
   if (platform !== 'darwin') {
     return PermissionStatus.NOT_APPLICABLE;
   }
-  try {
-    fs.readdirSync(path.join(homeDir, 'Library', 'Application Support', 'com.apple.TCC'));
-    return PermissionStatus.GRANTED;
-  } catch (err) {
-    if (err.code === 'EPERM' || err.code === 'EACCES') {
-      return PermissionStatus.NOT_GRANTED;
+  let refused = false;
+  for (const dir of [path.join(homeDir, 'Library', 'Application Support', 'com.apple.TCC'), systemTccDir]) {
+    if (!dir) continue;
+    try {
+      readdir(dir);
+      return PermissionStatus.GRANTED;
+    } catch (err) {
+      if (err.code === 'EPERM' || err.code === 'EACCES') refused = true;
     }
-    return PermissionStatus.UNKNOWN;
   }
+  return refused ? PermissionStatus.NOT_GRANTED : PermissionStatus.UNKNOWN;
 }
 
 /**
  * Current status of every permission for the given home folder.
  */
-export function describePermissions({ platform, homeDir, homeScanConsentAt = null, scanScope = null }) {
+export function describePermissions({ platform, homeDir, homeScanConsentAt = null, scanScope = null, systemTccDir = SYSTEM_TCC_DIR }) {
   const scope = normalizeScanScope(scanScope);
-  const fullDiskAccess = probeFullDiskAccess({ platform, homeDir });
+  const fullDiskAccess = probeFullDiskAccess({ platform, homeDir, systemTccDir });
   const coveredOrOnDemand =
     platform !== 'darwin'
       ? PermissionStatus.NOT_APPLICABLE

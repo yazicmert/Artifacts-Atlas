@@ -17,7 +17,8 @@ import {
   describePermissions,
   resolveOpenTarget,
   PermissionStatus,
-  SITE_BASE_URL
+  SITE_BASE_URL,
+  probeFullDiskAccess
 } from '../src/platform/permissions.js';
 import { createAtlasServer } from '../src/ui/server.js';
 import { ProvenanceConfidence, RiskCategory } from '../src/models/entities.js';
@@ -291,15 +292,38 @@ test('L6. Permissions: status model, allowlisted open targets, and per-permissio
     assert.equal(linux[1].status, PermissionStatus.NOT_APPLICABLE);
 
     // macOS without the TCC directory readable -> on-demand prompts; with it -> covered
-    const before = describePermissions({ platform: 'darwin', homeDir: home.dir, homeScanConsentAt: '2026-01-01T00:00:00Z' });
+    const systemTccDir = path.join(home.dir, 'no-system-tcc');
+    const before = describePermissions({ platform: 'darwin', homeDir: home.dir, homeScanConsentAt: '2026-01-01T00:00:00Z', systemTccDir });
     assert.equal(before[0].status, PermissionStatus.GRANTED);
     assert.equal(before[1].status, PermissionStatus.UNKNOWN);
     assert.equal(before[2].status, PermissionStatus.ASKED_ON_DEMAND);
     fs.mkdirSync(path.join(home.dir, 'Library', 'Application Support', 'com.apple.TCC'), { recursive: true });
-    const after = describePermissions({ platform: 'darwin', homeDir: home.dir });
+    const after = describePermissions({ platform: 'darwin', homeDir: home.dir, systemTccDir });
     assert.equal(after[1].status, PermissionStatus.GRANTED);
     assert.equal(after[2].status, PermissionStatus.COVERED_BY_FULL_DISK_ACCESS);
     assert.equal(after[3].status, PermissionStatus.COVERED_BY_FULL_DISK_ACCESS);
+
+    // The user's privacy folder may not exist: the system's says it too. Either listed means
+    // granted; a refusal with none listed means not granted; neither found means unknown.
+    const refuse = (dir) => {
+      const err = new Error('Operation not permitted');
+      err.code = 'EPERM';
+      err.path = dir;
+      throw err;
+    };
+    const missing = (dir) => {
+      const err = new Error('no such file');
+      err.code = 'ENOENT';
+      err.path = dir;
+      throw err;
+    };
+    const userTcc = path.join('/Users/x', 'Library', 'Application Support', 'com.apple.TCC');
+    const probe = (readdir) => probeFullDiskAccess({ platform: 'darwin', homeDir: '/Users/x', systemTccDir: '/sys-tcc', readdir });
+    assert.equal(probe((dir) => (dir === '/sys-tcc' ? [] : missing(dir))), PermissionStatus.GRANTED);
+    assert.equal(probe((dir) => (dir === userTcc ? [] : refuse(dir))), PermissionStatus.GRANTED);
+    assert.equal(probe((dir) => (dir === '/sys-tcc' ? refuse(dir) : missing(dir))), PermissionStatus.NOT_GRANTED);
+    assert.equal(probe(refuse), PermissionStatus.NOT_GRANTED);
+    assert.equal(probe(missing), PermissionStatus.UNKNOWN);
 
     // Every permission has its own page on the project site, and that page exists in site/
     for (const perm of after) {
