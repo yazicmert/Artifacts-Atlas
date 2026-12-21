@@ -536,22 +536,29 @@ test('reopen: only this app\'s own bundle is opened, after it quits, and only fr
     const permissions = await (await fetch(`${base}/api/permissions`, { headers })).json();
     const res = await fetch(`${base}/api/app/reopen`, { method: 'POST', headers, body: '{}' });
     const body = await res.json();
+    const reveal = await fetch(`${base}/api/app/reveal`, { method: 'POST', headers, body: '{}' });
+    const revealBody = await reveal.json();
     await atlas.shutdown();
-    return { canReopen: permissions.canReopen, status: res.status, body };
+    return { canReopen: permissions.canReopen, appCopyPath: permissions.appCopyPath, status: res.status, body, reveal: { status: reveal.status, ...revealBody } };
   };
   try {
     // Run from source or on another system: nothing to reopen
     assert.deepEqual(await call(start({ platform: 'linux', appBundlePath: null })), {
       canReopen: false,
+      appCopyPath: null,
       status: 409,
-      body: { ok: false, error: 'REOPEN_NOT_AVAILABLE' }
+      body: { ok: false, error: 'REOPEN_NOT_AVAILABLE' },
+      reveal: { status: 409, ok: false, error: 'REVEAL_NOT_AVAILABLE' }
     });
     assert.equal(reopened.length, 0);
     // The Mac app reopens its own bundle
-    assert.deepEqual(await call(start({ platform: 'darwin', appBundlePath: '/Applications/ArtifactAtlas.app', appPid: 4321 })), {
+    // The Mac app reopens its own bundle, and shows that bundle in Finder (never another path)
+    assert.deepEqual(await call(start({ platform: 'darwin', appBundlePath: '/Applications/ArtifactAtlas.app', appPid: 4321, simulateSystemOpen: true })), {
       canReopen: true,
+      appCopyPath: '/Applications/ArtifactAtlas.app',
       status: 200,
-      body: { ok: true }
+      body: { ok: true },
+      reveal: { status: 200, ok: true, revealed: false, path: '/Applications/ArtifactAtlas.app' }
     });
     assert.deepEqual(reopened, [{ appBundlePath: '/Applications/ArtifactAtlas.app', appPid: 4321 }]);
   } finally {
