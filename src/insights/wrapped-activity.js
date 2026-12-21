@@ -10,6 +10,7 @@ const DAY_MS = 86400000;
 /** At most this many file names and conversations are listed. */
 export const ACTIVITY_MAX_NAMES = 8;
 export const ACTIVITY_MAX_CONVERSATIONS = 5;
+export const ACTIVITY_MAX_PLACES = 10;
 
 function dayKey(t) {
   const d = new Date(t);
@@ -20,6 +21,24 @@ function dayStart(t) {
   const d = new Date(t);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
+}
+
+/**
+ * Where a file sits, as a pattern: its folder from the app's own folder (`.gemini/…`,
+ * `.antigravity…`) on, IDs and hashes as `<id>`, numbered names as `<n>`, and `*.<ending>` for the
+ * file, so a folder's many files are one place. Names only, never what a file says.
+ */
+export function placePattern(p) {
+  const parts = String(p || '').split(/[\\/]/).filter(Boolean);
+  const file = parts.pop() || '';
+  let from = parts.findIndex((d) => /^\.(?:gemini|antigravity)/i.test(d));
+  if (from < 0) from = Math.max(0, parts.length - 3);
+  const ext = /\.([A-Za-z0-9]{1,8})$/.exec(file);
+  return parts
+    .slice(from)
+    .map((d) => d.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>').replace(/[0-9a-f]{16,}/gi, '<id>').replace(/^\d{6,}$/, '<n>'))
+    .concat(ext ? `*.${ext[1].toLowerCase()}` : '*')
+    .join('/');
 }
 
 function baseName(p) {
@@ -80,6 +99,7 @@ export function recordlessActivity(sessions, artifacts, { from = null, to = null
   const perSession = new Map();
   const kinds = new Map();
   const names = new Map();
+  const places = new Map();
   const seen = new Set();
   let fileCount = 0;
   let fileBytes = 0;
@@ -99,6 +119,12 @@ export function recordlessActivity(sessions, artifacts, { from = null, to = null
       k.files += 1;
       k.bytes += bytes;
       kinds.set(kind, k);
+      const where = placePattern(art.canonicalPath);
+      const pl = places.get(where) || { place: where, files: 0, bytes: 0, sessions: new Set() };
+      pl.files += 1;
+      pl.bytes += bytes;
+      for (const sid of sids) pl.sessions.add(sid);
+      places.set(where, pl);
     }
     const name = baseName(art.canonicalPath);
     if (name) {
@@ -145,7 +171,12 @@ export function recordlessActivity(sessions, artifacts, { from = null, to = null
         .map((n) => ({ name: n.name, sessions: n.sessions.size, files: n.files }))
         .filter((n) => n.sessions > 1)
         .sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name))
-        .slice(0, ACTIVITY_MAX_NAMES)
+        .slice(0, ACTIVITY_MAX_NAMES),
+      // Where they are, by pattern: the largest places first
+      places: [...places.values()]
+        .map((pl) => ({ place: pl.place, files: pl.files, bytes: pl.bytes, sessions: pl.sessions.size }))
+        .sort((a, b) => b.bytes - a.bytes || b.files - a.files)
+        .slice(0, ACTIVITY_MAX_PLACES)
     },
     conversations
   };

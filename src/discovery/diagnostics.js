@@ -7,7 +7,8 @@ import { ArtifactType } from '../models/entities.js';
  * A text the user can copy and share to help support more applications, made only when they
  * ask. Nothing is sent anywhere. It holds:
  *   - where the largest unclassified files are (folders relative to the home folder, sizes)
- *   - the shape of Cursor's, Codex's and Gemini CLI's records, and how Antigravity's are laid out: field names and value types only. Field
+ *   - the shape of Cursor's, Codex's and Gemini CLI's records, how Antigravity's are laid out and the shape of its transcript files
+ *     (with the kind values of their lines: a type, a role, a tool's name): field names and value types only. Field
  *     names that are IDs or paths become placeholders; no value, prompt or reply is included
  *     (AGENTS.md rule 6). Cursor's database is opened read-only.
  */
@@ -182,6 +183,97 @@ export function geminiRecordShapes(homeDir) {
     }
   }
   return { files: files.length, lineKinds: Object.fromEntries(byKind) };
+}
+
+/** Field names whose values are kinds (a line's type, a role, a step's kind), shown as they are. */
+const KIND_FIELDS = /^(?:type|role|kind|event|source|status|step_?type|stepType|tool|tool_?name|toolName)$/i;
+const KIND_VALUE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
+/** Fields that hold a tool call's arguments: a `name` beside one is the tool's name. */
+const ARGS_FIELDS = ['args', 'arguments', 'input', 'parameters', 'params', 'argsJson', 'arguments_json'];
+
+/** The kinds a record holds, by field path: identifier-like values of kind fields only. */
+function collectKinds(value, into, prefix = '', depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 6) return;
+  if (Array.isArray(value)) {
+    for (const v of value.slice(0, 50)) collectKinds(v, into, `${prefix}[]`, depth + 1);
+    return;
+  }
+  const keys = Object.keys(value);
+  if (keys.length > 40) return;
+  const toolName = ARGS_FIELDS.some((k) => Object.hasOwn(value, k));
+  for (const key of keys) {
+    const v = value[key];
+    const name = normalizeKey(key);
+    const at = prefix ? `${prefix}.${name}` : name;
+    if (typeof v === 'string' && (KIND_FIELDS.test(key) || (toolName && key === 'name')) && KIND_VALUE.test(v)) {
+      const set = into.get(at) || new Set();
+      if (set.size < 40) set.add(v);
+      into.set(at, set);
+    } else if (v && typeof v === 'object') collectKinds(v, into, at, depth + 1);
+  }
+}
+
+/**
+ * Antigravity's transcript-like files in a conversation's folder (`transcript.jsonl`,
+ * `transcript_full.jsonl`, numbered `00000000.jsonl`): the shape of their lines, field names and
+ * value types only, grouped by the line's kind, and the kind values (a line's type, a role, a
+ * tool's name) so a reader can be written for them. No text, path or ID is included.
+ */
+export function antigravityTranscriptShapes(homeDir) {
+  const roots = ['.gemini/antigravity', '.gemini/antigravity-ide', '.gemini/antigravity-cli', '.antigravity', '.antigravity-ide'];
+  const out = {};
+  const pattern = (name) => (/^\d{6,}\.jsonl$/.test(name) ? '<n>.jsonl' : name);
+  for (const rel of roots) {
+    const root = path.join(homeDir, ...rel.split('/'));
+    const st = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (!st || !st.isDirectory()) continue;
+    for (const test of [(n) => n === 'transcript.jsonl', (n) => n === 'transcript_full.jsonl', (n) => /^\d{6,}\.jsonl$/.test(n)]) {
+      const files = newestFiles(root, test, { depth: 6, limit: 2 });
+      if (!files.length) continue;
+      const byKind = new Map();
+      const kinds = new Map();
+      let lines = 0;
+      const where = new Set();
+      for (const file of files) {
+        // Where it sits, as a pattern (IDs become <id>, other folder names stay: Antigravity's own)
+        where.add(path.relative(root, path.dirname(file)).split(path.sep).map((d) => (/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(d) || /^[0-9a-f]{16,}$/i.test(d) ? '<id>' : /^\.?[a-z_]{1,24}$/i.test(d) ? d : '<dir>')).join('/'));
+        let text;
+        try {
+          const fd = fs.openSync(file, 'r');
+          const buffer = Buffer.alloc(512 * 1024);
+          const n = fs.readSync(fd, buffer, 0, buffer.length, 0);
+          fs.closeSync(fd);
+          text = buffer.subarray(0, n).toString('utf8');
+        } catch {
+          continue;
+        }
+        for (const line of text.split('\n').slice(0, 400)) {
+          if (!line.trim()) continue;
+          let record;
+          try {
+            record = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+          lines += 1;
+          const kindKey = ['type', 'role', 'kind', 'event', 'step_type', 'stepType'].find((k) => typeof record[k] === 'string' && KIND_VALUE.test(record[k]));
+          const kind = kindKey ? `${kindKey}:${record[kindKey]}` : '<untyped>';
+          const shape = shapeOf(record);
+          byKind.set(kind, byKind.has(kind) ? mergeShapes([byKind.get(kind), shape]) : shape);
+          collectKinds(record, kinds);
+        }
+      }
+      out[`~/${rel}/…/${pattern(path.basename(files[0]))}`] = {
+        files: files.length,
+        lines,
+        in: [...where],
+        kinds: Object.fromEntries([...kinds].map(([k, v]) => [k, [...v].sort()])),
+        lineKinds: Object.fromEntries(byKind)
+      };
+    }
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /**
@@ -471,6 +563,7 @@ export function buildDiagnostics({ state, homeDir, platform, appVersion }) {
   const codexStore = codexStoreLayout(homeDir);
   const gemini = geminiRecordShapes(homeDir);
   const antigravity = antigravityLayout(homeDir, { platform });
+  const antigravityTranscripts = antigravityTranscriptShapes(homeDir);
   const lines = [
     `Artifact Atlas ${appVersion || ''} diagnostics (${platform})`,
     `Scanned: ${state?.application?.name || 'nothing yet'}`,
@@ -497,7 +590,10 @@ export function buildDiagnostics({ state, homeDir, platform, appVersion }) {
     gemini ? JSON.stringify(gemini, null, 1) : '  (no Gemini CLI chats found)',
     '',
     'Antigravity folders and databases (layout and key names only; conversations are not opened):',
-    antigravity ? JSON.stringify(antigravity, null, 1) : '  (no Antigravity data found)'
+    antigravity ? JSON.stringify(antigravity, null, 1) : '  (no Antigravity data found)',
+    '',
+    'Antigravity transcript files (field names, types and kind values only; no text):',
+    antigravityTranscripts ? JSON.stringify(antigravityTranscripts, null, 1) : '  (none found)'
   ];
   return lines.join('\n');
 }
