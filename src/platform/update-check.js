@@ -11,7 +11,12 @@
 export const RELEASES_API_URL = 'https://api.github.com/repos/yazicmert/Artifacts-Atlas/releases/latest';
 export const RELEASES_PAGE_URL = 'https://github.com/yazicmert/Artifacts-Atlas/releases/latest';
 // GitHub is asked at most this often, however many times the window asks the backend
-export const UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+export const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+// Check Now asks again only after this long, so repeated clicks are one request
+export const UPDATE_CHECK_MIN_GAP_MS = 30 * 1000;
+// When GitHub says the address asked too often (it allows 60 unauthenticated requests an hour
+// per address, which people behind one network share), the next check waits this long
+export const UPDATE_CHECK_BACKOFF_MS = 30 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 5000;
 
 /** Parses "v1.2.3" or "1.2.3" into [1, 2, 3]; returns null for anything else. */
@@ -39,6 +44,11 @@ export function compareVersions(a, b) {
  * Asks for the latest release. Never throws: a failed or offline check reports
  * `updateAvailable: false` with an `error` code.
  */
+/** Whether a check's result means GitHub turned the address away for asking too often. */
+export function isRateLimited(result) {
+  return Boolean(result && (result.error === 'HTTP_403' || result.error === 'HTTP_429'));
+}
+
 export async function checkForUpdate({ currentVersion, fetchImpl = globalThis.fetch, now = Date.now } = {}) {
   const result = {
     currentVersion: currentVersion || null,
