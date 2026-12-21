@@ -1081,6 +1081,17 @@ button {
   font-size: 12.5px;
   max-width: 62ch;
 }
+.permission-card-note {
+  color: var(--ink-2);
+  font-size: 12px;
+  max-width: 62ch;
+}
+.permission-card-note.is-covered {
+  color: var(--ink);
+}
+.permission-card-note.is-covered::before {
+  content: '✓ ';
+}
 .permission-card-actions {
   display: flex;
   flex-wrap: wrap;

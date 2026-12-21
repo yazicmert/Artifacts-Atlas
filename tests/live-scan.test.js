@@ -348,6 +348,9 @@ test('L6. Permissions: status model, allowlisted open targets, and per-permissio
     assert.ok(fs.existsSync(path.resolve('site', 'permissions', 'index.html')));
     assert.match(resolveOpenTarget('settings:full-disk-access'), /^x-apple\.systempreferences:/);
     assert.equal(resolveOpenTarget('settings:home-folder-scan'), null);
+    // macOS has no list of its own for data from other apps: nothing to open but the top page
+    assert.equal(resolveOpenTarget('settings:app-data'), null);
+    assert.match(resolveOpenTarget('settings:files-and-folders'), /Privacy_FilesAndFolders$/);
     assert.equal(resolveOpenTarget('docs:../../etc/passwd'), null);
     assert.equal(resolveOpenTarget('https://evil.example'), null);
   } finally {
