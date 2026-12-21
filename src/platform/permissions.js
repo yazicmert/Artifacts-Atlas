@@ -119,23 +119,39 @@ export const SYSTEM_TCC_DIR = '/Library/Application Support/com.apple.TCC';
  * system's com.apple.TCC) are only listable by processes that hold it. Listing a folder never
  * raises a consent dialog, and no file in it is opened. The user's folder may not exist on
  * every Mac, so the system's is looked at too: either one listed means granted, either one
- * refused (and none listed) means not granted.
+ * refused (and none listed) means not granted. Returns the status and what each folder said
+ * (`listed`, `refused`, `missing`, `error`), which the window shows so a wrong answer can be
+ * told apart from a missing permission.
  */
-export function probeFullDiskAccess({ platform, homeDir, systemTccDir = SYSTEM_TCC_DIR, readdir = fs.readdirSync }) {
+export function checkFullDiskAccess({ platform, homeDir, systemTccDir = SYSTEM_TCC_DIR, readdir = fs.readdirSync }) {
   if (platform !== 'darwin') {
-    return PermissionStatus.NOT_APPLICABLE;
+    return { status: PermissionStatus.NOT_APPLICABLE, checks: [] };
   }
-  let refused = false;
-  for (const dir of [path.join(homeDir, 'Library', 'Application Support', 'com.apple.TCC'), systemTccDir]) {
+  const checks = [];
+  for (const [folder, dir] of [
+    ['user', path.join(homeDir, 'Library', 'Application Support', 'com.apple.TCC')],
+    ['system', systemTccDir]
+  ]) {
     if (!dir) continue;
     try {
       readdir(dir);
-      return PermissionStatus.GRANTED;
+      checks.push({ folder, result: 'listed' });
+      return { status: PermissionStatus.GRANTED, checks };
     } catch (err) {
-      if (err.code === 'EPERM' || err.code === 'EACCES') refused = true;
+      const code = typeof err?.code === 'string' ? err.code : null;
+      const result =
+        code === 'EPERM' || code === 'EACCES' ? 'refused' : code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'error';
+      checks.push({ folder, result, code });
     }
   }
-  return refused ? PermissionStatus.NOT_GRANTED : PermissionStatus.UNKNOWN;
+  return {
+    status: checks.some((c) => c.result === 'refused') ? PermissionStatus.NOT_GRANTED : PermissionStatus.UNKNOWN,
+    checks
+  };
+}
+
+export function probeFullDiskAccess(options) {
+  return checkFullDiskAccess(options).status;
 }
 
 /**
@@ -143,7 +159,8 @@ export function probeFullDiskAccess({ platform, homeDir, systemTccDir = SYSTEM_T
  */
 export function describePermissions({ platform, homeDir, homeScanConsentAt = null, scanScope = null, systemTccDir = SYSTEM_TCC_DIR }) {
   const scope = normalizeScanScope(scanScope);
-  const fullDiskAccess = probeFullDiskAccess({ platform, homeDir, systemTccDir });
+  const fdaCheck = checkFullDiskAccess({ platform, homeDir, systemTccDir });
+  const fullDiskAccess = fdaCheck.status;
   const coveredOrOnDemand =
     platform !== 'darwin'
       ? PermissionStatus.NOT_APPLICABLE
@@ -163,7 +180,8 @@ export function describePermissions({ platform, homeDir, homeScanConsentAt = nul
   return listPermissionDefinitions(platform).map((definition) => ({
     ...definition,
     status: statusById[definition.id],
-    grantedAt: definition.id === 'home-folder-scan' ? homeScanConsentAt : null
+    grantedAt: definition.id === 'home-folder-scan' ? homeScanConsentAt : null,
+    ...(definition.id === 'full-disk-access' && fdaCheck.checks.length ? { checks: fdaCheck.checks } : {})
   }));
 }
 

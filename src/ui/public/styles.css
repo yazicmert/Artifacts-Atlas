@@ -1096,6 +1096,181 @@ button {
   margin-left: 0;
 }
 
+/* ---------- Full Disk Access: guided panel ---------- */
+.permission-card.fda-card {
+  margin: 10px 0 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+  gap: 8px;
+}
+.permission-card.fda-card:last-child {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+}
+.permission-card.fda-card.is-on {
+  background: var(--surface);
+  box-shadow: none;
+}
+.permission-card.fda-card.just-granted {
+  animation: fda-granted 1.6s ease-out;
+}
+@keyframes fda-granted {
+  0% { box-shadow: 0 0 0 0 var(--line-strong); transform: scale(0.995); }
+  30% { box-shadow: 0 0 0 6px var(--hover); transform: scale(1); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.fda-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fda-pill.is-on {
+  color: var(--ink);
+  font-weight: 500;
+  border-color: var(--line-strong);
+}
+.fda-check {
+  width: 10px;
+  height: 6px;
+  border-left: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg) translate(1px, -1px);
+}
+.fda-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  flex: none;
+}
+.fda-dot.is-live {
+  animation: fda-pulse 1.8s ease-in-out infinite;
+}
+@keyframes fda-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fda-dot.is-live,
+  .permission-card.fda-card.just-granted {
+    animation: none;
+  }
+}
+.fda-steps {
+  list-style: none;
+  margin: 6px 0 2px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.fda-steps > li {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  position: relative;
+}
+.fda-steps > li + li {
+  border-top: 1px solid var(--line);
+}
+.fda-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--surface);
+}
+.fda-step-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+.fda-step-note {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  margin-top: 2px;
+  max-width: 60ch;
+}
+.fda-step-note kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--ink);
+  background: var(--surface);
+}
+.fda-step-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.fda-step-actions .ghost-btn {
+  margin-left: -8px;
+}
+.fda-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.fda-copy-label {
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.fda-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fda-detail {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fda-detail summary {
+  cursor: pointer;
+  color: var(--ink-3);
+  width: fit-content;
+}
+.fda-detail ul {
+  margin: 6px 0 4px 16px;
+  padding: 0;
+}
+.fda-detail p {
+  margin: 4px 0 0;
+  color: var(--ink-3);
+}
+
 /* ---------- Toast ---------- */
 
 .toast-container {

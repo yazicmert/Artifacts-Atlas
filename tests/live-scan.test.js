@@ -18,7 +18,8 @@ import {
   resolveOpenTarget,
   PermissionStatus,
   SITE_BASE_URL,
-  probeFullDiskAccess
+  probeFullDiskAccess,
+  checkFullDiskAccess
 } from '../src/platform/permissions.js';
 import { createAtlasServer } from '../src/ui/server.js';
 import { ProvenanceConfidence, RiskCategory } from '../src/models/entities.js';
@@ -324,6 +325,16 @@ test('L6. Permissions: status model, allowlisted open targets, and per-permissio
     assert.equal(probe((dir) => (dir === '/sys-tcc' ? refuse(dir) : missing(dir))), PermissionStatus.NOT_GRANTED);
     assert.equal(probe(refuse), PermissionStatus.NOT_GRANTED);
     assert.equal(probe(missing), PermissionStatus.UNKNOWN);
+    // What each folder said goes to the window, so a wrong answer can be told from a missing permission
+    assert.deepEqual(
+      checkFullDiskAccess({ platform: 'darwin', homeDir: '/Users/x', systemTccDir: '/sys-tcc', readdir: (dir) => (dir === '/sys-tcc' ? refuse(dir) : missing(dir)) }),
+      { status: PermissionStatus.NOT_GRANTED, checks: [{ folder: 'user', result: 'missing', code: 'ENOENT' }, { folder: 'system', result: 'refused', code: 'EPERM' }] }
+    );
+    assert.deepEqual(checkFullDiskAccess({ platform: 'win32', homeDir: 'C:\\Users\\x' }), { status: PermissionStatus.NOT_APPLICABLE, checks: [] });
+    assert.deepEqual(
+      describePermissions({ platform: 'darwin', homeDir: home.dir, systemTccDir }).find((p) => p.id === 'full-disk-access').checks,
+      [{ folder: 'user', result: 'listed' }]
+    );
 
     // Every permission has its own page on the project site, and that page exists in site/
     for (const perm of after) {

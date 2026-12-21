@@ -427,6 +427,8 @@ export function createAtlasServer(options = {}) {
     scanScope: settings.scanScope,
     // The Mac app can be reopened from the window, so macOS applies Full Disk Access
     canReopen: platform === 'darwin' && Boolean(appBundlePath) && !isWindowsUpdate,
+    // This copy of the Mac app, the one Full Disk Access has to be given to
+    appCopyPath: platform === 'darwin' && !isWindowsUpdate ? appBundlePath || null : null,
     permissions: describePermissions({
       platform,
       homeDir: liveHomeDir,
@@ -1188,6 +1190,19 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 409, { ok: false, error: err.message });
         }
         return sendJson(res, 200, { ok: true });
+      }
+
+      // Shows this copy of the app in Finder, to drag it into the Full Disk Access list.
+      // Only the running app's own bundle, never a path the window sends.
+      if (url.pathname === '/api/app/reveal' && req.method === 'POST') {
+        if (platform !== 'darwin' || !appBundlePath || isWindowsUpdate) {
+          return sendJson(res, 409, { ok: false, error: 'REVEAL_NOT_AVAILABLE' });
+        }
+        if (options.simulateSystemOpen || process.platform !== 'darwin') {
+          return sendJson(res, 200, { ok: true, revealed: false, path: appBundlePath });
+        }
+        const revealed = await new Promise((resolve) => execFile('/usr/bin/open', ['-R', appBundlePath], (err) => resolve(!err)));
+        return sendJson(res, 200, { ok: true, revealed, path: appBundlePath });
       }
 
       // Grant or revoke the in-app consent to scan the real home folder
