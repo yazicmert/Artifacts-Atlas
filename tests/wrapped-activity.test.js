@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { recordlessActivity } from '../src/insights/wrapped-activity.js';
+import { recordlessActivity, placePattern } from '../src/insights/wrapped-activity.js';
 
 // Local times, so the weekday and hour are what the window shows
 const local = (y, m, d, h, min = 0) => new Date(y, m - 1, d, h, min).toISOString();
@@ -41,6 +41,16 @@ test('recordless activity: days, a run of days, weekdays, hours and spans from d
   assert.deepEqual(a.files.kinds.map((k) => [k.kind, k.files, k.bytes]), [['TEMP_FILE', 1, 5000], ['SESSION_HISTORY', 2, 400]]);
   // Only names more than one conversation has
   assert.deepEqual(a.files.names, [{ name: 'task.md', sessions: 2, files: 2 }]);
+  assert.deepEqual(a.files.places.map((pl) => [pl.place, pl.files, pl.bytes, pl.sessions]), [
+    ['.gemini/antigravity/brain/c/*.png', 1, 5000, 1],
+    ['.gemini/antigravity/brain/b/*.md', 1, 300, 1],
+    ['.gemini/antigravity/brain/a/*.md', 1, 100, 1]
+  ]);
+  assert.equal(
+    placePattern('/Users/me/.gemini/antigravity/brain/5f0c2a9e-1111-2222-3333-444455556666/.system_generated/steps/00000012/output.txt'),
+    '.gemini/antigravity/brain/<id>/.system_generated/steps/<n>/*.txt'
+  );
+  assert.equal(placePattern('C:\\Users\\me\\AppData\\x\\y\\z\\file.txt'), 'x/y/z/*.txt');
   assert.equal(a.conversations[0].label, 'Conversation cccccccc');
   assert.equal(a.conversations[0].bytes, 5000);
   assert.equal(a.conversations.find((c) => c.label === 'Conversation aaaaaaaa').files, 1);

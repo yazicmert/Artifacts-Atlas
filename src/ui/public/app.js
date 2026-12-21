@@ -3337,6 +3337,25 @@ function staticColumnsHtml(values, { labels, tipOf, ariaLabel, every = 1 }) {
   return `<div class="viz-columns viz-columns-small" role="img" aria-label="${escapeHtml(ariaLabel)}">${cols}</div>`;
 }
 
+// Where the conversations' files are: path patterns below the folder they all share
+function activityPlacesHtml(places, conv) {
+  if (!places.length) return '';
+  const split = places.map((pl) => pl.place.split('/'));
+  let common = 0;
+  while (split.every((parts) => parts.length - 1 > common && parts[common] === split[0][common])) common += 1;
+  const base = split[0].slice(0, common).join('/');
+  return `<div class="insight-subtitle">Where they are${base ? ` · in ~/${escapeHtml(base)}/` : ''}</div>${rankedBarsHtml(
+    places.map((pl, i) => ({ name: split[i].slice(common).join('/'), value: pl.bytes, figure: formatBytes(pl.bytes), note: `${pluralize(pl.files, 'file')} · ${conv(pl.sessions)}` })),
+    { unit: 'bytes', stacked: true }
+  )}`;
+}
+
+// A span that can run for months: days past two days
+function formatSpan(ms) {
+  const days = Number(ms || 0) / 86400000;
+  return days >= 2 ? `${Math.round(days)} days` : formatDuration(ms);
+}
+
 function wrappedActivityHtml(w) {
   const a = w.activity;
   const app = w.application?.name || 'This app';
@@ -3370,7 +3389,7 @@ function wrappedActivityHtml(w) {
      ${staticColumnsHtml(a.weekdays, { labels: WEEKDAY_NAMES, tipOf: (v, i) => `${WEEKDAY_NAMES[i]}: ${conv(v)}`, ariaLabel: 'Conversations by day of the week' })}
      <div class="insight-meta">By hour of the day</div>
      ${staticColumnsHtml(a.hours, { labels: a.hours.map((_, h) => String(h).padStart(2, '0')), tipOf: (v, h) => `${String(h).padStart(2, '0')}:00–${String(h).padStart(2, '0')}:59: ${conv(v)}`, ariaLabel: 'Conversations by hour of the day', every: 3 })}
-     ${a.spans.medianMs ? `<p class="insight-quiet">A conversation's file was written over ${escapeHtml(formatDuration(a.spans.medianMs))} for half of them (first to last save), at most ${escapeHtml(formatDuration(a.spans.longestMs))}. That is when the file changed, not time spent.</p>` : ''}
+     ${a.spans.medianMs ? `<p class="insight-quiet">A conversation's file was written over ${escapeHtml(formatDuration(a.spans.medianMs))} for half of them (first to last save), at most ${escapeHtml(formatSpan(a.spans.longestMs))}. That is when the file changed, not time spent.</p>` : ''}
      ${vizTableHtml(['Day', 'Conversations'], a.weekdays.map((v, i) => [WEEKDAY_NAMES[i], v]))}`
   );
   const kinds = a.files.kinds;
@@ -3381,6 +3400,7 @@ function wrappedActivityHtml(w) {
         `<div class="insight-meta">${formatBytes(a.files.bytes)} in ${pluralize(a.files.count, 'file')}, linked to ${conv(a.files.withFiles)} by the ID in their path</div>
          ${segmentedBarHtml(parts, { label: `Space by kind: ${parts.map((p) => p.name).join(', ')}`, unit: 'bytes' })}
          ${vizTableHtml(['Kind', 'Files', 'Size'], kinds.map((k) => [formatArtifactTypeLabelClient(k.kind), k.files, formatBytes(k.bytes)]))}
+         ${activityPlacesHtml(a.files.places || [], conv)}
          ${a.files.names.length ? `<div class="insight-subtitle">Files most conversations have</div>${rankedBarsHtml(a.files.names.map((n) => ({ name: n.name, value: n.sessions, figure: conv(n.sessions) })), { unit: 'conversations' })}` : ''}
          <p class="insight-quiet">Linked by the conversation's ID in their folder or file name, so the links are likely, not verified. Names only; no file is opened.</p>`
       )

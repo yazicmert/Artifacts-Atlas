@@ -156,7 +156,16 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
       [['conversations', `${UUID}.pb`], SECRET],
       [['brain', UUID, 'task.md'], `# ${SECRET}`],
       [['brain', UUID, 'billing_screenshot.png'], 'x'],
-      [['code_tracker', 'active', 'billing_app', 'a1b2c3d4e5f60718a1b2c3d4', 'invoice.py'], SECRET]
+      [['code_tracker', 'active', 'billing_app', 'a1b2c3d4e5f60718a1b2c3d4', 'invoice.py'], SECRET],
+      // A transcript beside the conversation: its lines' shape and kinds, never their text
+      [
+        ['brain', UUID, '.system_generated', 'logs', 'transcript.jsonl'],
+        [
+          { type: 'USER_INPUT', content: SECRET, created_at: '2026-01-01T00:00:00Z' },
+          { type: 'PLANNER_RESPONSE', content: SECRET, tool_calls: [{ name: 'view_file', args: { AbsolutePath: '/Users/me/billing/x.py' } }] },
+          { type: 'billing words here', content: SECRET }
+        ].map((r) => JSON.stringify(r)).join('\n')
+      ]
     ]) {
       fs.mkdirSync(path.join(ag, ...rel.slice(0, -1)), { recursive: true });
       fs.writeFileSync(path.join(ag, ...rel), body);
@@ -191,6 +200,9 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
     assert.match(text, /"brain\/<id>\/\*\.png"/);
     assert.match(text, /"code_tracker\/<dir>\/<dir>\/<hash>\/\*\.py"/);
     assert.match(text, /antigravityUnifiedStateSync\.trajectorySummaries/);
+    assert.match(text, /"type:USER_INPUT"/);
+    assert.match(text, /"tool_calls\[\]\.name": \[\s*"view_file"\s*\]/);
+    assert.match(text, /"brain\/<id>\/\.system_generated\/logs"/);
     assert.doesNotMatch(text, /workbench/);
     assert.doesNotMatch(text, /billing|3f2a1b4c|\/Users\/me|jane|example\.com/);
   } finally {
