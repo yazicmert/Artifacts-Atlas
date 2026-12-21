@@ -3318,6 +3318,86 @@ function wrappedTimelineHtml(w) {
     </div>`;
 }
 
+/* Wrapped for an app that keeps its conversations encoded (Antigravity): no prompt can be
+   read, so it shows what the conversations' dates and the files linked to them say. Numbers,
+   dates, file names and kinds only (wrapped-activity.js). */
+const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function staticColumnsHtml(values, { labels, tipOf, ariaLabel, every = 1 }) {
+  const max = Math.max(...values, 1);
+  const cols = values
+    .map((v, i) => {
+      const tip = tipOf(v, i);
+      return `<div class="viz-col viz-col-static" style="--i:${i}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+        <span class="viz-col-track"><span class="viz-col-stack" style="height:${v ? Math.max(4, Math.round((v / max) * 100)) : 0}%">${v ? `<span class="viz-col-seg viz-s-1" style="flex-grow:1"></span>` : ''}</span></span>
+        <span class="viz-col-label">${i % every === 0 ? escapeHtml(labels[i]) : ''}</span>
+      </div>`;
+    })
+    .join('');
+  return `<div class="viz-columns viz-columns-small" role="img" aria-label="${escapeHtml(ariaLabel)}">${cols}</div>`;
+}
+
+function wrappedActivityHtml(w) {
+  const a = w.activity;
+  const app = w.application?.name || 'This app';
+  const conv = (n) => pluralize(n, 'conversation');
+  const stats = [
+    wrappedStatCount(a.sessionCount, a.sessionCount === 1 ? 'conversation' : 'conversations'),
+    wrappedStatCount(a.activeDays, a.activeDays === 1 ? 'day with one' : 'days with one'),
+    wrappedStatCount(a.longestStreak.days, a.longestStreak.days === 1 ? 'day in a row, at most' : 'days in a row, at most'),
+    wrappedStat(formatBytes(a.files.bytes), `in ${pluralize(a.files.count, 'file')} kept for them`)
+  ].join('');
+  const busiestWeekday = a.weekdays.indexOf(Math.max(...a.weekdays));
+  const hourPeak = a.hours.indexOf(Math.max(...a.hours));
+  const lede = [
+    `${app} keeps each conversation encoded, so its prompts cannot be read here. What its files say: `,
+    `${conv(a.sessionCount)} on ${pluralize(a.activeDays, 'day')}`,
+    a.busiestDay ? `, the busiest ${shortDate(a.busiestDay.day)} with ${a.busiestDay.sessions}` : '',
+    a.longestStreak.days > 1 ? `; the longest run was ${a.longestStreak.days} days in a row, ending ${shortDate(a.longestStreak.to)}` : '',
+    `. Most started on a ${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][busiestWeekday]}, around ${String(hourPeak).padStart(2, '0')}:00.`
+  ].join('');
+  const top = insightCard(
+    `${app} in ${wrappedPeriodLabel(w)}`,
+    `${wrappedFilterBarHtml(w)}
+     <div class="wrapped-stats wrapped-stats-key">${stats}</div>
+     <p class="wrapped-lede">${escapeHtml(lede)}</p>
+     ${wrappedTimelineHtml(w)}`,
+    { wide: true }
+  );
+  const when = insightCard(
+    'When conversations started',
+    `<div class="insight-meta">By day of the week</div>
+     ${staticColumnsHtml(a.weekdays, { labels: WEEKDAY_NAMES, tipOf: (v, i) => `${WEEKDAY_NAMES[i]}: ${conv(v)}`, ariaLabel: 'Conversations by day of the week' })}
+     <div class="insight-meta">By hour of the day</div>
+     ${staticColumnsHtml(a.hours, { labels: a.hours.map((_, h) => String(h).padStart(2, '0')), tipOf: (v, h) => `${String(h).padStart(2, '0')}:00–${String(h).padStart(2, '0')}:59: ${conv(v)}`, ariaLabel: 'Conversations by hour of the day', every: 3 })}
+     ${a.spans.medianMs ? `<p class="insight-quiet">A conversation's file was written over ${escapeHtml(formatDuration(a.spans.medianMs))} for half of them (first to last save), at most ${escapeHtml(formatDuration(a.spans.longestMs))}. That is when the file changed, not time spent.</p>` : ''}
+     ${vizTableHtml(['Day', 'Conversations'], a.weekdays.map((v, i) => [WEEKDAY_NAMES[i], v]))}`
+  );
+  const kinds = a.files.kinds;
+  const parts = foldParts(kinds, (k) => k.bytes, (k) => formatArtifactTypeLabelClient(k.kind));
+  const files = a.files.count
+    ? insightCard(
+        'What they left',
+        `<div class="insight-meta">${formatBytes(a.files.bytes)} in ${pluralize(a.files.count, 'file')}, linked to ${conv(a.files.withFiles)} by the ID in their path</div>
+         ${segmentedBarHtml(parts, { label: `Space by kind: ${parts.map((p) => p.name).join(', ')}`, unit: 'bytes' })}
+         ${vizTableHtml(['Kind', 'Files', 'Size'], kinds.map((k) => [formatArtifactTypeLabelClient(k.kind), k.files, formatBytes(k.bytes)]))}
+         ${a.files.names.length ? `<div class="insight-subtitle">Files most conversations have</div>${rankedBarsHtml(a.files.names.map((n) => ({ name: n.name, value: n.sessions, figure: conv(n.sessions) })), { unit: 'conversations' })}` : ''}
+         <p class="insight-quiet">Linked by the conversation's ID in their folder or file name, so the links are likely, not verified. Names only; no file is opened.</p>`
+      )
+    : '';
+  const largest = a.conversations.length
+    ? insightCard(
+        'Largest conversations',
+        `${rankedBarsHtml(
+          a.conversations.map((c) => ({ name: c.label, value: c.bytes, figure: formatBytes(c.bytes), note: `${pluralize(c.files, 'file')} · started ${shortDate(c.startedAt)}` })),
+          { unit: 'bytes' }
+        )}
+         <p class="insight-quiet">By the size of the files linked to each. Search the map for its ID to see or clean up its files.</p>`
+      )
+    : '';
+  return [top, `<div class="wrapped-charts">${[when, files, largest].filter(Boolean).join('')}</div>`].join('');
+}
+
 /* A chart for each sentence that has one */
 function wrappedStoryVizHtml(item, w) {
   const n = w.numbers;
@@ -3884,6 +3964,11 @@ async function renderWrappedView() {
   if (ticket !== uiState.wrappedTicket) return;
   fillWrappedFilters(w);
   ensureVizTooltip();
+  if (!w.numbers.sessionCount && w.activity) {
+    bindWrappedActions(body);
+    body.innerHTML = wrappedActivityHtml(w);
+    return;
+  }
   if (!w.numbers.sessionCount) {
     bindWrappedActions(body);
     body.innerHTML = insightCard(

@@ -456,6 +456,20 @@ test('Antigravity: each conversation file is a session, never opened; its folder
     assert.equal(service.readPromptOf(a)?.text ?? null, null);
     const w = await service.wrappedView();
     assert.ok(!JSON.stringify(w).includes('SECRET_'));
+    // No prompt can be read, so Wrapped says what the dates and linked files say instead
+    assert.equal(w.sessions.length, 0);
+    const act = w.activity;
+    assert.equal(act.sessionCount, 3);
+    assert.equal(act.activeDays, 1);
+    assert.equal(act.longestStreak.days, 1);
+    assert.equal(act.weekdays.reduce((n, v) => n + v, 0), 3);
+    assert.equal(act.hours.reduce((n, v) => n + v, 0), 3);
+    assert.ok(act.files.count >= 5);
+    assert.ok(act.files.kinds.every((k) => k.kind === 'SESSION_HISTORY'));
+    assert.equal(act.conversations[0].label.startsWith('Conversation '), true);
+    // A period without them has none; a project filter has none (they have no project)
+    assert.equal((await service.wrappedView({ from: Date.parse(at(60)), to: Date.parse(at(90)) })).activity, null);
+    assert.equal((await service.wrappedView({ projectPath: path.join(root, 'elsewhere') })).activity, null);
   } finally {
     service.close?.();
     fs.rmSync(root, { recursive: true, force: true });

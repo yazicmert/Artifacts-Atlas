@@ -37,10 +37,11 @@ import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
+import { recordlessActivity } from './insights/wrapped-activity.js';
 import { promptHistorySessions } from './insights/prompt-history.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { recordsOfSession } from './adapters/record-formats.js';
-import { combinedDefinitions, definitionsForApplication } from './adapters/app-definitions.js';
+import { combinedDefinitions, definitionsForApplication, findDefinition } from './adapters/app-definitions.js';
 import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -1095,6 +1096,15 @@ export class ArtifactAtlasService {
     // Every session of the scan by week or month and project, from the dates the scan has: the
     // way into an earlier period, whatever period and project are picked now
     wrapped.timeline = sessionTimeline(readable, workspaces);
+    // Conversations kept encoded (an `opaque` record, such as Antigravity's): no prompt can be
+    // read, so what their dates and linked files say is shown instead (no file is opened)
+    const opaque = sessions.filter((s) => {
+      const rs = s.recordSource;
+      if (!rs || rs.kind !== 'definition') return false;
+      const def = findDefinition(rs.definitionId, this.scanDefinitions || undefined);
+      return Boolean(def && def.records[rs.record] && def.records[rs.record].container === 'opaque');
+    });
+    wrapped.activity = opaque.length ? recordlessActivity(opaque, this.activeState.artifacts || [], { from, to }) : null;
     // Claude Code deletes a session's record 30 days after its last activity unless its
     // cleanupPeriodDays setting says otherwise: older work may simply not be on disk any more
     wrapped.retention = this.activeState.application && this.activeState.application.adapterId === 'claude-code'
