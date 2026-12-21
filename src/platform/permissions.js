@@ -50,7 +50,9 @@ const DEFINITIONS = [
     summary:
       'On macOS 14 and newer, macOS asks before one app reads another app\'s sandbox container (~/Library/Containers). Needed for sandboxed AI apps; covered automatically by Full Disk Access.',
     docsPath: '/permissions/app-data/',
-    settingsUrl: 'x-apple.systempreferences:com.apple.preference.security?Privacy'
+    // macOS has no list of its own for this: it asks when a scan reaches a container, and
+    // Full Disk Access covers it. Opening Privacy & Security would only show the top page.
+    settingsUrl: null
   },
   {
     id: 'files-and-folders',

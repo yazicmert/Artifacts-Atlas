@@ -541,8 +541,24 @@ function renderPermissionCard(perm, payload) {
         : '<button class="secondary-btn" data-action="scope-on" type="button">Include</button>'
     );
   }
-  if (perm.settingsUrl && payload.platform === 'darwin') {
+  // A macOS permission Full Disk Access already covers needs nothing more; one macOS only asks
+  // about when a scan needs it has no switch of its own, so the way to answer it ahead of time
+  // is Full Disk Access.
+  const covered = perm.status === 'COVERED_BY_FULL_DISK_ACCESS';
+  const onDemandOnly = perm.kind === 'MACOS_PRIVACY' && !perm.settingsUrl && perm.status === 'ASKED_ON_DEMAND';
+  let note = '';
+  if (payload.platform === 'darwin' && perm.kind === 'MACOS_PRIVACY') {
+    if (covered) {
+      note = 'Nothing to do here: Full Disk Access already covers this.';
+    } else if (onDemandOnly) {
+      note = 'macOS has no switch for this in System Settings. It asks when a scan needs it; turning on Full Disk Access answers it ahead of time.';
+    }
+  }
+  if (perm.settingsUrl && payload.platform === 'darwin' && !covered) {
     actions.push('<button class="secondary-btn" data-action="open-settings" type="button">Open System Settings</button>');
+  }
+  if (onDemandOnly && payload.platform === 'darwin') {
+    actions.push('<button class="secondary-btn" data-action="open-fda-settings" type="button">Open Full Disk Access</button>');
   }
   actions.push('<button class="ghost-btn" data-action="open-docs" type="button">Learn More</button>');
 
@@ -552,6 +568,7 @@ function renderPermissionCard(perm, payload) {
       <span class="permission-status ${isGranted ? 'is-granted' : ''}">${escapeHtml(label)}</span>
     </div>
     <p class="permission-card-summary">${escapeHtml(perm.summary)}</p>
+    ${note ? `<p class="permission-card-note${covered ? ' is-covered' : ''}">${escapeHtml(note)}</p>` : ''}
     <div class="permission-card-actions">${actions.join('')}</div>
   `;
 
@@ -563,6 +580,9 @@ function renderPermissionCard(perm, payload) {
       } else if (action === 'open-settings') {
         noteSettingsOpened(perm.id);
         await openSystemTarget(`settings:${perm.id}`);
+      } else if (action === 'open-fda-settings') {
+        noteSettingsOpened('full-disk-access');
+        await openSystemTarget('settings:full-disk-access');
       } else if (action === 'grant-home' || action === 'revoke-home') {
         await setHomeScanConsent(action === 'grant-home');
       } else if (action === 'scope-on' || action === 'scope-off') {
