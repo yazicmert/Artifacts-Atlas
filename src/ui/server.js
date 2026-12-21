@@ -49,7 +49,13 @@ import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
-import { checkForUpdate, UPDATE_CHECK_INTERVAL_MS } from '../platform/update-check.js';
+import {
+  checkForUpdate,
+  isRateLimited,
+  UPDATE_CHECK_BACKOFF_MS,
+  UPDATE_CHECK_INTERVAL_MS,
+  UPDATE_CHECK_MIN_GAP_MS
+} from '../platform/update-check.js';
 import {
   findRunningAppBundle,
   canInstallInPlace,
@@ -213,20 +219,40 @@ export function createAtlasServer(options = {}) {
   };
 
   // New-version check. This is the app's only network request; it can be turned off, and its
-  // result is cached so GitHub is asked at most once every few hours.
+  // result is cached so GitHub is asked at most once every five minutes however often the
+  // window asks (Check Now: at most once every 30 seconds; after GitHub turned the address
+  // away for asking too often, not for half an hour). Requests made at the same time share
+  // one. A check that fails keeps the last version found, so the update button stays.
   const appVersion = options.appVersion || readAppVersion();
   let cachedUpdate = null;
+  let updateInFlight = null;
   const updateStatus = async ({ force = false } = {}) => {
     if (!settings.updateCheckEnabled) {
       return { enabled: false, currentVersion: appVersion, updateAvailable: false, install: installStatus() };
     }
-    const fresh =
-      cachedUpdate && Date.now() - Date.parse(cachedUpdate.checkedAt) < UPDATE_CHECK_INTERVAL_MS;
-    if (!fresh || force) {
-      cachedUpdate = await checkForUpdate({
-        currentVersion: appVersion,
-        fetchImpl: options.updateFetch || globalThis.fetch
-      });
+    const age = cachedUpdate ? Date.now() - Date.parse(cachedUpdate.checkedAt) : Infinity;
+    const limited = isRateLimited(cachedUpdate);
+    const due = limited
+      ? age >= UPDATE_CHECK_BACKOFF_MS
+      : age >= UPDATE_CHECK_INTERVAL_MS || (force && age >= UPDATE_CHECK_MIN_GAP_MS);
+    if (due) {
+      if (!updateInFlight) {
+        const previous = cachedUpdate;
+        updateInFlight = checkForUpdate({
+          currentVersion: appVersion,
+          fetchImpl: options.updateFetch || globalThis.fetch
+        })
+          .then((result) => {
+            cachedUpdate =
+              result.error && previous?.latestVersion
+                ? { ...result, latestVersion: previous.latestVersion, updateAvailable: previous.updateAvailable }
+                : result;
+          })
+          .finally(() => {
+            updateInFlight = null;
+          });
+      }
+      await updateInFlight;
     }
     return { enabled: true, ...cachedUpdate, install: installStatus() };
   };

@@ -5450,10 +5450,14 @@ function openSettingsModal() {
         <div class="kv-item"><span class="kv-key">This version</span><span class="kv-val" id="settings-current-version">…</span></div>
         <div class="kv-item"><span class="kv-key">Latest version</span><span class="kv-val" id="settings-latest-version">…</span></div>
       </div>
-      <label class="settings-check">
-        <input type="checkbox" id="settings-update-check" />
-        <span>Check for new versions</span>
-      </label>
+      <div class="settings-update-row">
+        <label class="settings-check">
+          <input type="checkbox" id="settings-update-check" />
+          <span>Check for new versions</span>
+        </label>
+        <button class="secondary-btn" id="settings-update-now" type="button">Check Now</button>
+        <span class="settings-update-when" id="settings-update-when" aria-live="polite"></span>
+      </div>
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
     </div>
@@ -5575,6 +5579,10 @@ function openSettingsModal() {
           ? `${update.latestVersion} is available`
           : `${update.latestVersion} (up to date)`
         : 'Could not check';
+    const nowBtn = document.getElementById('settings-update-now');
+    if (nowBtn) nowBtn.disabled = !update.enabled;
+    const when = document.getElementById('settings-update-when');
+    if (when) when.textContent = update.enabled ? updateCheckedText(update) : '';
     renderUpdatePill();
   };
   checkbox.addEventListener('change', async () => {
@@ -5583,6 +5591,26 @@ function openSettingsModal() {
       showUpdate(res.update);
     } catch (err) {
       showToast(`Could not change the setting: ${err.message}`);
+    }
+  });
+  document.getElementById('settings-update-now').addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = 'Checking…';
+    try {
+      const res = await apiRequest('/api/update', 'POST', { checkNow: true });
+      uiState.updateCheckedAt = Date.now();
+      showUpdate(res.update);
+      noteNewVersion(res.update);
+      if (res.update.enabled && !res.update.updateAvailable && !res.update.error) {
+        showToast(`Artifact Atlas ${res.update.currentVersion} is the latest version.`);
+      }
+    } catch (err) {
+      showToast(`Could not check: ${err.message}`);
+    } finally {
+      btn.textContent = label;
+      btn.disabled = !checkbox.checked;
     }
   });
   apiRequest('/api/update')
@@ -5693,6 +5721,28 @@ async function installOrOpenUpdate() {
   }
 }
 
+// When the last check reached GitHub, in words, and why it did not if it did not
+function updateCheckedText(update) {
+  const at = Date.parse(update?.checkedAt || '');
+  if (!Number.isFinite(at)) return '';
+  const minutes = Math.floor((Date.now() - at) / 60000);
+  const ago = minutes < 1 ? 'just now' : minutes === 1 ? '1 minute ago' : minutes < 60 ? `${minutes} minutes ago` : 'over an hour ago';
+  if (update.error === 'HTTP_403' || update.error === 'HTTP_429') {
+    return `GitHub asked to wait (too many checks from this network); trying again in half an hour. Last asked ${ago}.`;
+  }
+  if (update.error) return `Could not reach GitHub ${ago}. It tries again every 5 minutes.`;
+  return `Checked ${ago}. Looks again every 5 minutes while open.`;
+}
+
+// A version found while the window is open is announced once, besides the button
+function noteNewVersion(update) {
+  if (!update?.enabled || !update.updateAvailable || !update.latestVersion) return;
+  if (uiState.announcedVersion === update.latestVersion) return;
+  const first = uiState.announcedVersion === undefined;
+  uiState.announcedVersion = update.latestVersion;
+  if (!first) showToast(`Artifact Atlas ${update.latestVersion} is available. Use the button at the top to update.`, 8000);
+}
+
 async function checkForAppUpdate() {
   if (uiState.updateInstalling) return;
   uiState.updateCheckedAt = Date.now();
@@ -5702,6 +5752,8 @@ async function checkForAppUpdate() {
     const firstLook = !uiState.update;
     uiState.update = res.update;
     renderUpdatePill();
+    if (firstLook) uiState.announcedVersion = res.update.updateAvailable ? res.update.latestVersion : null;
+    else noteNewVersion(res.update);
     // An update started before this launch did not finish: say so once
     if (firstLook && res.update.install?.lastFailure) {
       const failure = res.update.install.lastFailure;
@@ -5769,10 +5821,10 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('update-available-btn').addEventListener('click', installOrOpenUpdate);
   checkForAppUpdate();
   // A window that stays open keeps looking, so a new version shows up without a restart.
-  // The backend asks GitHub at most once every half hour however often it is asked.
-  setInterval(checkForAppUpdate, 30 * 60 * 1000);
+  // The backend asks GitHub at most once every five minutes however often it is asked.
+  setInterval(checkForAppUpdate, 5 * 60 * 1000);
   const checkWhenBack = () => {
-    if (!document.hidden && Date.now() - (uiState.updateCheckedAt || 0) > 10 * 60 * 1000) {
+    if (!document.hidden && Date.now() - (uiState.updateCheckedAt || 0) > 60 * 1000) {
       checkForAppUpdate();
     }
   };

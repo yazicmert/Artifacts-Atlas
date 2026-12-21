@@ -129,6 +129,100 @@ test('update endpoint: cached, switchable, persisted, and the open target is all
   }
 });
 
+test('update endpoint: every five minutes, Check Now at most every 30 seconds, and a wait after GitHub refuses', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-update-'));
+  const realNow = Date.now;
+  let clock = Date.parse('2026-12-21T12:00:00Z');
+  Date.now = () => clock;
+  let requests = 0;
+  let answer = () => releaseResponse({ tag_name: 'v0.6.0' });
+  let gate = null;
+  const atlas = createAtlasServer({
+    sandboxRoot: path.join(root, 'sandbox'),
+    dataDir: root,
+    appVersion: '0.4.2',
+    updateFetch: async () => {
+      requests += 1;
+      if (gate) await gate;
+      return answer();
+    }
+  });
+  await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+  const api = async (method, body) => {
+    const res = await fetch(`http://127.0.0.1:${atlas.server.address().port}/api/update`, {
+      method,
+      headers: { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return (await res.json()).update;
+  };
+  const minutes = (n) => {
+    clock += n * 60 * 1000;
+  };
+  try {
+    assert.equal((await api('GET')).latestVersion, '0.6.0');
+    assert.equal(requests, 1);
+
+    // Within five minutes the answer is the cached one; after them GitHub is asked again
+    minutes(4);
+    await api('GET');
+    assert.equal(requests, 1);
+    minutes(1);
+    await api('GET');
+    assert.equal(requests, 2);
+
+    // Check Now asks at once, but not twice within 30 seconds
+    clock += 10 * 1000;
+    await api('POST', { checkNow: true });
+    assert.equal(requests, 2, 'Check Now right after a check is the same answer');
+    clock += 25 * 1000;
+    await api('POST', { checkNow: true });
+    assert.equal(requests, 3);
+
+    // Requests made at the same time share one
+    minutes(5);
+    let open;
+    gate = new Promise((resolve) => {
+      open = resolve;
+    });
+    const together = Promise.all([api('GET'), api('GET'), api('POST', { checkNow: true })]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    open();
+    await together;
+    gate = null;
+    assert.equal(requests, 4);
+
+    // A failed check keeps the version found before, so the update button stays
+    minutes(5);
+    answer = () => {
+      throw new Error('offline');
+    };
+    const offline = await api('GET');
+    assert.equal(requests, 5);
+    assert.equal(offline.error, 'NETWORK_ERROR');
+    assert.equal(offline.latestVersion, '0.6.0');
+    assert.equal(offline.updateAvailable, true);
+
+    // GitHub turned the address away: no request for half an hour, Check Now included
+    minutes(5);
+    answer = () => releaseResponse({}, 403);
+    assert.equal((await api('GET')).error, 'HTTP_403');
+    assert.equal(requests, 6);
+    minutes(10);
+    await api('GET');
+    await api('POST', { checkNow: true });
+    assert.equal(requests, 6);
+    minutes(20);
+    answer = () => releaseResponse({ tag_name: 'v0.7.0' });
+    assert.equal((await api('GET')).latestVersion, '0.7.0');
+    assert.equal(requests, 7);
+  } finally {
+    Date.now = realNow;
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---------- In-place update ----------
 
 const selfUpdate = await import('../src/platform/self-update.js');
