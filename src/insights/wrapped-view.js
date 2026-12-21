@@ -127,6 +127,8 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
     // How many prompts each request took: 1, 2, 3, 4–5, 6 or more
     requestSizes: requestSizes(wrapped.sessions),
     timeline: wrapped.timeline || null,
+    // Conversations whose records cannot be read: when and what files, never a prompt
+    activity: wrapped.activity || null,
     retention: wrapped.retention || null,
     addedWords: wrapped.display.addedWords.slice(0, maxWords),
     // What the write and edit tool calls wrote: languages, Markdown, and the skills used
