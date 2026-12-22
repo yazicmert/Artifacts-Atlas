@@ -15,7 +15,7 @@ const SITE_DIR = path.resolve('site');
 const Logos = globalThis.AtlasLogos;
 
 // The application marks the site has shown since before brand-logos.js; it gets no others.
-const SITE_APP_LOGOS = ['claude', 'claudecode', 'cursor', 'githubcopilot', 'googlegemini', 'lmstudio', 'ollama', 'perplexity', 'trae', 'windsurf', 'zedindustries'];
+const SITE_APP_LOGOS = ['claude', 'claudecode', 'cursor', 'githubcopilot', 'googlegemini', 'lmstudio', 'ollama', 'perplexity', 'trae', 'windsurf', 'zedindustries', 'visualstudiocode'];
 
 function appLogoSlugs() {
   const source = fs.readFileSync(path.join(PUBLIC_DIR, 'icons.js'), 'utf8');

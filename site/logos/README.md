@@ -2,6 +2,7 @@
 
 These SVG files come from [Simple Icons](https://simpleicons.org) 16.37.0, which publishes its
 icon data under CC0 1.0. They are not covered by this repository's MIT license.
+`visualstudiocode.svg` comes from Simple Icons 11.0.0 (CC0 1.0 too): later versions no longer have it.
 
 Every logo is a trademark of its owner. They are shown on the project site only to name the
 applications Artifact Atlas can scan. Artifact Atlas is not affiliated with, endorsed by or
