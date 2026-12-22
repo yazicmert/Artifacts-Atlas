@@ -37,6 +37,9 @@ import { computePromptCosts } from './graph/prompt-costs.js';
 import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
+import { buildCleanupHistory, groupLeftOut } from './graph/cleanup-history.js';
+import { explainDecision } from './graph/decision-factors.js';
+import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
@@ -542,8 +545,8 @@ export class ArtifactAtlasService {
    * The Quarantine as the window shows it (see SQLiteStore.quarantineOverview): totals, one row
    * per scheduled cleanup and the newest 300 other entries, each with only what a row shows.
    */
-  quarantineView() {
-    const view = this.sqliteStore.quarantineOverview({ limit: 300 });
+  quarantineView({ now = Date.now() } = {}) {
+    const view = this.sqliteStore.quarantineOverview({ limit: 300, minAgeDays: PURGE_MIN_AGE_DAYS, now });
     const byId = new Map();
     for (const a of this.activeState.artifacts || []) byId.set(a.id, a);
     view.entries = view.entries.map((e) => ({
@@ -910,19 +913,23 @@ export class ArtifactAtlasService {
    * rules a file out, never in). The confirmation is bound to this exact list and the date
    * they will be deleted.
    */
-  prepareUnusedCleanup({ minDays = UNUSED_DEFAULT_DAYS, now = Date.now(), preview = false } = {}) {
+  prepareUnusedCleanup({ minDays = UNUSED_DEFAULT_DAYS, now = Date.now(), preview = false, choices = {} } = {}) {
     const days = UNUSED_DAY_CHOICES.includes(Number(minDays)) ? Number(minDays) : UNUSED_DEFAULT_DAYS;
     const cutoff = now - days * 86400000;
-    const candidates = (this.activeState.artifacts || []).filter((a) => {
+    const unused = (this.activeState.artifacts || []).filter((a) => {
       if (a.quarantined || a.cleanupClassification !== 'LOW') return false;
       const changed = Date.parse(a.modifiedAt || '');
       if (!Number.isFinite(changed) || changed > cutoff) return false;
       const opened = Date.parse(a.accessedAt || '');
       return !(Number.isFinite(opened) && opened > cutoff);
     });
+    // Folders the user keeps, or put files back from, are theirs to decide
+    const history = this.cleanupHistory(choices);
+    const candidates = unused.filter((a) => !history.leftOut(a.canonicalPath));
     return {
       minDays: days,
       dayChoices: UNUSED_DAY_CHOICES,
+      leftOut: groupLeftOut(unused, history),
       ...this.stageScheduledCleanup(candidates, { scheduledBy: SCHEDULED_BY_UNUSED_CLEANUP, now, preview })
     };
   }
@@ -940,20 +947,54 @@ export class ArtifactAtlasService {
     return this.reviewGroupsCache.result;
   }
 
+  /**
+   * What earlier cleanups showed about the scanned folders, and which the user keeps.
+   * `choices` is { kept, suggestAgain } from the settings (see graph/cleanup-history.js).
+   */
+  cleanupHistory(choices = {}) {
+    return buildCleanupHistory(this.activeState, this.sqliteStore.listQuarantineEntries(), choices);
+  }
+
+  /**
+   * What a cleanup would give back, against the free space of the disk the home folder is on.
+   * The disk is left out for the sample data, whose files are not the user's.
+   */
+  async spaceOutlook({ choices = {}, now = Date.now(), withDisk = true } = {}) {
+    const removable = reclaimableNow(this.activeState, { history: this.cleanupHistory(choices), now });
+    const held = this.sqliteStore.quarantineOverview({ limit: 0 });
+    let disk = null;
+    if (withDisk) {
+      try {
+        const s = await fs.promises.statfs(this.platformServices.homeDir);
+        disk = { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize };
+      } catch {
+        // Not known: the window leaves the comparison out
+      }
+    }
+    return spaceOutlook(removable, { count: held.heldCount, bytes: held.heldBytes }, disk);
+  }
+
+  /** Why a file has its label and whether it is suggested, for the details pane; null for anything but a file. */
+  explainFile(artifactId, { choices = {}, now = Date.now() } = {}) {
+    const artifact = (this.activeState.artifacts || []).find((a) => a.id === artifactId);
+    if (!artifact) return null;
+    return explainDecision(artifact, { state: this.activeState, history: this.cleanupHistory(choices), now });
+  }
+
   /** Suggested cleanups for the Insights card: folders of the app's own files left untouched. */
-  cleanupSuggestions({ minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now() } = {}) {
+  cleanupSuggestions({ minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now(), choices = {} } = {}) {
     const days = SUGGESTION_DAY_CHOICES.includes(Number(minDays)) ? Number(minDays) : SUGGESTION_DEFAULT_DAYS;
-    return { ...summarizeSuggestions(this.activeState, { minDays: days, now }), deleteAfterDays: SCHEDULED_DELETION_DAYS };
+    return { ...summarizeSuggestions(this.activeState, { minDays: days, now, history: this.cleanupHistory(choices) }), deleteAfterDays: SCHEDULED_DELETION_DAYS };
   }
 
   /**
    * The files of the suggested folders the user ticked, worked out again now. The confirmation
    * is bound to this exact list and its deletion date, like the unused cleanup's.
    */
-  prepareSuggestedCleanup({ groupIds = [], minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now() } = {}) {
+  prepareSuggestedCleanup({ groupIds = [], minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now(), choices = {} } = {}) {
     const days = SUGGESTION_DAY_CHOICES.includes(Number(minDays)) ? Number(minDays) : SUGGESTION_DEFAULT_DAYS;
     const wanted = new Set(groupIds);
-    const groups = groupSuggestions(this.activeState, suggestionCandidates(this.activeState, { minDays: days, now })).filter((g) =>
+    const groups = groupSuggestions(this.activeState, suggestionCandidates(this.activeState, { minDays: days, now, history: this.cleanupHistory(choices) })).filter((g) =>
       wanted.has(g.id)
     );
     const ids = new Set(groups.flatMap((g) => g.artifactIds));

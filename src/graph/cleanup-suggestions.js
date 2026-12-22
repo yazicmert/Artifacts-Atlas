@@ -7,10 +7,12 @@
  * remove, or review first where the kind or folder says the app makes it again (caches,
  * temporary files, logs), with a known origin, not a session record, user content,
  * model data or checkpoint, not shared between sessions, not of a session that may be running,
- * unchanged for minDays and not opened in that time where the system records it.
+ * unchanged for minDays and not opened in that time where the system records it. A folder the user
+ * keeps, or put files back from, is left out and named (cleanup-history.js).
  */
 import crypto from 'node:crypto';
 import { computePromptCosts } from './prompt-costs.js';
+import { addUpHistory, groupLeftOut } from './cleanup-history.js';
 import { KEPT_FOLDERS, REMADE_FOLDERS } from '../classification/app-folders.js';
 
 export const SUGGESTION_DAY_CHOICES = [7, 30, 90];
@@ -53,29 +55,41 @@ function remadeByApp(a, root) {
   return tmpIndex !== -1 || REMADE_KINDS.has(a.artifactType);
 }
 
+/** What the rules below need to know about a scan, worked out once for all its files. */
+export function suggestionContext(state, { minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now(), history = null, costs = computePromptCosts(state, { now }) } = {}) {
+  return {
+    cutoff: now - minDays * DAY_MS,
+    costs,
+    history,
+    dataFolders: (state.application?.knownDataDirectories || []).map((d) => d.path).filter(Boolean)
+  };
+}
+
+/** Why a file is not suggested, as a short code, or null when it is. The user's own choices come last. */
+export function whyNotSuggested(a, { cutoff, costs, history, dataFolders }) {
+  if (a.quarantined) return 'quarantined';
+  if (!SUGGESTED_RISKS.has(a.cleanupClassification)) return a.cleanupClassification === 'HIGH' ? 'high' : 'protected';
+  // Only inside the app's own data folders: never a file a session wrote anywhere else
+  const root = dataFolderOf(a.canonicalPath, dataFolders);
+  if (!root) return 'outside';
+  if (a.workspaceId) return 'project';
+  if (NEVER_SUGGESTED.has(a.artifactType)) return 'kind';
+  if (a.cleanupClassification === 'REVIEW' && !remadeByApp(a, root)) return 'not-remade';
+  // A link from a command a session ran is not a known origin for cleanup (AGENTS.md rule 3)
+  if (a.provenanceConfidence === 'UNKNOWN' || a.provenanceBasis === 'SHELL_OUTPUT') return 'origin';
+  if ((a.sessionIds || []).length > 1) return 'shared';
+  if ((a.sessionIds || []).some((sid) => costs.sessions[sid]?.possiblyRunning)) return 'running';
+  const changed = Date.parse(a.modifiedAt || '');
+  if (!Number.isFinite(changed) || changed > cutoff) return 'recent';
+  const opened = Date.parse(a.accessedAt || '');
+  if (Number.isFinite(opened) && opened > cutoff) return 'opened';
+  return history?.leftOut(a.canonicalPath) || null;
+}
+
 /** The files that may be suggested, as of `now`. */
-export function suggestionCandidates(state, { minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now() } = {}) {
-  const cutoff = now - minDays * DAY_MS;
-  const costs = computePromptCosts(state, { now });
-  const running = (a) => (a.sessionIds || []).some((sid) => costs.sessions[sid]?.possiblyRunning);
-  const dataFolders = (state.application?.knownDataDirectories || []).map((d) => d.path).filter(Boolean);
-  return (state.artifacts || []).filter((a) => {
-    if (a.quarantined || !SUGGESTED_RISKS.has(a.cleanupClassification)) return false;
-    // Only inside the app's own data folders: never a file a session wrote anywhere else
-    const root = dataFolderOf(a.canonicalPath, dataFolders);
-    if (!root) return false;
-    if (a.cleanupClassification === 'REVIEW' && !remadeByApp(a, root)) {
-      return false;
-    }
-    if (a.workspaceId || NEVER_SUGGESTED.has(a.artifactType)) return false;
-    // A link from a command a session ran is not a known origin for cleanup (AGENTS.md rule 3)
-    if (a.provenanceConfidence === 'UNKNOWN' || a.provenanceBasis === 'SHELL_OUTPUT') return false;
-    if ((a.sessionIds || []).length > 1 || running(a)) return false;
-    const changed = Date.parse(a.modifiedAt || '');
-    if (!Number.isFinite(changed) || changed > cutoff) return false;
-    const opened = Date.parse(a.accessedAt || '');
-    return !(Number.isFinite(opened) && opened > cutoff);
-  });
+export function suggestionCandidates(state, options = {}) {
+  const context = suggestionContext(state, options);
+  return (state.artifacts || []).filter((a) => !whyNotSuggested(a, context));
 }
 
 /**
@@ -128,16 +142,27 @@ export function groupSuggestions(state, candidates) {
     .sort((x, y) => y.bytes - x.bytes || y.count - x.count);
 }
 
-/** What the Insights card shows: the largest groups, without their file lists. */
-export function summarizeSuggestions(state, { minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now() } = {}) {
-  const groups = groupSuggestions(state, suggestionCandidates(state, { minDays, now }));
+/** What the Insights card shows: the largest groups, without their file lists, and what was left out by the user's own choices. */
+export function summarizeSuggestions(state, { minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now(), history = null } = {}) {
+  const context = suggestionContext(state, { minDays, now, history });
+  const candidates = [];
+  const leftOut = [];
+  for (const a of state.artifacts || []) {
+    const reason = whyNotSuggested(a, context);
+    if (!reason) candidates.push(a);
+    else if (reason === 'kept' || reason === 'put-back') leftOut.push(a);
+  }
+  const groups = groupSuggestions(state, candidates);
   const shown = groups.slice(0, MAX_GROUPS);
+  const pathOf = history ? new Map(candidates.map((a) => [a.id, a.canonicalPath])) : null;
+  const pastOf = (ids) => addUpHistory([...new Set(ids.map((id) => history.keyOf(pathOf.get(id))))].map((key) => history.folder(key)));
   return {
     minDays,
     dayChoices: SUGGESTION_DAY_CHOICES,
-    groups: shown.map(({ artifactIds, ...g }) => g),
+    groups: shown.map(({ artifactIds, ...g }) => ({ ...g, history: history ? pastOf(artifactIds) : null })),
     otherGroups: groups.length - shown.length,
     count: groups.reduce((s, g) => s + g.count, 0),
-    bytes: groups.reduce((s, g) => s + g.bytes, 0)
+    bytes: groups.reduce((s, g) => s + g.bytes, 0),
+    leftOut: history ? groupLeftOut(leftOut, history) : []
   };
 }

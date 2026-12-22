@@ -14,8 +14,8 @@ const LOGO_DIR = path.join(PUBLIC_DIR, 'logos');
 const SITE_DIR = path.resolve('site');
 const Logos = globalThis.AtlasLogos;
 
-// The application marks the site has shown since before brand-logos.js; it gets no others.
-const SITE_APP_LOGOS = ['claude', 'claudecode', 'cursor', 'githubcopilot', 'googlegemini', 'lmstudio', 'ollama', 'perplexity', 'trae', 'windsurf', 'zedindustries', 'visualstudiocode', 'codex', 'apple', 'windows11'];
+// The marks of the applications and systems the site names, added at the owner's request; it gets no others.
+const SITE_APP_LOGOS = ['claude', 'claudecode', 'cursor', 'githubcopilot', 'googlegemini', 'lmstudio', 'ollama', 'perplexity', 'trae', 'windsurf', 'zedindustries', 'visualstudiocode', 'codex', 'apple', 'windows11', 'antigravity', 'cline', 'goose', 'kilocode', 'kiro', 'openai', 'opencode', 'qwen', 'roocode'];
 
 function appLogoSlugs() {
   const source = fs.readFileSync(path.join(PUBLIC_DIR, 'icons.js'), 'utf8');
@@ -168,11 +168,11 @@ test('a logo is chosen only for an exact, known name', () => {
   }
 });
 
-test('no OpenAI, ChatGPT or Codex logo exists or is mapped anywhere, but for Codex on the project site', () => {
+test('no OpenAI, ChatGPT or Codex logo exists or is mapped anywhere, but for the two the project site shows', () => {
   const banned = /openai|chatgpt|codex|gpt/i;
   for (const file of fs.readdirSync(LOGO_DIR)) assert.doesNotMatch(file, banned, file);
   for (const file of fs.existsSync(path.join(SITE_DIR, 'logos')) ? fs.readdirSync(path.join(SITE_DIR, 'logos')) : []) {
-    if (file !== 'codex.svg') assert.doesNotMatch(file, banned, file);
+    if (!['codex.svg', 'openai.svg'].includes(file)) assert.doesNotMatch(file, banned, file);
   }
   // The owner's one exception, with the license its file came under
   assert.match(fs.readFileSync(path.join(SITE_DIR, 'logos', 'LICENSE-devicon.txt'), 'utf8'), /MIT License/);

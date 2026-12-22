@@ -16,15 +16,15 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-<link rel="stylesheet" href="style.css?v=29" />
+<link rel="stylesheet" href="style.css?v=30" />
 </head>
 <body>
 <div class="topbar">
   <div class="topbar-inner">
     <a class="wordmark" href="./" aria-label="Artifact Atlas home">
-      <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">
-        <line x1="5" y1="14" x2="10" y2="5" /><line x1="5" y1="14" x2="15.5" y2="12" stroke-dasharray="2.2 1.8" />
-        <circle cx="5" cy="14" r="3" fill="currentColor" /><circle cx="10" cy="5" r="2" fill="var(--surface)" /><circle cx="15.5" cy="12" r="2" fill="var(--surface)" />
+      <svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor">
+        <path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" />
+        <circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" />
       </svg>
       <span class="wordmark-name">Artifact Atlas</span>
     </a>
@@ -83,7 +83,7 @@
     <div class="mac" id="mac">
       <div class="mac-screen">
         <div class="mac-menubar" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 16.5L12 6" /><path d="M7 16.5l10.5-2" /><circle cx="7" cy="16.5" r="3" fill="currentColor" /></svg>
+          <svg viewBox="8.5 7.5 48 48" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>
           <strong>Artifact Atlas</strong><span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span>
           <span class="mac-menu-right" id="mac-clock">Thu 10:41 AM</span>
         </div>
@@ -192,7 +192,7 @@
         <div><h3>Shared caches</h3>
           <p>What npx, uv, browser tools and model downloads take up, and the command that clears each.</p></div>
         <div><h3>Space you get back</h3>
-          <p>The app suggests the folders it left untouched and lists the safe files that went unused for 30 days or more. What you confirm goes to the Quarantine in one step and is deleted after 7 days, unless the app makes it again.</p></div>
+          <p>The app suggests the folders it left untouched and lists the safe files that went unused for 30 days or more, and shows by how much your free space would grow. A folder you put files back from is not suggested again unless you ask. What you confirm goes to the Quarantine in one step and is deleted after 7 days, unless the app makes it again.</p></div>
         <div><h3>Show in Finder or File Explorer</h3>
           <p>A spread selection lists its folders, and you open the one you want.</p></div>
         <div><h3>A report you can keep</h3>
@@ -296,15 +296,15 @@ What have you left on my disk?</pre>
         </div>
         <div class="app-tier">
           <div class="app-tier-head"><h3>Sessions and prompts</h3><p>Recognised from each app’s own records, as its source or documentation describes them, and listed with their prompts. Not yet checked against every version. They count as likely and never link a file to a session.</p></div>
-          <ul class="app-names"><li>Antigravity</li><li>Gemini CLI</li><li>GitHub Copilot CLI</li><li>Copilot Chat <small>in VS Code</small></li><li>Cline <small>in editors</small></li><li>Roo Code <small>in editors</small></li><li>Kilo Code <small>in editors</small></li><li>Continue</li><li>OpenCode</li><li>Goose</li><li>Qwen Code</li><li>Jan</li></ul>
+          <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/antigravity.svg);mask-image:url(logos/antigravity.svg)"></i></span>Antigravity</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/googlegemini.svg);mask-image:url(logos/googlegemini.svg)"></i></span>Gemini CLI</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/githubcopilot.svg);mask-image:url(logos/githubcopilot.svg)"></i></span>GitHub Copilot CLI</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/githubcopilot.svg);mask-image:url(logos/githubcopilot.svg)"></i></span>Copilot Chat <small>in VS Code</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/cline.svg);mask-image:url(logos/cline.svg)"></i></span>Cline <small>in editors</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/roocode.svg);mask-image:url(logos/roocode.svg)"></i></span>Roo Code <small>in editors</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/kilocode.svg);mask-image:url(logos/kilocode.svg)"></i></span>Kilo Code <small>in editors</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/opencode.svg);mask-image:url(logos/opencode.svg)"></i></span>OpenCode</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/goose.svg);mask-image:url(logos/goose.svg)"></i></span>Goose</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/qwen.svg);mask-image:url(logos/qwen.svg)"></i></span>Qwen Code</li><li>Continue</li><li>Jan</li></ul>
         </div>
         <div class="app-tier">
           <div class="app-tier-head"><h3>Sessions counted, never opened</h3><p>Their conversation files are encoded, or in a format the app says not to rely on, so they are never opened: each file counts as one session, with its dates.</p></div>
-          <ul class="app-names"><li>ChatGPT Classic</li><li>Windsurf Cascade <small>now Devin Desktop</small></li><li>LM Studio</li></ul>
+          <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/openai.svg);mask-image:url(logos/openai.svg)"></i></span>ChatGPT Classic</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/windsurf.svg);mask-image:url(logos/windsurf.svg)"></i></span>Windsurf Cascade <small>now Devin Desktop</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/lmstudio.svg);mask-image:url(logos/lmstudio.svg)"></i></span>LM Studio</li></ul>
         </div>
         <div class="app-tier">
           <div class="app-tier-head"><h3>Found by their data</h3><p>Located through their known data folders. Any other app is found by its identifier and name.</p></div>
-          <ul class="app-names"><li>VS Code <small>Insiders and VSCodium too</small></li><li>Ollama</li><li>Perplexity</li><li>Zed</li><li>GPT4All</li><li>Msty</li><li>Trae</li><li>Kiro</li><li>Aider</li><li class="app-any">and any other app</li></ul>
+          <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/visualstudiocode.svg);mask-image:url(logos/visualstudiocode.svg)"></i></span>VS Code <small>Insiders and VSCodium too</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/ollama.svg);mask-image:url(logos/ollama.svg)"></i></span>Ollama</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/perplexity.svg);mask-image:url(logos/perplexity.svg)"></i></span>Perplexity</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/zedindustries.svg);mask-image:url(logos/zedindustries.svg)"></i></span>Zed</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/trae.svg);mask-image:url(logos/trae.svg)"></i></span>Trae</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/kiro.svg);mask-image:url(logos/kiro.svg)"></i></span>Kiro</li><li>GPT4All</li><li>Msty</li><li>Aider</li><li class="app-any">and any other app</li></ul>
         </div>
       </div>
       <p class="spec-more">Another app that keeps its chats in JSON files can be added in <strong>Settings → Session records of other apps</strong>: a small definition file says where its records are and which fields hold what. A definition only reads inside the app’s own folders, and what it finds counts as likely, never as recorded. On Windows, Claude Code and Codex inside WSL are read from the Linux homes you add in Settings.</p>
@@ -409,7 +409,7 @@ What have you left on my disk?</pre>
 <footer>
   <div class="footer-inner footer-rich">
     <div class="footer-brand">
-      <span class="footer-mark"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="5" y1="14" x2="10" y2="5" /><line x1="5" y1="14" x2="15.5" y2="12" stroke-dasharray="2.2 1.8" /><circle cx="5" cy="14" r="3" fill="currentColor" /><circle cx="10" cy="5" r="2" fill="var(--surface)" /><circle cx="15.5" cy="12" r="2" fill="var(--surface)" /></svg>Artifact Atlas</span>
+      <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
     <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="#wrapped">Wrapped</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
@@ -418,8 +418,8 @@ What have you left on my disk?</pre>
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
 </footer>
-<script src="icons.js?v=25" defer></script>
-<script src="demo.js?v=28" defer></script>
+<script src="icons.js?v=26" defer></script>
+<script src="demo.js?v=29" defer></script>
 <script src="story.js?v=25" defer></script>
 <script src="motion.js?v=25" defer></script>
 <script src="header.js?v=25" defer></script>
