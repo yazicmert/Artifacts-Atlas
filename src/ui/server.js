@@ -14,6 +14,8 @@ import {
   normalizeScanScope,
   SCAN_SCOPE_PERMISSIONS
 } from '../platform/permissions.js';
+import { openInBrowser } from '../platform/open-url.js';
+import { newIssueUrl, reportFacts, ReportError } from '../platform/problem-report.js';
 import { findKnownAppProfile, findStorePackageProfile, listKnownApplicationsWithData, profileDisplayName, profileLocations } from '../discovery/app-footprint.js';
 import { listStartMenuApplications, listStoreApplications } from '../discovery/windows-apps.js';
 import { PICK_KINDS, pickWithWindowsDialog } from '../platform/windows-picker.js';
@@ -126,6 +128,9 @@ export function isLoopbackHostHeader(hostHeader) {
   );
   return Boolean(match);
 }
+
+/** An error the app names by a code (`SCAN_CANCELLED`, `BUSY_MOVING: …`) is one it expects. */
+const isErrorCode = (message) => /^[A-Z][A-Z0-9_]+(?::|$)/.test(String(message || ''));
 
 // The running version: the package.json shipped next to the source tree.
 function readAppVersion() {
@@ -320,6 +325,9 @@ export function createAtlasServer(options = {}) {
   // ArtifactAtlas.exe.
   const isWindowsUpdate = platform === 'win32';
   // The system file dialogs of the Windows app (the Mac app has its own Open panels)
+  // Only on the system the app runs on: a test or --platform never opens anything there
+  const openPage = (address) =>
+    openInBrowser(address, { platform, simulate: Boolean(options.simulateSystemOpen) || (platform !== process.platform && !options.openExecFile), execFileImpl: options.openExecFile || execFile });
   const pickImpl = options.pickImpl || pickWithWindowsDialog;
   const nativePicker = platform === 'win32' && (process.platform === 'win32' || Boolean(options.pickImpl));
   const appBundlePath =
@@ -1138,6 +1146,8 @@ export function createAtlasServer(options = {}) {
   const readJsonBody = (req) =>
     new Promise((resolve, reject) => {
       let data = '';
+      // A letter of several bytes may lie across two chunks
+      req.setEncoding('utf8');
       req.on('data', (chunk) => {
         data += chunk;
         // A selection of a million files is about 30 MB of ids; the window is the only sender
@@ -1354,7 +1364,7 @@ export function createAtlasServer(options = {}) {
             .catch((err) => {
               job.outcome = err.message === 'SCAN_CANCELLED'
                 ? { status: 409, body: { ok: false, error: 'SCAN_CANCELLED' } }
-                : { status: 500, body: { ok: false, error: err.message } };
+                : { status: 500, body: { ok: false, error: err.message, unexpected: !isErrorCode(err.message) } };
             })
             .finally(() => {
               job.status = 'done';
@@ -1559,11 +1569,8 @@ export function createAtlasServer(options = {}) {
         if (!targetUrl) {
           return sendJson(res, 400, { ok: false, error: 'UNKNOWN_OPEN_TARGET' });
         }
-        if (platform === 'win32' && process.platform === 'win32' && !options.simulateSystemOpen && /^https:\/\//.test(targetUrl)) {
-          // Opens the page in the default browser. explorer.exe reports a non-zero exit code
-          // even when it worked, so the result is not read from it.
-          await new Promise((resolve) => execFile('explorer.exe', [targetUrl], () => resolve()));
-          return sendJson(res, 200, { ok: true, opened: true, url: targetUrl });
+        if (/^https:\/\//.test(targetUrl)) {
+          return sendJson(res, 200, { ok: true, opened: await openPage(targetUrl), url: targetUrl });
         }
         if (platform !== 'darwin' || options.simulateSystemOpen) {
           return sendJson(res, 200, { ok: true, opened: false, url: targetUrl });
@@ -1572,6 +1579,25 @@ export function createAtlasServer(options = {}) {
           execFile('/usr/bin/open', [targetUrl], (err) => resolve(!err));
         });
         return sendJson(res, 200, { ok: true, opened, url: targetUrl });
+      }
+
+      // What a report from Settings → Help says by itself (src/platform/problem-report.js)
+      if (url.pathname === '/api/help/facts' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, facts: reportFacts({ appVersion, live: currentMode() === 'live' }) });
+      }
+
+      // Opens GitHub's new-issue page in the user's browser with the report they wrote. The page
+      // sends only the text, never an address; nothing of it is kept or logged.
+      if (url.pathname === '/api/help/report' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        let issueUrl;
+        try {
+          issueUrl = newIssueUrl({ title: body?.title, body: body?.body, titleOnly: body?.titleOnly }, { platform });
+        } catch (err) {
+          if (!(err instanceof ReportError)) throw err;
+          return sendJson(res, err.status, { ok: false, error: err.message });
+        }
+        return sendJson(res, 200, { ok: true, opened: await openPage(issueUrl), url: issueUrl });
       }
 
       if (url.pathname === '/api/scan/cancel' && req.method === 'POST') {
@@ -2203,7 +2229,9 @@ export function createAtlasServer(options = {}) {
     } catch (err) {
       sendJson(res, 400, {
         ok: false,
-        error: err.message || 'Unexpected error'
+        error: err.message || 'Unexpected error',
+        // The app's own mistake rather than a refusal: the window offers to report it
+        ...(err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError ? { unexpected: true } : {})
       });
     }
   });

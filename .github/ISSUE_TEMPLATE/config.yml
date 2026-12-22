@@ -1,4 +1,5 @@
-blank_issues_enabled: false
+# The app's Help opens a new issue with the user's text filled in, which needs a blank issue
+blank_issues_enabled: true
 contact_links:
   - name: Report a security problem
     url: https://github.com/yazicmert/Artifacts-Atlas/security/advisories/new
