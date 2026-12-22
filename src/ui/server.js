@@ -798,7 +798,7 @@ export function createAtlasServer(options = {}) {
     menuSummaryTimer.unref?.();
   };
   const runScheduledDeletions = async () => {
-    const total = { deleted: 0, freedBytes: 0, neededAgain: 0 };
+    const total = { deleted: 0, freedBytes: 0, neededAgain: 0, unscheduled: 0 };
     // Never while files are moving; the next hourly check picks it up
     if (moveJob) return total;
     for (const service of services.values()) {
@@ -807,18 +807,20 @@ export function createAtlasServer(options = {}) {
         total.deleted += r.deleted;
         total.freedBytes += r.freedBytes;
         total.neededAgain += r.neededAgain;
+        total.unscheduled += r.unscheduled;
         if (r.deleted > 0) service.rebuildActiveGraph();
       } catch {
         // Tried again in an hour
       }
     }
-    if (total.deleted > 0 || total.neededAgain > 0) {
+    if (total.deleted > 0 || total.neededAgain > 0 || total.unscheduled > 0) {
       const prev = settings.lastScheduledDeletion || { deleted: 0, freedBytes: 0, neededAgain: 0 };
       settings.lastScheduledDeletion = {
         at: new Date(clock()).toISOString(),
         deleted: prev.deleted + total.deleted,
         freedBytes: prev.freedBytes + total.freedBytes,
-        neededAgain: prev.neededAgain + total.neededAgain
+        neededAgain: prev.neededAgain + total.neededAgain,
+        unscheduled: (prev.unscheduled || 0) + total.unscheduled
       };
       const all = settings.scheduledDeletionTotals || { deleted: 0, freedBytes: 0, neededAgain: 0 };
       settings.scheduledDeletionTotals = {

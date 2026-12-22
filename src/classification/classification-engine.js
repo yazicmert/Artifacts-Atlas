@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { keptFolderInAppHome, keptFolderDescription, isAppHomeTopLevelFile } from './app-folders.js';
 import { CLAUDE_JSON_COPY } from '../discovery/claude-config.js';
 import {
@@ -10,6 +11,7 @@ import {
 import { PlatformServices } from '../platform/platform-services.js';
 import { toPathKey } from '../platform/path-keys.js';
 import { editorFileKind } from './editor-paths.js';
+import { heldPlace } from './held-places.js';
 
 const CREDENTIAL_PATTERNS = [
   /^\.env(\..+)?$/i,
@@ -225,7 +227,7 @@ export class ClassificationEngine {
    * workspace or Git repository, and not an arbitrary file inside a Git working tree.
    */
   classifySingleArtifact(artifact, gitRootCache = null) {
-    const result = this.classifyByContextRules(artifact);
+    const result = this.classifyWithHeldPlaces(artifact);
     const gitRepositoryRoot = this.platformServices.findGitRepositoryRoot(
       artifact.parentDir || path.dirname(artifact.canonicalPath),
       gitRootCache
@@ -254,6 +256,9 @@ export class ClassificationEngine {
     const ext = String(artifact.extension || '').toLowerCase();
     const insideProject = Boolean(gitRepositoryRoot || artifact.workspaceId);
     const escalations = [];
+
+    // A `scratch` folder in a project is the user's, not the app's
+    if (artifact.workspaceId && result.artifactType === ArtifactType.TEMP_FILE) escalations.push('it is in one of your project folders');
 
     if (originForRisk(artifact) === ProvenanceConfidence.UNKNOWN) {
       escalations.push(
@@ -288,11 +293,41 @@ export class ClassificationEngine {
     };
   }
 
+  /**
+   * The '/'-separated path the rules read: below the home folder, so a folder above it (a home
+   * under `/scratch/`, a user called `build`) never says what a file is. A file in a moved Claude
+   * Code or Codex folder is read as if it were in ~/.claude or ~/.codex.
+   */
+  placeOf(filePath) {
+    const key = toPathKey(this.platformServices?.logicalPath ? this.platformServices.logicalPath(filePath) : filePath);
+    if (this.homeKeyFor !== this.platformServices?.homeDir) {
+      this.homeKeyFor = this.platformServices?.homeDir;
+      this.homeKey = this.homeKeyFor ? `${toPathKey(this.homeKeyFor).replace(/\/+$/, '').toLowerCase()}/` : null;
+    }
+    return this.homeKey && this.homeKey.length > 1 && key.toLowerCase().startsWith(this.homeKey) ? key.slice(this.homeKey.length - 1) : key;
+  }
+
+  /** The label the place alone gives, with everything else assumed in favour of removing the file. */
+  classifyByPlace(filePath) {
+    const name = path.basename(filePath);
+    return this.classifyWithHeldPlaces({
+      canonicalPath: filePath, name, extension: path.extname(name), workspaceId: null, provenanceConfidence: ProvenanceConfidence.INFERRED,
+      sharedDependencyIndicators: [], sessionIds: [], evidence: []
+    });
+  }
+
+  /** The rules below, raised where the place holds what nobody makes again (held-places.js). */
+  classifyWithHeldPlaces(artifact) {
+    const result = this.classifyByContextRules(artifact);
+    if (result.riskCategory !== RiskCategory.LOW && result.riskCategory !== RiskCategory.REVIEW) return result;
+    const held = heldPlace(this.placeOf(artifact.canonicalPath).toLowerCase(), { inProject: Boolean(artifact.workspaceId) });
+    if (!held) return result;
+    return { artifactType: ArtifactType.USER_CONTENT, riskCategory: RiskCategory.HIGH, explanation: held.explanation, consequences: held.consequences };
+  }
+
   classifyByContextRules(artifact) {
     // Matched as a '/'-separated key so the same rules read Windows paths
-    // A file in a moved Claude Code or Codex folder is read as if it were in ~/.claude or ~/.codex
-    const logical = this.platformServices?.logicalPath ? this.platformServices.logicalPath(artifact.canonicalPath) : artifact.canonicalPath;
-    const canonical = toPathKey(logical);
+    const canonical = this.placeOf(artifact.canonicalPath);
     const lowerPath = canonical.toLowerCase();
     const fileName = artifact.name;
     const lowerName = fileName.toLowerCase();
@@ -534,7 +569,7 @@ export class ClassificationEngine {
       lowerPath.includes('/code cache/') ||
       lowerPath.includes('/.claude/statsig/') ||
       lowerPath.includes('/.codex/cache/') ||
-      lowerPath.includes('/.cache/') ||
+      (lowerPath.includes('/.cache/') && !lowerPath.includes('/.cache/lm-studio/')) ||
       lowerPath.includes('/__pycache__/') ||
       isAppContainerCachePath(lowerPath);
 

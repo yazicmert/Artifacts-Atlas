@@ -13,7 +13,7 @@
 import crypto from 'node:crypto';
 import { computePromptCosts } from './prompt-costs.js';
 import { addUpHistory, groupLeftOut } from './cleanup-history.js';
-import { KEPT_FOLDERS, REMADE_FOLDERS } from '../classification/app-folders.js';
+import { KEPT_FOLDERS, isRemadeFolder } from '../classification/app-folders.js';
 
 export const SUGGESTION_DAY_CHOICES = [7, 30, 90];
 export const SUGGESTION_DEFAULT_DAYS = 7;
@@ -21,10 +21,11 @@ const MAX_GROUPS = 12;
 const NEVER_SUGGESTED = new Set(['SESSION_HISTORY', 'USER_CONTENT', 'MODEL_DATA', 'CHECKPOINT']);
 const SUGGESTED_RISKS = new Set(['LOW', 'REVIEW']);
 // A review-first file is offered only when what it is, or the folder it is in, says the app
-// can make it again: caches, temporary files, logs and build outputs. Settings, skills,
+// can make it again: a cache by kind, or a temp, cache or log folder. Settings, skills,
 // plug-ins, backups and memory files in the same data folders never are.
-// Temporary files are not among them: that kind can rest on a name alone (a .bak backup)
-const REMADE_KINDS = new Set(['REGENERABLE_CACHE', 'LOG', 'BUILD_OUTPUT']);
+// Other kinds are not among them, since they can rest on a name alone: a .bak backup, a .log
+// that is part of a database, a result in a folder called `out`
+const REMADE_KINDS = new Set(['REGENERABLE_CACHE']);
 
 const DAY_MS = 86400000;
 
@@ -45,10 +46,10 @@ function folderParts(filePath, root) {
   return norm(filePath).slice(norm(root).length + 1).split('/').slice(0, -1).map((p) => p.toLowerCase());
 }
 
-/** A review-first file the app makes again: in a cache, temp or log folder, or a cache, log or build output by kind, and not in a folder the user keeps things in. */
+/** A review-first file the app makes again: in a cache, temp or log folder, or a cache by kind, and not in a folder the user keeps things in. */
 function remadeByApp(a, root) {
   const parts = folderParts(a.canonicalPath, root);
-  const tmpIndex = parts.findIndex((p) => REMADE_FOLDERS.has(p));
+  const tmpIndex = parts.findIndex(isRemadeFolder);
   // Below a temp or cache folder anything goes (an unpacked plug-in); above it, a kept folder rules it out
   const above = tmpIndex === -1 ? parts : parts.slice(0, tmpIndex);
   if (above.some((p) => KEPT_FOLDERS.has(p))) return false;

@@ -317,11 +317,13 @@ async function loadBootstrap() {
     uiState.bootstrap = boot;
     // What the scheduled deletion did while the app was closed or in the background, told once
     const sd = boot.lastScheduledDeletion;
-    if (sd && (sd.deleted || sd.neededAgain)) {
+    if (sd && (sd.deleted || sd.neededAgain || sd.unscheduled)) {
       setTimeout(() => showToast(
         `${sd.deleted ? `Deleted ${pluralize(sd.deleted, 'file')} (${formatBytes(sd.freedBytes)}) that had waited in Quarantine.` : ''}${
           sd.neededAgain ? ` ${pluralize(sd.neededAgain, 'file')} ${sd.neededAgain === 1 ? 'was' : 'were'} made again by ${sd.neededAgain === 1 ? 'its app and is' : 'their apps and are'} kept.` : ''
-        }`.trim(), 8000), 800);
+        }${
+          sd.unscheduled ? ` ${pluralize(sd.unscheduled, 'file')} in Quarantine will not be deleted by schedule any more: ${sd.unscheduled === 1 ? 'it may be something its app does' : 'they may be something their apps do'} not make again. See the Quarantine tab.` : ''
+        }`.trim(), sd.unscheduled ? 14000 : 8000), 800);
     }
     syncMenuBar().catch(() => {});
     uiState.quarantine = boot.quarantine || null;

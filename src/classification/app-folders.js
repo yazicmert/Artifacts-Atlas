@@ -4,13 +4,16 @@
  */
 
 /** Where people keep things in an app's folder: skills, agents, commands, memory, backups, plug-ins. */
-export const KEPT_FOLDERS = new Set(['backups', 'backup', 'skills', 'plugins', 'agents', 'commands', 'memory', 'settings', 'projects', 'sessions', 'prompts', 'rules']);
+export const KEPT_FOLDERS = new Set(['backups', 'backup', 'skills', 'plugins', 'agents', 'commands', 'memory', 'settings', 'projects', 'sessions', 'prompts', 'rules', 'worktrees', 'scratch', 'attachments', 'conversations', 'automations', 'hooks', 'themes', 'outputs']);
 
 /** Folders whose contents the app makes again: temporary files, caches and logs. */
 export const REMADE_FOLDERS = new Set([
   'tmp', '.tmp', 'temp', '.temp', 'cache', '.cache', 'caches', 'code cache', 'gpucache', 'shadercache',
   'dawncache', 'grshadercache', 'log', 'logs', 'crashpad', 'crashes'
 ]);
+
+/** Such a folder by its name: those above, and an app's own log folder (`server-logs`). */
+export const isRemadeFolder = (name) => REMADE_FOLDERS.has(name) || /[-_]logs?$/.test(name);
 
 /** The dot-folders AI coding tools keep in the home folder. */
 export const AI_APP_HOMES = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'antigravity-ide', 'windsurf', 'codeium', 'continue', 'kiro', 'trae', 'aider', 'agents'];
