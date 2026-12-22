@@ -53,7 +53,7 @@ import { extensionIconOfApp, keepMenuIcon } from '../discovery/menu-icons.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { groupFacts } from '../graph/file-facts.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
-import { removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
+import { keepMenuUpdate, readMenuUpdate, removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
 import './public/icons.js'; // globalThis.AtlasIcons, the same choice of logos as in the window
 import { createShellBridge, MAX_RECENT_APPS } from './shell-bridge.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
@@ -62,6 +62,7 @@ import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
 import {
   checkForUpdate,
+  compareVersions,
   isRateLimited,
   UPDATE_CHECK_BACKOFF_MS,
   UPDATE_CHECK_INTERVAL_MS,
@@ -247,7 +248,7 @@ export function createAtlasServer(options = {}) {
   let shellNow = {};
   const publishShell = (changes = {}) => {
     shellNow = { ...shellNow, ...changes };
-    shell.publish({ ...shellNow, recent: recentApps().map((a) => a.name), menuBar: settings.menuBar });
+    shell.publish({ ...shellNow, update: newerVersion(), recent: recentApps().map((a) => a.name), menuBar: settings.menuBar });
   };
   const saveSettings = () => {
     fs.mkdirSync(defaultBaseDir, { recursive: true });
@@ -262,6 +263,25 @@ export function createAtlasServer(options = {}) {
   const appVersion = options.appVersion || readAppVersion();
   let cachedUpdate = null;
   let updateInFlight = null;
+  // What an earlier run found counts until this one has asked, unless this copy is that version
+  const versionBefore = settings.updateCheckEnabled ? readMenuUpdate(defaultBaseDir) : null;
+  let foundBefore = compareVersions(versionBefore, appVersion) > 0 ? { latestVersion: versionBefore, updateAvailable: true } : null;
+  // The newer version the app's icon shows a mark for, or null
+  const newerVersion = () => {
+    const found = settings.updateCheckEnabled ? cachedUpdate || foundBefore : null;
+    return found?.updateAvailable ? found.latestVersion : null;
+  };
+  let markedVersion = newerVersion();
+  const refreshUpdateMark = () => {
+    if (newerVersion() === markedVersion) return;
+    markedVersion = newerVersion();
+    try {
+      if (settings.menuBar) keepMenuUpdate(defaultBaseDir, markedVersion);
+      publishShell();
+    } catch {
+      // A check never fails for the mark; the next change of the menus says it
+    }
+  };
   const updateStatus = async ({ force = false } = {}) => {
     if (!settings.updateCheckEnabled) {
       return { enabled: false, currentVersion: appVersion, updateAvailable: false, install: installStatus() };
@@ -273,7 +293,7 @@ export function createAtlasServer(options = {}) {
       : age >= UPDATE_CHECK_INTERVAL_MS || (force && age >= UPDATE_CHECK_MIN_GAP_MS);
     if (due) {
       if (!updateInFlight) {
-        const previous = cachedUpdate;
+        const previous = cachedUpdate || foundBefore;
         updateInFlight = checkForUpdate({
           currentVersion: appVersion,
           fetchImpl: options.updateFetch || globalThis.fetch
@@ -283,6 +303,7 @@ export function createAtlasServer(options = {}) {
               result.error && previous?.latestVersion
                 ? { ...result, latestVersion: previous.latestVersion, updateAvailable: previous.updateAvailable }
                 : result;
+            refreshUpdateMark();
           })
           .finally(() => {
             updateInFlight = null;
@@ -820,7 +841,7 @@ export function createAtlasServer(options = {}) {
       if (currentMode() !== 'live') return;
       try {
         const service = activeService();
-        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock(), picture: menuPicture(service) }));
+        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock(), picture: menuPicture(service), update: newerVersion() }));
       } catch {
         // The menu keeps the numbers it has; the next change writes them again
       }
@@ -1466,6 +1487,8 @@ export function createAtlasServer(options = {}) {
           settings.updateCheckEnabled = body.enabled;
           saveSettings();
           cachedUpdate = null;
+          foundBefore = null;
+          refreshUpdateMark();
         }
         return sendJson(res, 200, {
           ok: true,
@@ -1719,14 +1742,15 @@ export function createAtlasServer(options = {}) {
         return sendJson(res, 200, { ok: true, on: settings.menuBar });
       }
       // What the menus outside the window offer: the window asks after anything that changes it,
-      // and says what only it knows (a scan it shows, a version it found)
+      // and says what only it knows (a scan it shows)
       if (url.pathname === '/api/shell' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        publishShell({ scanning: body.scanning, update: body.update });
+        publishShell({ scanning: body.scanning });
         const quarantine = activeService().sqliteStore.quarantineOverview({ limit: 0 });
         return sendJson(res, 200, {
           ok: true,
           recent: recentApps(),
+          update: newerVersion(),
           quarantineBytes: currentMode() === 'live' ? quarantine.heldBytes || 0 : 0,
           menuBar: settings.menuBar,
           lastAction: shell.lastAction

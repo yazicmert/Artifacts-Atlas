@@ -70,6 +70,7 @@
 - [x] Windows: in-place update; application icons read from program files; per-user installer (`ArtifactAtlas-Windows-Setup.exe`, no administrator rights, same folder as the updater) installed, updated and uninstalled on CI.
 - [x] Windows: known-app locations checked against the apps' own documentation and source (Claude Desktop's MSIX and third-party folders, Ollama, Zed, GitHub Copilot CLI).
 - [x] Windows: the app's own taskbar icon with a jump list (scan again, Wrapped, Quarantine, Settings), one window, and the summary beside the clock; the same actions in the Mac's Dock menu.
+- [x] A mark on the app's icon when a new version is out: the Mac's menu bar and Dock, the Windows taskbar and the icon beside the clock.
 - [ ] Windows: code signing (prepared with Azure Artifact Signing in the manual workflows; needs the owner's signing account, see `packaging/windows/README.md`).
 - [ ] Windows: validate known-app locations against real installs (a winget install on CI would not create the apps' data folders without running them, and GitHub's Windows runners do not include winget).
 - Add Linux (`$XDG_CONFIG_HOME` / `$XDG_CACHE_HOME`) platform path adapters on top of the existing `PlatformServices` abstraction.

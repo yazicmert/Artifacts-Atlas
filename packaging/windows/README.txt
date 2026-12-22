@@ -33,6 +33,8 @@ Summary beside the clock
   window; choose Quit there to quit.
 
 Updates
+  A dot on the taskbar icon, and on the icon beside the clock, says that a new version is
+  out. Nothing is downloaded until you choose it in the window.
   The update button in the app replaces this copy in place, wherever it is, after checking
   the download against the SHA-256 published with the release. A copy in a folder you cannot
   write to is installed in %LOCALAPPDATA%\Programs\ArtifactAtlas instead.
