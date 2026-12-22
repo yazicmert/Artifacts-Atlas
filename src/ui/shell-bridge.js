@@ -16,7 +16,8 @@ export const MAX_RECENT_APPS = 3;
 // An action waits this long for a window that is still opening
 const WAIT_MS = 60_000;
 
-const nameOf = (value) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '');
+/** An app's name as the menus have it, so a name that comes back is compared the same way. */
+export const nameOf = (value) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '');
 
 /** One line from the launcher as `{ action, name }`, or null for anything that is not a known action. */
 export function parseShellAction(line) {

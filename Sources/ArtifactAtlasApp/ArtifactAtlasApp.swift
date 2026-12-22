@@ -54,7 +54,10 @@ final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func windowClosed() {
         // The window that is closing still counts as open until the next turn
         DispatchQueue.main.async {
-            guard MenuBarSetting.isOn, AtlasWindows.open.isEmpty else { return }
+            guard AtlasWindows.open.isEmpty else { return }
+            // What is chosen in the menu bar from now on waits for the next window's page
+            self.dockMenu.pageIsGone()
+            guard MenuBarSetting.isOn else { return }
             NSApp.setActivationPolicy(.accessory)
             let manager = self.backendManager
             self.backendQueue.async { manager.stop() }
@@ -116,9 +119,9 @@ extension Notification.Name {
 final class WebViewCoordinator: NSObject, WKNavigationDelegate {
     weak var webView: WKWebView?
 
-    /// An item of the Dock menu: its window comes to the front and does it.
-    func sendShellAction(_ action: String, name: String) {
-        guard let encoded = try? JSONEncoder().encode(["action": action, "name": name]),
+    /// An item of the Dock menu or the menu bar summary: its window comes to the front and does it.
+    func sendShellAction(_ request: ShellRequest) {
+        guard let encoded = try? JSONEncoder().encode(request),
               let jsonString = String(data: encoded, encoding: .utf8) else { return }
         if let window = webView?.window {
             if window.isMiniaturized { window.deminiaturize(nil) }
@@ -216,8 +219,8 @@ struct AtlasWebViewContainer: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
         // The newest window takes the Dock menu's items
-        dockMenu.pageIsLoading()
-        dockMenu.perform = { [weak coordinator] action, name in coordinator?.sendShellAction(action, name: name) }
+        dockMenu.pageIsGone()
+        dockMenu.perform = { [weak coordinator] request in coordinator?.sendShellAction(request) }
         webView.load(URLRequest(url: url))
         return webView
     }

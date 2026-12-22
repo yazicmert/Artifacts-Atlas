@@ -111,6 +111,42 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         XCTAssertEqual(MenuSummaryLine.heights([Self.gb]), [])
     }
 
+    func testARowOfTheSummaryAsksForAScanOfItsApp() throws {
+        for (name, bundleId) in [("ChatGPT", "com.openai.codex"), ("Antigravity", "com.google.antigravity"), ("Code", "com.microsoft.VSCode"), ("Cline", nil), ("Claude", "com.anthropic.claudefordesktop")] as [(String, String?)] {
+            let request = try XCTUnwrap(MenuSummaryTarget.app(name: name, bundleId: bundleId).request)
+            let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: String])
+            var expected = ["action": "scan-app", "name": name]
+            expected["bundleId"] = bundleId
+            XCTAssertEqual(sent, expected)
+        }
+        XCTAssertNil(MenuSummaryTarget.window.request)
+        XCTAssertEqual(MenuSummaryTarget.quarantine.request, ShellRequest("quarantine"))
+        XCTAssertEqual(MenuSummaryTarget.update.request, ShellRequest("update"))
+    }
+
+    func testWhatIsChosenWithoutAWindowWaitsForThePage() {
+        let start = Date(timeIntervalSince1970: 0)
+        let scan = ShellRequest("scan-app", name: "ChatGPT")
+        var queue = ShellRequestQueue()
+        // Nothing runs yet: the page takes it when it is ready, once
+        XCTAssertNil(queue.ask(scan, hasWindow: false, now: start))
+        queue.pageIsGone()
+        XCTAssertEqual(queue.pageIsReady(now: start.addingTimeInterval(20)), scan)
+        XCTAssertNil(queue.pageIsReady(now: start.addingTimeInterval(21)))
+        // The window is open: at once
+        XCTAssertEqual(queue.ask(scan, hasWindow: true, now: start), scan)
+        XCTAssertNil(queue.pageIsReady(now: start))
+        // Closed and opened again: the new window is there before its page is
+        queue.pageIsGone()
+        XCTAssertNil(queue.ask(ShellRequest("quarantine"), hasWindow: true, now: start))
+        XCTAssertNil(queue.ask(scan, hasWindow: true, now: start))
+        XCTAssertEqual(queue.pageIsReady(now: start.addingTimeInterval(5)), scan, "the last choice counts")
+        // A window that took too long does nothing unasked
+        queue.pageIsGone()
+        XCTAssertNil(queue.ask(scan, hasWindow: false, now: start))
+        XCTAssertNil(queue.pageIsReady(now: start.addingTimeInterval(120)))
+    }
+
     func testANewerVersionIsMarkedOnlyWhileItIsNewer() throws {
         XCTAssertEqual(AppVersion.newer("0.37.0", than: "0.36.0"), "0.37.0")
         XCTAssertEqual(AppVersion.newer("0.10.0", than: "v0.9.9"), "0.10.0")
