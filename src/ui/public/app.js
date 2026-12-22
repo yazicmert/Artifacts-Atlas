@@ -3318,8 +3318,9 @@ function wrappedTimelineHtml(w) {
     </div>`;
 }
 
-/* Wrapped for an app that keeps its conversations encoded (Antigravity): no prompt can be
-   read, so it shows what the conversations' dates and the files linked to them say. Numbers,
+/* Wrapped for an app that keeps its conversations encoded (Antigravity): what the
+   conversations' dates and the files linked to them say. On its own when no conversation has a
+   transcript a prompt can be read from, else after the rest. Numbers,
    dates, file names and kinds only (wrapped-activity.js). */
 const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -3356,7 +3357,7 @@ function formatSpan(ms) {
   return days >= 2 ? `${Math.round(days)} days` : formatDuration(ms);
 }
 
-function wrappedActivityHtml(w) {
+function wrappedActivityHtml(w, { withTop = true } = {}) {
   const a = w.activity;
   const app = w.application?.name || 'This app';
   const conv = (n) => pluralize(n, 'conversation');
@@ -3369,7 +3370,9 @@ function wrappedActivityHtml(w) {
   const busiestWeekday = a.weekdays.indexOf(Math.max(...a.weekdays));
   const hourPeak = a.hours.indexOf(Math.max(...a.hours));
   const lede = [
-    `${app} keeps each conversation encoded, so its prompts cannot be read here. What its files say: `,
+    a.encodedOnly === a.sessionCount
+      ? `${app} keeps each conversation encoded, and none of these has a transcript beside it, so no prompt can be read here. What the files say: `
+      : 'No prompt was found in the transcripts of these conversations. What the files say: ',
     `${conv(a.sessionCount)} on ${pluralize(a.activeDays, 'day')}`,
     a.busiestDay ? `, the busiest ${shortDate(a.busiestDay.day)} with ${a.busiestDay.sessions}` : '',
     a.longestStreak.days > 1 ? `; the longest run was ${a.longestStreak.days} days in a row, ending ${shortDate(a.longestStreak.to)}` : '',
@@ -3415,7 +3418,12 @@ function wrappedActivityHtml(w) {
          <p class="insight-quiet">By the size of the files linked to each. Search the map for its ID to see or clean up its files.</p>`
       )
     : '';
-  return [top, `<div class="wrapped-charts">${[when, files, largest].filter(Boolean).join('')}</div>`].join('');
+  const cards = `<div class="wrapped-charts">${[when, files, largest].filter(Boolean).join('')}</div>`;
+  if (withTop) return top + cards;
+  const note = a.encodedOnly
+    ? `${conv(a.sessionCount)} in ${wrappedPeriodLabel(w)}. ${a.encodedOnly} of them ${a.encodedOnly === 1 ? 'is' : 'are'} kept encoded only, with no transcript beside ${a.encodedOnly === 1 ? 'it' : 'them'}: counted here, but not in the prompts above.`
+    : `${conv(a.sessionCount)} in ${wrappedPeriodLabel(w)}.`;
+  return `<h3 class="wrapped-section-title">All conversations and their files</h3><p class="insight-quiet">${escapeHtml(note)}</p>${cards}`;
 }
 
 /* A chart for each sentence that has one */
@@ -3591,7 +3599,7 @@ function wrappedAllNumbersHtml(w) {
     wrappedStat(formatShare(n.correctedStepShare), 'steps with a correction (estimated)'),
     wrappedStat(formatDuration(n.activeMs), 'active time'),
     wrappedStat(`${n.filesKept}/${n.filesWritten}`, 'files written still as left'),
-    wrappedStat(formatCount(tokens), 'tokens')
+    wrappedStat(tokens ? formatCount(tokens) : '–', tokens ? 'tokens' : 'tokens: not recorded')
   ].join('');
   const models = Object.entries(n.models || {})
     .sort((a, b) => b[1] - a[1])
@@ -3680,7 +3688,7 @@ function wrappedProjectsHtml(w) {
 function wrappedSessionsHtml(w) {
   if (!w.sessions.length) return '';
   const rows = w.sessions
-    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${s.fromPromptHistory ? `${s.prompts} prompts · ${s.steps} steps · ${s.corrections} corrections` : `${s.prompts} prompts · ${s.steps} steps · ${s.corrections} corrections · ${s.filesKept}/${s.filesWritten} kept · ${formatCount(s.tokens)} tokens`}</span></div>`)
+    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${[pluralize(s.prompts, 'prompt'), pluralize(s.steps, 'step'), pluralize(s.corrections, 'correction'), s.fromPromptHistory ? '' : `${s.filesKept}/${s.filesWritten} kept`, s.tokens ? `${formatCount(s.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>`)
     .join('');
   const more = w.sessionCount > w.sessions.length ? `<p class="insight-quiet">The ${w.sessions.length} sessions with the most prompts of ${w.sessionCount}.</p>` : '';
   return insightCard('Sessions', rows + more, { wide: true });
@@ -4008,7 +4016,8 @@ async function renderWrappedView() {
     wrappedStuckHtml(w),
     wrappedWordsHtml(w),
     wrappedProjectsHtml(w),
-    wrappedSessionsHtml(w)
+    wrappedSessionsHtml(w),
+    w.activity ? wrappedActivityHtml(w, { withTop: false }) : ''
   ]
     .filter(Boolean)
     .join('');
@@ -5593,7 +5602,8 @@ function openSettingsModal() {
     <div class="settings-panel" id="settings-panel-help" role="tabpanel" aria-labelledby="settings-tab-help"${tab === 'help' ? '' : ' hidden'}>
     <div class="inspector-section">
       <div class="inspector-section-title">Help support more apps</div>
-      <p class="inspector-note">Collects where the largest unclassified files are, and the layout of Cursor's and Codex's records: field names and types only, never a prompt, a reply or a value. Nothing is sent; you copy it and share it if you want to.</p>
+      <p class="inspector-note">Collects how the scanned app keeps its records: where its files are, and their field names, types and kinds, never a prompt, a reply or a path of yours. Nothing is sent; you copy it and share it if you want to.</p>
+      <label class="settings-check"><input type="checkbox" id="settings-diagnostics-all"> <span>Every app Atlas knows, not only the scanned one (longer)</span></label>
       <button id="settings-diagnostics-btn" class="secondary-btn" type="button">Collect Diagnostics</button>
       <div id="settings-diagnostics" class="diagnostics-box hidden">
         <textarea id="settings-diagnostics-text" class="diagnostics-text mono" readonly spellcheck="false" aria-label="Diagnostics"></textarea>
@@ -5645,7 +5655,7 @@ function openSettingsModal() {
     btn.disabled = true;
     btn.textContent = 'Collecting…';
     try {
-      const res = await apiRequest('/api/diagnostics', 'POST', {});
+      const res = await apiRequest('/api/diagnostics', 'POST', { all: document.getElementById('settings-diagnostics-all').checked });
       const area = document.getElementById('settings-diagnostics-text');
       area.value = res.text;
       document.getElementById('settings-diagnostics').classList.remove('hidden');

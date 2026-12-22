@@ -127,6 +127,7 @@ the files are (`folder` or `folders`, `base`, `fileName`, `maxDepth`, `replacedB
 | `goose-db` | Goose's `sessions.db`. One file holds many sessions. |
 | `goose-jsonl` | Goose's older `<id>.jsonl` session files. |
 | `vscode-chat` | VS Code's chat sessions, where GitHub Copilot Chat works: `<id>.json` and the `<id>.jsonl` change log. |
+| `antigravity-transcript` | Antigravity's transcript of a conversation, `brain/<id>/.system_generated/logs/transcript_full.jsonl` or `transcript.jsonl`. |
 
 A database is opened read-only. Only the fields a reader names are taken from it (the
 person's text, tool names and the arguments Atlas keeps, times, token counts), so the

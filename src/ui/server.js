@@ -1454,7 +1454,9 @@ export function createAtlasServer(options = {}) {
 
       if (url.pathname === '/api/diagnostics' && req.method === 'POST') {
         const service = activeService();
+        const body = await readJsonBody(req);
         const text = buildDiagnostics({
+          all: body.all === true,
           state: service.activeState,
           homeDir: service.platformServices.homeDir,
           platform: service.platformServices.platform,

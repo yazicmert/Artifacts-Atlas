@@ -371,12 +371,12 @@ export class ClassificationEngine {
     // Codex's thread database and prompt history, Claude Code's prompt history, Cursor's chat
     // databases and agent transcripts
     // Gemini CLI keeps saved chats and logs per project under ~/.gemini/tmp/<hash>/; Antigravity
-    // (the app, its 2.x IDE and its CLI: antigravity/, antigravity-ide/, antigravity-cli/) keeps
+    // (the app, its 2.x IDE and its CLI: antigravity/, antigravity-ide/, antigravity-cli/, and the antigravity-backup/ it leaves) keeps
     // each conversation under conversations/, the plans and notes its agent wrote for it under
     // brain/<id>/, and the user's notes on them under annotations/. None of it is made again.
     const isGeminiRecord =
       (lowerPath.includes('/.gemini/tmp/') && (lowerPath.includes('/chats/') || lowerName === 'logs.json' || lowerPath.includes('/checkpoints/'))) ||
-      /\/\.gemini\/antigravity(-ide|-cli)?\/(conversations|brain|annotations)\//.test(lowerPath);
+      /\/\.gemini\/antigravity(-ide|-cli|-backup)?\/(conversations|brain|annotations)\//.test(lowerPath);
     const isSessionStore =
       isGeminiRecord ||
       (lowerPath.includes('/.codex/') && (/^state(_\d+)?\.sqlite(-wal|-shm)?$/.test(lowerName) || lowerName === 'history.jsonl')) ||

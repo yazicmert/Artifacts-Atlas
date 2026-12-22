@@ -38,11 +38,12 @@ import { buildReviewGroups } from './graph/review-groups.js';
 import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
-import { promptHistorySessions } from './insights/prompt-history.js';
+import { promptHistorySessions, recordProjectKey } from './insights/prompt-history.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
 import { recordsOfSession } from './adapters/record-formats.js';
 import { combinedDefinitions, definitionsForApplication, findDefinition } from './adapters/app-definitions.js';
-import { readSkillSources, skillUseBySource } from './insights/skill-sources.js';
+import { findKnownAppProfile } from './discovery/app-footprint.js';
+import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
 // summaries, and a listed file takes about 2 KB of memory, so a million files fit well within
@@ -1029,7 +1030,19 @@ export class ArtifactAtlasService {
         for (const s of fromHistory.sessions) if (s.workspaceId === p.id) s.workspaceId = known.id;
       } else workspaces.set(p.id, p);
     }
-    const readable = scanned.concat(fromHistory.sessions);
+    // The folder a recognised record names is its project here and nowhere else: it is not one
+    // of the scan's project folders, so it widens nothing (AGENTS.md rule 3)
+    const recordProjects = new Map();
+    const placed = scanned.map((s) => {
+      if (s.workspaceId || !s.recordFolder) return s;
+      const known = (this.activeState.workspaces || []).find((w) => w.canonicalPath === s.recordFolder);
+      if (known) return { ...s, workspaceId: known.id };
+      const id = recordProjectKey(s.recordFolder);
+      if (!recordProjects.has(id)) recordProjects.set(id, { id, name: path.basename(s.recordFolder), canonicalPath: s.recordFolder });
+      return { ...s, workspaceId: id };
+    });
+    for (const [id, p] of recordProjects) workspaces.set(id, p);
+    const readable = placed.concat(fromHistory.sessions);
     const sessions = readable.filter((s) => {
       if (projectKey) return s.workspaceId === projectKey;
       if (!projectPath) return true;
@@ -1096,27 +1109,32 @@ export class ArtifactAtlasService {
     // Every session of the scan by week or month and project, from the dates the scan has: the
     // way into an earlier period, whatever period and project are picked now
     wrapped.timeline = sessionTimeline(readable, workspaces);
-    // Conversations kept encoded (an `opaque` record, such as Antigravity's): no prompt can be
-    // read, so what their dates and linked files say is shown instead (no file is opened)
-    const opaque = sessions.filter((s) => {
+    // An app that keeps its conversations encoded (`opaque` records, such as Antigravity's): when
+    // they were and what files they left, from the dates and links the scan has (no file is
+    // opened). For those without a transcript this is all there is (`encodedOnly`)
+    const recordOf = (s) => {
       const rs = s.recordSource;
-      if (!rs || rs.kind !== 'definition') return false;
-      const def = findDefinition(rs.definitionId, this.scanDefinitions || undefined);
-      return Boolean(def && def.records[rs.record] && def.records[rs.record].container === 'opaque');
-    });
-    wrapped.activity = opaque.length ? recordlessActivity(opaque, this.activeState.artifacts || [], { from, to }) : null;
+      const def = rs && rs.kind === 'definition' ? findDefinition(rs.definitionId, this.scanDefinitions || undefined) : null;
+      return def ? { def, spec: def.records[rs.record] } : null;
+    };
+    const encodes = sessions.filter((s) => recordOf(s)?.def.records.some((r) => r.container === 'opaque'));
+    const encodedOnly = encodes.filter((s) => recordOf(s).spec?.container === 'opaque');
+    wrapped.activity = encodes.length ? recordlessActivity(encodes, this.activeState.artifacts || [], { from, to }) : null;
+    if (wrapped.activity) wrapped.activity.encodedOnly = recordlessActivity(encodedOnly, [], { from, to })?.sessionCount || 0;
     // Claude Code deletes a session's record 30 days after its last activity unless its
     // cleanupPeriodDays setting says otherwise: older work may simply not be on disk any more
     wrapped.retention = this.activeState.application && this.activeState.application.adapterId === 'claude-code'
       ? { defaultDays: 30, setting: 'cleanupPeriodDays', historySessions: fromHistory.sessions.length, historyOldest: fromHistory.sessions.length ? Date.parse(fromHistory.sessions[0].startedAt) : null }
       : null;
     // Where the app's skills came from: only config folders this scan was allowed to read
-    const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes()].filter((home) =>
+    const app = this.activeState.application;
+    const profile = app && app.adapterId === 'generic-macos-app' ? findKnownAppProfile({ name: app.name, bundleId: app.bundleId }) : null;
+    const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes(), ...skillHomesOfProfile(profile?.id, this.platformServices.homeDir)].filter((home) =>
       this.platformServices.isWithinAuthorizedRoots(home, roots)
     );
     // Markdown files are shown by a name, never by their full path: inside a project, the
     // project's name and the path in it; inside the home folder, ~/ and the path in it
-    const places = (this.activeState.workspaces || [])
+    const places = [...(this.activeState.workspaces || []), ...recordProjects.values()]
       .filter((w) => w.canonicalPath)
       .sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
     const home = this.platformServices.homeDir;
@@ -1130,7 +1148,7 @@ export class ArtifactAtlasService {
     for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
     // A project's own skills: only in project folders this scan walked (the project-folders
     // permission), in the folder the app reads them from
-    const projectList = (this.activeState.workspaces || []).map((w) => ({ name: w.name, path: w.canonicalPath }));
+    const projectList = [...(this.activeState.workspaces || []), ...recordProjects.values()].map((w) => ({ name: w.name, path: w.canonicalPath }));
     const adapterId = this.activeState.application?.adapterId;
     const projectSkillDir = adapterId === 'claude-code' ? ['.claude', 'skills'] : adapterId === 'codex' ? ['.agents', 'skills'] : null;
     const walked = new Set((this.activeState.scan?.scannedLocations || []).map((p) => path.resolve(p)));

@@ -1257,6 +1257,7 @@ export class GenericMacOSAppAdapter {
         const starts = spec.base === 'appData' ? dataDirs : [platformServices.homeDir];
         const bases = [];
         for (const start of starts) for (const folder of spec.folders || [spec.folder]) bases.push(path.join(start, ...folder));
+        const mine = files.length;
         for (const base of [...new Set(bases)]) {
           if (!inDataDirs(base) || !isRealDirectory(base)) continue;
           for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
@@ -1273,6 +1274,11 @@ export class GenericMacOSAppAdapter {
             health.get(key).files += 1;
             files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
           }
+        }
+        // A format whose copies sit in several folders: the copy changed last comes first
+        if (spec.container === 'reader' && RECORD_READERS[spec.reader]?.newestFirst) {
+          const changed = (f) => fs.lstatSync(f.file, { throwIfNoEntry: false })?.mtimeMs || 0;
+          files.push(...files.splice(mine).map((f) => [changed(f), f]).sort((a, b) => b[0] - a[0]).map(([, f]) => f));
         }
       });
     }
@@ -1301,7 +1307,7 @@ export class GenericMacOSAppAdapter {
       const many = Boolean(reader && reader.many);
       const groups = new Map();
       const groupOf = (key) => {
-        if (!groups.has(key)) groups.set(key, { externalId: many ? key.slice(0, 120) : null, first: null, last: null, calls: [] });
+        if (!groups.has(key)) groups.set(key, { externalId: many ? key.slice(0, 120) : null, first: null, last: null, calls: [], folders: new Map() });
         return groups.get(key);
       };
       let line = 0;
@@ -1322,7 +1328,9 @@ export class GenericMacOSAppAdapter {
           if (g.first === null || t < g.first) g.first = t;
           if (g.last === null || t > g.last) g.last = t;
         }
+        if (record.cwd) g.folders.set(record.cwd, (g.folders.get(record.cwd) || 0) + 1);
         if (record.type === 'assistant') {
+          for (const block of record.message.content) if (block.input.workdir) g.folders.set(block.input.workdir, (g.folders.get(block.input.workdir) || 0) + 1);
           for (const block of record.message.content) g.calls.push({ block, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
         }
       }
@@ -1339,6 +1347,8 @@ export class GenericMacOSAppAdapter {
         // session, whose dates span both; an opaque copy is linked by the ID in its name
         const known = sessionsById.get(externalId);
         if ((opaque || reader) && known && known.recordSource.kind === 'definition' && known.recordSource.definitionId === recordSource.definitionId) {
+          // A copy without times of its own does not change the dates the record itself gives
+          if (g.first === null && known.recordTimed) continue;
           const from = g.first ?? born;
           const to = g.last ?? st.mtimeMs;
           if (from < Date.parse(known.startedAt)) known.startedAt = new Date(Math.round(from)).toISOString();
@@ -1362,6 +1372,11 @@ export class GenericMacOSAppAdapter {
         // file that holds many is read again by its key
         session.recordSource = many ? { ...recordSource, sessionKey: g.externalId } : recordSource;
         session.recordUnverified = true;
+        if (g.first !== null) session.recordTimed = true;
+        // The folder most of its record names: shown as its project in Wrapped only. Never a
+        // project folder of the scan, so it widens nothing (AGENTS.md rule 3)
+        const folder = [...g.folders].sort((x, y) => y[1] - x[1]).map(([dir]) => dir).find((dir) => isWorkFolder(dir, platformServices.homeDir) && !inDataDirs(dir));
+        if (folder) session.recordFolder = path.resolve(folder);
         sessionsById.set(externalId, session);
         for (const { block, time, line: at } of g.calls) {
           const operationType = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
@@ -1401,6 +1416,15 @@ const RECORD_FILE = /\.(jsonl|ndjson|json)$/i;
 const SHAPE_MAX_DEPTH = 6;
 const MAX_RECORD_FILES = 3000;
 const SKIPPED_FOLDERS = new Set(['node_modules', '.git', 'Cache', 'cache', 'Code Cache', 'GPUCache', 'CachedData', 'blob_storage', 'IndexedDB', 'Service Worker', 'extensions', 'models']);
+
+/** A folder work may be done in: absolute, not a root, the home folder or a folder above it. */
+function isWorkFolder(dir, homeDir) {
+  if (typeof dir !== 'string' || dir.length > 1000 || !path.isAbsolute(dir)) return false;
+  const at = path.resolve(dir);
+  if (at === path.parse(at).root) return false;
+  const toHome = homeDir ? path.relative(at, path.resolve(homeDir)) : '..';
+  return toHome !== '' && (toHome.startsWith('..') || path.isAbsolute(toHome));
+}
 
 function isRealDirectory(p) {
   const st = fs.lstatSync(p, { throwIfNoEntry: false });

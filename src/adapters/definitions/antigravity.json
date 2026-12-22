@@ -6,8 +6,32 @@
     "gemini"
   ],
   "checked": false,
-  "note": "Antigravity (the app, its 2.x IDE and its CLI) keeps each conversation as <id>.pb or <id>.db, which Atlas never opens: one file is one session, with the file's dates. Written from community notes; not yet checked against real files.",
+  "note": "Antigravity (the app, its 2.x IDE and its CLI) keeps each conversation as <id>.pb or <id>.db, which Atlas never opens, and a readable transcript of it in brain/<id>/. A conversation without a transcript has its file's dates only. Written from its documentation and public descriptions; not yet checked against real files.",
   "records": [
+    {
+      "folders": [
+        ".gemini/antigravity/brain",
+        ".gemini/antigravity-ide/brain",
+        ".gemini/antigravity-cli/brain",
+        ".gemini/antigravity-backup/brain"
+      ],
+      "fileName": "^transcript_full\\.jsonl$",
+      "maxDepth": 3,
+      "container": "reader",
+      "reader": "antigravity-transcript"
+    },
+    {
+      "folders": [
+        ".gemini/antigravity/brain",
+        ".gemini/antigravity-ide/brain",
+        ".gemini/antigravity-cli/brain",
+        ".gemini/antigravity-backup/brain"
+      ],
+      "fileName": "^transcript\\.jsonl$",
+      "maxDepth": 3,
+      "container": "reader",
+      "reader": "antigravity-transcript"
+    },
     {
       "folder": ".gemini/antigravity/conversations",
       "fileName": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\.(pb|db)$",
@@ -32,6 +56,17 @@
     },
     {
       "folder": ".gemini/antigravity-cli/conversations",
+      "fileName": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\.(pb|db)$",
+      "maxDepth": 0,
+      "container": "opaque",
+      "session": {
+        "id": [
+          "$fileStem"
+        ]
+      }
+    },
+    {
+      "folder": ".gemini/antigravity-backup/conversations",
       "fileName": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\.(pb|db)$",
       "maxDepth": 0,
       "container": "opaque",

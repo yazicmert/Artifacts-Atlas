@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ArtifactType } from '../models/entities.js';
+import { findKnownAppProfile } from './app-footprint.js';
 
 /**
  * A text the user can copy and share to help support more applications, made only when they
@@ -11,6 +12,9 @@ import { ArtifactType } from '../models/entities.js';
  *     (with the kind values of their lines: a type, a role, a tool's name): field names and value types only. Field
  *     names that are IDs or paths become placeholders; no value, prompt or reply is included
  *     (AGENTS.md rule 6). Cursor's database is opened read-only.
+ *   - the same for any other scanned application: the JSON, JSONL and SQLite files in its own
+ *     data folders (appRecordLayout)
+ * Only the scanned application is described, unless all of them are asked for.
  */
 
 const MAX_DEPTH = 5;
@@ -213,6 +217,50 @@ function collectKinds(value, into, prefix = '', depth = 0) {
   }
 }
 
+function readStart(file, bytes = 512 * 1024) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buffer = Buffer.alloc(bytes);
+    return buffer.subarray(0, fs.readSync(fd, buffer, 0, bytes, 0)).toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/** Records of a few files, by line kind: field names and value types, and the kind values. */
+function describeRecords(files) {
+  const byKind = new Map();
+  const kinds = new Map();
+  let lines = 0;
+  const add = (record) => {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+    lines += 1;
+    const kindKey = ['type', 'role', 'kind', 'event', 'step_type', 'stepType'].find((k) => typeof record[k] === 'string' && KIND_VALUE.test(record[k]));
+    const kind = kindKey ? `${kindKey}:${record[kindKey]}` : '<untyped>';
+    const shape = shapeOf(record);
+    byKind.set(kind, byKind.has(kind) ? mergeShapes([byKind.get(kind), shape]) : shape);
+    collectKinds(record, kinds);
+  };
+  const parse = (text) => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  };
+  for (const file of files) {
+    const text = readStart(file);
+    // One JSON value, or a record a line (a line cut off at the end of the sample is skipped)
+    const whole = parse(text);
+    if (whole !== undefined) (Array.isArray(whole) ? whole.slice(0, 100) : [whole]).forEach(add);
+    else for (const line of text.split('\n').slice(0, 400)) if (/^\s*\{/.test(line)) add(parse(line));
+  }
+  return { lines, kinds: Object.fromEntries([...kinds].map(([k, v]) => [k, [...v].sort()])), lineKinds: Object.fromEntries(byKind) };
+}
+
 /**
  * Antigravity's transcript-like files in a conversation's folder (`transcript.jsonl`,
  * `transcript_full.jsonl`, numbered `00000000.jsonl`): the shape of their lines, field names and
@@ -230,47 +278,13 @@ export function antigravityTranscriptShapes(homeDir) {
     for (const test of [(n) => n === 'transcript.jsonl', (n) => n === 'transcript_full.jsonl', (n) => /^\d{6,}\.jsonl$/.test(n)]) {
       const files = newestFiles(root, test, { depth: 6, limit: 2 });
       if (!files.length) continue;
-      const byKind = new Map();
-      const kinds = new Map();
-      let lines = 0;
       const where = new Set();
       for (const file of files) {
         // Where it sits, as a pattern (IDs become <id>, other folder names stay: Antigravity's own)
         where.add(path.relative(root, path.dirname(file)).split(path.sep).map((d) => (/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(d) || /^[0-9a-f]{16,}$/i.test(d) ? '<id>' : /^\.?[a-z_]{1,24}$/i.test(d) ? d : '<dir>')).join('/'));
-        let text;
-        try {
-          const fd = fs.openSync(file, 'r');
-          const buffer = Buffer.alloc(512 * 1024);
-          const n = fs.readSync(fd, buffer, 0, buffer.length, 0);
-          fs.closeSync(fd);
-          text = buffer.subarray(0, n).toString('utf8');
-        } catch {
-          continue;
-        }
-        for (const line of text.split('\n').slice(0, 400)) {
-          if (!line.trim()) continue;
-          let record;
-          try {
-            record = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
-          lines += 1;
-          const kindKey = ['type', 'role', 'kind', 'event', 'step_type', 'stepType'].find((k) => typeof record[k] === 'string' && KIND_VALUE.test(record[k]));
-          const kind = kindKey ? `${kindKey}:${record[kindKey]}` : '<untyped>';
-          const shape = shapeOf(record);
-          byKind.set(kind, byKind.has(kind) ? mergeShapes([byKind.get(kind), shape]) : shape);
-          collectKinds(record, kinds);
-        }
       }
-      out[`~/${rel}/…/${pattern(path.basename(files[0]))}`] = {
-        files: files.length,
-        lines,
-        in: [...where],
-        kinds: Object.fromEntries([...kinds].map(([k, v]) => [k, [...v].sort()])),
-        lineKinds: Object.fromEntries(byKind)
-      };
+      const { lines, kinds, lineKinds } = describeRecords(files);
+      out[`~/${rel}/…/${pattern(path.basename(files[0]))}`] = { files: files.length, lines, in: [...where], kinds, lineKinds };
     }
   }
   return Object.keys(out).length ? out : null;
@@ -530,6 +544,96 @@ export function codexStoreLayout(homeDir) {
   return Object.keys(out).length ? out : null;
 }
 
+const RECORD_ENDING = /\.(jsonl|ndjson|json|db|sqlite|sqlite3|vscdb)$/i;
+/** Never opened, whatever is in them: sign-ins, tokens, keys. */
+const SECRET_NAME = /auth|credential|token|secret|oauth|cookie|session_key|keychain|password|\.env|\.claude\.json/i;
+const NOT_RECORD_FOLDERS = new Set(['node_modules', '.git', 'Cache', 'cache', 'Code Cache', 'GPUCache', 'CachedData', 'blob_storage', 'IndexedDB', 'Service Worker', 'extensions', 'models', 'Local Storage', 'Session Storage']);
+
+/**
+ * How any application keeps its records, so support for it can be written: the JSON, JSONL and
+ * SQLite files in its data folders, grouped by where they sit, with the field names, types and
+ * kind values of the newest two of a group, or a database's tables and columns (no row is read).
+ * A folder or file name is shown only when it is the application's own: the first level of a
+ * data folder, or a name found below at least three different folders. Others, which may be a
+ * project's or a person's, become `<dir>` and `*`.
+ */
+export function appRecordLayout(dataDirs, homeDir, { limit = 14, maxEntries = 60000 } = {}) {
+  const files = [];
+  const parents = new Map();
+  let seen = 0;
+  const named = (name) => name.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>').replace(/[0-9a-f]{16,}/gi, '<id>').replace(/\d{6,}/g, '<n>');
+  const note = (name, parent) => {
+    if (!parents.has(name)) parents.set(name, new Set());
+    if (parents.get(name).size < 3) parents.get(name).add(parent);
+  };
+  const walk = (dir, root, parts) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (seen >= maxEntries) return;
+      if (e.isSymbolicLink()) continue;
+      seen += 1;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (parts.length >= 8 || NOT_RECORD_FOLDERS.has(e.name)) continue;
+        note(e.name, dir);
+        walk(full, root, [...parts, e.name]);
+      } else if (e.isFile() && RECORD_ENDING.test(e.name) && !SECRET_NAME.test(e.name)) {
+        const st = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (!st) continue;
+        note(e.name, dir);
+        files.push({ full, root, parts, name: e.name, size: st.size, mtimeMs: st.mtimeMs });
+      }
+    }
+  };
+  const roots = (dataDirs || []).filter((d) => d && fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory());
+  for (const root of new Set(roots)) if (!roots.some((r) => r !== root && root.startsWith(r + path.sep))) walk(root, root, []);
+  const own = (name) => (parents.get(name)?.size || 0) >= 3;
+  const groups = new Map();
+  for (const f of files) {
+    const shown = f.parts.map((d, i) => (named(d) !== d ? (/^(?:<id>|<n>)$/.test(named(d)) ? named(d) : '<dir>') : i === 0 || own(d) ? d : '<dir>'));
+    const ext = path.extname(f.name).toLowerCase();
+    const fileName = own(f.name) ? named(f.name) : /^(?:<id>|<n>)$/.test(named(f.name.slice(0, -ext.length))) ? named(f.name) : `*${ext}`;
+    const rel = path.relative(homeDir, f.root);
+    const at = [rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : '<data folder>', ...shown, fileName].join('/');
+    const g = groups.get(at) || { files: [], bytes: 0 };
+    g.files.push(f);
+    g.bytes += f.size;
+    groups.set(at, g);
+  }
+  const out = {};
+  for (const [at, g] of [...groups].sort((a, b) => b[1].bytes - a[1].bytes).slice(0, limit)) {
+    const newest = g.files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 2);
+    const entry = { files: g.files.length, bytes: g.bytes };
+    if (/\.(?:db|sqlite|sqlite3|vscdb)$/i.test(newest[0].name)) entry.tables = databaseTables(newest[0].full);
+    else Object.assign(entry, describeRecords(newest.map((f) => f.full)));
+    out[at] = entry;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** A database's tables with their columns, opened read-only; no row is read. */
+function databaseTables(file) {
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name).filter((t) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(t));
+    return Object.fromEntries(tables.slice(0, 60).map((t) => [normalizeKey(t), db.prepare(`PRAGMA table_info(${t})`).all().map((c) => `${normalizeKey(c.name)}:${c.type || '?'}`)]));
+  } catch {
+    return { error: 'could not be opened read-only' };
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Already closed
+    }
+  }
+}
+
 /** Where the largest unclassified files are, by folder relative to the home folder. */
 export function unclassifiedFolders(state, homeDir, { limit = 20 } = {}) {
   const groups = new Map();
@@ -554,46 +658,49 @@ export function unclassifiedFolders(state, homeDir, { limit = 20 } = {}) {
   return { folders: top(groups), extensions: top(exts) };
 }
 
-export function buildDiagnostics({ state, homeDir, platform, appVersion }) {
+/** Which applications' own sections a scan calls for: the scanned one's, or all of them. */
+function sectionsFor(application, all) {
+  const every = ['codex', 'cursor', 'gemini'];
+  if (all || !application) return every;
+  if (application.adapterId === 'codex') return ['codex'];
+  if (application.adapterId === 'cursor-ide') return ['cursor'];
+  return findKnownAppProfile({ name: application.name, bundleId: application.bundleId })?.id === 'gemini' ? ['gemini'] : [];
+}
+
+export function buildDiagnostics({ state, homeDir, platform, appVersion, all = false }) {
   const fmt = (b) => `${(b / 1024 / 1024).toFixed(1)} MB`;
   const unclassified = unclassifiedFolders(state, homeDir);
-  const codex = codexRecordShapes(homeDir);
-  const cursor = cursorRecordShapes(homeDir, { platform });
-  const cursorTranscripts = cursorTranscriptLayout(homeDir);
-  const codexStore = codexStoreLayout(homeDir);
-  const gemini = geminiRecordShapes(homeDir);
-  const antigravity = antigravityLayout(homeDir, { platform });
-  const antigravityTranscripts = antigravityTranscriptShapes(homeDir);
+  const application = state?.application || null;
+  const wanted = sectionsFor(application, all);
   const lines = [
     `Artifact Atlas ${appVersion || ''} diagnostics (${platform})`,
-    `Scanned: ${state?.application?.name || 'nothing yet'}`,
+    `Scanned: ${application?.name || 'nothing yet'}`,
     '',
     'Largest unclassified folders:',
     ...(unclassified.folders.length ? unclassified.folders.map((f) => `  ${fmt(f.bytes).padStart(10)}  ${String(f.files).padStart(7)} files  ${f.name}`) : ['  (none in this scan)']),
     '',
     'Largest unclassified file types:',
-    ...(unclassified.extensions.length ? unclassified.extensions.map((e) => `  ${fmt(e.bytes).padStart(10)}  ${String(e.files).padStart(7)} files  ${e.name}`) : ['  (none)']),
-    '',
-    'Codex record shapes (field names and types only):',
-    codex ? JSON.stringify(codex, null, 1) : '  (no Codex records found)',
-    '',
-    'Codex databases and archive (table and column names, counts):',
-    codexStore ? JSON.stringify(codexStore, null, 1) : '  (none found)',
-    '',
-    'Cursor record shapes (field names and types only):',
-    cursor ? JSON.stringify(cursor, null, 1) : '  (no Cursor database found)',
-    '',
-    'Cursor agent transcripts (layout only; text is not read):',
-    cursorTranscripts ? JSON.stringify(cursorTranscripts, null, 1) : '  (none found)',
-    '',
-    'Gemini CLI record shapes (field names and types only):',
-    gemini ? JSON.stringify(gemini, null, 1) : '  (no Gemini CLI chats found)',
-    '',
-    'Antigravity folders and databases (layout and key names only; conversations are not opened):',
-    antigravity ? JSON.stringify(antigravity, null, 1) : '  (no Antigravity data found)',
-    '',
-    'Antigravity transcript files (field names, types and kind values only; no text):',
-    antigravityTranscripts ? JSON.stringify(antigravityTranscripts, null, 1) : '  (none found)'
+    ...(unclassified.extensions.length ? unclassified.extensions.map((e) => `  ${fmt(e.bytes).padStart(10)}  ${String(e.files).padStart(7)} files  ${e.name}`) : ['  (none)'])
   ];
+  const section = (title, value, none) => lines.push('', title, value ? JSON.stringify(value, null, 1) : `  (${none})`);
+  if (wanted.includes('codex')) {
+    section('Codex record shapes (field names and types only):', codexRecordShapes(homeDir), 'no Codex records found');
+    section('Codex databases and archive (table and column names, counts):', codexStoreLayout(homeDir), 'none found');
+  }
+  if (wanted.includes('cursor')) {
+    section('Cursor record shapes (field names and types only):', cursorRecordShapes(homeDir, { platform }), 'no Cursor database found');
+    section('Cursor agent transcripts (layout only; text is not read):', cursorTranscriptLayout(homeDir), 'none found');
+  }
+  if (wanted.includes('gemini')) {
+    // Transcripts first: the part support for prompts and tool calls is written from
+    section('Antigravity transcript files (field names, types and kind values only; no text):', antigravityTranscriptShapes(homeDir), 'none found');
+    section('Antigravity folders and databases (layout and key names only; conversations are not opened):', antigravityLayout(homeDir, { platform }), 'no Antigravity data found');
+    section('Gemini CLI record shapes (field names and types only):', geminiRecordShapes(homeDir), 'no Gemini CLI chats found');
+  }
+  // An application without a section of its own: how its own data folders keep their records
+  if (application && application.adapterId === 'generic-macos-app' && !wanted.includes('gemini')) {
+    const dirs = (application.knownDataDirectories || []).map((d) => d.path).filter((d) => (state.authorizedRoots || []).some((r) => d === r || d.startsWith(r + path.sep)));
+    section(`Records of ${application.name} (field names, types and kind values only; no text):`, appRecordLayout(dirs, homeDir), 'no JSON, JSONL or SQLite files found');
+  }
   return lines.join('\n');
 }

@@ -61,7 +61,7 @@ function replacedByOf(r, where) {
 }
 
 /** The readers record-readers.js has, by name (kept here so this module reads no code of theirs). */
-export const READERS = Object.freeze(['opencode-db', 'goose-db', 'goose-jsonl', 'vscode-chat']);
+export const READERS = Object.freeze(['opencode-db', 'goose-db', 'goose-jsonl', 'vscode-chat', 'antigravity-transcript']);
 
 /** Where a record's folders start: the home folder, or each of the application's own data folders. */
 const BASES = ['home', 'appData'];

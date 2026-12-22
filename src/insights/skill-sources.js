@@ -154,6 +154,19 @@ function pluginEntries(installed) {
 }
 
 /**
+ * Folders whose `skills` folder an application without an adapter reads, by its known profile.
+ * Antigravity: `~/.gemini/config/skills` (its documentation), and the older `skills` folders
+ * below its own folders, which it still reads.
+ */
+const SKILL_HOMES = {
+  gemini: ['.gemini/config', '.gemini/antigravity', '.gemini/antigravity-ide', '.gemini/antigravity-cli', '.gemini']
+};
+
+export function skillHomesOfProfile(profileId, homeDir) {
+  return Object.hasOwn(SKILL_HOMES, String(profileId)) ? SKILL_HOMES[profileId].map((rel) => path.join(homeDir, ...rel.split('/'))) : [];
+}
+
+/**
  * @param {string[]} configHomes the app's config folders (~/.claude and its siblings, ~/.codex)
  * @param {{projectSkillFolders?: {index: number, name: string, root: string, dir: string}[]}} options
  *   a project's own skills folder, read only when it is inside its project folder; `index` is

@@ -26,7 +26,9 @@ const MAX_PROMPT_CHARS = 20000;
 
 /** A project folder's key in Wrapped, made from its path (the window never sends a path). */
 export const historyProjectKey = (projectPath) => `history:${crypto.createHash('sha256').update(String(projectPath)).digest('hex').slice(0, 12)}`;
-export const HISTORY_PROJECT_KEY = /^history:[0-9a-f]{12}$/;
+/** The same for a folder only a recognised record names (`session.recordFolder`). */
+export const recordProjectKey = (folder) => historyProjectKey(folder).replace(/^history:/, 'record:');
+export const HISTORY_PROJECT_KEY = /^(?:history|record):[0-9a-f]{12}$/;
 
 function* historyLines(file) {
   const st = fs.lstatSync(file, { throwIfNoEntry: false });

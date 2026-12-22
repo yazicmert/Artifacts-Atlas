@@ -179,6 +179,7 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
     agDb.close();
 
     const text = buildDiagnostics({
+      all: true,
       state: { application: { name: 'Codex' }, artifacts: [{ artifactType: 'UNKNOWN', canonicalPath: path.join(home, 'Library', 'Big', 'blob.bin'), extension: '.bin', sizeBytes: 5 * 1024 * 1024 }] },
       homeDir: home,
       platform: 'darwin',
@@ -205,6 +206,41 @@ test('G3. Diagnostics hold field names and types only: no prompt, value, ID or p
     assert.match(text, /"brain\/<id>\/\.system_generated\/logs"/);
     assert.doesNotMatch(text, /workbench/);
     assert.doesNotMatch(text, /billing|3f2a1b4c|\/Users\/me|jane|example\.com/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('G3b. Diagnostics describe only the scanned app, and any app by how its own folders keep records', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-diag-any-'));
+  try {
+    const dir = path.join(home, '.orbit');
+    const put = (rel, body) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), body);
+    };
+    for (const project of ['acme-billing', 'wedding', 'jane-doe']) {
+      put(`chats/${project}/log/messages.jsonl`, [{ role: 'user', text: 'PRIVATE words' }, { role: 'assistant', calls: [{ name: 'save_file', args: { path: '/Users/jane/x' } }] }].map((r) => JSON.stringify(r)).join('\n'));
+    }
+    put('auth.json', JSON.stringify({ hiddenField: 'PRIVATE' }));
+    const db = new DatabaseSync(path.join(dir, 'orbit.db'));
+    db.exec("CREATE TABLE thread (id TEXT, title TEXT); INSERT INTO thread VALUES ('1', 'PRIVATE title')");
+    db.close();
+    fs.mkdirSync(path.join(home, '.codex', 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.codex', 'sessions', 'r.jsonl'), JSON.stringify({ type: 'session_meta' }));
+    const application = { name: 'Orbit', bundleId: 'com.example.orbit', adapterId: 'generic-macos-app', knownDataDirectories: [{ path: dir }] };
+    const make = (extra = {}) => buildDiagnostics({ state: { application, artifacts: [], authorizedRoots: [dir] }, homeDir: home, platform: 'darwin', ...extra });
+    const text = make();
+    assert.match(text, /Records of Orbit/);
+    assert.match(text, /"~\/\.orbit\/chats\/<dir>\/log\/messages\.jsonl"/);
+    assert.match(text, /"role:user"/);
+    assert.match(text, /"calls\[\]\.name": \[\s*"save_file"/);
+    assert.match(text, /"title:TEXT"/);
+    assert.doesNotMatch(text, /PRIVATE|hiddenField|acme|wedding|jane/);
+    assert.doesNotMatch(text, /Codex|Cursor|Antigravity/);
+    assert.match(make({ all: true }), /session_meta/);
+    // A folder this scan did not read is not described
+    assert.doesNotMatch(buildDiagnostics({ state: { application, artifacts: [], authorizedRoots: [] }, homeDir: home, platform: 'darwin' }), /messages/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
