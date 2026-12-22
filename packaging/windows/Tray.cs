@@ -30,7 +30,10 @@ internal sealed class Tray : IDisposable
     private readonly string logosDir;
     private readonly NotifyIcon icon = new NotifyIcon();
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
+    private readonly Icon picture;
+    private readonly Icon markedPicture;
     private ShellState state = new ShellState();
+    private string update;
     private SummaryPanel panel;
     private DateTime closedAt;
 
@@ -39,6 +42,12 @@ internal sealed class Tray : IDisposable
         this.owner = owner;
         this.dataDir = dataDir;
         this.logosDir = logosDir;
+        this.picture = picture;
+        try
+        {
+            using (Bitmap own = picture.ToBitmap()) { markedPicture = UpdateMark.IconOf(UpdateMark.On(own)); }
+        }
+        catch (Exception) { markedPicture = picture; } // the panel still says it
         icon.Icon = picture;
         icon.Text = "Artifact Atlas";
         icon.ContextMenuStrip = menu;
@@ -57,6 +66,11 @@ internal sealed class Tray : IDisposable
     internal void Show(ShellState next)
     {
         state = next;
+        string newer = UpdateMark.Newer(next.Update, UpdateMark.Running());
+        if (newer == update) { return; }
+        update = newer;
+        icon.Icon = update == null ? picture : markedPicture;
+        icon.Text = update == null ? "Artifact Atlas" : UpdateMark.Label;
     }
 
     private void Fill()
@@ -84,7 +98,7 @@ internal sealed class Tray : IDisposable
     {
         // The click that closed the panel by taking the focus away does not open it again
         if ((DateTime.UtcNow - closedAt).TotalMilliseconds < 300) { return; }
-        panel = new SummaryPanel(MenuSummary.Load(dataDir), dataDir, logosDir, DateTime.UtcNow, SummaryColors.ForSystem());
+        panel = new SummaryPanel(MenuSummary.Load(dataDir), dataDir, logosDir, DateTime.UtcNow, SummaryColors.ForSystem(), update);
         panel.Opened += delegate(ShellAction action) { panel.Close(); owner.Start(action); };
         panel.QuitAsked += delegate { panel.Close(); owner.Quit(); };
         panel.FormClosed += delegate { closedAt = DateTime.UtcNow; };
@@ -98,8 +112,85 @@ internal sealed class Tray : IDisposable
         icon.Visible = false; // else Windows shows it until the pointer passes over it
         icon.Dispose();
         menu.Dispose();
+        if (markedPicture != picture) { UpdateMark.Free(markedPicture); }
         if (panel != null && !panel.IsDisposed) { panel.Close(); }
     }
+}
+
+/// <summary>
+/// The mark for a newer version of the app, on the icon beside the clock and on the taskbar button.
+/// The backend finds the version (src/platform/update-check.js); nothing here asks the network.
+/// </summary>
+internal static class UpdateMark
+{
+    internal const string Label = "Artifact Atlas, update available";
+
+    /// <summary>The found version when it is newer than the running one, else null; null too when either is not a version.</summary>
+    internal static string Newer(string found, string running)
+    {
+        Version there = VersionOf(found), here = VersionOf(running);
+        return there != null && here != null && there > here ? there.ToString(3) : null;
+    }
+
+    /// <summary>This program's own version, as the build wrote it into the file.</summary>
+    internal static string Running()
+    {
+        object[] all = typeof(UpdateMark).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false);
+        return all.Length == 0 ? null : ((System.Reflection.AssemblyInformationalVersionAttribute)all[0]).InformationalVersion;
+    }
+
+    private static Version VersionOf(string text)
+    {
+        Version version;
+        return text != null && Regex.IsMatch(text, "^[0-9]+\\.[0-9]+\\.[0-9]+\\z") && Version.TryParse(text, out version) ? version : null;
+    }
+
+    /// <summary>The app's icon with a dot in its corner.</summary>
+    internal static Bitmap On(Image picture)
+    {
+        Bitmap bitmap = new Bitmap(picture.Width, picture.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(bitmap))
+        {
+            g.DrawImage(picture, 0, 0, bitmap.Width, bitmap.Height);
+            float size = (float)Math.Round(bitmap.Width * 0.38f);
+            Dot(g, bitmap.Width - size, 0, size);
+        }
+        return bitmap;
+    }
+
+    /// <summary>The dot alone, which the taskbar lays over the corner of the button's icon.</summary>
+    internal static Bitmap Alone(int side)
+    {
+        Bitmap bitmap = new Bitmap(side, side, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(bitmap)) { Dot(g, side * 0.15f, side * 0.15f, side * 0.7f); }
+        return bitmap;
+    }
+
+    internal static Icon IconOf(Bitmap bitmap)
+    {
+        using (bitmap) { return Icon.FromHandle(bitmap.GetHicon()); }
+    }
+
+    /// <summary>Light with a dark edge, so it can be seen on a light and on a dark taskbar.</summary>
+    private static void Dot(Graphics g, float x, float y, float size)
+    {
+        SummaryColors light = SummaryColors.Of(false);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        float edge = size * 0.18f;
+        using (Brush brush = new SolidBrush(light.Ink)) { g.FillEllipse(brush, x, y, size, size); }
+        using (Brush brush = new SolidBrush(light.Surface)) { g.FillEllipse(brush, x + edge, y + edge, size - 2 * edge, size - 2 * edge); }
+    }
+
+    /// <summary>An icon made from a bitmap here is not freed by Dispose.</summary>
+    internal static void Free(Icon icon)
+    {
+        IntPtr handle = icon.Handle;
+        icon.Dispose();
+        DestroyIcon(handle);
+    }
+
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 }
 
 /// <summary>menu-summary.json as the panel needs it.</summary>
@@ -261,6 +352,11 @@ internal static class SummaryText
         return lines;
     }
 
+    internal static string UpdateAvailable(string version)
+    {
+        return "Version " + version + " is available";
+    }
+
     /// <summary>Where an app's line goes, 0 to 1; little change is drawn flat (MenuSummaryLine).</summary>
     internal static double[] Heights(List<long> values)
     {
@@ -338,6 +434,7 @@ internal sealed class SummaryPanel : Form
     private readonly MenuSummary summary;
     private readonly DateTime now;
     private readonly SummaryColors colors;
+    private readonly string update;
     private readonly float scale;
     private readonly List<Target> targets = new List<Target>();
     private readonly Dictionary<MenuSummary.App, Image> icons = new Dictionary<MenuSummary.App, Image>();
@@ -345,8 +442,9 @@ internal sealed class SummaryPanel : Form
     private int hovered = -1;
     private int focused = -1;
 
-    internal SummaryPanel(MenuSummary summary, string dataDir, string logosDir, DateTime now, SummaryColors colors)
+    internal SummaryPanel(MenuSummary summary, string dataDir, string logosDir, DateTime now, SummaryColors colors, string update)
     {
+        this.update = update;
         this.summary = summary;
         this.now = now;
         this.colors = colors;
@@ -501,10 +599,11 @@ internal sealed class SummaryPanel : Form
 
     private string Spoken()
     {
-        if (summary == null || summary.Apps.Count == 0) { return "No scan yet"; }
+        string version = update == null ? "" : ". " + SummaryText.UpdateAvailable(update);
+        if (summary == null || summary.Apps.Count == 0) { return "No scan yet" + version; }
         string title, detail;
         bool amount = SummaryText.Headline(summary, out title, out detail);
-        return (amount ? "Can be removed: " : "") + title + ". " + detail;
+        return (amount ? "Can be removed: " : "") + title + ". " + detail + version;
     }
 
     // ---- Drawing. Every measure is that of the Mac panel; returns the height it needs.
@@ -539,6 +638,11 @@ internal sealed class SummaryPanel : Form
         {
             y = Rule(g, y) + 6;
             y = QuarantineRow(g, y) + 6;
+        }
+        if (update != null)
+        {
+            y = Rule(g, y) + 6;
+            y = UpdateRow(g, y) + 6;
         }
         y = Rule(g, y);
         return Footer(g, y);
@@ -600,6 +704,18 @@ internal sealed class SummaryPanel : Form
         for (int i = 0; i < lines.Count; i++) { Write(g, lines[i], 11, false, colors.Ink2, 56, y + 24 + i * 15, 210, false); }
         Write(g, SummaryText.Size(summary.HeldBytes), 13, true, colors.Ink, 238, middle - 9, 118, true);
         return y + height;
+    }
+
+    /// <summary>One quiet line. The window asks before anything is downloaded, as its own button does.</summary>
+    private float UpdateRow(Graphics g, float y)
+    {
+        string title = SummaryText.UpdateAvailable(update);
+        Row(g, y, RowHeight, title, delegate { Ask(new ShellAction("update", null)); });
+        float middle = y + RowHeight / 2f;
+        Badge(g, 18, middle - 13);
+        DownSign(g, 31, middle);
+        Write(g, title, 13, false, colors.Ink, 56, middle - 9, 300, false, FontStyle.Regular, true);
+        return y + RowHeight;
     }
 
     private float Footer(Graphics g, float y)
@@ -693,6 +809,18 @@ internal sealed class SummaryPanel : Form
             shape.AddBezier(x, y + 7.5f, x - 3.5f, y + 5.5f, x - 6.4f, y + 2, x - 6, y - 5);
             g.DrawPath(pen, shape);
             g.DrawLines(pen, new PointF[] { new PointF(x - 2.6f, y + 0.2f), new PointF(x - 0.7f, y + 2.2f), new PointF(x + 2.8f, y - 2f) });
+        }
+    }
+
+    private void DownSign(Graphics g, float x, float y)
+    {
+        using (Pen pen = new Pen(colors.Ink2, 1.3f))
+        {
+            pen.LineJoin = LineJoin.Round;
+            pen.StartCap = pen.EndCap = LineCap.Round;
+            g.DrawEllipse(pen, x - 6.5f, y - 6.5f, 13, 13);
+            g.DrawLine(pen, x, y - 3, x, y + 3);
+            g.DrawLines(pen, new PointF[] { new PointF(x - 2.5f, y + 0.7f), new PointF(x, y + 3.2f), new PointF(x + 2.5f, y + 0.7f) });
         }
     }
 

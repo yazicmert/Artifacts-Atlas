@@ -151,6 +151,8 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
     private DateTime taskbarFastUntil;
     private ShellState state = new ShellState();
     private string jumpListShown;
+    private Icon updateDot;
+    private bool dotShown;
     private Tray tray;
     private bool starting;
     private bool quitting;
@@ -318,8 +320,27 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
             }
         }
         catch (Exception) { } // the window works without it; tried again at the next tick
+        MarkButton();
         // Quick while the browser is still setting its window up, then only now and then
         if (taskbarTimer.Interval < 3000 && DateTime.UtcNow > taskbarFastUntil) { taskbarTimer.Interval = 3000; }
+    }
+
+    /// <summary>A dot on the window's taskbar button while a newer version is known.</summary>
+    private void MarkButton()
+    {
+        if (window == null || window.HasExited) { return; }
+        bool wanted = UpdateMark.Newer(state.Update, UpdateMark.Running()) != null;
+        if (!wanted && !dotShown) { return; }
+        try
+        {
+            if (updateDot == null) { updateDot = UpdateMark.IconOf(UpdateMark.Alone(SystemInformation.SmallIconSize.Width)); }
+            foreach (IntPtr hwnd in Taskbar.WindowsOf(window.Id))
+            {
+                Taskbar.SetOverlay(hwnd, wanted ? updateDot.Handle : IntPtr.Zero, wanted ? UpdateMark.Label : null);
+            }
+            dotShown = wanted;
+        }
+        catch (Exception) { } // the button stays as it was; the window itself says it too
     }
 
     private void OnState(Backend from, ShellState next)
@@ -329,6 +350,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
             if (quitting || from != backend) { return; }
             state = next;
             UpdateJumpList();
+            MarkButton();
             if (state.MenuBar && tray == null) { tray = new Tray(this, dataDir, Path.Combine(Path.GetDirectoryName(cli), "ui", "public", "logos"), smallIcon); }
             if (!state.MenuBar && tray != null)
             {
@@ -380,6 +402,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
             signalWait.Unregister(null);
             taskbarTimer.Dispose();
             if (tray != null) { tray.Dispose(); }
+            if (updateDot != null) { UpdateMark.Free(updateDot); }
             StopBackend();
             ui.Dispose();
         }

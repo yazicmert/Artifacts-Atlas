@@ -6196,12 +6196,11 @@ function hasShellMenu() {
 async function syncShellMenu() {
   if (!hasShellMenu()) return;
   try {
-    const update = uiState.update?.updateAvailable ? uiState.update.latestVersion : null;
     const scanning = uiState.scanningName || null;
-    const state = await apiRequest('/api/shell', 'POST', { scanning, update });
+    const state = await apiRequest('/api/shell', 'POST', { scanning });
     uiState.recentApps = state.recent;
     const quarantine = state.quarantineBytes > 0 ? formatBytes(state.quarantineBytes) : null;
-    await window.webkit?.messageHandlers?.atlasDock?.postMessage({ recent: state.recent.map((a) => a.name), scanning, update, quarantine });
+    await window.webkit?.messageHandlers?.atlasDock?.postMessage({ recent: state.recent.map((a) => a.name), scanning, update: state.update, quarantine });
   } catch {
     // The menus keep what they had; the next change tries again
   }
@@ -6466,6 +6465,7 @@ function openSettingsModal() {
     const when = document.getElementById('settings-update-when');
     if (when) when.textContent = update.enabled ? updateCheckedText(update) : '';
     renderUpdatePill();
+    syncShellMenu();
   };
   checkbox.addEventListener('change', async () => {
     try {

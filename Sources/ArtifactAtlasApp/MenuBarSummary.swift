@@ -35,6 +35,7 @@ final class MenuBarBridge: NSObject, WKScriptMessageHandlerWithReply {
 struct MenuBarSummaryContent: View {
     let dataDirectory: URL
     let dockMenu: DockMenuController
+    @ObservedObject var updateMark: UpdateMark
     @Environment(\.openWindow) private var openWindow
     @State private var summary: MenuSummary?
     @State private var readAt = Date()
@@ -43,10 +44,12 @@ struct MenuBarSummaryContent: View {
         MenuSummaryView(
             summary: summary,
             now: readAt,
+            update: updateMark.version,
             icon: { MenuSummaryPicture.image(for: $0, dataDirectory: dataDirectory) },
             onOpen: { target in
                 open()
                 if target == .quarantine { dockMenu.ask("quarantine") }
+                if target == .update { dockMenu.ask("update") }
             },
             onQuit: { NSApp.terminate(nil) }
         )
@@ -71,6 +74,40 @@ struct MenuBarSummaryContent: View {
     }
 }
 
+/// The newer version of Artifact Atlas that is known, for the mark on the app's icons. The backend
+/// finds it (src/platform/update-check.js) and the window says it; nothing here asks the network.
+/// It stays while no window is open, and is never this copy's own version or an older one.
+@MainActor
+final class UpdateMark: ObservableObject {
+    @Published private(set) var version: String?
+
+    /// What an earlier run found, until the window has said what is known now.
+    func start(from dataDirectory: URL) {
+        show(MenuSummary.load(from: dataDirectory)?.update)
+    }
+
+    /// Nil when there is none, or when the user turned the check off.
+    func show(_ found: String?) {
+        let running = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let newer = AppVersion.newer(found, than: running)
+        if newer != version { version = newer }
+        // Set each time: the Dock icon goes and comes back with the window
+        NSApp.dockTile.badgeLabel = newer == nil ? nil : "1"
+    }
+}
+
+/// The menu bar item's icon, with a dot while a newer version is known.
+@MainActor
+struct MenuBarLabel: View {
+    @ObservedObject var updateMark: UpdateMark
+
+    var body: some View {
+        let isMarked = updateMark.version != nil
+        Image(nsImage: MenuBarIcon.image(marked: isMarked))
+            .accessibilityLabel(MenuBarIcon.label(marked: isMarked))
+    }
+}
+
 enum AtlasWindows {
     static let mainID = "main"
 
@@ -78,43 +115,4 @@ enum AtlasWindows {
     @MainActor static var open: [NSWindow] {
         NSApp.windows.filter { ($0.isVisible || $0.isMiniaturized) && $0.canBecomeMain && !($0 is NSPanel) }
     }
-}
-
-/// The app's mark for the menu bar: one color, so macOS tints it for a light or dark bar.
-enum MenuBarIcon {
-    static let image: NSImage = {
-        // The favicon's geometry (site/favicon.svg), cropped to the mark: 45.5 x 45.5 units
-        let side: CGFloat = 16
-        let unit = side / 45.5
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
-            func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
-                NSPoint(x: (x - 10) * unit, y: (y - 9) * unit)
-            }
-            func disc(_ center: NSPoint, _ radius: CGFloat) -> NSBezierPath {
-                let r = radius * unit
-                return NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-            }
-            let hub = point(20.5, 42.5)
-            let recorded = point(33.5, 19)
-            let likely = point(46.5, 38.5)
-            NSColor.black.set()
-            for end in [recorded, likely] {
-                let link = NSBezierPath()
-                link.move(to: hub)
-                link.line(to: end)
-                link.lineWidth = 5 * unit
-                link.stroke()
-            }
-            disc(hub, 8.75).fill()
-            disc(recorded, 7.25).fill()
-            disc(likely, 7).fill()
-            // The hollow node: a file whose link is only likely
-            NSGraphicsContext.current?.compositingOperation = .destinationOut
-            disc(likely, 3).fill()
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = "Artifact Atlas"
-        return image
-    }()
 }

@@ -1,7 +1,8 @@
 /**
  * The numbers the summary in the Mac's menu bar and the Windows notification area shows (AGENTS.md: `src/graph/menu-summary.js`):
  * per scanned app its size at the last scans, what it had to remove, and what waits in the
- * Quarantine. Only app names, what their pictures are called (a bundle identifier, a copied icon's
+ * Quarantine; and the newer version of Artifact Atlas the last check found, for the mark on the
+ * icon. Only app names, what their pictures are called (a bundle identifier, a copied icon's
  * file name, a shipped logo's name), dates and numbers: anyone may see the menu bar, so never a
  * prompt, a session title, a project or a path. The app only reads the file; it scans nothing.
  *
@@ -11,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pruneMenuIcons } from '../discovery/menu-icons.js';
+import { parseVersion } from '../platform/update-check.js';
 
 export const MENU_SUMMARY_FILE = 'menu-summary.json';
 const MAX_APPS = 6;
@@ -22,8 +24,9 @@ const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+$/;
  * @param {object} quarantine the Quarantine's totals (quarantineOverview)
  * @param {(app: object) => {icon: string|null, logo: string|null}} [options.picture] a listed app's
  *   picture: a file in `menu-icons/`, or the name of a logo the app ships
+ * @param {string|null} [options.update] the newer version the update check found, if any
  */
-export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture = null } = {}) {
+export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture = null, update = null } = {}) {
   const rows = apps
     .map((app) => {
       const { name, bundleId, summaries } = app;
@@ -54,6 +57,7 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
   return {
     version: 1,
     updatedAt: new Date(now).toISOString(),
+    update: versionOf(update),
     apps: rows.slice(0, MAX_APPS).map(({ app, ...row }) => ({ ...row, icon: null, logo: null, ...(picture ? picture(app) : {}) })),
     moreApps: Math.max(0, rows.length - MAX_APPS),
     removable: {
@@ -72,14 +76,40 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
   };
 }
 
+/** A version as "1.2.3", or null for anything else. */
+const versionOf = (value) => parseVersion(value)?.join('.') || null;
+
 /** Written beside and then renamed, so the menu never reads half a file. */
-export function writeMenuSummary(dir, summary) {
+function replaceFile(dir, summary) {
   const file = path.join(dir, MENU_SUMMARY_FILE);
   const temporary = `${file}.${process.pid}.tmp`;
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(temporary, JSON.stringify(summary), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(temporary, file);
+}
+
+export function writeMenuSummary(dir, summary) {
+  replaceFile(dir, summary);
   pruneMenuIcons(dir, summary.apps.map((a) => a.icon));
+}
+
+function readMenuSummary(dir) {
+  try {
+    const summary = JSON.parse(fs.readFileSync(path.join(dir, MENU_SUMMARY_FILE), 'utf8'));
+    return summary?.version === 1 ? summary : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The newer version an earlier run of the app found, or null. */
+export const readMenuUpdate = (dir) => versionOf(readMenuSummary(dir)?.update);
+
+/** Changes only the version in a file that is there: the sizes and dates stay as they were. */
+export function keepMenuUpdate(dir, update) {
+  const summary = readMenuSummary(dir);
+  if (!summary || versionOf(summary.update) === versionOf(update)) return;
+  replaceFile(dir, { ...summary, update: versionOf(update) });
 }
 
 export function removeMenuSummary(dir) {

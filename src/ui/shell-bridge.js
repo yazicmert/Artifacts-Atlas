@@ -1,9 +1,9 @@
 /**
  * What the app's icon offers outside its window: the Dock menu on a Mac, the taskbar's jump list
- * and the notification area on Windows. The window says what there is to show (app names, whether
- * a scan runs, a new version), and an item the user chose comes back to the window as one of a
- * few known actions; the window then does it the way its own buttons do, with every question they
- * ask. Nothing here scans, moves or deletes.
+ * and the notification area on Windows. It says what there is to show (app names, whether a scan
+ * runs, a new version the last check found, which also puts a mark on the icon), and an item the
+ * user chose comes back to the window as one of a few known actions; the window then does it the
+ * way its own buttons do, with every question they ask. Nothing here scans, moves or deletes.
  *
  * On a Mac the app hosts the window and talks to it directly. On Windows the window belongs to a
  * browser, so ArtifactAtlas.exe reads the state from the backend's output and writes actions to
