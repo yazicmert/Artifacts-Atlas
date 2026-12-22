@@ -56,6 +56,7 @@
 - [x] A problem report written in Help, read in full before it opens as a GitHub issue in the user's own browser.
 - [x] The Network view: which files each prompt looked at and changed, with the files commands changed as Claude Code lists them, and the later prompts that came back.
 - [x] The path of a prompt in the Network view: its steps in order, the files it returned to, and the piece of work it belongs to.
+- [x] The story of files several apps changed, told down the page: who took over what from whom, with which prompt, and what came of it.
 - [x] Several apps in the Network view: the files they both changed, a file's story across them, and another app's prompts when the user allows them.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).

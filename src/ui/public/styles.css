@@ -3372,7 +3372,7 @@ button.viz-ranked-row {
   bottom: -6px;
   border-left: 1px solid var(--line);
 }
-.net-dot { position: relative; flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; border: 1.5px solid var(--ink-3); background: var(--bg); }
+.net-dot { position: relative; flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; border: 1.5px solid var(--ink-3); background: var(--surface); }
 .is-change > .net-dot { border-color: var(--series-1); background: var(--series-1); }
 .is-test > .net-dot,
 .is-build > .net-dot,
@@ -3388,12 +3388,68 @@ button.viz-ranked-row {
 .net-work { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .net-work .is-current { border-color: var(--series-1); }
 /* Several apps in one network */
-.net-meets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.net-meet { font: inherit; font-size: 12px; color: var(--ink); cursor: pointer; }
-.net-meet:hover { border-color: var(--ink-3); }
-.net-meet[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
-.net-meet .insight-num { margin-left: 4px; color: var(--ink-2); }
-.net-meet[aria-pressed="true"] .insight-num { color: inherit; }
+/* Several apps: a story down the page, each app in its lane */
+.net-views { display: inline-flex; gap: 2px; margin-bottom: 18px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; }
+.net-views button { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer; }
+.net-views button:hover { color: var(--ink); }
+.net-views button[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+.net-river { --step: 40px; position: relative; margin-top: 22px; }
+.net-river ol { list-style: none; margin: 0; padding: 0; }
+.net-river.is-cut { margin-top: 64px; }
+.net-scene { position: relative; padding: 0 0 34px calc(var(--lanes) * var(--step) + 14px); }
+.net-node {
+  position: absolute;
+  left: calc(var(--lane) * var(--step));
+  top: -5px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid var(--lane-ink);
+  border-radius: 50%;
+  background: var(--surface);
+}
+.net-node.is-hollow { border-style: dashed; }
+.net-scene-body { max-width: 620px; min-width: 0; }
+.net-scene-app { margin: 0 0 3px; font-size: 13px; font-weight: 600; }
+.net-scene-app .net-meta { margin-left: 4px; font-weight: 400; }
+.net-scene-what { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink-2); overflow-wrap: anywhere; }
+.net-inline { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 3px; cursor: pointer; }
+.net-inline:hover { text-decoration-color: currentColor; }
+.net-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15.5px;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.net-quote:hover { text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 4px; }
+.net-quote.is-unread { font-size: 13px; color: var(--ink-2); }
+.net-views button:focus-visible,
+.net-inline:focus-visible,
+.net-quote:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; border-radius: 3px; }
+.net-scene .net-looks { margin-top: 8px; }
+.net-scene .net-scene-note { display: block; margin: 8px 0 0; white-space: normal; }
+.net-scene .net-row { margin-top: 6px; }
+.net-scene .net-row .net-meta { white-space: normal; }
+.net-scene .net-row .net-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
+.net-lane { fill: none; stroke-width: 2; opacity: 0.3; }
+.net-band { fill: none; stroke-linecap: butt; }
+.net-follow { max-width: 640px; margin: 6px 0 18px; }
+.net-turns { display: grid; grid-template-columns: minmax(0, 1fr) auto 92px; align-items: center; gap: 12px; margin-bottom: 4px; }
+.net-turns > .net-meta { text-align: right; white-space: normal; }
+.net-turn-marks { display: inline-flex; align-items: center; gap: 3px; }
+.net-turn-marks > span:not(.net-meta) { display: inline-flex; border-bottom: 2px solid var(--lane-ink); }
 .net-meet-none { margin-bottom: 12px; }
 .net-text.is-unread { color: var(--ink-2); }
 .net-link.is-other { stroke: var(--series-2); }
@@ -3405,6 +3461,10 @@ button.viz-ranked-row {
 .net-chapter-app { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .net-app-mark { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
 .net-app-mark .app-logo { width: 16px; height: 16px; }
+.net-app-mark { position: relative; }
+.net-app-mark img { width: 20px; height: 20px; object-fit: contain; }
+.net-app-mark:not(.has-image) img { position: absolute; opacity: 0; }
+.net-app-mark.has-image > :not(img) { display: none; }
 .net-chapter .net-parts { padding-left: 5px; }
 .net-chapter .net-part-body { flex: 1; }
 .net-chapter .net-row { width: 100%; max-width: 640px; }
@@ -3427,6 +3487,9 @@ button.viz-ranked-row {
 @container (max-width: 640px) {
   .net-overview { column-gap: 48px; padding-left: 24px; }
   .net-focus { grid-template-columns: minmax(0, 1fr); row-gap: 14px; }
+  .net-river { --step: 32px; }
+  .net-turns { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .net-turns > .net-meta { grid-column: 1 / -1; text-align: left; }
 }
 #network-body { container-type: inline-size; }
 @media (prefers-reduced-motion: reduce) {

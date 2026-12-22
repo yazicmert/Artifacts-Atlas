@@ -4567,10 +4567,18 @@ async function renderWrappedView() {
   animateWrappedFigures(body);
 }
 
-/* An app's mark by its name alone, for headings that name several apps */
-function appMark(name) {
+/* An app's mark where several are named: the icon of the user's own copy (an installed app, or the
+   extension of the scanned editor), over a logo or a glyph until it has loaded */
+// Codex runs inside the ChatGPT desktop app
+const NETWORK_BUNDLES = { codex: 'com.openai.codex' };
+const loadedMarks = new Set();
+function appMark({ key, name }) {
+  const own = uiState.activeState?.application;
+  const listed = (uiState.bootstrap?.availableBundles || []).filter((b) => b.bundlePath && !b.dataOnly && !b.isDemoFixture);
+  const bundle = own?.name === name && listed.some((b) => b.bundlePath === own.bundlePath) ? own : listed.find((b) => b.name === name || (NETWORK_BUNDLES[key] && b.bundleId === NETWORK_BUNDLES[key]));
+  const src = extensionIconUrl(key) || (bundle ? appIconUrl(bundle.bundlePath) : null);
   const logo = Icons.logoForApp({ name });
-  return `<span class="net-app-mark" aria-hidden="true">${logo ? `<i class="app-logo" style="-webkit-mask-image:url(/logos/${logo}.svg);mask-image:url(/logos/${logo}.svg)"></i>` : iconSvg(Icons.forApp({ name }), 14)}</span>`;
+  return `<span class="net-app-mark${loadedMarks.has(src) ? ' has-image' : ''}" aria-hidden="true">${src ? `<img src="${escapeHtml(src)}" alt="" />` : ''}${logo ? `<i class="app-logo" style="-webkit-mask-image:url(/logos/${logo}.svg);mask-image:url(/logos/${logo}.svg)"></i>` : iconSvg(Icons.forApp({ name }), 14)}</span>`;
 }
 
 /* Other apps in the same projects: adding one shows where it changed the same files; its prompts
@@ -4612,7 +4620,17 @@ async function renderNetworkView() {
   if (uiState.networkDays) params.set('days', uiState.networkDays);
   if (uiState.networkProject) params.set('project', uiState.networkProject);
   const ticket = (uiState.networkTicket = (uiState.networkTicket || 0) + 1);
-  networkView ||= createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark });
+  if (!networkView) {
+    networkView = createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark });
+    // A mark's own icon replaces the logo once it has loaded, and goes when there is none
+    body.addEventListener('load', (e) => {
+      const mark = e.target.closest?.('.net-app-mark');
+      if (!mark) return;
+      loadedMarks.add(e.target.getAttribute('src'));
+      mark.classList.add('has-image');
+    }, true);
+    body.addEventListener('error', (e) => e.target.closest?.('.net-app-mark') && e.target.remove(), true);
+  }
   networkView.clear();
   body.innerHTML = '<p class="insight-quiet">Reading the session records…</p>';
   let net;

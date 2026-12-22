@@ -15,16 +15,21 @@ const PATH_ROWS = 14;
 const PATH_FILES = 6;
 const WORK_ROWS = 8;
 const STORY_ROWS = 24;
+const STORY_SCENES = 12;
+const STORY_FILES = 6;
+/** Behind another app's stretch, an app goes on with its own only this soon. */
+const STRETCH_GAP = 6 * 3600000;
+/** Lanes with a color of their own; the icon and the name say which app it is. */
+const LANE_COLORS = 6;
 const RUN_WORDS = { test: ['ran tests', 'tests'], build: ['ran a build', 'a build'], check: ['ran a code check', 'a code check'] };
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The prompts of a page and the files they share it with, in an order that crosses few links. */
-export function networkPage(net, page = 0, only = null) {
-  // Newest on top; a prompt that only touched hubs has no link to draw. With `only`, the files
-  // some apps meet in: those and the prompts that changed them
+export function networkPage(net, page = 0) {
+  // Newest on top; a prompt that only touched hubs has no link to draw
   // (in a small project every file can be one: then they are what there is to draw)
-  const hubsDrawn = !only && !net.prompts.some((p) => p.files.some((f) => !net.files[f.file].hub));
-  const draws = (f) => hubsDrawn || (only ? only.has(f.file) && f.changed : !net.files[f.file].hub);
+  const hubsDrawn = !net.prompts.some((p) => p.files.some((f) => !net.files[f.file].hub));
+  const draws = (f) => hubsDrawn || !net.files[f.file].hub;
   const drawn = net.prompts.map((p, i) => i).filter((i) => net.prompts[i].files.some(draws)).reverse();
   const prompts = drawn.slice(page * PROMPTS_PER_PAGE, (page + 1) * PROMPTS_PER_PAGE);
   const row = new Map(prompts.map((p, r) => [p, r]));
@@ -41,7 +46,7 @@ export function networkPage(net, page = 0, only = null) {
   // Those that join prompts first, then those that were changed
   const ranked = [...touched].sort((a, b) => b[1].links - a[1].links || b[1].changed - a[1].changed || a[0] - b[0]);
   const files = ranked.slice(0, FILES_PER_PAGE).sort((a, b) => a[1].rows / a[1].links - b[1].rows / b[1].links || a[0] - b[0]).map(([f]) => f);
-  return { prompts, files, moreFiles: ranked.length - files.length, hubsDrawn, onlyHubs: only ? 0 : net.prompts.filter((p) => p.files.length).length - drawn.length, pages: Math.max(1, Math.ceil(drawn.length / PROMPTS_PER_PAGE)) };
+  return { prompts, files, moreFiles: ranked.length - files.length, hubsDrawn, onlyHubs: net.prompts.filter((p) => p.files.length).length - drawn.length, pages: Math.max(1, Math.ceil(drawn.length / PROMPTS_PER_PAGE)) };
 }
 
 /** What a prompt built on, and which later ones came back to what it left. */
@@ -89,6 +94,89 @@ export function fileStory(net, file) {
     chapters.at(-1).entries.push(e);
   }
   return { chapters, undated, several, count: entries.length };
+}
+
+/**
+ * The story of the files several apps changed: stretches of work by one app (`scenes`), oldest
+ * first, and what each took over from another. A prompt joins its app's last stretch unless
+ * another app changed one of its files since that began; behind another app's stretch, only
+ * within a few hours. A prompt whose time is not recorded has no place in it (`undated`).
+ */
+export function projectStory(net) {
+  const shared = new Set(net.meetings.flatMap((m) => m.files));
+  const undated = [];
+  const entries = [];
+  net.prompts.forEach((p, prompt) => {
+    const links = p.files.filter((f) => f.changed && shared.has(f.file));
+    const tried = (p.tried || []).filter((t) => shared.has(t.file));
+    if (!links.length && !tried.length) return;
+    const times = links.map((l) => l.at).filter((t) => t !== null);
+    const e = { prompt, app: p.app, links, tried, at: times.length ? Math.min(...times) : links.length || !p.timed ? null : p.time };
+    (e.at === null ? undated : entries).push(e);
+  });
+  entries.sort((a, b) => a.at - b.at || a.prompt - b.prompt);
+  const scenes = [];
+  const changes = new Map();
+  const passes = new Map();
+  for (const [n, e] of entries.entries()) {
+    const files = [...e.links.map((l) => l.file), ...e.tried.map((t) => t.file)];
+    const project = net.prompts[e.prompt].project;
+    let scene = scenes.findLast((s) => s.app === e.app && s.project === project);
+    const since = scene && files.some((f) => (changes.get(f) || []).some((c) => c.app !== e.app && c.n > scene.n));
+    if (!scene || since || (scene !== scenes.at(-1) && e.at - scene.to > STRETCH_GAP)) {
+      scene = { app: e.app, project, n, from: e.at, to: e.at, entries: [], files: [], took: [], gap: null };
+      scenes.push(scene);
+    }
+    const k = scenes.indexOf(scene);
+    scene.entries.push(e);
+    for (const l of e.links) {
+      const at = l.at ?? e.at;
+      scene.to = Math.max(scene.to, at);
+      const before = changes.get(l.file) || changes.set(l.file, []).get(l.file);
+      const last = before.at(-1);
+      if (last && last.app !== e.app) {
+        const took = scene.took.find((t) => t.scene === last.scene) || scene.took[scene.took.push({ scene: last.scene, app: last.app, files: [] }) - 1];
+        took.files.push(l.file);
+        scene.gap ??= Math.max(0, at - last.at);
+        passes.set(l.file, (passes.get(l.file) || 0) + 1);
+      }
+      before.push({ app: e.app, scene: k, n, at });
+      if (!scene.files.includes(l.file)) scene.files.push(l.file);
+    }
+  }
+  // The files to follow: those that passed most, each with the apps in the order they had it
+  const files = [...shared]
+    .map((file) => ({ file, passes: passes.get(file) || 0, turns: (changes.get(file) || []).map((c) => c.app).filter((a, i, all) => a !== all[i - 1]) }))
+    .sort((a, b) => b.passes - a.passes || a.file - b.file);
+  return { scenes, undated, files, count: net.meetings.reduce((sum, m) => sum + m.count, 0), passes: scenes.filter((x) => x.took.length).length };
+}
+
+/** What a stretch of work came to, in words. */
+export function sceneNote(net, scene) {
+  const links = scene.entries.flatMap((e) => e.links);
+  const lines = links.every((l) => l.lines) ? links.reduce((n, l) => n + l.lines, 0) : 0;
+  const tries = scene.entries.reduce((n, e) => n + e.tried.reduce((m, t) => m + t.n, 0), 0);
+  const last = scene.entries.at(-1);
+  const p = net.prompts[last.prompt];
+  const own = new Set(last.links.map((l) => l.file));
+  const at = p.path.parts.findLastIndex((x) => x.kind === 'change' && x.files.some((f) => own.has(f)));
+  const run = at < 0 ? null : p.path.parts.slice(at + 1).findLast((x) => RUN_WORDS[x.kind]) || null;
+  const fixes = scene.entries.slice(1).filter((e) => net.prompts[e.prompt].correction).length;
+  return [
+    lines ? `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'} changed` : '',
+    links.length && links.every((l) => l.likely) ? 'likely' : '',
+    !tries ? '' : tries === 1 ? 'one try to change a file ended with an error' : `${tries} tries to change a file ended with an error`,
+    fixes ? `${fixes} ${fixes === 1 ? 'prompt seems a correction' : 'prompts seem corrections'}` : '',
+    run ? (run.failed ? `${RUN_WORDS[run.kind][1]} at the end ended with an error` : `${RUN_WORDS[run.kind][0]} at the end`) : '',
+    p.interrupted ? 'you stopped it' : ''
+  ].filter(Boolean).join(' · ');
+}
+
+/** How long after, in words. */
+export function laterText(ms) {
+  const min = Math.round(ms / 60000);
+  const [n, unit] = min < 60 ? [min, 'minute'] : min < 60 * 36 ? [Math.round(min / 60), 'hour'] : [Math.round(min / 1440), 'day'];
+  return n < 1 ? 'right after' : `${n} ${unit}${n === 1 ? '' : 's'} later`;
 }
 
 /** What a prompt did to the file, in words. */
@@ -173,8 +261,13 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   let focus = null;
   // Every row of an opened prompt or file, not only the first of each side
   let whole = false;
-  // The files some apps meet in, when picked: a place in net.meetings
-  let meeting = null;
+  // With files several apps changed, their story comes first; every prompt is a click away
+  let story = null;
+  let view = 'prompts';
+  let allScenes = false;
+  let allFiles = false;
+  // Where the page stood when a row was opened, to come back to
+  let stood = 0;
   const plural = pluralize;
   const day = (t) => (t === null ? '' : new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
   const many = () => new Set(net.prompts.map((p) => p.project)).size > 1;
@@ -214,31 +307,85 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   const showAll = (hidden) => (hidden > 0 ? `<button type="button" class="chip-btn net-all" data-all>Show ${hidden.toLocaleString('en-US')} More</button>` : '');
 
   function overviewHtml() {
-    const picked = meeting === null ? null : net.meetings[meeting];
-    const p = networkPage(net, page, picked ? new Set(picked.files) : null);
+    const p = networkPage(net, page);
     const hubs = net.files.map((f, i) => [f, i]).filter(([f]) => f.hub).sort((a, b) => b[0].changedBy - a[0].changedBy);
     const n = net.numbers;
     const pager = p.pages > 1
       ? `<div class="net-pager"><button type="button" class="chip-btn" data-page="${page + 1}"${page + 1 >= p.pages ? ' disabled' : ''}>Earlier Prompts</button><span class="net-meta">${page + 1} of ${p.pages}</span><button type="button" class="chip-btn" data-page="${page - 1}"${page === 0 ? ' disabled' : ''}>Later Prompts</button></div>`
       : '';
     const crossed = net.steps.some((s) => s.changed.length && net.prompts[s.from].app !== net.prompts[s.to].app && p.prompts.includes(s.from) && p.prompts.includes(s.to));
-    return `${meetingsHtml()}<p class="net-summary">${picked ? `${plural(picked.count, 'file')} that ${escapeHtml(andList(picked.apps.map((a) => net.apps[a].name)))} ${picked.apps.length > 2 ? 'all' : 'both'} changed. Open ${picked.count === 1 ? 'it' : 'one'} to read its story.</p>` : `${n.changing.toLocaleString('en-US')} of ${plural(n.prompts, 'prompt')} changed files, ${plural(n.filesChanged, 'file')} in all.${n.cameBack ? ` ${n.cameBack.toLocaleString('en-US')} came back to a file an earlier prompt had changed.` : ''}</p>`}
+    return `${severalApps() && !net.meetings.length ? `<p class="insight-quiet net-meet-none">No file here was changed by more than one of ${escapeHtml(andList(net.apps.map((a) => a.name)))}.</p>` : ''}<p class="net-summary">${n.changing.toLocaleString('en-US')} of ${plural(n.prompts, 'prompt')} changed files, ${plural(n.filesChanged, 'file')} in all.${n.cameBack ? ` ${n.cameBack.toLocaleString('en-US')} came back to a file an earlier prompt had changed.` : ''}</p>
       <div class="net-stage net-overview" data-stage="overview">
         <svg class="net-links" aria-hidden="true"></svg>
         <div class="net-column"><h3 class="net-column-title">Prompts, newest first</h3>${p.prompts.map((i) => promptRow(i)).join('')}</div>
         ${column('Files', p.files.map((i) => fileRow(i)), p.moreFiles, 'No file that is not a hub.')}
       </div>
       ${legendHtml(true, crossed)}${pager}
-      ${hubs.length && !picked && !p.hubsDrawn ? `<section class="net-hubs"><h3 class="net-column-title">Files most work passes through</h3><p class="insight-quiet">Changed by a fifth of the prompts or more. They would join everything with everything, so they are not drawn above.${p.onlyHubs ? ` ${plural(p.onlyHubs, 'prompt')} touched only these.` : ''}</p><div class="word-chips">${hubs.map(([f, i]) => `<button type="button" class="word-chip net-hub" data-file="${i}">${escapeHtml(f.name)} <span class="insight-num">${f.changedBy}</span></button>`).join('')}</div></section>` : ''}
+      ${hubs.length && !p.hubsDrawn ? `<section class="net-hubs"><h3 class="net-column-title">Files most work passes through</h3><p class="insight-quiet">Changed by a fifth of the prompts or more. They would join everything with everything, so they are not drawn above.${p.onlyHubs ? ` ${plural(p.onlyHubs, 'prompt')} touched only these.` : ''}</p><div class="word-chips">${hubs.map(([f, i]) => `<button type="button" class="word-chip net-hub" data-file="${i}">${escapeHtml(f.name)} <span class="insight-num">${f.changedBy}</span></button>`).join('')}</div></section>` : ''}
       ${likelyHtml()}${n.notShown ? `<p class="insight-quiet">The latest ${n.shown.toLocaleString('en-US')} prompts with files; ${n.notShown.toLocaleString('en-US')} earlier ones are only in the numbers.</p>` : ''}`;
   }
 
-  /** One line: where the apps meet. Every file more than one of them changed is in one of these. */
-  function meetingsHtml() {
-    if (!severalApps()) return '';
-    if (!net.meetings.length) return `<p class="insight-quiet net-meet-none">No file here was changed by more than one of ${escapeHtml(andList(net.apps.map((a) => a.name)))}.</p>`;
-    const chip = (key, label, count) => `<button type="button" class="word-chip net-meet" data-meeting="${key}" aria-pressed="${String(meeting ?? 'all') === String(key)}">${escapeHtml(label)}${count === null ? '' : ` <span class="insight-num">${plural(count, 'file')}</span>`}</button>`;
-    return `<div class="net-meets" role="group" aria-label="Files more than one app changed">${chip('all', 'All prompts', null)}${net.meetings.map((m, k) => chip(k, appNames(m.apps), m.count)).join('')}</div>`;
+  const base = (i) => splitName(net.files[i].name).base;
+  const fileLink = (i) => `<button type="button" class="net-inline" data-file="${i}" title="${escapeHtml(net.files[i].name)}">${escapeHtml(base(i))}</button>`;
+  const fileList = (list) => {
+    const shown = list.length > 3 ? list.slice(0, 2) : list;
+    return andList([...shown.map(fileLink), ...(list.length > shown.length ? [`${list.length - shown.length} more`] : [])]);
+  };
+  /** The apps as lanes, in the order they come in. */
+  const lanesOf = (list) => {
+    const lanes = [...new Set(list.map((x) => x.app))];
+    return { count: lanes.length, at: (app) => lanes.indexOf(app) };
+  };
+  // By the app, not by its place in this story: the same color wherever it is
+  const appInk = (k) => (k < LANE_COLORS ? `var(--series-${k + 1})` : 'var(--ink-3)');
+  /** One stretch on the river: the app's mark in its lane, and what it did beside it. */
+  const sceneHtml = (lanes, app, key, body, hollow = false) =>
+    `<li class="net-scene" data-scene="${key}" data-app="${app}" style="--lane:${lanes.at(app)};--lane-ink:${appInk(app)}"><span class="net-node${hollow ? ' is-hollow' : ''}">${appMark(net.apps[app])}</span><div class="net-scene-body">${body}</div></li>`;
+  const riverHtml = (lanes, items, cut = false) => `<div class="net-river${cut ? ' is-cut' : ''}" style="--lanes:${lanes.count}"><svg class="net-links" aria-hidden="true"></svg><ol>${items.join('')}</ol></div>`;
+  const days = (from, to) => (day(from) === day(to) ? day(from) : `${day(from)} – ${day(to)}`);
+
+  const viewsHtml = () => `<div class="net-views" role="group" aria-label="What to show">${[['story', 'Story'], ['prompts', 'Every Prompt']].map(([k, label]) => `<button type="button" data-view="${k}" aria-pressed="${view === k}">${label}</button>`).join('')}</div>`;
+
+  /** The files several apps changed, told from the first change to the last. */
+  function storyHtml() {
+    const { scenes, undated, files, count, passes } = story;
+    const lanes = lanesOf(scenes);
+    const skip = allScenes ? 0 : Math.max(0, scenes.length - STORY_SCENES);
+    const items = scenes.slice(skip).map((scene, n) => {
+      const name = net.apps[scene.app].name;
+      const took = [...new Set(scene.took.map((t) => t.app))].map((a) => `${fileList(scene.took.filter((t) => t.app === a).flatMap((t) => t.files))} from ${escapeHtml(net.apps[a].name)}`);
+      // One wait can be told; several files taken at several times have no single one
+      const wait = scene.took.length === 1 && scene.took[0].files.length === 1 ? `, ${laterText(scene.gap)}` : '';
+      const passed = new Set(scene.took.flatMap((t) => t.files));
+      const own = scene.files.filter((f) => !passed.has(f));
+      const tried = [...new Set(scene.entries.flatMap((e) => e.tried.map((t) => t.file)))];
+      const what = !scene.files.length ? `Tried to change ${fileList(tried)}.`
+        : took.length ? `Took over ${took.join(took.length > 2 ? '; ' : ' and ')}${wait}.${own.length ? ` Also changed ${own.length > 2 ? `${own.length} other files` : fileList(own)}.` : ''}`
+          : `${skip + n === 0 ? 'Began with' : 'Changed'} ${fileList(own)}.`;
+      const [first, ...rest] = scene.entries;
+      const p = net.prompts[first.prompt];
+      const quote = `<button type="button" class="net-quote${p.unread ? ' is-unread' : ''}" data-prompt="${first.prompt}">${p.unread ? 'What you asked it is not shown' : escapeHtml(p.text)}</button>`;
+      const note = sceneNote(net, scene);
+      return sceneHtml(lanes, scene.app, skip + n, `<h3 class="net-scene-app">${escapeHtml(name)} <span class="net-meta">${escapeHtml([days(scene.from, scene.to), many() ? scene.project : ''].filter(Boolean).join(' · '))}</span></h3>
+        <p class="net-scene-what">${what}</p>${quote}
+        ${rest.length ? `<details class="net-looks"><summary>${plural(rest.length, 'more prompt')}</summary>${rest.map((e) => promptRow(e.prompt, { app: false })).join('')}</details>` : ''}
+        ${note ? `<p class="net-meta net-scene-note">${escapeHtml(note)}</p>` : ''}`, !scene.files.length);
+    });
+    const most = files[0];
+    const lead = [
+      `${plural(count, 'file')} here ${count === 1 ? 'was' : 'were'} changed by more than one app.`,
+      passes ? `The work passed between them ${passes === 1 ? 'once' : passes === 2 ? 'twice' : `${passes} times`}${most.passes > 2 && files.length > 1 ? `, and ${fileLink(most.file)} the most, ${most.passes} times` : ''}.` : ''
+    ].filter(Boolean).join(' ');
+    const rows = allFiles ? files : files.slice(0, STORY_FILES);
+    return `<p class="net-summary">${lead}</p>
+      ${skip ? `<button type="button" class="chip-btn net-all" data-scenes>Show ${skip.toLocaleString('en-US')} Earlier</button>` : ''}
+      ${items.length ? riverHtml(lanes, items, skip > 0) : ''}
+      ${undated.length ? `<details class="net-looks"><summary>${plural(undated.length, 'prompt')} without a recorded time</summary>${undated.map((e) => promptRow(e.prompt)).join('')}</details>` : ''}
+      <section class="net-follow"><h3 class="net-column-title">Follow one file</h3>${rows.map(({ file, passes: n, turns }) => {
+        const shown = turns.slice(-7);
+        return `<button type="button" class="net-row net-turns" data-file="${file}" title="${escapeHtml(net.files[file].name)}"><span class="net-name">${escapeHtml(base(file))}</span><span class="net-turn-marks" aria-hidden="true">${turns.length > shown.length ? '<span class="net-meta">…</span>' : ''}${shown.map((a) => `<span style="--lane-ink:${appInk(a)}">${appMark(net.apps[a])}</span>`).join('')}</span><span class="net-meta">${escapeHtml(n ? `passed ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}` : andList(net.files[file].apps.map((a) => net.apps[a].name)))}</span></button>`;
+      }).join('')}${files.length > rows.length ? `<button type="button" class="chip-btn net-all" data-files>Show ${files.length - rows.length} More</button>` : ''}</section>
+      <p class="insight-quiet net-story-note">From the apps' own records. What you or another program changed in between is not in them.</p>${likelyHtml()}`;
   }
   const likelyHtml = () => {
     const names = net.apps.filter((a) => a.likely).map((a) => a.name);
@@ -354,14 +501,18 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     let skip = whole ? 0 : Math.max(0, story.count - story.undated.length - STORY_ROWS);
     const hidden = skip;
     const row = (e, app = false) => `<li class="net-part ${e.link ? 'is-change' : 'has-failed'}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body">${promptRow(e.prompt, { note: storyNote(net, e), app, when: !app })}</div></li>`;
+    const lanes = lanesOf(story.chapters);
     const chapters = story.chapters
-      .map((c) => {
+      .map((c, k) => {
         const rows = c.entries.slice(skip);
         skip = Math.max(0, skip - c.entries.length);
         if (!rows.length) return '';
-        return `<section class="net-chapter">${severalApps() ? `<h3 class="net-chapter-app">${appMark(net.apps[c.app].name)}${escapeHtml(net.apps[c.app].name)}</h3>` : ''}<ol class="net-parts">${rows.map(row).join('')}</ol></section>`;
+        if (story.several) {
+          return sceneHtml(lanes, c.app, k, `<h3 class="net-scene-app">${escapeHtml(net.apps[c.app].name)}</h3>${rows.map((e) => promptRow(e.prompt, { note: storyNote(net, e), app: false })).join('')}`, !c.entries.some((e) => e.link));
+        }
+        return `<section class="net-chapter">${severalApps() ? `<h3 class="net-chapter-app">${appMark(net.apps[c.app])}${escapeHtml(net.apps[c.app].name)}</h3>` : ''}<ol class="net-parts">${rows.map(row).join('')}</ol></section>`;
       })
-      .join('');
+      .filter(Boolean);
     const counts = net.apps.map((a, k) => [a.name, [...story.chapters.flatMap((c) => c.entries), ...story.undated].filter((e) => e.app === k && e.link).length, a]).filter(([, n]) => n);
     const total = counts.reduce((n, c) => n + c[1], 0);
     const passed = story.chapters.length - 1;
@@ -370,7 +521,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
       : total ? `${plural(total, 'prompt')} changed it.` : 'No prompt changed it.';
     return `${head}<p class="net-summary">${escapeHtml(sum)}</p>
       ${hidden ? `<button type="button" class="chip-btn net-all" data-all>Show ${hidden.toLocaleString('en-US')} Earlier</button>` : ''}
-      <div class="net-story">${chapters}</div>
+      <div class="net-story">${story.several ? riverHtml(lanes, chapters) : chapters.join('')}</div>
       ${story.undated.length ? `<section class="net-chapter"><h3 class="net-column-title">When is not recorded</h3><ol class="net-parts">${story.undated.map((e) => row(e, true).replace('<li class="net-part', '<li class="net-part is-undated')).join('')}</ol></section>` : ''}
       ${f.gone ? '<p class="net-more">The file is not there any more.</p>' : ''}
       <p class="insight-quiet net-story-note">From the apps' own records. What you or another program changed in between is not in them.</p>
@@ -397,8 +548,47 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     }
   }
 
+  /**
+   * The river: each app's lane, and from the stretch that had a file to the one that took it
+   * over, a band that crosses to its lane. The more files, the wider.
+   */
+  function drawRiver() {
+    const box = root.querySelector('.net-river');
+    if (!box || box.offsetParent === null) return;
+    const svg = box.querySelector('.net-links');
+    const at = box.getBoundingClientRect();
+    svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
+    const nodes = new Map([...box.querySelectorAll('.net-scene')].map((el) => {
+      const r = el.querySelector('.net-node').getBoundingClientRect();
+      return [Number(el.dataset.scene), { app: Number(el.dataset.app), x: r.left + r.width / 2 - at.left, y: r.top + r.height / 2 - at.top }];
+    }));
+    const all = [...nodes.values()];
+    const laneX = new Map(all.map((n) => [n.app, n.x]));
+    const links = focus
+      ? [...nodes.keys()].slice(1).map((k) => ({ from: k - 1, to: k, app: nodes.get(k - 1)?.app, n: 1 }))
+      : [...nodes.keys()].flatMap((k) => story.scenes[k].took.map((t) => ({ from: t.scene, to: k, app: t.app, n: t.files.length })));
+    const parts = [];
+    const ends = new Map([...laneX.keys()].map((app) => [app, all.filter((n) => n.app === app).map((n) => n.y)]));
+    links.forEach(({ from, to, app, n }, k) => {
+      const b = nodes.get(to);
+      // Straight from the stretch before it, the band runs all the way down: that is the thread
+      // to follow. From further up only the crossing is drawn, out of the other app's lane
+      const a = nodes.get(from) || { x: laneX.get(app) ?? b.x, y: b.y - 76 };
+      const turn = Math.max(a.y, b.y - 76);
+      const top = from === to - 1 ? a.y : turn;
+      const mid = (turn + b.y) / 2;
+      // A crossing leaves its app's lane: the lane reaches it, and it grows out of the lane
+      ends.get(app)?.push(turn);
+      const grow = from === to - 1 ? '' : `<stop offset="0" style="stop-color:${appInk(app)};stop-opacity:0.3"/>`;
+      parts.push(`<linearGradient id="net-band-${k}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${turn}" y2="${b.y}">${grow}<stop offset="0.15" style="stop-color:${appInk(app)}"/><stop offset="0.85" style="stop-color:${appInk(b.app)}"/></linearGradient><path class="net-band" stroke="url(#net-band-${k})" stroke-width="${Math.min(12, 3 + (n - 1) * 1.5)}" d="M${a.x} ${top}V${turn}C${a.x} ${mid} ${b.x} ${mid} ${b.x} ${b.y}"/>`);
+    });
+    const lanes = [...laneX].map(([app, x]) => `<path class="net-lane" style="stroke:${appInk(app)}" d="M${x} ${Math.min(...ends.get(app))}V${Math.max(...ends.get(app))}"/>`);
+    svg.innerHTML = [...lanes, ...parts].join('');
+  }
+
   /** The curves, from where the rows are now. */
   function drawLinks() {
+    drawRiver();
     if (focus?.kind === 'prompt') drawPath();
     const stage = root.querySelector('.net-stage');
     if (!stage || stage.offsetParent === null) return;
@@ -462,33 +652,41 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
 
   function render({ focusRow = null } = {}) {
     if (!net) return;
-    const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> All Prompts</button></nav>` : '';
-    root.innerHTML = back + (focus ? (focus.kind === 'prompt' ? promptHtml(focus.index) : fileHtml(focus.index)) : overviewHtml());
+    const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${view === 'story' ? 'Story' : 'All Prompts'}</button></nav>` : story ? viewsHtml() : '';
+    root.innerHTML = back + (focus ? (focus.kind === 'prompt' ? promptHtml(focus.index) : fileHtml(focus.index)) : view === 'story' ? storyHtml() : overviewHtml());
     drawLinks();
     // Back to the row it was opened from, or the first when that one is on another page
     if (focusRow) (root.querySelector(focusRow) || root.querySelector('.net-row'))?.focus();
   }
 
+  const panel = () => root.closest('.stage-panel');
   const open = (next) => {
+    if (!focus) stood = panel()?.scrollTop || 0;
     focus = next;
     whole = false;
     render({ focusRow: '[data-back]' });
-    root.closest('.stage-panel')?.scrollTo({ top: 0 });
+    panel()?.scrollTo({ top: 0 });
   };
   const goBack = () => {
     const was = focus;
     focus = null;
     render({ focusRow: `[data-${was.kind}="${was.index}"]` });
+    panel()?.scrollTo({ top: stood });
   };
 
   root.addEventListener('click', (e) => {
     const el = e.target.closest('button');
     if (!el || !net) return;
     if (el.dataset.back !== undefined) goBack();
-    else if (el.dataset.meeting !== undefined) {
-      meeting = el.dataset.meeting === 'all' ? null : Number(el.dataset.meeting);
-      page = 0;
-      render({ focusRow: `[data-meeting="${el.dataset.meeting}"]` });
+    else if (el.dataset.view !== undefined) {
+      view = el.dataset.view;
+      render({ focusRow: `[data-view="${view}"]` });
+    } else if (el.dataset.scenes !== undefined) {
+      allScenes = true;
+      render({ focusRow: '.net-quote' });
+    } else if (el.dataset.files !== undefined) {
+      allFiles = true;
+      render({ focusRow: `.net-turns:nth-of-type(${STORY_FILES + 1})` });
     } else if (el.dataset.all !== undefined) {
       whole = true;
       render({ focusRow: '[data-back]' });
@@ -510,6 +708,8 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   root.addEventListener('pointerleave', () => light(null));
   root.addEventListener('focusin', (e) => light(rowOf(e)));
   root.addEventListener('focusout', () => light(null));
+  // A stretch opened or closed moves those below it
+  root.addEventListener('toggle', () => drawLinks(), true);
   new ResizeObserver(() => drawLinks()).observe(root);
 
   return {
@@ -517,7 +717,10 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
       net = next;
       page = 0;
       focus = null;
-      meeting = null;
+      story = next.meetings.length ? projectStory(next) : null;
+      view = story ? 'story' : 'prompts';
+      allScenes = false;
+      allFiles = false;
       render();
     },
     clear() {

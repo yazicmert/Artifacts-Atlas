@@ -8,7 +8,7 @@ import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { stretchesOf, sharedProjects } from '../src/graph/peer-links.js';
 import { peerAppsFor, peerAppOf } from '../src/discovery/peer-apps.js';
-import { fileStory, networkPage, storyNote } from '../src/ui/public/prompt-network.js';
+import { fileStory, laterText, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
 
 /*
  * Several apps in one network: where they changed the same files, in which order, and what is
@@ -48,8 +48,28 @@ test('where apps meet: every file more than one changed, in one row, by exactly 
     [['Claude Code', 'Codex'], ['page.js']]
   ], 'a file another app only looked at is no meeting');
   assert.deepEqual(net.prompts[2].files.map((f) => f.likely), [true], 'a recognised record is likely, not recorded');
-  const { prompts, files } = networkPage(net, 0, new Set(net.meetings[1].files));
-  assert.deepEqual([prompts.map((p) => net.prompts[p].text), files.map((f) => net.files[f].name)], [['two', 'one'], ['page.js']]);
+});
+
+test('the story of the shared files: stretches by app, and what each took over from whom', () => {
+  const H = 60;
+  const net = buildPromptNetwork([
+    flow('Claude Code', 'a', [[0, 'one', [['cart.js', 1], ['page.js', 1]]], [5, 'two', [['cart.js', 6], ['own.js', 6]]], [40, 'three', [['page.js', 41]]], [50 * H, 'late', [['cart.js', 50 * H]]]]),
+    flow('Codex', 'b', [[30, 'four', [['cart.js', 31]]], [60, 'five', [['page.js', 61], ['cart.js', 61]]]]),
+    flow('Cursor', 'c', [[null, 'no times', [['cart.js', null]]]])
+  ]);
+  const { scenes, undated, files, count, passes } = projectStory(net);
+  const names = (list) => list.map((f) => net.files[f].name);
+  assert.deepEqual(scenes.map((s) => [net.apps[s.app].name, s.entries.map((e) => net.prompts[e.prompt].text), s.took.map((t) => [net.apps[t.app].name, t.scene, names(t.files)]), s.gap === null ? null : laterText(s.gap)]), [
+    // It went on with its own file beside the other app: still one stretch
+    ['Claude Code', ['one', 'two', 'three'], [], null],
+    ['Codex', ['four'], [['Claude Code', 0, ['cart.js']]], '25 minutes later'],
+    ['Codex', ['five'], [['Claude Code', 0, ['page.js']]], '20 minutes later'],
+    ['Claude Code', ['late'], [['Codex', 2, ['cart.js']]], '2 days later']
+  ].map((x) => x));
+  assert.deepEqual(undated.map((e) => net.prompts[e.prompt].text), ['no times'], 'without a time it has no place in the order');
+  assert.deepEqual([names(files.map((f) => f.file)), files[0].passes, files[0].turns.map((a) => net.apps[a].name), count, passes], [['cart.js', 'page.js'], 2, ['Claude Code', 'Codex', 'Claude Code'], 2, 3]);
+  assert.equal(sceneNote(net, scenes[0]), '12 lines changed');
+  assert.deepEqual([0, 60000, 3 * 3600000, 40 * 3600000].map(laterText), ['right after', '1 minute later', '3 hours later', '2 days later']);
 });
 
 test('the order between apps is that of the changes, and is not told without both times', () => {
