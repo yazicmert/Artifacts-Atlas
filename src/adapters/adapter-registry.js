@@ -10,6 +10,7 @@ import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
 import { codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { recordLines } from '../provenance/record-lines.js';
 import {
   ProvenanceConfidence,
   createWorkspaceModel,
@@ -162,6 +163,7 @@ export class ClaudeCodeAdapter {
     const sessionsById = new Map();
     const operations = [];
     const malformedRecords = [];
+    const unreadableRecords = [];
 
     // Every Claude Code config folder's records: its own first, then other accounts' folders
     const candidateDirs = platformServices.claudeConfigHomes().map((dir) => path.join(dir, 'projects'));
@@ -186,6 +188,7 @@ export class ClaudeCodeAdapter {
       for (const jsonlPath of jsonlFiles) {
         const read = readTranscriptStructure(jsonlPath, { homeDir: platformServices.homeDir });
         if (!read) {
+          unreadableRecords.push(jsonlPath);
           continue;
         }
         recordsDone += 1;
@@ -377,7 +380,8 @@ export class ClaudeCodeAdapter {
       workspaces: Array.from(workspacesByPath.values()),
       sessions: Array.from(sessionsById.values()),
       operations,
-      malformedRecords
+      malformedRecords,
+      unreadableRecords
     };
   }
 }
@@ -454,33 +458,28 @@ export function readTranscriptStructure(jsonlPath, { homeDir = null } = {}) {
   if (!st || !st.isFile()) return null;
   const cached = transcriptCache.get(jsonlPath);
   if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.homeDir === homeDir) return cached;
-  let content;
-  try {
-    content = fs.readFileSync(jsonlPath, 'utf8');
-  } catch {
-    return null;
-  }
   const records = [];
   const malformed = [];
   let lineIdx = -1;
-  let from = 0;
-  while (from <= content.length) {
-    let to = content.indexOf('\n', from);
-    if (to === -1) to = content.length;
-    lineIdx += 1;
-    const line = content.slice(from, to).trim();
-    from = to + 1;
-    if (!line) continue;
-    // A large line without a tool call is a tool's output or pasted text: it holds nothing read
-    // here (the session's ID, time and folder are on the other lines), so it is not parsed
-    if (line.length > 65536 && !line.includes('"tool_use"')) continue;
-    try {
-      records.push({ lineIdx, record: recordStructure(JSON.parse(line), homeDir) });
-    } catch (err) {
-      malformed.push({ sourcePath: jsonlPath, lineNumber: lineIdx + 1, error: err.message });
+  try {
+    for (const bytes of recordLines(jsonlPath, { strict: true })) {
+      lineIdx += 1;
+      // A large line without a tool call is a tool's output or pasted text: it holds nothing read
+      // here (the session's ID, time and folder are on the other lines), so it is not parsed
+      if (bytes.length > 65536 && !bytes.includes('"tool_use"')) continue;
+      const line = bytes.toString('utf8').trim();
+      if (!line) continue;
+      try {
+        records.push({ lineIdx, record: recordStructure(JSON.parse(line), homeDir) });
+      } catch (err) {
+        malformed.push({ sourcePath: jsonlPath, lineNumber: lineIdx + 1, error: err.message });
+      }
     }
+  } catch {
+    // Not allowed, or the disk stopped answering part of the way
+    return null;
   }
-  const result = { size: st.size, mtimeMs: st.mtimeMs, homeDir, bytes: content.length, records, malformed };
+  const result = { size: st.size, mtimeMs: st.mtimeMs, homeDir, bytes: st.size, records, malformed };
   transcriptCache.set(jsonlPath, result);
   if (transcriptCache.size > 20000) transcriptCache.delete(transcriptCache.keys().next().value);
   return result;
@@ -556,6 +555,7 @@ export class CursorAdapter {
     const sessionsById = new Map();
     const operations = [];
     const malformedRecords = [];
+    const unreadableRecords = [];
 
     const storageRoots = [
       platformServices.isWindowsLayout
@@ -716,7 +716,10 @@ export class CursorAdapter {
     let recordBytes = 0;
     for (const file of cursorAgentTranscripts(platformServices, authorizedRoots)) {
       const read = readTranscriptStructure(file.path, { homeDir: platformServices.homeDir });
-      if (!read) continue;
+      if (!read) {
+        unreadableRecords.push(file.path);
+        continue;
+      }
       recordBytes += read.bytes;
       malformedRecords.push(...read.malformed);
       const real = platformServices.resolveRealPathSafe(file.path);
@@ -819,7 +822,8 @@ export class CursorAdapter {
       workspaces: Array.from(workspacesByPath.values()),
       sessions: Array.from(sessionsById.values()),
       operations,
-      malformedRecords
+      malformedRecords,
+      unreadableRecords
     };
   }
 }
@@ -944,6 +948,7 @@ export class CodexAdapter {
     const sessionsById = new Map();
     const operations = [];
     const malformedRecords = [];
+    const unreadableRecords = [];
     const realMemo = new Map();
     const real = (p) => {
       let r = realMemo.get(p);
@@ -974,7 +979,10 @@ export class CodexAdapter {
       }
       for (const rolloutPath of rolloutFiles(root)) {
         const read = readRolloutStructure(rolloutPath, { homeDir: platformServices.homeDir });
-        if (!read) continue;
+        if (!read) {
+          unreadableRecords.push(rolloutPath);
+          continue;
+        }
         recordsDone += 1;
         recordBytes += read.bytes;
         malformedRecords.push(...read.malformed);
@@ -1073,7 +1081,8 @@ export class CodexAdapter {
       workspaces: Array.from(workspacesByPath.values()),
       sessions: Array.from(sessionsById.values()),
       operations,
-      malformedRecords
+      malformedRecords,
+      unreadableRecords
     };
   }
 }
@@ -1180,9 +1189,6 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
   if (!st || !st.isFile()) return null;
   const cached = rolloutCache.get(rolloutPath);
   if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.homeDir === homeDir) return cached;
-  const bytes = readRolloutBytes(rolloutPath);
-  if (!bytes) return null;
-  const content = bytes.toString('utf8');
   let records = [];
   const malformed = [];
   let fileSessionId = null;
@@ -1190,31 +1196,33 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
   // that name no folder of their own
   let lastCwd = null;
   let lineIdx = -1;
-  let from = 0;
-  while (from <= content.length) {
-    let to = content.indexOf('\n', from);
-    if (to === -1) to = content.length;
-    lineIdx += 1;
-    const line = content.slice(from, to).trim();
-    from = to + 1;
-    if (!line) continue;
-    // A large line that is not a session record or a tool call is a model reply or a tool's
-    // output: nothing on it is read, so it is not parsed
-    if (line.length > 65536 && !/"(session_meta|function_call|custom_tool_call|local_shell_call|tool_call|FileChange|CommandExecution)"/.test(line)) continue;
-    // Nor is a reply, the model's thinking or a tool's output of any size: only its time counts
-    const passive = PASSIVE_ROLLOUT_LINE.exec(line);
-    if (passive && line.endsWith('}')) {
-      records.push({ lineIdx, rec: { sessionId: null, cwd: null, timestamp: passive[1], title: null, ops: [], shellOutputs: [], shellTool: null } });
-      continue;
+  let size = 0;
+  try {
+    for (const buf of recordLines(rolloutPath, { strict: true })) {
+      lineIdx += 1;
+      size += buf.length + 1;
+      const line = buf.toString('utf8').trim();
+      if (!line) continue;
+      // A large line that is not a session record or a tool call is a model reply or a tool's
+      // output: nothing on it is read, so it is not parsed
+      if (line.length > 65536 && !/"(session_meta|function_call|custom_tool_call|local_shell_call|tool_call|FileChange|CommandExecution)"/.test(line)) continue;
+      // Nor is a reply, the model's thinking or a tool's output of any size: only its time counts
+      const passive = PASSIVE_ROLLOUT_LINE.exec(line);
+      if (passive && line.endsWith('}')) {
+        records.push({ lineIdx, rec: { sessionId: null, cwd: null, timestamp: passive[1], title: null, ops: [], shellOutputs: [], shellTool: null } });
+        continue;
+      }
+      try {
+        const rec = rolloutRecordStructure(JSON.parse(line), { cwd: lastCwd, homeDir });
+        if (rec.cwd && path.isAbsolute(rec.cwd)) lastCwd = rec.cwd;
+        if (!fileSessionId && rec.sessionId) fileSessionId = String(rec.sessionId);
+        records.push({ lineIdx, rec });
+      } catch (err) {
+        malformed.push({ sourcePath: rolloutPath, lineNumber: lineIdx + 1, error: err.message });
+      }
     }
-    try {
-      const rec = rolloutRecordStructure(JSON.parse(line), { cwd: lastCwd, homeDir });
-      if (rec.cwd && path.isAbsolute(rec.cwd)) lastCwd = rec.cwd;
-      if (!fileSessionId && rec.sessionId) fileSessionId = String(rec.sessionId);
-      records.push({ lineIdx, rec });
-    } catch (err) {
-      malformed.push({ sourcePath: rolloutPath, lineNumber: lineIdx + 1, error: err.message });
-    }
+  } catch {
+    return null;
   }
   // An item that repeats a call of its own is that call; with items, a script's text says nothing more
   const calls = new Set(records.map(({ rec }) => rec.callId).filter(Boolean));
@@ -1225,7 +1233,7 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
     size: st.size,
     mtimeMs: st.mtimeMs,
     homeDir,
-    bytes: content.length,
+    bytes: size,
     // Lines that name no session belong to the session the rollout's first record names
     fileSessionId: fileSessionId || rolloutStem(rolloutPath),
     records,

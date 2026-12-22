@@ -105,6 +105,8 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
         filesFolderGone: flow.numbers.filesFolderGone || 0,
         activeMs: flow.numbers.activeMs,
         tokens: flow.numbers.tokens.input + flow.numbers.tokens.output + flow.numbers.tokens.cacheRead + flow.numbers.tokens.cacheWrite,
+        helperTokens: Object.values(flow.numbers.subagentTokens || {}).reduce((a, b) => a + b, 0),
+        compactions: flow.numbers.context ? flow.numbers.context.compactions : 0,
         stuckStep: stuck ? stepForWindow(flow, stuck) : null
       };
     });

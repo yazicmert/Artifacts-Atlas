@@ -29,9 +29,9 @@ import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexChosenSkill, codexCompletedItem, isCodexInterruption, isCodexSubagentMeta, isCompressedRollout, patchOfChanges, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexChosenSkill, codexCompletedItem, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { recordLines } from '../provenance/record-lines.js';
 
-const CHUNK_BYTES = 256 * 1024;
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
 const MAX_PARSED_LINE = 4 * 1024 * 1024;
 /** Gaps longer than this between two records are not counted as active time. */
@@ -186,50 +186,6 @@ export function contentWords(text) {
 
 /* ---------- reading a transcript ---------- */
 
-function* linesOf(filePath) {
-  if (isCompressedRollout(filePath)) {
-    const bytes = readRolloutBytes(filePath);
-    for (let start = 0; bytes && start < bytes.length; ) {
-      const nl = bytes.indexOf(10, start);
-      const end = nl < 0 ? bytes.length : nl;
-      yield bytes.subarray(start, end);
-      start = end + 1;
-    }
-    return;
-  }
-  let fd;
-  try {
-    const st = fs.lstatSync(filePath);
-    if (!st.isFile()) return;
-    fd = fs.openSync(filePath, 'r');
-  } catch {
-    return;
-  }
-  try {
-    const chunk = Buffer.alloc(CHUNK_BYTES);
-    let pending = Buffer.alloc(0);
-    let position = 0;
-    for (;;) {
-      const read = fs.readSync(fd, chunk, 0, CHUNK_BYTES, position);
-      position += read;
-      if (read > 0) pending = pending.length ? Buffer.concat([pending, chunk.subarray(0, read)]) : Buffer.from(chunk.subarray(0, read));
-      let start = 0;
-      let nl;
-      while ((nl = pending.indexOf(10, start)) >= 0) {
-        yield pending.subarray(start, nl);
-        start = nl + 1;
-      }
-      pending = pending.subarray(start);
-      if (read === 0) {
-        if (pending.length) yield pending;
-        return;
-      }
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
 function toolKind(name) {
   const lower = String(name || '').toLowerCase();
   if (WRITE_TOOLS.has(lower)) return 'write';
@@ -258,6 +214,14 @@ function hasPicture(message) {
   }
   if (Array.isArray(message.content)) return message.content.some(isPicture);
   return typeof message.content === 'string' && message.role === 'user' ? false : null;
+}
+
+const noTokens = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+
+/** A reply's token use as Claude Code records it, by kind. */
+function tokensOfUsage(u) {
+  const n = (v) => Number(v) || 0;
+  return { input: n(u.input_tokens), output: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens) };
 }
 
 function resolveTarget(p, cwd) {
@@ -363,7 +327,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
-  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const tokens = noTokens();
+  // The agents a session started work beside it: their tokens are counted, and apart
+  const subagentTokens = noTokens();
   const models = {};
   const times = [];
   // A transcript written inside WSL names Linux paths: read as the Windows paths that reach the
@@ -373,6 +339,37 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   let cwd = typeof startCwd === 'string' ? local(startCwd) : null;
   let current = null;
   let toolCalls = 0;
+  // How much the model had in front of it (its context), per prompt, and when the app compacted
+  // it (put a summary in the place of older messages). Numbers and times the app recorded
+  const compactions = [];
+  let compactedSincePrompt = false;
+  let compactedSinceReply = false;
+  let lastContext = null;
+  let codexTotal = null;
+  const noteContext = (size, { limit = null, atEnd = false } = {}) => {
+    if (!(size > 0)) return;
+    lastContext = size;
+    compactedSinceReply = false;
+    if (!current) return;
+    const c = (current.context ||= { first: atEnd ? null : size, last: size, peak: size, limit: null });
+    c.last = size;
+    c.peak = Math.max(c.peak, size);
+    if (limit > 0) c.limit = limit;
+  };
+  const noteCompaction = (time, trigger, before) => {
+    // One compaction may be written twice (Codex: the new history, and an event)
+    if (compactedSinceReply) return;
+    compactedSinceReply = true;
+    compactedSincePrompt = true;
+    compactions.push({ time, trigger, before: before > 0 ? before : lastContext });
+    if (current && trigger === 'auto') current.compactions = (current.compactions || 0) + 1;
+  };
+  const startTurn = (turn) => {
+    current = { ...turn, afterCompaction: compactedSincePrompt };
+    compactedSincePrompt = false;
+    compactedSinceReply = false;
+    turns.push(current);
+  };
   // Records turned into this shape from another app's keep a prompt's text only
   const keepsParts = !records && !transform;
 
@@ -623,11 +620,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           // Codex writes one prompt twice, as a message and as an event: counted once
           if (keepsParts && hasPicture(payload)) current.picture = true;
         } else if (payload) {
-          current = { text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel };
-          turns.push(current);
+          startTurn({ text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel });
         } else {
-          current = { text, time, tools: [], interrupted: false, picture: keepsParts ? hasPicture(record.message || record) : null, outputTokens: 0, model: null };
-          turns.push(current);
+          startTurn({ text, time, tools: [], interrupted: false, picture: keepsParts ? hasPicture(record.message || record) : null, outputTokens: 0, model: null });
         }
       }
     }
@@ -649,17 +644,22 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         }
       }
     }
-    if (subagent) return;
     if (message && message.usage && typeof message.usage === 'object') {
       // One reply is written as several records that repeat its usage: count it once
       const key = message.id || record.requestId || null;
       if (!key || !seenUsage.has(key)) {
         if (key) seenUsage.add(key);
-        tokens.input += Number(message.usage.input_tokens) || 0;
-        tokens.output += Number(message.usage.output_tokens) || 0;
-        if (current) current.outputTokens += Number(message.usage.output_tokens) || 0;
-        tokens.cacheRead += Number(message.usage.cache_read_input_tokens) || 0;
-        tokens.cacheWrite += Number(message.usage.cache_creation_input_tokens) || 0;
+        const used = tokensOfUsage(message.usage);
+        const sum = subagent ? subagentTokens : tokens;
+        for (const k of Object.keys(sum)) sum[k] += used[k];
+        if (subagent) return;
+        if (current) current.outputTokens += used.output;
+        // What the model was given for this reply. Of a reply in several rounds, the last one
+        if (keepsParts) {
+          const rounds = Array.isArray(message.usage.iterations) ? message.usage.iterations : [];
+          const last = rounds.length > 1 && rounds.at(-1) && typeof rounds.at(-1) === 'object' ? tokensOfUsage(rounds.at(-1)) : used;
+          noteContext(last.input + last.cacheRead + last.cacheWrite);
+        }
         if (typeof message.model === 'string' && !message.model.startsWith('<')) {
           models[message.model] = (models[message.model] || 0) + 1;
           if (current && !current.model) current.model = message.model;
@@ -667,8 +667,17 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       }
     }
 
+    if (subagent) return;
+    // Another app's records that say how full the context was after the reply
+    if (message && message.context) noteContext(message.context.tokens, { limit: message.context.limit, atEnd: true });
+    if (record.type === 'system' && record.subtype === 'compact_boundary') {
+      const c = record.compactMetadata || {};
+      noteCompaction(time, c.trigger === 'auto' || c.trigger === 'manual' ? c.trigger : null, Number(c.preTokens) || null);
+    }
+
     // Codex: tool calls and their outputs are response items
     if (payload && typeof payload === 'object') {
+      if (record.type === 'compacted' || payload.type === 'context_compacted') noteCompaction(time, null, null);
       const chosen = codexChosenSkill(payload);
       if (chosen && !codexChild) addSkill(chosen.name, 'typed', time, false, resolveTarget(local(chosen.path), cwd));
       if (record.type === 'turn_context' && typeof payload.model === 'string' && payload.model) {
@@ -703,6 +712,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           tokens.cacheRead = cached;
           tokens.cacheWrite = stored;
         }
+        // The count comes again with other news: only a new total is a new reply
+        const total = Number(u.total_tokens) || (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0);
+        if (total !== codexTotal) noteContext(Number(payload.info.last_token_usage?.input_tokens) || 0, { limit: Number(payload.info.model_context_window) || null });
+        codexTotal = total;
         const written = Number(u.output_tokens) || tokens.output;
         if (current && written > tokens.output) current.outputTokens += written - tokens.output;
         tokens.output = written;
@@ -711,7 +724,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   };
 
   const readFile = (filePath, subagentFile) => {
-    for (const buf of linesOf(filePath)) {
+    for (const buf of recordLines(filePath, { maxLine: MAX_PARSED_LINE })) {
       if (buf.length === 0) continue;
       if (buf.length > MAX_PARSED_LINE) {
         if (subagentFile) continue;
@@ -780,6 +793,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     events,
     skillPaths,
     tokens,
+    subagentTokens,
+    // A Codex session an agent worked in for another one
+    agentSession: codexChild === true,
+    compactions,
     models,
     startedAt: times.length ? times[0] : null,
     endedAt: times.length ? times[times.length - 1] : null,
@@ -1050,6 +1067,9 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
       endedAt: read.endedAt,
       activeMs: read.activeMs,
       tokens: read.tokens,
+      subagentTokens: read.subagentTokens,
+      agentSession: read.agentSession,
+      context: contextNumbers(read),
       models: read.models,
       stuckStepIndex: stuck ? stuck.index : null,
       commandsOnly: promptsWithCommandsOnly(read.turns),
@@ -1065,7 +1085,59 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     changes,
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
-    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted) })), links: read.links, calls: read.calls } : {})
+    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls } : {})
+  };
+}
+
+const medianOf = (list) => {
+  const s = [...list].sort((a, b) => a - b);
+  return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null;
+};
+const wholeMedian = (list) => (list.length ? Math.round(medianOf(list)) : null);
+
+/**
+ * How full a session's context was, or null when its records do not say. `sizes` has one number
+ * per prompt: the tokens the model had in front of it when it began to answer (where the app only
+ * records the end of a reply, then); `shares` the same as a part of the limit, where recorded.
+ */
+function contextNumbers(read) {
+  const told = read.turns.filter((t) => t.context);
+  if (!told.length && !read.compactions.length) return null;
+  const sizeOf = (c) => c.first ?? c.last;
+  return {
+    sizes: told.map((t) => sizeOf(t.context)),
+    shares: told.filter((t) => t.context.limit).map((t) => sizeOf(t.context) / t.context.limit),
+    peak: told.reduce((n, t) => Math.max(n, t.context.peak), 0) || null,
+    atEnd: told.some((t) => t.context.first === null),
+    compactions: read.compactions.length,
+    asked: read.compactions.filter((c) => c.trigger === 'manual').length,
+    compactedAt: read.compactions.map((c) => c.before).filter(Boolean)
+  };
+}
+
+const CONTEXT_STEPS = [50e3, 100e3, 200e3, 400e3, 700e3];
+
+/** The same over several sessions, with the prompts in columns by the size of the context. */
+function contextOver(flows) {
+  const told = flows.map((f) => f.numbers.context).filter(Boolean);
+  if (!told.length) return null;
+  const sizes = told.flatMap((c) => c.sizes);
+  const shares = told.flatMap((c) => c.shares);
+  const columns = [...CONTEXT_STEPS, Infinity].map((to, i) => ({ from: i ? CONTEXT_STEPS[i - 1] : 0, to: to === Infinity ? null : to, prompts: 0 }));
+  for (const n of sizes) columns[CONTEXT_STEPS.filter((s) => n >= s).length].prompts += 1;
+  while (columns.length && !columns.at(-1).prompts) columns.pop();
+  return {
+    prompts: sizes.length,
+    typical: wholeMedian(sizes),
+    peak: told.reduce((n, c) => Math.max(n, c.peak || 0), 0) || null,
+    // Only when every one of these prompts has a limit recorded
+    typicalShare: shares.length && shares.length === sizes.length ? medianOf(shares) : null,
+    atEnd: told.some((c) => c.atEnd),
+    columns,
+    compactions: told.reduce((n, c) => n + c.compactions, 0),
+    asked: told.reduce((n, c) => n + c.asked, 0),
+    sessionsCompacted: told.filter((c) => c.compactions).length,
+    compactedAt: wholeMedian(told.flatMap((c) => c.compactedAt))
   };
 }
 
@@ -1176,6 +1248,7 @@ function withSessionDates(flow, session) {
 
 export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false } = {}) {
   const flows = [];
+  let agentSessions = 0;
   // Cursor's chats share one database: opened read-only once, closed at the end
   const cursorStores = new Map();
   const cursorStore = (dbPath) => {
@@ -1222,9 +1295,12 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
         // Cursor's transcripts have no times: the session's own dates stand in, for the period
         if (cursorTranscript) withSessionDates(flow, session);
       }
-      if (!flow || flow.numbers.promptCount === 0) continue;
+      if (!flow) continue;
       if (from !== null && flow.numbers.endedAt !== null && flow.numbers.endedAt < from) continue;
       if (to !== null && flow.numbers.startedAt !== null && flow.numbers.startedAt > to) continue;
+      // An agent's own session has no prompt of the person: it is only told that it is there
+      if (flow.numbers.agentSession) agentSessions += 1;
+      if (flow.numbers.promptCount === 0) continue;
       flows.push({ sessionId: session.id, title: session.title || null, workspaceId: session.workspaceId || null, ...(session.fromPromptHistory ? { fromPromptHistory: true } : {}), ...flow });
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -1233,10 +1309,14 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   }
 
   const total = (key) => flows.reduce((n, f) => n + (Number(f.numbers[key]) || 0), 0);
-  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const tokens = noTokens();
+  const subagentTokens = noTokens();
   const models = {};
   for (const f of flows) {
-    for (const k of Object.keys(tokens)) tokens[k] += f.numbers.tokens[k] || 0;
+    for (const k of Object.keys(tokens)) {
+      tokens[k] += f.numbers.tokens[k] || 0;
+      subagentTokens[k] += f.numbers.subagentTokens[k] || 0;
+    }
     for (const [m, n] of Object.entries(f.numbers.models)) models[m] = (models[m] || 0) + n;
   }
   const stepCount = total('stepCount');
@@ -1355,6 +1435,9 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       filesInManySessions,
       activeMs: total('activeMs'),
       tokens,
+      subagentTokens,
+      agentSessions,
+      context: contextOver(flows),
       models,
       languages: counted(languages),
       markdown: { kinds: counted(markdownKinds), elements: markdownElements },
