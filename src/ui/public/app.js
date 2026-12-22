@@ -97,6 +97,17 @@ function logoFor(kind, value) {
   return Logos && typeof Logos[kind] === 'function' ? Logos[kind](value) : null;
 }
 
+function extensionIconUrl(key) {
+  const state = uiState.activeState;
+  return state?.extensionIcons?.includes(key) ? `/api/extension-icon?key=${encodeURIComponent(key)}&scan=${encodeURIComponent(state.scan?.id || '')}` : null;
+}
+
+/* An AI extension's mark next to its name: the icon its installed copy carries, else a logo */
+function extensionLogo(key) {
+  const src = extensionIconUrl(key);
+  return src ? `<img class="extension-icon" src="${escapeHtml(src)}" alt="" aria-hidden="true" />` : brandLogo(logoFor('forExtension', key));
+}
+
 function appIconUrl(bundlePath) {
   return `/api/app/icon?bundlePath=${encodeURIComponent(bundlePath)}`;
 }
@@ -1438,6 +1449,7 @@ function transitionToExplorerView() {
   document.getElementById('active-app-meta').textContent = scanTotalsLine(state.scan);
 
   renderScanNoticesBanner(state);
+  renderExtensionHomesOffer(state);
   uiState.sessionLabels = null;
   runScanSearch();
   // VS Code's own kinds of files say little about its AI: its map opens by extension
@@ -1462,6 +1474,62 @@ function shortPath(filePath) {
   return home && value.startsWith(home) ? `~${value.slice(home.length)}` : value;
 }
 
+/* After a scan of an editor: the AI extensions that keep their sessions in a folder of their own,
+   which the scan did not read. Added ones are read with every later scan of an editor. */
+function renderExtensionHomesOffer(state) {
+  const box = document.getElementById('extension-homes-offer');
+  const offered = (state.extensionHomes || []).filter((h) => !h.included && !h.declined);
+  box.classList.toggle('hidden', offered.length === 0);
+  if (!offered.length) {
+    box.innerHTML = '';
+    return;
+  }
+  const one = offered.length === 1;
+  box.innerHTML = `
+    <div class="offer-text">
+      <strong>${one ? `${escapeHtml(offered[0].name)} keeps its sessions in a folder of its own` : `${offered.length} AI extensions keep their sessions in folders of their own`}</strong>
+      <span>This scan read only the editor's folders. Add ${one ? 'it' : 'them'} to see everything on one map and in one Wrapped, sessions started outside the editor too.</span>
+    </div>
+    <div class="offer-choices">
+      ${offered.map((h) => `<label class="offer-choice" title="${escapeHtml(h.folder)}"><input type="checkbox" value="${escapeHtml(h.key)}" checked />${extensionLogo(h.key)}<span>${escapeHtml(h.name)}</span><span class="mono">${escapeHtml(shortPath(h.folder))}</span></label>`).join('')}
+    </div>
+    <div class="offer-actions">
+      <button type="button" class="primary-btn" data-offer="add">Add and Scan Again</button>
+      <button type="button" class="link-btn" data-offer="later">Not Now</button>
+    </div>`;
+  const add = box.querySelector('[data-offer="add"]');
+  const picked = () => [...box.querySelectorAll('input:checked')].map((i) => i.value);
+  box.addEventListener('change', () => {
+    add.disabled = picked().length === 0;
+  });
+  add.addEventListener('click', () => {
+    const include = picked();
+    changeExtensionHomes({ include, decline: offered.map((h) => h.key).filter((key) => !include.includes(key)) });
+  });
+  box.querySelector('[data-offer="later"]').addEventListener('click', async () => {
+    try {
+      const res = await apiRequest('/api/extension-homes', 'POST', { decline: offered.map((h) => h.key) });
+      uiState.activeState.extensionHomes = res.extensionHomes;
+      renderExtensionHomesOffer(uiState.activeState);
+      showToast('You can add them later under Insights → AI extensions.');
+    } catch (err) {
+      showToast(`Could not save that: ${err.message}`);
+    }
+  });
+}
+
+/* Adds AI extensions' own folders to the editor's scans, or leaves them out, and scans again */
+async function changeExtensionHomes(change) {
+  const bundlePath = uiState.activeState?.application?.bundlePath;
+  if (!bundlePath) return;
+  try {
+    await apiRequest('/api/extension-homes', 'POST', change);
+    await requestScan({ bundlePath });
+  } catch (err) {
+    showToast(`Could not change the scan: ${err.message}`);
+  }
+}
+
 function renderScanNoticesBanner(state) {
   const banner = document.getElementById('scan-notices-banner');
   const notices = [];
@@ -1475,6 +1543,8 @@ function renderScanNoticesBanner(state) {
         : `Files are linked to ${state.application.name} as a whole: no session records of it were recognised. If it keeps its conversations in files, a definition can tell Atlas where and how (Settings → Session records of other apps).`
     );
   }
+  const addedHomes = (state.extensionHomes || []).filter((h) => h.included);
+  if (addedHomes.length) notices.push(`Also read, as you chose: ${addedHomes.map((h) => `${shortPath(h.folder)} (${h.name})`).join(', ')}.`);
   if (state.application && (state.application.unreadableContainers || []).length > 0) {
     const folders = state.application.unreadableContainers;
     notices.push(
@@ -1725,6 +1795,23 @@ function mapNodeLogo(node) {
 // Logos drawn on the map, tinted in one color. Loaded once per logo and color; the map is
 // drawn again when one arrives.
 const mapLogoImages = new Map();
+
+/* The icon an installed AI extension carries, drawn as it is. Loaded once per address. */
+function mapExtensionIcon(node) {
+  const bucket = node?.metadata?.bucket;
+  const iconUrl = bucket?.grouping === 'extension' ? extensionIconUrl(bucket.key) : null;
+  if (!iconUrl) return null;
+  if (!mapLogoImages.has(iconUrl)) {
+    mapLogoImages.set(iconUrl, null);
+    const img = new Image();
+    img.addEventListener('load', () => {
+      mapLogoImages.set(iconUrl, img);
+      uiState.lastDrawnSignature = null;
+    });
+    img.src = iconUrl;
+  }
+  return mapLogoImages.get(iconUrl);
+}
 
 function mapLogoImage(slug, color) {
   const src = Logos?.url(slug);
@@ -2112,13 +2199,17 @@ function drawGraph() {
     if (Icons && r * uiState.camera.scale >= 6) {
       const isApp = node.nodeType === 'AI_APPLICATION';
       // A measured dependency or Git folder shows its tool's logo, in the color its glyph would have
-      const logoImage = !isApp && !isFile ? mapLogoImage(mapNodeLogo(node), isHollow ? colors.ink2 : colors.surface) : null;
+      const ownIcon = !isApp && !isFile ? mapExtensionIcon(node) : null;
+      const logoImage = !isApp && !isFile && !ownIcon ? mapLogoImage(mapNodeLogo(node), isHollow ? colors.ink2 : colors.surface) : null;
       if (isApp && uiState.appIconImage) {
         const side = r * 2.1;
         ctx.drawImage(uiState.appIconImage, node.x - side / 2, node.y - side / 2, side, side);
       } else if (isApp && uiState.appLogoImage) {
         const side = r * 1.15;
         ctx.drawImage(uiState.appLogoImage, node.x - side / 2, node.y - side / 2, side, side);
+      } else if (ownIcon) {
+        const side = r * 1.1;
+        ctx.drawImage(ownIcon, node.x - side / 2, node.y - side / 2, side, side);
       } else if (logoImage) {
         const side = r * 0.8;
         ctx.drawImage(logoImage, node.x - side / 2, node.y - side / 2, side, side);
@@ -3627,7 +3718,7 @@ function bindWrappedActions(body) {
   if (body.dataset.bound) return;
   body.dataset.bound = '1';
   body.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-extension],[data-wrapped-scan],[data-wrapped-clear],[data-wrapped-jump]');
+    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-extension],[data-wrapped-add],[data-wrapped-clear],[data-wrapped-jump]');
     if (!el || el.disabled) return;
     if (el.dataset.wrappedRange) {
       const [from, to] = el.dataset.wrappedRange.split(':').map(Number);
@@ -3639,9 +3730,10 @@ function bindWrappedActions(body) {
     } else if (el.dataset.wrappedExtension) {
       pickWrappedExtension(el.dataset.wrappedExtension);
       document.querySelector('#panel-wrapped .insights-head')?.scrollIntoView({ block: 'start' });
-    } else if (el.dataset.wrappedScan) {
-      // Its sessions are in a folder of their own: that app is scanned, and Wrapped stays open
-      requestScan({ bundlePath: el.dataset.wrappedScan });
+    } else if (el.dataset.wrappedAdd) {
+      // Its sessions are in a folder of their own: the editor is scanned again with it, and
+      // Wrapped stays open
+      changeExtensionHomes({ include: [el.dataset.wrappedAdd] });
       return;
     } else if ('wrappedClear' in el.dataset) {
       uiState.wrappedExtension = null;
@@ -3748,7 +3840,7 @@ function wrappedExtensionsHtml(w) {
         .join(' · ');
       const tip = `${e.name}: ${pluralize(e.prompts, 'prompt')} · ${sub}. Click to see its own Wrapped.`;
       return `<button type="button" class="viz-ranked-row viz-clickable" data-wrapped-extension="${escapeHtml(e.key)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
-        <span class="viz-ranked-name">${brandLogo(logoFor('forExtension', e.key))}${escapeHtml(e.name)}</span>
+        <span class="viz-ranked-name">${extensionLogo(e.key)}${escapeHtml(e.name)}</span>
         <span class="insight-num">${pluralize(e.prompts, 'prompt')}</span>
         <span class="viz-ranked-track"><span class="viz-ranked-bar viz-s-other" style="width:${Math.max(1, Math.round((e.prompts / max) * 100))}%;--i:${i}"></span></span>
         <span class="viz-ranked-sub">${escapeHtml(sub)}</span>
@@ -3756,14 +3848,14 @@ function wrappedExtensionsHtml(w) {
     })
     .join('');
   const scans = elsewhere
-    .map((e) => `<div class="insight-row wrapped-elsewhere"><span>${brandLogo(logoFor('forExtension', e.key))}<strong>${escapeHtml(e.name)}</strong> <span class="insight-quiet">${e.here ? 'also keeps sessions' : 'keeps its sessions'} in <span class="mono">${escapeHtml(shortPath(e.folder))}</span></span></span><button type="button" class="secondary-btn" data-wrapped-scan="${escapeHtml(e.bundlePath)}">Scan ${escapeHtml(e.app)}</button></div>`)
+    .map((e) => `<div class="insight-row wrapped-elsewhere"><span>${extensionLogo(e.key)}<strong>${escapeHtml(e.name)}</strong> <span class="insight-quiet">${e.here ? 'also keeps sessions' : 'keeps its sessions'} in <span class="mono">${escapeHtml(shortPath(e.folder))}</span></span></span><button type="button" class="link-btn" data-wrapped-add="${escapeHtml(e.key)}">Add to the Scan</button></div>`)
     .join('');
   return insightCard(
     'By AI extension',
     `${rows ? `<div class="viz-ranked viz-ranked-stacked">${rows}</div>
      ${vizTableHtml(['AI extension', 'Sessions', 'Prompts', 'Requests', 'Corrections', 'Files written', 'Still as left'], x.rows.map((e) => [e.name, e.sessions, e.prompts, e.steps, e.corrections, e.filesWritten, e.filesKept]))}
      <p class="insight-quiet">Click one to see its own Wrapped.</p>` : '<p class="insight-quiet">No AI extension has prompts in this editor\'s folders for this period.</p>'}
-     ${scans ? `<div class="insight-subtitle">Kept outside the editor</div>${scans}<p class="insight-quiet">Scanning one opens its Wrapped here. It covers all of that app's sessions, those outside the editor too.</p>` : ''}
+     ${scans ? `<div class="insight-subtitle">Not in this scan</div>${scans}` : ''}
      ${unreadable.length ? `<p class="insight-quiet">No conversation Artifact Atlas can read was found for ${escapeHtml(unreadable.join(', '))}.</p>` : ''}`,
     { wide: true, id: 'wrapped-extensions' }
   );
@@ -4265,12 +4357,12 @@ function extensionRowHtml(e, largest) {
     ? `<span class="suggestion-meta">${pluralize(e.old.versions.length, 'earlier version')} the editor no longer uses: ${formatBytes(e.old.bytes)} (${e.old.versions.slice(0, 4).map((v) => escapeHtml(v)).join(', ')}${e.old.versions.length > 4 ? ', …' : ''})</span>`
     : '';
   const elsewhere = e.elsewhere
-    ? `<span class="suggestion-meta">Its sessions are kept in <span class="mono">${escapeHtml(shortPath(e.elsewhere.folder))}</span>, outside the editor, and are not counted here.</span>`
+    ? `<span class="suggestion-meta">${e.elsewhere.included ? 'Its own folder' : 'Its sessions are kept in'} <span class="mono">${escapeHtml(shortPath(e.elsewhere.folder))}</span>${e.elsewhere.included ? ' is part of this scan, with the sessions started outside the editor.' : ', outside the editor, and are not counted here.'}</span>`
     : '';
   return `
     <div class="suggestion-row review-group-row">
       <span class="suggestion-main">
-        <span class="suggestion-folder"><strong>${brandLogo(logoFor('forExtension', e.key))}${escapeHtml(e.name)}</strong>${e.status === 'not-installed' ? ' <span class="extension-tag">No longer installed</span>' : ''}</span>
+        <span class="suggestion-folder"><strong>${extensionLogo(e.key)}${escapeHtml(e.name)}</strong>${e.status === 'not-installed' ? ' <span class="extension-tag">No longer installed</span>' : ''}</span>
         <span class="suggestion-meta">${escapeHtml(meta)}</span>
         <span class="suggestion-meta">${escapeHtml(places)}</span>
         ${old}
@@ -4278,7 +4370,7 @@ function extensionRowHtml(e, largest) {
         <span class="suggestion-bar"><span style="width:${Math.max(2, Math.round((e.bytes / largest) * 100))}%"></span></span>
         <span class="review-group-actions">
           ${e.old?.movable ? `<button class="secondary-btn" type="button" data-extension-old="${escapeHtml(e.key)}">Move Earlier Versions to Quarantine…</button>` : ''}
-          ${e.elsewhere ? `<button class="secondary-btn" type="button" data-scan-app="${escapeHtml(e.elsewhere.bundlePath)}">Scan ${escapeHtml(e.elsewhere.name)}</button>` : ''}
+          ${e.elsewhere ? `<button class="${e.elsewhere.included ? 'link-btn' : 'secondary-btn'}" type="button" data-extension-home="${escapeHtml(e.key)}" data-add="${e.elsewhere.included ? '' : '1'}">${e.elsewhere.included ? 'Leave Its Folder Out' : 'Add to the Scan'}</button>` : ''}
           <button class="link-btn" type="button" data-extension-map="${escapeHtml(e.key)}">Show on the Map</button>
         </span>
       </span>
@@ -4303,7 +4395,7 @@ function extensionsCardHtml(x) {
     `<div class="insight-split">
        <div>
          <div class="insight-figure">${formatBytes(x.extensions.reduce((s, e) => s + e.bytes, 0))}</div>
-         <div class="insight-meta">${pluralize(x.extensions.length, 'AI extension')} left files in this editor</div>
+         <div class="insight-meta">${pluralize(x.extensions.length, 'AI extension')} left files in this editor${x.extensions.some((e) => e.elsewhere?.included) ? ' and in folders of their own' : ''}</div>
        </div>
        <div><p class="insight-quiet">Told apart by the folder each file is in.${rest ? ` Counted apart: ${escapeHtml(rest)}.` : ''}</p></div>
      </div>
@@ -4519,7 +4611,9 @@ function bindInsightsActions(box) {
       await loadMapLevel(`bucket:extension:${btn.dataset.extensionMap}`);
     })
   );
-  box.querySelectorAll('[data-scan-app]').forEach((btn) => btn.addEventListener('click', () => requestScan({ bundlePath: btn.dataset.scanApp })));
+  box.querySelectorAll('[data-extension-home]').forEach((btn) =>
+    btn.addEventListener('click', () => changeExtensionHomes(btn.dataset.add ? { include: [btn.dataset.extensionHome] } : { leaveOut: [btn.dataset.extensionHome] }))
+  );
   const setKept = async (groupId, keep) => {
     try {
       await apiRequest('/api/review-groups/keep', 'POST', { groupId, keep });

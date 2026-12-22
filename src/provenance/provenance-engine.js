@@ -434,6 +434,8 @@ export class ProvenanceEngine {
       );
 
       if (matchingAppRoot && application) {
+        // A folder an editor's AI extension keeps outside it is named by that extension
+        const owner = application.knownDataDirectories.find((d) => path.resolve(d.path) === matchingAppRoot)?.ownerName || application.name;
         artifact.provenanceConfidence = ProvenanceConfidence.INFERRED;
         const ev = createEvidenceModel({
           subjectId: artifact.id,
@@ -441,7 +443,7 @@ export class ProvenanceEngine {
           sourceType: 'APPLICATION_DATA_CONTAINER',
           sourceRef: matchingAppRoot,
           ruleId: 'provenance.inferred.app_data_directory',
-          summary: `Inferred ownership by ${application.name} because artifact resides in known application container '${matchingAppRoot}'. Session-level origin is unrecorded.`,
+          summary: `Inferred ownership by ${owner} because artifact resides in known application container '${matchingAppRoot}'. Session-level origin is unrecorded.`,
           details: { applicationId: application.id, containerRoot: matchingAppRoot }
         });
         artifact.evidence.push(ev);

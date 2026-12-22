@@ -18,7 +18,7 @@ export const MAX_SESSIONS_KEPT = 200;
 // classified; 4: files named as output by commands a session ran count for that session), so
 // new places, kinds or links are never shown as growth
 const LOCATIONS_VERSION = 4;
-const scopeKey = (scope = {}) => `${scope.projectFolders ? 'P' : '-'}${scope.dependencyFolders ? 'D' : '-'}@${LOCATIONS_VERSION}`;
+const scopeKey = (scope = {}) => `${scope.projectFolders ? 'P' : '-'}${scope.dependencyFolders ? 'D' : '-'}@${LOCATIONS_VERSION}${scope.extensionHomes?.length ? `+${scope.extensionHomes.join(',')}` : ''}`;
 
 export function summarizeScanForHistory(state) {
   const scan = state.scan || {};

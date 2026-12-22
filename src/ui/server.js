@@ -46,7 +46,9 @@ import { buildMapLevel, levelArtifactIds, searchFiles } from '../graph/map-level
 import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
 import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
-import { aiExtensionsIn } from '../discovery/editor-extensions.js';
+import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js';
+import { extensionHomesFor } from '../discovery/extension-homes.js';
+import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
@@ -166,6 +168,13 @@ export function createAtlasServer(options = {}) {
   // The user's own definitions of where other apps keep their session records
   const definitionsDir = path.join(defaultBaseDir, 'definitions');
 
+  // AI extensions whose own folders outside the editor its scans read too, and those the user
+  // said not now to (keys only; discovery/extension-homes.js)
+  const normalizeExtensionHomes = (raw) => {
+    const keys = (list) => (Array.isArray(list) ? [...new Set(list)] : []).filter((key) => AI_EXTENSIONS.some((e) => e.key === key && e.elsewhere));
+    const included = keys(raw?.included);
+    return { included, declined: keys(raw?.declined).filter((key) => !included.includes(key)) };
+  };
   const loadSettings = () => {
     try {
       const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
@@ -196,7 +205,8 @@ export function createAtlasServer(options = {}) {
         scheduledDeletionTotals:
           raw.scheduledDeletionTotals && typeof raw.scheduledDeletionTotals.lastAt === 'string' ? raw.scheduledDeletionTotals : null,
         // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
-        wslHomes: normalizeWslHomes(raw.wslHomes)
+        wslHomes: normalizeWslHomes(raw.wslHomes),
+        extensionHomes: normalizeExtensionHomes(raw.extensionHomes)
       };
     } catch {
       return {
@@ -206,6 +216,7 @@ export function createAtlasServer(options = {}) {
         scanScope: normalizeScanScope(null),
         pendingUpdate: null,
         scanPermissionsReviewedAt: null,
+        extensionHomes: normalizeExtensionHomes(null),
         keptReviewGroups: {},
         keptReviewGroupNames: {},
         lastScheduledDeletion: null,
@@ -400,17 +411,32 @@ export function createAtlasServer(options = {}) {
     }
     return settings.mode === 'live' && settings.homeScanConsentAt ? 'live' : 'demo';
   };
-  /** The scanned editor's AI extensions, with the app whose folder holds the sessions kept elsewhere. */
+  /** The scanned editor's AI extensions, and where those that keep their sessions elsewhere do. */
   function editorExtensionsNow() {
-    const live = currentMode() === 'live';
-    const bundles = live ? installedBundles() : [];
-    const withData = live ? listKnownApplicationsWithData({ platformServices: activeService().platformServices }) : [];
-    const elsewhereOf = (profileId) => {
-      const data = withData.find((k) => k.profileId === profileId);
-      const app = bundles.find((b) => b.profileId === profileId);
-      return data && app ? { name: data.name, folder: data.location, bundlePath: app.bundlePath } : null;
-    };
-    return summarizeEditorExtensions(activeService().activeState, { elsewhereOf });
+    const service = activeService();
+    return summarizeEditorExtensions(service.activeState, { homes: extensionHomesFor(service.activeState.application, service.platformServices) });
+  }
+  /**
+   * The folders outside a scanned editor its AI extensions keep their sessions in, whether this
+   * scan read them and whether the user said not now: what the window offers after a scan.
+   */
+  function extensionHomesNow(state) {
+    const homes = extensionHomesFor(state.application, activeService().platformServices);
+    const included = new Set((state.application?.extensionHomes || []).map((h) => h.key));
+    return homes.map((h) => ({ key: h.key, name: h.name, folder: h.folder, included: included.has(h.key), declined: settings.extensionHomes.declined.includes(h.key) }));
+  }
+  // The icon each installed AI extension carries, read once per scan
+  let extensionIcons = { scanId: null, byKey: new Map() };
+  function extensionIcon(key) {
+    const state = activeService().activeState;
+    const scanId = state?.scan?.id || null;
+    if (extensionIcons.scanId !== scanId) extensionIcons = { scanId, byKey: new Map() };
+    const extension = AI_EXTENSIONS.find((e) => e.key === key);
+    if (!extension || !scanId) return null;
+    if (!extensionIcons.byKey.has(key)) {
+      extensionIcons.byKey.set(key, readExtensionIconPng((state.editorExtensions || []).map((e) => e.dir), extension));
+    }
+    return extensionIcons.byKey.get(key);
   }
 
   let wrappedAbort = null;
@@ -647,6 +673,9 @@ export function createAtlasServer(options = {}) {
       growth: state.growth || null,
       // Whether the map can be split by AI extension, and whether it opens that way (VS Code)
       aiExtensions: hasAiExtensions(state),
+      extensionHomes: extensionHomesNow(state),
+      // Those whose own icon can be shown (/api/extension-icon)
+      extensionIcons: (state.editorExtensions || []).length ? AI_EXTENSIONS.map((e) => e.key).filter((key) => extensionIcon(key)) : [],
       isEditor: Boolean(state.application && findKnownAppProfile({ name: state.application.name, bundleId: state.application.bundleId })?.editor)
     };
   };
@@ -1117,6 +1146,15 @@ export function createAtlasServer(options = {}) {
         });
       }
 
+      // The icon an installed AI extension of the scanned editor carries (static read), by its key
+      if (url.pathname === '/api/extension-icon' && req.method === 'GET') {
+        const png = extensionIcon(url.searchParams.get('key') || '');
+        if (!png) return sendJson(res, 404, { ok: false, error: 'NO_ICON' });
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+        res.end(png);
+        return;
+      }
+
       // The application's own icon, copied out of its bundle (static read, nothing is run).
       // Only bundles that are already listed in the picker can be asked for.
       if (url.pathname === '/api/app/icon' && req.method === 'GET') {
@@ -1165,7 +1203,8 @@ export function createAtlasServer(options = {}) {
               ? [body.workspacePath]
               : [],
           artificialDelayMs: Number(body.artificialDelayMs || 0),
-          scanScope: settings.scanScope
+          scanScope: settings.scanScope,
+          extensionHomes: settings.extensionHomes.included
         };
         // From the window the scan runs in the background: it can wait for the user to allow a
         // folder (in System Settings) without the request running into a time limit
@@ -1201,6 +1240,21 @@ export function createAtlasServer(options = {}) {
           state: stateForClient(state),
           quarantine: activeService().quarantineView()
         });
+      }
+
+      // The user's answer to the offer after an editor's scan: which AI extensions' own folders
+      // its scans read too. Only known extensions, by key; the folders come from their profiles
+      if (url.pathname === '/api/extension-homes' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const known = (list) => (Array.isArray(list) ? list : []).filter((key) => AI_EXTENSIONS.some((e) => e.key === key && e.elsewhere));
+        const now = settings.extensionHomes;
+        const include = known(body.include);
+        const leaveOut = known(body.leaveOut);
+        const included = [...new Set([...now.included, ...include])].filter((key) => !leaveOut.includes(key));
+        const declined = [...new Set([...now.declined, ...known(body.decline), ...leaveOut])].filter((key) => !included.includes(key));
+        settings.extensionHomes = { included, declined };
+        saveSettings();
+        return sendJson(res, 200, { ok: true, extensionHomes: extensionHomesNow(activeService().activeState) });
       }
 
       if (url.pathname === '/api/scan/progress' && req.method === 'GET') {
@@ -1625,11 +1679,11 @@ export function createAtlasServer(options = {}) {
           });
           const view = wrappedForWindow(wrapped);
           // The editor's other AI extensions: their sessions are in a folder of their own, which
-          // this scan does not read, or are not in a record Atlas can read
+          // the user has not added to this scan, or are not in a record Atlas can read
           const inEditor = extensionKey || !hasAiExtensions(service.activeState) ? null : editorExtensionsNow();
           if (inEditor && view.extensions) {
             const shown = new Set(view.extensions.choices.map((e) => e.key));
-            view.extensions.elsewhere = inEditor.extensions.filter((e) => e.elsewhere).map((e) => ({ key: e.key, name: e.name, app: e.elsewhere.name, folder: e.elsewhere.folder, bundlePath: e.elsewhere.bundlePath, here: shown.has(e.key) }));
+            view.extensions.elsewhere = inEditor.extensions.filter((e) => e.elsewhere && !e.elsewhere.included).map((e) => ({ key: e.key, name: e.name, folder: e.elsewhere.folder, here: shown.has(e.key) }));
             view.extensions.unreadable = inEditor.extensions.filter((e) => !e.elsewhere && !shown.has(e.key)).map((e) => e.name);
           }
           return sendJson(res, 200, { ok: true, wrapped: { ...view, days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });

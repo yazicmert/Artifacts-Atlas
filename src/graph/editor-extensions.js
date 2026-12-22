@@ -15,6 +15,11 @@ export const OUTSIDE = 'outside';
 const places = new WeakMap();
 function placeOf(art) {
   let hit = places.get(art);
+  if (!hit && art.extensionKey) {
+    // In a folder the user added to the scan for this extension (discovery/extension-homes.js)
+    hit = { place: { place: 'home', id: null }, key: art.extensionKey };
+    places.set(art, hit);
+  }
   if (!hit) {
     const place = editorPlace(toPathKey(art.canonicalPath).toLowerCase());
     const ext = !place ? null : place.place === 'chat' ? CHAT_VIEW_OWNER : aiExtensionById(place.id);
@@ -33,8 +38,8 @@ const NOT_AI = new Set([OTHER_EXTENSIONS, EDITOR_ITSELF, OUTSIDE]);
 
 /** The AI extension a session was held in, by where its record is, or null. */
 export function extensionOfSession(session) {
-  if (!session?.sourcePath) return null;
-  const key = extensionKeyOf({ canonicalPath: session.sourcePath });
+  if (!session?.sourcePath && !session?.extensionKey) return null;
+  const key = session.extensionKey || extensionKeyOf({ canonicalPath: session.sourcePath });
   return NOT_AI.has(key) ? null : AI_EXTENSIONS.find((e) => e.key === key);
 }
 
@@ -75,6 +80,7 @@ const PLACE_LABELS = {
   storage: 'its storage',
   'project-storage': 'its storage per project',
   chat: 'chats in the editor',
+  home: 'its own folder',
   package: 'downloaded packages',
   log: 'logs'
 };
@@ -116,10 +122,11 @@ export function replacedVersionIds(state, key = '*') {
 /**
  * One row per AI extension, largest first, or null when the scan holds no editor's files.
  * `status`: installed, not-installed (the editor's own list, read in full, has no such
- * extension, yet it left data), or null when that cannot be said. `elsewhereOf(profileId)` gives
- * the app whose folder holds the extension's sessions, when it has data in this home.
+ * extension, yet it left data), or null when that cannot be said. `homes` are the extensions
+ * whose sessions are in a folder outside the editor (extensionHomesFor); `elsewhere.included`
+ * says whether this scan read it.
  */
-export function summarizeEditorExtensions(state, { elsewhereOf = () => null } = {}) {
+export function summarizeEditorExtensions(state, { homes = [] } = {}) {
   const live = (state?.artifacts || []).filter((a) => !a.quarantined);
   const rows = new Map();
   const other = newBucket();
@@ -156,6 +163,11 @@ export function summarizeEditorExtensions(state, { elsewhereOf = () => null } = 
   if (!rows.size && !editor.count && !other.count) return null;
   const lists = state.editorExtensions || [];
   const allKnown = lists.length > 0 && lists.every((l) => l.known);
+  const included = new Set((state.application?.extensionHomes || []).map((h) => h.key));
+  const homeOf = (key) => {
+    const home = homes.find((h) => h.key === key);
+    return home ? { name: home.app, folder: home.folder, included: included.has(key) } : null;
+  };
   const movable = new Map();
   for (const ext of AI_EXTENSIONS) if (rows.get(ext.key)?.old.count) movable.set(ext.key, replacedVersionIds(state, ext.key).length);
   const extensions = AI_EXTENSIONS.filter((e) => rows.has(e.key)).map((e) => {
@@ -171,7 +183,7 @@ export function summarizeEditorExtensions(state, { elsewhereOf = () => null } = 
       // The editor may ship an extension itself (Copilot): its list does not say so
       status: installed ? 'installed' : allKnown && !e.builtIn && !r.places.has('installed') ? 'not-installed' : null,
       old: r.old.count ? { ...totals(r.old), versions: [...r.oldVersions].sort(), movable: movable.get(e.key) || 0 } : null,
-      elsewhere: e.elsewhere ? elsewhereOf(e.elsewhere) : null
+      elsewhere: homeOf(e.key)
     };
   });
   extensions.sort((a, b) => b.bytes - a.bytes || b.count - a.count);

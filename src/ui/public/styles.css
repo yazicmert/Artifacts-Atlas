@@ -485,6 +485,68 @@ button {
   font-size: 12px;
 }
 
+/* After an editor's scan: AI extensions whose own folders can be added to it */
+.extension-homes-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+  font-size: 13px;
+}
+.extension-homes-offer.hidden {
+  display: none;
+}
+.offer-text {
+  flex: 1 1 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.offer-text span {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.offer-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.offer-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.offer-choice .mono {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.offer-choice .brand-logo,
+.offer-choice .extension-icon {
+  margin-right: 0;
+}
+.offer-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* The icon an installed AI extension carries, next to its name */
+.extension-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  border-radius: 3px;
+  object-fit: contain;
+  vertical-align: -3px;
+}
+
 .explorer-split-pane {
   flex: 1;
   min-height: 0;
