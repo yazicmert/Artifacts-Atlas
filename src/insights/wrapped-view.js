@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { promptExcerpt } from '../provenance/session-prompt.js';
 import { IMAGE_ONLY_PROMPT } from '../provenance/codex-rollout.js';
-import { wrappedStory, WRAPPED_GLOSSARY } from './wrapped-story.js';
+import { findingText, wrappedStory, WRAPPED_GLOSSARY } from './wrapped-story.js';
 
 export const WRAPPED_DAY_CHOICES = [7, 30, 90, 365];
 
@@ -135,6 +135,10 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
     // How many prompts each request took: 1, 2, 3, 4–5, 6 or more
     requestSizes: requestSizes(wrapped.sessions),
     timeline: wrapped.timeline || null,
+    // What the traces show when they are compared: numbers, and the first prompts of examples
+    results: wrapped.results && wrapped.results.totals.changes > 0
+      ? { ...wrapped.results, findings: wrapped.results.findings.map((f) => ({ ...f, ...findingText(f) })) }
+      : null,
     // Conversations whose records cannot be read: when and what files, never a prompt
     activity: wrapped.activity || null,
     retention: wrapped.retention || null,

@@ -25,6 +25,7 @@ import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/se
 import { codexShellCommand, CODEX_SHELL_TOOLS, shellMarkdownReads } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
+import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
 import { codexChosenSkill, codexCompletedItem, isCodexInterruption, isCodexSubagentMeta, isCompressedRollout, patchOfChanges, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 
@@ -233,6 +234,27 @@ function toolKind(name) {
   return 'other';
 }
 
+/** Tools that say how the app went about the work: another agent, or a list of steps. */
+function helperOf(name) {
+  const n = String(name || '').toLowerCase();
+  if (n === 'task' || n === 'agent' || n === 'spawn_agent') return 'agent';
+  if (n === 'todowrite' || n === 'todo_write' || n === 'taskcreate' || n === 'update_plan') return 'plan';
+  return null;
+}
+
+/**
+ * Whether a picture came with a prompt: true or false where the record keeps the parts of the
+ * message, null where it only has the text. The picture itself is never read.
+ */
+function hasPicture(message) {
+  const isPicture = (part) => Boolean(part && typeof part.type === 'string' && /image/.test(part.type));
+  if (Array.isArray(message.images) || Array.isArray(message.local_images)) {
+    return Boolean((message.images || []).length || (message.local_images || []).length);
+  }
+  if (Array.isArray(message.content)) return message.content.some(isPicture);
+  return typeof message.content === 'string' && message.role === 'user' ? false : null;
+}
+
 function resolveTarget(p, cwd) {
   if (typeof p !== 'string' || !p) return null;
   let s = p.startsWith('file://') ? decodeURIComponent(p.slice(7)) : p;
@@ -346,6 +368,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   let cwd = typeof startCwd === 'string' ? local(startCwd) : null;
   let current = null;
   let toolCalls = 0;
+  // Records turned into this shape from another app's keep a prompt's text only
+  const keepsParts = !records && !transform;
 
   const writes = [];
   const events = [];
@@ -390,6 +414,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const addTool = (name, input, id, time, subagent, shell = null) => {
     const kind = toolKind(name);
     const tool = { kind, targets: kind === 'shell' ? [] : targetsOf(input, cwd, local), isError: false, time };
+    const helper = helperOf(name);
+    if (helper) tool.helper = helper;
     if (kind === 'write' || kind === 'edit') {
       // Counted from the text the call carries, in memory; only numbers and headings leave here
       for (const w of writtenContentOf(name, input, tool.targets)) writes.push({ ...w, time, subagent });
@@ -397,7 +423,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (kind === 'read') for (const t of tool.targets) addReadPath(t, 'read', time, subagent);
     if (kind === 'shell') shellReads(shell || (input && typeof input.command === 'string' ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null } : null), time, subagent);
     const skill = skillOfToolCall(name, input);
-    if (skill) addSkill(skill, 'tool', time, subagent);
+    if (skill) {
+      addSkill(skill, 'tool', time, subagent);
+      tool.helper = 'skill';
+    }
     if (subagent) return;
     toolCalls += 1;
     if (id) toolById.set(id, tool);
@@ -408,6 +437,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // whose version recorded nothing counts by the patch written in it, else as one call
   const scripts = new Map();
   let codexChild = null;
+  let codexModel = null;
   const closeScripts = (callId = null) => {
     for (const [id, s] of scripts) {
       if (callId !== null && id !== callId) continue;
@@ -494,11 +524,12 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           if (current) current.interrupted = true;
         } else if (payload && current && current.codexKind && current.codexKind !== payload.type && current.text === text && current.tools.length === 0) {
           // Codex writes one prompt twice, as a message and as an event: counted once
+          if (keepsParts && hasPicture(payload)) current.picture = true;
         } else if (payload) {
-          current = { text, time, tools: [], interrupted: false, codexKind: payload.type };
+          current = { text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel };
           turns.push(current);
         } else {
-          current = { text, time, tools: [], interrupted: false };
+          current = { text, time, tools: [], interrupted: false, picture: keepsParts ? hasPicture(record.message || record) : null, outputTokens: 0, model: null };
           turns.push(current);
         }
       }
@@ -523,10 +554,12 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         if (key) seenUsage.add(key);
         tokens.input += Number(message.usage.input_tokens) || 0;
         tokens.output += Number(message.usage.output_tokens) || 0;
+        if (current) current.outputTokens += Number(message.usage.output_tokens) || 0;
         tokens.cacheRead += Number(message.usage.cache_read_input_tokens) || 0;
         tokens.cacheWrite += Number(message.usage.cache_creation_input_tokens) || 0;
         if (typeof message.model === 'string' && !message.model.startsWith('<')) {
           models[message.model] = (models[message.model] || 0) + 1;
+          if (current && !current.model) current.model = message.model;
         }
       }
     }
@@ -535,7 +568,12 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (payload && typeof payload === 'object') {
       const chosen = codexChosenSkill(payload);
       if (chosen && !codexChild) addSkill(chosen.name, 'typed', time, false, resolveTarget(local(chosen.path), cwd));
-      if (record.type === 'turn_context' && typeof payload.model === 'string' && payload.model) models[payload.model] = (models[payload.model] || 0) + 1;
+      if (record.type === 'turn_context' && typeof payload.model === 'string' && payload.model) {
+        models[payload.model] = (models[payload.model] || 0) + 1;
+        codexModel = payload.model;
+        // Written before the prompt in one version, after it in another
+        if (current && !current.model) current.model = codexModel;
+      }
       const item = codexCompletedItem(payload);
       if (item) addCompletedItem(item, time);
       if (payload.type === 'custom_tool_call' && payload.name === 'exec' && typeof payload.input === 'string') {
@@ -562,7 +600,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           tokens.cacheRead = cached;
           tokens.cacheWrite = stored;
         }
-        tokens.output = Number(u.output_tokens) || tokens.output;
+        const written = Number(u.output_tokens) || tokens.output;
+        if (current && written > tokens.output) current.outputTokens += written - tokens.output;
+        tokens.output = written;
       }
     }
   };
@@ -755,6 +795,8 @@ export function writeHistory(operations, sessions, { writeTypes = new Set(['WRIT
     }
   };
   return {
+    /** The times any session recorded a write to the file. */
+    writeTimes: (filePath) => writesOf(filePath).map((w) => w.time),
     writtenLaterBy: (filePath, after, sessionKey) => writesOf(filePath).some((w) => w.sessionKey !== sessionKey && w.time > after),
     sessionsWriting: (filePath) => new Set(writesOf(filePath).map((w) => w.sessionKey)),
     sessionsAt: (time) => windows.filter((w) => time >= w.from && time <= w.to).map((w) => w.sessionKey)
@@ -839,6 +881,7 @@ function summarizeStep(step, index) {
 export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null } = {}) {
   const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd });
   const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i));
+  const changes = changesOf(read.turns);
   // Each file once for the session: what became of it after the session's last write
   const lastWrites = new Map();
   for (const st of steps) for (const f of st.files) if (!lastWrites.has(f.path) || (f.lastWrite ?? -Infinity) > (lastWrites.get(f.path) ?? -Infinity)) lastWrites.set(f.path, f.lastWrite);
@@ -876,6 +919,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
       tokens: read.tokens,
       models: read.models,
       stuckStepIndex: stuck ? stuck.index : null,
+      commandsOnly: promptsWithCommandsOnly(read.turns),
       skills: summarizeSkills(events, read.skillPaths),
       docs: summarizeDocs(events, writes)
     },
@@ -883,7 +927,9 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     // Each file the session wrote, once, with what became of it
     files,
     display: { headings: written.headings },
-    steps
+    steps,
+    // One row per change, for the results (work-results.js)
+    changes
   };
 }
 
@@ -972,7 +1018,8 @@ export function numbersOnly(flow) {
     numbers: flow.numbers,
     written: flow.written,
     files: flow.files,
-    steps: flow.steps.map((s) => ({ index: s.index, numbers: s.numbers, files: s.files }))
+    steps: flow.steps.map((s) => ({ index: s.index, numbers: s.numbers, files: s.files })),
+    changes: flow.changes.map(({ display: _shown, ...row }) => row)
   };
 }
 
