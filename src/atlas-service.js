@@ -44,7 +44,7 @@ import { explainDecision } from './graph/decision-factors.js';
 import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
-import { buildPromptNetwork } from './insights/prompt-network.js';
+import { buildPromptNetwork, withoutWorktree } from './insights/prompt-network.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { workResults } from './insights/work-results.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
@@ -70,7 +70,8 @@ export const DEFAULT_MAX_FILES = Infinity;
 export const MAX_RECORDED_FILES = 50000;
 
 /** Tool calls that name one file they looked at or changed, as the scan recorded them. */
-const FILE_OPERATION_TYPES = new Set([...WRITE_OPERATION_TYPES, 'READ', 'LIKELY_WRITE', 'LIKELY_EDIT']);
+const CHANGE_OPERATION_TYPES = new Set([...WRITE_OPERATION_TYPES, 'LIKELY_WRITE', 'LIKELY_EDIT']);
+const FILE_OPERATION_TYPES = new Set([...CHANGE_OPERATION_TYPES, 'READ']);
 
 /**
  * The projects of these sessions, the one worked in last first: names and counts. `lastFiles` is
@@ -498,7 +499,9 @@ export class ArtifactAtlasService {
       bulkFolders: scan.bulkFolders || []
     });
     // Before the labels: a file another app wrote too is a shared one
+    const keyOf = this.fileKeys();
     const linkedPeers = linkPeers({
+      keyOf,
       peers,
       artifacts: provenanceResult.artifacts,
       projects: projectWorkspaces,
@@ -506,7 +509,8 @@ export class ArtifactAtlasService {
       appDataRoots: (application?.knownDataDirectories || []).map((d) => d.path),
       platformServices: this.platformServices,
       provenanceEdges: provenanceResult.provenanceEdges,
-      workFolders: [...new Set(parsedRecords.sessions.map((s) => s.recordFolder).filter(Boolean))]
+      workFolders: [...new Set(parsedRecords.sessions.map((s) => s.recordFolder).filter(Boolean))],
+      ownWrites: new Set(parsedRecords.operations.filter((op) => op.targetPath && CHANGE_OPERATION_TYPES.has(op.operationType)).map((op) => keyOf(op.targetPath)))
     });
     scan.peerApps = { read: linkedPeers.map((p) => p.key), failed: peersFailed };
 
@@ -1347,15 +1351,16 @@ export class ArtifactAtlasService {
     };
     const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES, peers: peerWriteHistory(this.activeState) });
     const missingFolders = [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p));
+    const sourceOf = (s) => ({
+      ...s,
+      cursor: cursorOf(s),
+      // An application without an adapter: its records, read as the scan recognised them
+      readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
+      // A title made up from the session ID says nothing; the window names it by its prompt
+      title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
+    });
     const wrapped = await buildWrapped(
-      sessions.map((s) => ({
-        ...s,
-        cursor: cursorOf(s),
-        // An application without an adapter: its records, read as the scan recognised them
-        readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
-        // A title made up from the session ID says nothing; the window names it by its prompt
-        title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
-      })),
+      sessions.map(sourceOf),
       {
         platformServices: this.platformServices,
         signal,
@@ -1455,20 +1460,33 @@ export class ArtifactAtlasService {
     if (network) {
       // Several apps in one network: the scanned one, or each extension of an editor, and those
       // the user added (peer-links.js). What a recognised record names as written is likely
-      const recognised = new Set(sessions.filter((s) => s.recordSource).map((s) => s.id));
+      const sessionById = new Map(readable.map((s) => [s.id, s]));
+      const recognised = new Set(readable.filter((s) => s.recordSource).map((s) => s.id));
       const ownKey = peerAppOf(this.activeState.application)?.key || 'own';
-      for (const flow of wrapped.sessions) {
-        const ext = extensionBySession.get(flow.sessionId);
-        flow.app = ext ? { key: ext.key, name: ext.name } : { key: ownKey, name: this.activeState.application?.name || 'This app' };
-        flow.likely = recognised.has(flow.sessionId);
-      }
+      const appOf = (id) => {
+        const ext = extensions.length ? extensionOfSession(sessionById.get(id)) : null;
+        return { app: ext ? { key: ext.key, name: ext.name } : { key: ownKey, name: this.activeState.application?.name || 'This app' }, likely: recognised.has(id) };
+      };
+      for (const flow of wrapped.sessions) Object.assign(flow, appOf(flow.sessionId));
       const folders = (projectKey ? [workspaces.get(projectKey)] : networkProjects.map((p) => workspaces.get(p.id))).filter((w) => w?.canonicalPath);
-      const ownFiles = new Set(wrapped.sessions.flatMap((s) => (s.links || []).filter((l) => l.kind === 'changed').map((l) => l.path)));
-      const others = await this.peerNetworkFlows({ folders, places: [...workspaces.values()].filter((w) => w.canonicalPath).sort((a, b) => b.canonicalPath.length - a.canonicalPath.length), ownFiles, withPrompts: peerPrompts, from, to, signal });
+      const keyOf = this.fileKeys();
+      const ownFiles = new Set(wrapped.sessions.flatMap((s) => (s.links || []).filter((l) => l.kind === 'changed').map((l) => keyOf(l.path))));
+      const matcher = this.projectMatcher(folders, [...workspaces.values()], ownFiles, keyOf);
+      // This app's sessions started elsewhere that changed files here: only those prompts
+      const here = new Set(sessions.map((s) => s.id));
+      const visiting = new Set();
+      if (projectKey) for (const op of this.activeState.operations || []) if (op.targetPath && !here.has(op.sessionId) && !visiting.has(op.sessionId) && CHANGE_OPERATION_TYPES.has(op.operationType) && matcher.projectOf(op.targetPath)) visiting.add(op.sessionId);
+      const visits = visiting.size ? (await buildWrapped(readable.filter((s) => visiting.has(s.id)).map(sourceOf), { platformServices: this.platformServices, signal, from, to, withLinks: true })).sessions : [];
+      for (const flow of visits) {
+        const touched = flow.links.filter((l) => matcher.projectOf(l.path));
+        Object.assign(flow, { ...appOf(flow.sessionId), project: { name: folders[0].name, path: folders[0].canonicalPath }, onlyTurns: new Set(touched.map((l) => l.turn)), links: flow.links.filter((l) => !matcher.elsewhere(l.path)) });
+      }
+      const others = [...visits, ...(await this.peerNetworkFlows({ matcher, withPrompts: peerPrompts, from, to, signal }))];
       wrapped.network = {
-        ...buildPromptNetwork([...wrapped.sessions, ...others], {
+        ...buildPromptNetwork([...wrapped.sessions, ...others].map(matcher.spelled), {
           from,
           to,
+          isHere: (p) => !matcher.elsewhere(p),
           // In one project the names start inside it
           nameOf: (p) => (projectKey ? withoutProject(shownName(p), workspaces.get(projectKey)?.name) : shownName(p)),
           statusOf: (p) => fileStatus(p, null, this.platformServices, { missingFolders })
@@ -1510,40 +1528,102 @@ export class ArtifactAtlasService {
   }
 
   /**
-   * What the other apps the user added did in these projects, for the network. With `withPrompts`
-   * (their keys, allowed by the user apart) an app's sessions are read like the scan's own, now
-   * and in memory; else, and for a session whose prompts cannot be read, only when it wrote which
-   * files is told, as kept with the scan. Nothing of it is added to the scan.
+   * Which of the projects shown (`folders`) a file or a session's folder belongs to.
    *
    * A project can hold others (a session started in the home folder makes one of it). Work in an
    * inner one is that project's: told in the outer one it would miss what the scanned app did
-   * there. So a file counts for the innermost project it is in (`places`: all of them, deepest
-   * first), or where the scanned app's own sessions shown here changed it too (`ownFiles`). In a
-   * folder that holds everything, only what sessions started in that very folder did counts.
+   * there. So a file counts for the innermost project it is in (`all`: every project known), or
+   * where the scanned app's own sessions shown here changed it too (`ownFiles`). In a folder that
+   * holds everything, only what sessions started in that very folder did counts.
    */
-  async peerNetworkFlows({ folders, places = folders, ownFiles = new Set(), withPrompts = [], from = null, to = null, signal = null }) {
+  projectMatcher(folders, all, ownFiles, keyOf = this.fileKeys()) {
     const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
-    const byDepth = [...folders].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
-    const chosen = new Set(byDepth.map((w) => w.canonicalPath));
+    const deepestFirst = (list) => list.filter((w) => w.canonicalPath).map((w) => ({ name: w.name, canonicalPath: w.canonicalPath, key: keyOf(w.canonicalPath) })).sort((a, b) => b.key.length - a.key.length);
+    const places = deepestFirst(all);
+    const byDepth = deepestFirst(folders);
     const holdsAll = (dir) => !this.isWalkableProjectFolder(dir) || isBroadUserFolder(dir, this.platformServices.homeDir);
     const innermost = (p) => {
-      const place = p ? places.find((w) => inside(p, w.canonicalPath)) : null;
-      return place && chosen.has(place.canonicalPath) ? byDepth.find((w) => w.canonicalPath === place.canonicalPath) : null;
+      const key = p ? keyOf(p) : null;
+      const place = key ? places.find((w) => inside(key, w.key)) : null;
+      return place ? byDepth.find((w) => w.key === place.key) || null : null;
     };
     const projectOf = (p) => {
       const w = innermost(p);
       if (w && !holdsAll(w.canonicalPath)) return w;
-      return ownFiles.has(p) ? byDepth.find((f) => inside(p, f.canonicalPath)) || null : null;
+      const key = p ? keyOf(p) : null;
+      return ownFiles.has(key) ? byDepth.find((f) => inside(key, f.key)) || null : null;
     };
     const projectOfFolder = (dir) => {
       const w = innermost(dir);
-      return w && (dir === w.canonicalPath || !holdsAll(w.canonicalPath)) ? w : null;
+      return w && (keyOf(dir) === w.key || !holdsAll(w.canonicalPath)) ? w : null;
     };
-    // Of a session started in one of these projects: all but its work in a project not shown
-    const elsewhere = (p) => !projectOf(p) && !innermost(p) && places.some((w) => inside(p, w.canonicalPath));
+    // One spelling of a file for every app: inside a project, as the scan names that project
+    const spelling = new Map();
+    const spell = (p) => {
+      const key = keyOf(p);
+      if (!spelling.has(key)) {
+        const place = places.find((w) => inside(key, w.key));
+        const parts = keyOf.file(p).split(path.sep);
+        spelling.set(key, place ? [place.canonicalPath, ...parts.slice(place.key.split(path.sep).length)].join(path.sep) : parts.join(path.sep));
+      }
+      return spelling.get(key);
+    };
+    const spelled = (flow) => ({
+      ...flow,
+      links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path) })),
+      calls: (flow.calls || []).map((c) => ({ ...c, changed: c.changed.map(spell), read: c.read.map(spell) }))
+    });
+    // Of a session started in one of these projects: its work outside them. Who else changed such
+    // a file is not looked up, so its story would have holes
+    const elsewhere = (p) => !projectOf(p) && !innermost(p);
+    return { innermost, projectOf, projectOfFolder, elsewhere, spelled, any: byDepth.length > 0 };
+  }
+
+  /**
+   * The one key of a file, however an app wrote its path: links in it followed, a worktree Claude
+   * Code made taken as its project, and one spelling (pathKey). `file` is the path before that.
+   */
+  fileKeys() {
+    const memo = new Map();
+    const folders = new Map();
+    // What is gone still has its place, by the folder that is there
+    const real = (dir) => {
+      if (!folders.has(dir)) {
+        const up = path.dirname(dir);
+        let at;
+        try {
+          at = fs.realpathSync(dir);
+        } catch {
+          at = up === dir ? dir : path.join(real(up), path.basename(dir));
+        }
+        folders.set(dir, at);
+      }
+      return folders.get(dir);
+    };
+    const look = (p) => {
+      let found = memo.get(p);
+      if (!found) {
+        const file = real(path.resolve(withoutWorktree(p)));
+        memo.set(p, (found = { file, key: this.platformServices.pathKey(file) }));
+      }
+      return found;
+    };
+    const keyOf = (p) => look(p).key;
+    keyOf.file = (p) => look(p).file;
+    return keyOf;
+  }
+
+  /**
+   * What the other apps the user added did in these projects (`matcher`), for the network. With
+   * `withPrompts` (their keys, allowed by the user apart) an app's sessions are read like the
+   * scan's own, now and in memory; else, and for a session whose prompts cannot be read, only when
+   * it wrote which files is told, as kept with the scan. Nothing of it is added to the scan.
+   */
+  async peerNetworkFlows({ matcher, withPrompts = [], from = null, to = null, signal = null }) {
+    const { innermost, projectOf, projectOfFolder, elsewhere } = matcher;
     const shown = (w) => (w ? { name: w.name, path: w.canonicalPath } : null);
     const flows = [];
-    for (const peer of byDepth.length ? this.activeState.peers || [] : []) {
+    for (const peer of matcher.any ? this.activeState.peers || [] : []) {
       const app = { key: peer.key, name: peer.name };
       const stretches = new Map();
       const startedHere = new Set(peer.sessions.filter((s) => projectOfFolder(s.folder)).map((s) => s.id));
@@ -1597,7 +1677,7 @@ export class ArtifactAtlasService {
             unread: true,
             numbers: { startedAt: Date.parse(s.startedAt || '') || null },
             prompts: [{ time: stretch.time, text: null }],
-            links: stretch.files.map((f) => ({ turn: 0, path: f.path, kind: 'changed', how: 'tool', time: f.time, lines: null, likely: f.likely })),
+            links: stretch.files.flatMap((f) => (f.times.length ? f.times : [null]).map((time) => ({ turn: 0, path: f.path, kind: 'changed', how: 'tool', time, lines: null, likely: f.likely }))),
             calls: []
           });
         }

@@ -57,13 +57,18 @@ export function peerFromRecords({ key, name, records }) {
  * @param {object[]} peers from peerFromRecords()
  * @param {string[]} workFolders folders the scan's own records name as their project without
  *   making them one (recognised records); for the Network view only
+ * @param {Set<string>} ownWrites files the scan's own sessions wrote, for that view too: one in the
+ *   home folder is in no project; as `keyOf` gives them, the one key of a file for that view
  */
-export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [], platformServices, provenanceEdges = [], workFolders = [] }) {
+export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [], platformServices, provenanceEdges = [], workFolders = [], ownWrites = new Set(), keyOf = (p) => p }) {
   if (!peers.length) return [];
-  const listed = new Set(artifacts.map((a) => a.canonicalPath));
+  // Two apps can write one path in two ways
+  const same = (p) => platformServices.pathKey(p);
+  const listed = new Set(artifacts.map((a) => same(a.canonicalPath)));
   // Deepest first, so a file in a project inside another belongs to the inner one
-  const byDepth = [...projects].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
-  const projectOf = (p) => byDepth.find((w) => inside(p, w.canonicalPath)) || null;
+  const byDepth = [...projects].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length).map((w) => ({ ...w, key: same(w.canonicalPath) }));
+  const projectOf = (p) => byDepth.find((w) => inside(same(p), w.key)) || null;
+  const places = [...projects.map((w) => w.canonicalPath), ...workFolders].map(keyOf);
   const bulk = scan.bulkFolders || [];
   for (const folder of bulk) delete folder.peers;
 
@@ -74,22 +79,22 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
     for (const op of peer.operations) {
       const to = WRITE_OPERATION_TYPES.has(op.operationType) ? writes : LIKELY_WRITE_TYPES.has(op.operationType) ? likelyWrites : null;
       if (!to) continue;
-      const list = to.get(op.targetPath);
+      const list = to.get(same(op.targetPath));
       if (list) list.push(op);
-      else to.set(op.targetPath, [op]);
+      else to.set(same(op.targetPath), [op]);
     }
     const outputs = buildShellOutputIndex(peer.operations, { blockedRoots: [...projects.map((w) => w.canonicalPath), ...peer.folders, ...appDataRoots] });
     const note = (target, basis, ops) => {
       (target.peers ||= []).push({ key: peer.key, name: peer.name, basis, ...(basis === 'likely' && LIKELY_WRITE_TYPES.has(ops[0].operationType) ? { how: 'record' } : {}), sessionIds: [...new Set(ops.map((o) => o.sessionId))] });
     };
     for (const art of artifacts) {
-      const recorded = writes.get(art.canonicalPath);
+      const recorded = writes.get(same(art.canonicalPath));
       if (recorded) {
         note(art, 'recorded', recorded);
         continue;
       }
-      if (likelyWrites.has(art.canonicalPath)) {
-        note(art, 'likely', likelyWrites.get(art.canonicalPath));
+      if (likelyWrites.has(same(art.canonicalPath))) {
+        note(art, 'likely', likelyWrites.get(same(art.canonicalPath)));
         continue;
       }
       if (!outputs.size || !art.workspaceId) continue;
@@ -105,9 +110,9 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
 
     // Files it recorded in these projects that this scan did not list: their size only
     const unlisted = [];
-    for (const target of new Set([...writes.keys(), ...likelyWrites.keys()])) {
+    for (const target of new Map([...writes, ...likelyWrites].map(([key, ops]) => [key, ops[0].targetPath])).values()) {
       if (unlisted.length >= MAX_UNLISTED) break;
-      if (listed.has(target) || platformServices.isProtectedSystemPath(target)) continue;
+      if (listed.has(same(target)) || platformServices.isProtectedSystemPath(target)) continue;
       const project = projectOf(target);
       if (!project || bulk.some((f) => inside(target, f.path))) continue;
       try {
@@ -119,12 +124,13 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
     }
     // For Wrapped: when it wrote the files of these projects, and when it ran there
     const writeTimes = new Map();
-    for (const [target, ops] of writes) {
-      if (!listed.has(target) && !projectOf(target)) continue;
+    for (const ops of writes.values()) {
+      const target = ops[0].targetPath;
+      if (!listed.has(same(target)) && !projectOf(target)) continue;
       const times = ops.map((o) => Date.parse(o.timestamp || '')).filter(Number.isFinite);
       if (times.length) writeTimes.set(target, times);
     }
-    const inWork = (p) => Boolean(projectOf(p)) || workFolders.some((dir) => inside(p, dir));
+    const inWork = (p) => ownWrites.has(keyOf(p)) || places.some((dir) => inside(keyOf(p), dir));
     return { key: peer.key, name: peer.name, sessions: peer.sessions, unlisted, writeTimes, stretches: stretchesOf(peer.operations, inWork) };
   });
 
@@ -150,7 +156,8 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
 /**
  * When each session of another app wrote which files, a stretch of work at a time: what the
  * Network view shows of it without its prompts. Paths and times only.
- * @returns {Array<{sessionId: string, time: number|null, files: Array<{path: string, time: number|null, likely: boolean}>}>}
+ * A file it wrote several times in a stretch is there once, with every time (`times`).
+ * @returns {Array<{sessionId: string, time: number|null, files: Array<{path: string, time: number|null, times: number[], likely: boolean}>}>}
  */
 export function stretchesOf(operations, keep = () => true) {
   const bySession = new Map();
@@ -165,12 +172,18 @@ export function stretchesOf(operations, keep = () => true) {
     let current = null;
     let last = null;
     for (const w of list) {
-      if (!current || (current.time === null) !== (w.time === null) || (w.time !== null && w.time - last > STRETCH_GAP_MS)) out.push((current = { sessionId, time: w.time, files: [] }));
+      if (!current || (current.time === null) !== (w.time === null) || (w.time !== null && w.time - last > STRETCH_GAP_MS)) out.push((current = { sessionId, time: w.time, files: [], byPath: new Map() }));
       last = w.time;
-      if (!current.files.some((f) => f.path === w.path)) current.files.push(w);
+      const known = current.byPath.get(w.path);
+      if (known) known.times.push(w.time);
+      else {
+        const file = { ...w, times: w.time === null ? [] : [w.time] };
+        current.byPath.set(w.path, file);
+        current.files.push(file);
+      }
     }
   }
-  return out;
+  return out.map(({ byPath: _byPath, ...s }) => s);
 }
 
 /**

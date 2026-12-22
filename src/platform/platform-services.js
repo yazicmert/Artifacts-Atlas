@@ -355,6 +355,16 @@ export class PlatformServices {
   }
 
   /**
+   * One key for every way apps write the same path: an accented letter as one character or two
+   * (a Mac's folders and an AI's text differ there), and upper or lower case, which Windows and
+   * macOS do not tell apart. For comparing only, never for opening a file.
+   */
+  pathKey(p) {
+    const key = String(p).normalize('NFC');
+    return this.platform === 'win32' || this.platform === 'darwin' ? key.toLowerCase() : key;
+  }
+
+  /**
    * Resolves canonical path safely without throwing when path doesn't exist.
    */
   resolveRealPathSafe(targetPath) {

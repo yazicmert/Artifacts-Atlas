@@ -82,7 +82,12 @@ export function fileStory(net, file) {
     const parts = p.path.parts;
     const at = parts.findLastIndex((x) => x.kind === 'change' && x.files.includes(file));
     const run = at < 0 ? null : parts.slice(at + 1).findLast((x) => RUN_WORDS[x.kind]) || null;
-    entries.push({ prompt: i, app: p.app, at: link ? link.at : p.timed ? p.time : null, link, tried, run: run ? { kind: run.kind, failed: run.failed > 0 } : null });
+    // Changed it, another app did, and changed it again: told each time, in its place
+    const turns = link?.turns || [[link ? link.at : p.timed ? p.time : null]];
+    turns.forEach(([when], k) => {
+      const ends = k === turns.length - 1;
+      entries.push({ prompt: i, app: p.app, at: when, link: link && turns.length > 1 ? { ...link, lines: null } : link, tried: ends ? tried : 0, run: ends && run ? { kind: run.kind, failed: run.failed > 0 } : null, again: k > 0, ends });
+    });
   });
   const several = new Set(entries.map((e) => e.app)).size > 1;
   const undated = several ? entries.filter((e) => e.at === null) : [];
@@ -101,18 +106,35 @@ export function fileStory(net, file) {
  * first, and what each took over from another. A prompt joins its app's last stretch unless
  * another app changed one of its files since that began; behind another app's stretch, only
  * within a few hours. A prompt whose time is not recorded has no place in it (`undated`).
+ * Apps can work at the same time: a prompt is told in parts (`again`, `ends`) where another app
+ * changed one of its files between two of its own changes, so who took over from whom holds.
  */
 export function projectStory(net) {
   const shared = new Set(net.meetings.flatMap((m) => m.files));
   const undated = [];
   const entries = [];
+  const turnsOf = (l) => l.turns || (l.at === null ? [] : [[l.at, l.at]]);
+  const begun = new Map();
+  for (const p of net.prompts) for (const l of p.files) if (l.changed && shared.has(l.file)) for (const [at] of turnsOf(l)) (begun.get(l.file) || begun.set(l.file, []).get(l.file)).push({ at, app: p.app });
   net.prompts.forEach((p, prompt) => {
     const links = p.files.filter((f) => f.changed && shared.has(f.file));
     const tried = (p.tried || []).filter((t) => shared.has(t.file));
     if (!links.length && !tried.length) return;
-    const times = links.map((l) => l.at).filter((t) => t !== null);
-    const e = { prompt, app: p.app, links, tried, at: times.length ? Math.min(...times) : links.length || !p.timed ? null : p.time };
-    (e.at === null ? undated : entries).push(e);
+    const did = links.flatMap((l) => turnsOf(l).map(([at, until], k, all) => ({ ...l, at, until, lines: all.length > 1 ? null : l.lines }))).sort((a, b) => a.at - b.at);
+    if (!did.length) {
+      const e = { prompt, app: p.app, links, tried, at: links.length || !p.timed ? null : p.time, again: false, ends: true };
+      (e.at === null ? undated : entries).push(e);
+      return;
+    }
+    const others = links.flatMap((l) => begun.get(l.file).filter((c) => c.app !== p.app).map((c) => c.at));
+    const parts = [];
+    for (const l of did) {
+      const last = parts.at(-1)?.links.at(-1);
+      if (!last || others.some((at) => at > last.at && at <= l.at)) parts.push({ prompt, app: p.app, links: [], tried: [], at: l.at, again: parts.length > 0, ends: false });
+      parts.at(-1).links.push(l);
+    }
+    Object.assign(parts.at(-1), { tried, ends: true });
+    entries.push(...parts);
   });
   entries.sort((a, b) => a.at - b.at || a.prompt - b.prompt);
   const scenes = [];
@@ -130,17 +152,16 @@ export function projectStory(net) {
     const k = scenes.indexOf(scene);
     scene.entries.push(e);
     for (const l of e.links) {
-      const at = l.at ?? e.at;
-      scene.to = Math.max(scene.to, at);
+      scene.to = Math.max(scene.to, l.until);
       const before = changes.get(l.file) || changes.set(l.file, []).get(l.file);
       const last = before.at(-1);
       if (last && last.app !== e.app) {
         const took = scene.took.find((t) => t.scene === last.scene) || scene.took[scene.took.push({ scene: last.scene, app: last.app, files: [] }) - 1];
         took.files.push(l.file);
-        scene.gap ??= Math.max(0, at - last.at);
+        scene.gap ??= Math.max(0, l.at - last.until);
         passes.set(l.file, (passes.get(l.file) || 0) + 1);
       }
-      before.push({ app: e.app, scene: k, n, at });
+      before.push({ app: e.app, scene: k, n, until: l.until });
       if (!scene.files.includes(l.file)) scene.files.push(l.file);
     }
   }
@@ -160,15 +181,16 @@ export function sceneNote(net, scene) {
   const p = net.prompts[last.prompt];
   const own = new Set(last.links.map((l) => l.file));
   const at = p.path.parts.findLastIndex((x) => x.kind === 'change' && x.files.some((f) => own.has(f)));
-  const run = at < 0 ? null : p.path.parts.slice(at + 1).findLast((x) => RUN_WORDS[x.kind]) || null;
-  const fixes = scene.entries.slice(1).filter((e) => net.prompts[e.prompt].correction).length;
+  const run = at < 0 || !last.ends ? null : p.path.parts.slice(at + 1).findLast((x) => RUN_WORDS[x.kind]) || null;
+  const fixes = scene.entries.slice(1).filter((e) => !e.again && net.prompts[e.prompt].correction).length;
   return [
     lines ? `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'} changed` : '',
     links.length && links.every((l) => l.likely) ? 'likely' : '',
     !tries ? '' : tries === 1 ? 'one try to change a file ended with an error' : `${tries} tries to change a file ended with an error`,
     fixes ? `${fixes} ${fixes === 1 ? 'prompt seems a correction' : 'prompts seem corrections'}` : '',
     run ? (run.failed ? `${RUN_WORDS[run.kind][1]} at the end ended with an error` : `${RUN_WORDS[run.kind][0]} at the end`) : '',
-    p.interrupted ? 'you stopped it' : ''
+    scene.entries[0].again && !p.unread ? 'still the prompt from before' : '',
+    p.interrupted && last.ends ? 'you stopped it' : ''
   ].filter(Boolean).join(' · ');
 }
 
@@ -187,8 +209,9 @@ export function storyNote(net, e) {
     did + (e.link?.likely ? ' (likely)' : ''),
     e.link && e.tried ? 'one try ended with an error' : '',
     e.run ? (e.run.failed ? `${RUN_WORDS[e.run.kind][1]} after it ended with an error` : `then ${RUN_WORDS[e.run.kind][0]}`) : '',
-    p.interrupted ? 'you stopped it' : '',
-    p.correction ? 'seems a correction' : '',
+    e.again && !p.unread ? 'still the same prompt' : '',
+    p.interrupted && e.ends ? 'you stopped it' : '',
+    p.correction && !e.again ? 'seems a correction' : '',
     e.link?.subagent ? 'by a subagent' : ''
   ].filter(Boolean).join(' · ');
 }
@@ -361,14 +384,15 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
       const tried = [...new Set(scene.entries.flatMap((e) => e.tried.map((t) => t.file)))];
       const what = !scene.files.length ? `Tried to change ${fileList(tried)}.`
         : took.length ? `Took over ${took.join(took.length > 2 ? '; ' : ' and ')}${wait}.${own.length ? ` Also changed ${own.length > 2 ? `${own.length} other files` : fileList(own)}.` : ''}`
-          : `${skip + n === 0 ? 'Began with' : 'Changed'} ${fileList(own)}.`;
-      const [first, ...rest] = scene.entries;
+          : `${skip + n === 0 && !net.days ? 'Began with' : 'Changed'} ${fileList(own)}.`;
+      // A prompt told in parts is one prompt
+      const [first, ...rest] = scene.entries.filter((e, k, all) => all.findIndex((x) => x.prompt === e.prompt) === k);
       const p = net.prompts[first.prompt];
       const quote = `<button type="button" class="net-quote${p.unread ? ' is-unread' : ''}" data-prompt="${first.prompt}">${p.unread ? 'What you asked it is not shown' : escapeHtml(p.text)}</button>`;
       const note = sceneNote(net, scene);
       return sceneHtml(lanes, scene.app, skip + n, `<h3 class="net-scene-app">${escapeHtml(name)} <span class="net-meta">${escapeHtml([days(scene.from, scene.to), many() ? scene.project : ''].filter(Boolean).join(' · '))}</span></h3>
         <p class="net-scene-what">${what}</p>${quote}
-        ${rest.length ? `<details class="net-looks"><summary>${plural(rest.length, 'more prompt')}</summary>${rest.map((e) => promptRow(e.prompt, { app: false })).join('')}</details>` : ''}
+        ${rest.length ? `<details class="net-looks"><summary>${p.unread ? `${plural(rest.length, 'more time')} it worked here` : plural(rest.length, 'more prompt')}</summary>${rest.map((e) => promptRow(e.prompt, { app: false })).join('')}</details>` : ''}
         ${note ? `<p class="net-meta net-scene-note">${escapeHtml(note)}</p>` : ''}`, !scene.files.length);
     });
     const most = files[0];
