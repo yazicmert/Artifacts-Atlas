@@ -16,6 +16,11 @@
  * pairs were as frequent as in the same work shuffled, so they say nothing. A file a large
  * part of the prompts changes (a version file, a main stylesheet) links everything with
  * everything; it is listed apart and joins no two prompts.
+ *
+ * Several apps can be in one network: the scanned one, an editor's extensions, and other apps the
+ * user added (atlas-service.js, peerNetworkFlows). A file more than one of them changed is where
+ * they meet. An order between two apps is told only from times both recorded. An app whose
+ * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */
 import path from 'node:path';
 import { promptExcerpt } from '../provenance/session-prompt.js';
@@ -80,7 +85,9 @@ const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep)
 
 /**
  * @param {Array<object>} flows sessions as buildWrapped gives them with `withLinks`, each with
- *   `project: {name, path}|null`
+ *   `project: {name, path}|null`, `app: {key, name}`, `likely` when its records are recognised
+ *   and not verified, `unread` for a stretch of work without its prompt, and `onlyTurns` (a Set)
+ *   when only some of its prompts belong here
  * @param {{from?: number|null, to?: number|null, nameOf?: (p: string) => string, statusOf?: (p: string) => string|null, maxPrompts?: number}} options
  *   `nameOf` gives the name a file is shown by, `statusOf` whether a changed file is still there
  */
@@ -91,12 +98,25 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   const recorded = new Set();
   for (const flow of flows) for (const l of flow.links || []) if (l.kind === 'changed' || l.how === 'tool') recorded.add(withoutWorktree(l.path));
 
+  const apps = [];
+  const appAt = new Map();
+  const appOf = (flow) => {
+    const { key, name } = flow.app || { key: 'own', name: null };
+    if (!appAt.has(key)) {
+      appAt.set(key, apps.length);
+      apps.push({ key, name, prompts: 0, unread: 0, likely: false });
+    }
+    return appAt.get(key);
+  };
   for (const flow of flows) {
+    const app = appOf(flow);
+    if (flow.likely) apps[app].likely = true;
     const byTurn = new Map();
     for (const l of flow.links || []) {
       const file = withoutWorktree(l.path);
-      const likely = l.kind === 'read' && l.how === 'command';
-      if (likely && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
+      const named = l.kind === 'read' && l.how === 'command';
+      const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
+      if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
       const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null }).get(file);
       e[l.kind] += 1;
@@ -109,9 +129,11 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     const callsByTurn = new Map();
     for (const c of flow.calls || []) (callsByTurn.get(c.turn) || callsByTurn.set(c.turn, []).get(c.turn)).push(c);
     (flow.prompts || []).forEach((p, i) => {
+      if (flow.onlyTurns && !flow.onlyTurns.has(i)) return;
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
-      prompts.push({ time, order: i, sessionId: flow.sessionId, project: flow.project?.name || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted) });
+      apps[app][flow.unread ? 'unread' : 'prompts'] += 1;
+      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, sessionId: flow.sessionId, project: flow.project?.name || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted) });
     });
   }
   // Oldest first; without times, in the order of their session
@@ -129,39 +151,63 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     }
     if (any) changing += 1;
   }
+  // Where apps meet: the files more than one of them changed, by which ones
+  const appsOfFile = new Map();
+  for (const p of prompts) for (const [file, e] of p.files) if (e.changed) (appsOfFile.get(file) || appsOfFile.set(file, new Set()).get(file)).add(p.app);
+  const met = new Map([...appsOfFile].filter(([, a]) => a.size > 1));
   const hubs = new Set([...changedBy].filter(([, n]) => n >= HUB_MIN_PROMPTS && n >= changing * HUB_MIN_SHARE).map(([f]) => f));
 
   // From one prompt to a later one: it changed again, or looked at, what the earlier one left.
   // The last prompt that changed the file is the one it goes back to
-  const lastChange = new Map();
-  const steps = [];
-  let cameBack = 0;
+  // (by when each touched it: two sessions at work at once do not take turns by their prompts)
+  const events = new Map();
   let changes = 0;
   let lookedFirst = 0;
   prompts.forEach((p, i) => {
-    const back = new Map();
     for (const [file, e] of p.files) {
       if (e.changed) {
         changes += 1;
         if (e.read && (e.readAt === null || e.changedAt === null || e.readAt <= e.changedAt)) lookedFirst += 1;
       }
-      const earlier = lastChange.get(file);
-      if (earlier === undefined || hubs.has(file)) continue;
-      const s = back.get(earlier) || back.set(earlier, { changed: [], read: [] }).get(earlier);
-      s[e.changed ? 'changed' : 'read'].push(file);
+      const at = e.changed ? e.changedAt : e.readAt;
+      e.at = at ?? (p.timed ? p.time : null);
+      (events.get(file) || events.set(file, []).get(file)).push({ i, at: e.at ?? p.time ?? 0, timed: e.at !== null, changed: Boolean(e.changed) });
     }
-    for (const [earlier, s] of back) steps.push({ from: earlier, to: i, ...s });
-    if ([...back.values()].some((s) => s.changed.length)) cameBack += 1;
-    for (const [file, e] of p.files) if (e.changed) lastChange.set(file, i);
   });
+  const back = new Map();
+  for (const [file, list] of events) {
+    if (hubs.has(file)) continue;
+    list.sort((a, b) => a.at - b.at || a.i - b.i);
+    let last = null;
+    for (const ev of list) {
+      // Without both times, which app came first is not known
+      if (last && (prompts[last.i].app === prompts[ev.i].app || (last.timed && ev.timed))) {
+        const key = `${last.i}-${ev.i}`;
+        const s = back.get(key) || back.set(key, { from: last.i, to: ev.i, changed: [], read: [] }).get(key);
+        s[ev.changed ? 'changed' : 'read'].push(file);
+      }
+      if (ev.changed) last = ev;
+    }
+  }
+  const steps = [...back.values()].sort((a, b) => a.to - b.to || a.from - b.from);
+  const cameBack = new Set(steps.filter((s) => s.changed.length && !prompts[s.to].unread).map((s) => s.to)).size;
 
   const withFiles = prompts.map((p, i) => i).filter((i) => prompts[i].files.size);
-  const latest = withFiles.slice(-maxPrompts);
+  // A change that failed is not a link: the file's story says it was tried, where it is known
+  const triedBy = (p) => {
+    const out = new Map();
+    for (const c of p.calls) if (c.failed && c.kind === 'change') for (const f of c.changed.map(withoutWorktree)) if (changedBy.has(f)) out.set(f, (out.get(f) || 0) + 1);
+    return out;
+  };
+  // The story of a file apps meet in is told whole, also where it began earlier
+  const atMeeting = withFiles.filter((i) => [...prompts[i].files].some(([file, e]) => e.changed && met.has(file))).slice(-maxPrompts);
+  const latest = [...new Set([...withFiles.slice(-maxPrompts), ...atMeeting])];
+  const trying = prompts.map((p, i) => i).filter((i) => !prompts[i].files.size && triedBy(prompts[i]).size).slice(-maxPrompts);
   // The other prompts of a piece of work belong to its line, also those that named no file
   const works = new Map();
   prompts.forEach((p, i) => (works.get(p.work) || works.set(p.work, []).get(p.work)).push(i));
-  const shownWorks = new Set(latest.map((i) => prompts[i].work));
-  const shown = [...new Set([...latest, ...[...shownWorks].flatMap((w) => works.get(w))])].sort((a, b) => a - b);
+  const shownWorks = new Set([...latest, ...trying].map((i) => prompts[i].work));
+  const shown = [...new Set([...latest, ...trying, ...[...shownWorks].flatMap((w) => works.get(w))])].sort((a, b) => a - b);
   const workIds = new Map([...shownWorks].map((w, i) => [w, i]));
   const shownAt = new Map(shown.map((i, n) => [i, n]));
   const fileAt = new Map();
@@ -170,7 +216,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     if (!fileAt.has(p)) {
       fileAt.set(p, files.length);
       const status = changedBy.has(p) ? statusOf(p) : null;
-      files.push({ name: nameOf(p), hub: hubs.has(p), changedBy: changedBy.get(p) || 0, readBy: 0, gone: status === 'gone', folderGone: status === 'folder-gone' });
+      files.push({ name: nameOf(p), hub: hubs.has(p), changedBy: changedBy.get(p) || 0, readBy: 0, apps: [...(appsOfFile.get(p) || [])].sort((a, b) => a - b), gone: status === 'gone', folderGone: status === 'folder-gone' });
     }
     return fileAt.get(p);
   };
@@ -178,6 +224,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   for (const p of prompts) for (const [file, e] of p.files) if (e.read) readBy.set(file, (readBy.get(file) || 0) + 1);
 
   const view = {
+    apps,
     prompts: shown.map((i) => {
       const p = prompts[i];
       const way = pathOfCalls(p.calls, p.files);
@@ -188,8 +235,12 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         time: p.time,
         sessionId: p.sessionId,
         project: p.project,
-        text: promptExcerpt(p.text, EXCERPT_CHARS),
-        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent })),
+        app: p.app,
+        unread: p.unread,
+        timed: p.timed,
+        text: p.unread ? null : promptExcerpt(p.text, EXCERPT_CHARS),
+        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at })),
+        tried: [...triedBy(p)].map(([file, n]) => ({ file: indexOf(file), n })),
         work: works.get(p.work).length > 1 ? workIds.get(p.work) : null,
         correction: p.correction,
         interrupted: p.interrupted,
@@ -200,10 +251,18 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     steps: steps
       .filter((s) => shownAt.has(s.from) && shownAt.has(s.to))
       .map((s) => ({ from: shownAt.get(s.from), to: shownAt.get(s.to), changed: s.changed.map(indexOf), read: s.read.map(indexOf) })),
+    // Every file more than one app changed, by which: each file is in one row
+    meetings: [...[...met].reduce((rows, [file, set]) => {
+      const key = [...set].sort((a, b) => a - b).join('+');
+      (rows.get(key) || rows.set(key, { apps: key.split('+').map(Number), files: [] }).get(key)).files.push(file);
+      return rows;
+    }, new Map()).values()]
+      .map((m) => ({ apps: m.apps, count: m.files.length, files: m.files.filter((f) => fileAt.has(f)).map(indexOf) }))
+      .sort((a, b) => b.apps.length - a.apps.length || b.count - a.count),
     numbers: {
-      prompts: prompts.length,
+      prompts: prompts.filter((p) => !p.unread).length,
       withFiles: withFiles.length,
-      changing,
+      changing: prompts.filter((p) => !p.unread && [...p.files.values()].some((e) => e.changed)).length,
       files: new Set(prompts.flatMap((p) => [...p.files.keys()])).size,
       filesChanged: changedBy.size,
       cameBack,

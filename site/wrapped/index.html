@@ -25,7 +25,7 @@
 <link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
 <link rel="stylesheet" href="../style.css?v=32" />
-<link rel="stylesheet" href="wrapped.css?v=2" />
+<link rel="stylesheet" href="wrapped.css?v=3" />
 </head>
 <body class="wrapped-page">
 <div class="topbar">
@@ -252,7 +252,24 @@
         </div>
       </div>
       <div class="net-legend"><span><i class="c"></i>Changed</span><span><i class="r"></i>Looked at</span><span><i class="k"></i>Likely looked at, from a command</span><span><i class="b"></i>Came back to its file</span></div>
-      <p class="band-note">These are the steps the app recorded, not its thoughts: what it wrote or reasoned is not read. An example with an invented project.</p>
+      <div class="file-story">
+        <div class="file-story-head">
+          <h3>One file, several apps</h3>
+          <p>Open a file and read its story from top to bottom: which app changed it with which prompt, what did not work, and where another app took over. Another app is part of it once you add it, and its prompts show only if you allow them.</p>
+          <p class="foot"><span class="mono">cart.ts</span> Claude Code changed it twice, Codex changed it twice and Antigravity changed it once. It passed from one app to another 3 times.</p>
+        </div>
+        <div class="file-story-line">
+          <h4>Claude Code</h4>
+          <ol><li><span class="net-t">Build the cart page with a running total and a remove button.</span><span class="net-m">changed it, 120 lines · tests after it ended with an error</span></li><li><span class="net-t">The total is wrong when I remove an item, fix it.</span><span class="net-m">changed it, 12 lines · then ran tests · seems a correction</span></li></ol>
+          <h4>Codex</h4>
+          <ol><li><span class="net-t">Refactor the cart into smaller functions and keep the behaviour.</span><span class="net-m">changed it, 3 lines · tests after it ended with an error</span></li><li><span class="net-t">Tests fail, still broken. Fix the import.</span><span class="net-m">changed it, 3 lines · then ran tests · seems a correction</span></li></ol>
+          <h4>Antigravity</h4>
+          <ol><li><span class="net-t">Make the cart look right on a phone.</span><span class="net-m">changed it, 2 lines (likely)</span></li></ol>
+          <h4>Claude Code</h4>
+          <ol><li class="is-tried"><span class="net-t">Use the new API client in the cart.</span><span class="net-m">tried to change it, which ended with an error · you stopped it</span></li></ol>
+        </div>
+      </div>
+      <p class="band-note">These are the steps the apps recorded, not their thoughts: what they wrote or reasoned is not read. Examples with invented projects.</p>
     </div>
   </section>
 

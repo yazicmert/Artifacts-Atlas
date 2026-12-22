@@ -56,10 +56,12 @@
 - [x] A problem report written in Help, read in full before it opens as a GitHub issue in the user's own browser.
 - [x] The Network view: which files each prompt looked at and changed, with the files commands changed as Claude Code lists them, and the later prompts that came back.
 - [x] The path of a prompt in the Network view: its steps in order, the files it returned to, and the piece of work it belongs to.
+- [x] Several apps in the Network view: the files they both changed, a file's story across them, and another app's prompts when the user allows them.
+- [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.
-- [x] Projects Claude Code, Codex and Cursor share, counted once and told apart by who wrote what, from session records the user adds.
+- [x] Projects Claude Code, Codex, Cursor and Antigravity share, counted once and told apart by who wrote what, from session records the user adds.
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.
 - [ ] Check each definition against real files (`checked: true`).
 - [ ] Not read yet: Trae, Junie, Amazon Q's command line, AnythingLLM and Cherry Studio (formats not confirmed), Crush and Aider (their sessions are inside each project), Copilot Chat before VS Code 1.99 (in `state.vscdb`), OpenCode's JSON files before 1.2, and the tool calls Cline and Roo Code wrote into the AI's text before they recorded them natively.

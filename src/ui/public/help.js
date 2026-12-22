@@ -61,7 +61,7 @@ function answersHtml({ windows, device, waits }) {
     answer(
       'What each tab shows',
       '<strong>Map</strong> and <strong>Sizes</strong>: what the app left, where it came from and how much space it takes. <strong>Insights</strong>: what changed since the last scan and what can be cleaned up. <strong>Wrapped</strong>: how the work in your sessions went.',
-      '<strong>Network</strong>: which files each prompt looked at and changed, and which later prompt came back to them. Open a prompt for its steps in order, such as edits, commands and tests. They come from the app’s own records, so what was not recorded is not there.'
+      '<strong>Network</strong>: which files each prompt looked at and changed, and which later prompt came back to them. Open a prompt for its steps in order, such as edits, commands and tests, or a file for its story: which prompt changed it, what ended with an error, and where another app took over. Other apps are part of it once you add them there; their prompts show only if you say so. They come from the app’s own records, so what was not recorded is not there.'
     ),
     answer(
       windows ? 'The summary next to the clock' : 'The summary in the menu bar',

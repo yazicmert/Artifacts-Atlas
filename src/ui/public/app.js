@@ -1586,6 +1586,9 @@ async function changeExtensionHomes(change) {
   }
 }
 
+/* Names in a sentence: "A, B and C" */
+const nameList = (names, type = 'conjunction') => new Intl.ListFormat('en-GB', { type }).format(names);
+
 /* After a scan of a coding app: other ones with session records here. With them a project they
    share is counted once and told apart by who wrote what (src/graph/peer-links.js). */
 function renderPeerAppsOffer(state) {
@@ -1658,7 +1661,7 @@ function renderScanNoticesBanner(state) {
   const addedHomes = (state.extensionHomes || []).filter((h) => h.included);
   if (addedHomes.length) notices.push(`Also read, as you chose: ${addedHomes.map((h) => `${shortPath(h.folder)} (${h.name})`).join(', ')}.`);
   const unread = (state.peerApps || []).filter((p) => p.failed).map((p) => p.name);
-  if (unread.length) notices.push(`The session records of ${unread.join(' and ')} could not be read, so what ${unread.length === 1 ? 'it' : 'they'} wrote in your projects is not told apart in this scan.`);
+  if (unread.length) notices.push(`The session records of ${nameList(unread)} could not be read, so what ${unread.length === 1 ? 'it' : 'they'} wrote in your projects is not told apart in this scan.`);
   if (state.application && (state.application.unreadableContainers || []).length > 0) {
     const folders = state.application.unreadableContainers;
     notices.push(
@@ -4533,6 +4536,42 @@ async function renderWrappedView() {
   animateWrappedFigures(body);
 }
 
+/* An app's mark by its name alone, for headings that name several apps */
+function appMark(name) {
+  const logo = Icons.logoForApp({ name });
+  return `<span class="net-app-mark" aria-hidden="true">${logo ? `<i class="app-logo" style="-webkit-mask-image:url(/logos/${logo}.svg);mask-image:url(/logos/${logo}.svg)"></i>` : iconSvg(Icons.forApp({ name }), 14)}</span>`;
+}
+
+/* Other apps in the same projects: adding one shows where it changed the same files; its prompts
+   are asked for apart. One line, the next step only */
+function renderNetworkPeers(net) {
+  const box = document.getElementById('network-peers');
+  const list = (peers) => nameList(peers.map((p) => p.name));
+  const missing = net.peers.filter((p) => !p.included && !p.failed);
+  const silent = net.peers.filter((p) => p.included && !p.prompts);
+  const shown = net.peers.filter((p) => p.included && p.prompts);
+  const line = (text, buttons) => `<p class="insight-quiet">${text}</p><div class="net-peer-actions">${buttons}</div>`;
+  const button = (p, act, label, cls = 'secondary-btn') => `<button type="button" class="${cls}" data-peer="${escapeHtml(p.key)}" data-act="${act}">${escapeHtml(label)}</button>`;
+  const parts = [];
+  if (silent.length) parts.push(line(`What you asked ${escapeHtml(list(silent))} is not shown. ${silent.length === 1 ? 'Its' : 'Their'} prompts can be: they are read when this view opens, shown only here and never kept.`, silent.map((p) => button(p, 'prompts', `Show ${p.name}'s Prompts`)).join('')));
+  if (missing.length) parts.push(line(`${escapeHtml(list(missing))} ${missing.length === 1 ? 'keeps' : 'keep'} session records here too. Add ${missing.length === 1 ? 'it' : 'one'} to see the files several apps changed. Atlas scans again and keeps only file paths and times from ${missing.length === 1 ? 'it' : 'them'}.`, missing.map((p) => button(p, 'add', `Add ${p.name}`)).join('')));
+  if (shown.length) parts.push(`<div class="net-peer-actions">${shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')).join('')}</div>`);
+  box.innerHTML = parts.join('');
+  box.classList.toggle('hidden', !parts.length);
+  for (const b of box.querySelectorAll('button')) {
+    b.addEventListener('click', async () => {
+      const key = b.dataset.peer;
+      if (b.dataset.act === 'add') return changePeerApps({ include: [key] });
+      try {
+        await apiRequest('/api/peer-apps', 'POST', b.dataset.act === 'prompts' ? { showPrompts: [key] } : { hidePrompts: [key] });
+        await renderNetworkView();
+      } catch (err) {
+        showToast(`Could not save that: ${err.message}`);
+      }
+    });
+  }
+}
+
 /* The network of prompts and files (prompt-network.js), read when the view opens */
 let networkView = null;
 async function renderNetworkView() {
@@ -4542,7 +4581,7 @@ async function renderNetworkView() {
   if (uiState.networkDays) params.set('days', uiState.networkDays);
   if (uiState.networkProject) params.set('project', uiState.networkProject);
   const ticket = (uiState.networkTicket = (uiState.networkTicket || 0) + 1);
-  networkView ||= createPromptNetworkView({ root: body, escapeHtml, pluralize });
+  networkView ||= createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark });
   networkView.clear();
   body.innerHTML = '<p class="insight-quiet">Reading the session records…</p>';
   let net;
@@ -4565,6 +4604,7 @@ async function renderNetworkView() {
   document.getElementById('network-project').innerHTML = [`<option value="all"${net.projectId ? '' : ' selected'}>All projects</option>`]
     .concat(net.projects.map((p) => `<option value="${escapeHtml(p.id)}"${net.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
     .join('');
+  renderNetworkPeers(net);
   if (!net.prompts.length) {
     const where = net.projectId ? 'in this project' : 'in this period';
     const why = !net.numbers.prompts
@@ -4843,18 +4883,18 @@ function sharedProjectsCardHtml(x) {
   const actions = addButtons || leaveButtons ? `<div class="settings-actions">${addButtons}${leaveButtons}</div>` : '';
   if (!x) {
     if (!missing.length || !state?.workspaces?.length) return '';
-    const names = missing.map((p) => p.name).join(' and ');
+    const names = nameList(missing.map((p) => p.name));
     return insightCard('Shared projects', `<p class="insight-quiet">Which files in your projects ${escapeHtml(names)} wrote is not known to this scan. Add ${missing.length === 1 ? 'it' : 'them'} to tell apart projects you use with ${escapeHtml(app)} too. Only file paths and times are kept from the session records, never a prompt.</p>${actions}`, { wide: true });
   }
-  const others = x.apps.map((a) => a.name).join(' and ');
+  const others = x.apps.map((a) => a.name);
   if (!x.projects.length) {
-    return insightCard('Shared projects', `<p class="insight-quiet">No project that both ${escapeHtml(app)} and ${escapeHtml(x.apps.map((a) => a.name).join(' or '))} worked in was found.</p>${actions}`, { wide: true });
+    return insightCard('Shared projects', `<p class="insight-quiet">No project that both ${escapeHtml(app)} and ${escapeHtml(nameList(others, 'disjunction'))} worked in was found.</p>${actions}`, { wide: true });
   }
   // One colour per app in every row, whatever is missing from it
   const partsOf = (r) =>
     [
       { name: `Only ${app}`, slot: 1, ...r.own },
-      ...x.apps.map((a, i) => ({ name: `Only ${a.name}`, slot: 2, striped: i > 0, ...r.peers[a.key] })),
+      ...x.apps.map((a, i) => ({ name: `Only ${a.name}`, slot: i > 1 ? 1 : 2, striped: i > 0, ...r.peers[a.key] })),
       { name: x.apps.length > 1 ? 'More than one of them' : 'Both', slot: 3, ...r.several },
       ...(r.none ? [{ name: 'No record of either', slot: 'other', ...r.none }] : [])
     ].map((p) => (p.name === 'No record of either' && x.apps.length > 1 ? { ...p, name: 'No record of any' } : p));
@@ -4880,7 +4920,7 @@ function sharedProjectsCardHtml(x) {
   return insightCard(
     'Shared projects',
     `<div class="insight-split">
-       <div><div class="insight-figure">${formatBytes(x.bytes)}</div><div class="insight-meta">in ${pluralize(x.projects.length, 'project')} ${escapeHtml(app)} and ${escapeHtml(others)} worked in, each file counted once</div></div>
+       <div><div class="insight-figure">${formatBytes(x.bytes)}</div><div class="insight-meta">in ${pluralize(x.projects.length, 'project')} ${escapeHtml(nameList([app, ...others]))} worked in, each file counted once</div></div>
        <div>${bar({ own: x.totals.own, peers: x.totals.peers, several: x.totals.several, none: x.totals.none }, 'Shared projects by who wrote the files')}</div>
      </div>
      <div class="shared-projects">${rows}</div>${x.projects.length > 12 ? `<p class="insight-quiet">${pluralize(x.projects.length - 12, 'smaller project')} not shown; all are in the total.</p>` : ''}

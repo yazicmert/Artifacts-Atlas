@@ -55,7 +55,7 @@ import { combinedDefinitions, definitionsForApplication, findDefinition } from '
 import { findKnownAppProfile } from './discovery/app-footprint.js';
 import { readInstalledExtensions } from './discovery/editor-extensions.js';
 import { extensionHomesFor, readingOfExtensionHome } from './discovery/extension-homes.js';
-import { peerAppsFor } from './discovery/peer-apps.js';
+import { PEER_APPS, peerAppOf, peerAppsFor } from './discovery/peer-apps.js';
 import { linkPeers, peerActivity, peerFromRecords, peerWriteHistory } from './graph/peer-links.js';
 import { extensionOfSession, extensionsWithSessions } from './graph/editor-extensions.js';
 import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
@@ -340,7 +340,7 @@ export class ArtifactAtlasService {
       const before = this.lastProgress;
       try {
         const records = await this.adapterRegistry.getAdapterById(peer.adapterId).parseProvenanceRecordsAsync(
-          { application, authorizedRoots: peer.folders, platformServices: this.platformServices, definitions },
+          { application: peer.readAs, authorizedRoots: peer.folders, platformServices: this.platformServices, definitions, shapes: false },
           {
             signal,
             onProgress: (p) => {
@@ -502,7 +502,8 @@ export class ArtifactAtlasService {
       scan,
       appDataRoots: (application?.knownDataDirectories || []).map((d) => d.path),
       platformServices: this.platformServices,
-      provenanceEdges: provenanceResult.provenanceEdges
+      provenanceEdges: provenanceResult.provenanceEdges,
+      workFolders: [...new Set(parsedRecords.sessions.map((s) => s.recordFolder).filter(Boolean))]
     });
     scan.peerApps = { read: linkedPeers.map((p) => p.key), failed: peersFailed };
 
@@ -1262,7 +1263,7 @@ export class ArtifactAtlasService {
    * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project, and
    * `extensionKey` those of one AI extension of a scanned editor (VS Code).
    */
-  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, extensionKey = null, signal = null, network = false } = {}) {
+  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, extensionKey = null, signal = null, network = false, peerPrompts = [] } = {}) {
     const roots = this.activeState.authorizedRoots || [];
     const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
     const scanned = (this.activeState.sessions || []).filter((s) => s.sourcePath && this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots));
@@ -1449,8 +1450,19 @@ export class ArtifactAtlasService {
     };
     for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
     if (network) {
+      // Several apps in one network: the scanned one, or each extension of an editor, and those
+      // the user added (peer-links.js). What a recognised record names as written is likely
+      const recognised = new Set(sessions.filter((s) => s.recordSource).map((s) => s.id));
+      const ownKey = peerAppOf(this.activeState.application)?.key || 'own';
+      for (const flow of wrapped.sessions) {
+        const ext = extensionBySession.get(flow.sessionId);
+        flow.app = ext ? { key: ext.key, name: ext.name } : { key: ownKey, name: this.activeState.application?.name || 'This app' };
+        flow.likely = recognised.has(flow.sessionId);
+      }
+      const folders = (projectKey ? [workspaces.get(projectKey)] : networkProjects.map((p) => workspaces.get(p.id))).filter((w) => w?.canonicalPath);
+      const others = await this.peerNetworkFlows({ folders, withPrompts: peerPrompts, from, to, signal });
       wrapped.network = {
-        ...buildPromptNetwork(wrapped.sessions, {
+        ...buildPromptNetwork([...wrapped.sessions, ...others], {
           from,
           to,
           // In one project the names start inside it
@@ -1491,6 +1503,79 @@ export class ArtifactAtlasService {
    */
   async promptNetwork(options = {}) {
     return (await this.wrappedView({ ...options, network: true })).network;
+  }
+
+  /**
+   * What the other apps the user added did in these projects, for the network. With `withPrompts`
+   * (their keys, allowed by the user apart) an app's sessions are read like the scan's own, now
+   * and in memory; else, and for a session whose prompts cannot be read, only when it wrote which
+   * files is told, as kept with the scan. Nothing of it is added to the scan.
+   */
+  async peerNetworkFlows({ folders, withPrompts = [], from = null, to = null, signal = null }) {
+    const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+    const byDepth = [...folders].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
+    const projectOf = (p) => (p ? byDepth.find((w) => inside(p, w.canonicalPath)) || null : null);
+    const shown = (w) => (w ? { name: w.name, path: w.canonicalPath } : null);
+    const flows = [];
+    for (const peer of byDepth.length ? this.activeState.peers || [] : []) {
+      const app = { key: peer.key, name: peer.name };
+      const stretches = new Map();
+      for (const s of peer.stretches || []) {
+        const files = s.files.filter((f) => projectOf(f.path));
+        if (files.length) (stretches.get(s.sessionId) || stretches.set(s.sessionId, []).get(s.sessionId)).push({ ...s, files });
+      }
+      const here = peer.sessions.filter((s) => stretches.has(s.id) || projectOf(s.folder));
+      const read = new Set();
+      if (withPrompts.includes(peer.key)) {
+        const spec = PEER_APPS.find((p) => p.key === peer.key);
+        // The same places the scan read its records from, looked at again, and its prompt files
+        const recordFolders = spec.recordFolders(this.platformServices).filter((dir) => !this.platformServices.isProtectedSystemPath(dir));
+        const promptFiles = spec.promptFiles ? spec.promptFiles(this.platformServices) : [];
+        const isFile = (p) => Boolean(fs.lstatSync(p, { throwIfNoEntry: false })?.isFile());
+        const allowed = (p) => Boolean(p) && (promptFiles.includes(p) || this.platformServices.isWithinAuthorizedRoots(p, recordFolders)) && isFile(p);
+        const sources = here
+          .filter((s) => allowed(s.record.sourcePath))
+          .map((s) => {
+            const r = s.record;
+            const session = { id: s.id, externalSessionId: r.externalSessionId, sourcePath: r.sourcePath, recordSource: r.recordSource, startedAt: s.startedAt, endedAt: s.endedAt };
+            if (r.adapterId === 'cursor-ide') {
+              const db = cursorGlobalDbFor(r.sourcePath);
+              const transcript = [r.sourcePath, r.transcriptPath].find((p) => p && isCursorAgentTranscript(p) && allowed(p)) || null;
+              session.cursor = { dbPath: db && allowed(db) ? db : null, transcriptPath: transcript, cwd: s.folder };
+            }
+            session.readRecords = r.recordSource ? () => recordsOfSession(session, { definitions: this.scanDefinitions || undefined }) : null;
+            return session;
+          });
+        const wrapped = await buildWrapped(sources, { platformServices: this.platformServices, signal, from, to, withLinks: true });
+        const byId = new Map(here.map((s) => [s.id, s]));
+        for (const flow of wrapped.sessions) {
+          const s = byId.get(flow.sessionId);
+          const project = projectOf(s.folder) || projectOf(flow.links.find((l) => projectOf(l.path))?.path);
+          if (!project) continue;
+          read.add(s.id);
+          // A session of another folder: only its prompts that touched these projects
+          const kept = projectOf(s.folder) ? null : new Set(flow.links.filter((l) => projectOf(l.path)).map((l) => l.turn));
+          flows.push({ ...flow, app, sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });
+        }
+      }
+      for (const s of here) {
+        if (read.has(s.id)) continue;
+        for (const stretch of stretches.get(s.id) || []) {
+          if (stretch.time !== null && ((from !== null && stretch.time < from) || (to !== null && stretch.time > to))) continue;
+          flows.push({
+            app,
+            sessionId: `${peer.key}:${s.id}:${flows.length}`,
+            project: shown(projectOf(s.folder) || projectOf(stretch.files[0].path)),
+            unread: true,
+            numbers: { startedAt: Date.parse(s.startedAt || '') || null },
+            prompts: [{ time: stretch.time, text: null }],
+            links: stretch.files.map((f) => ({ turn: 0, path: f.path, kind: 'changed', how: 'tool', time: f.time, lines: null, likely: f.likely })),
+            calls: []
+          });
+        }
+      }
+    }
+    return flows;
   }
 
   /** The shipped definitions and the user's own, read now; files that did not validate, with why. */
