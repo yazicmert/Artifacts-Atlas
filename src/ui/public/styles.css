@@ -1466,9 +1466,14 @@ button {
   white-space: nowrap;
 }
 #inspector-global-stats .kv-val {
-  flex: none;
+  flex: 0 1 auto;
   word-break: normal;
+}
+#inspector-global-stats .kv-part {
   white-space: nowrap;
+}
+#inspector-global-stats .kv-sub {
+  padding-left: 10px;
 }
 .origin-line {
   flex: none;

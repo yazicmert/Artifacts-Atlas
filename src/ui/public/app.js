@@ -1,3 +1,5 @@
+import { placeMarks, shortLabel } from '/map-layout.js';
+
 const uiState = {
   bootstrap: null,
   activeState: null,
@@ -1328,10 +1330,10 @@ async function executeScan({ bundlePath, workspacePath }) {
     uiState.activeTrace = null;
 
     document.getElementById('scan-metric-roots').textContent =
-      String(res.state.scan.scannedLocationsCount);
-    document.getElementById('scan-metric-count').textContent = String(
+      Number(res.state.scan.scannedLocationsCount || 0).toLocaleString('en-US');
+    document.getElementById('scan-metric-count').textContent = (
       res.state.scan.discoveredArtifactCount + (res.state.scan.measuredFileCount || 0)
-    );
+    ).toLocaleString('en-US');
     document.getElementById('scan-metric-bytes').textContent =
       formatBytes(scanTotalBytes(res.state.scan));
 
@@ -1636,11 +1638,11 @@ function renderMapBreadcrumb() {
 function loadGraphFromState(graphData) {
   if (!graphData) return;
   uiState.nodes = graphData.nodes.map((n) => ({
-    ...n,
-    vx: 0,
-    vy: 0
+    ...n
   }));
   uiState.edges = graphData.edges.map((e) => ({ ...e }));
+  uiState.levelLayout = null;
+  uiState.marksMoved = false;
   // A level arrives already laid out. Its marks grow out of the middle one, then rest.
   const origin = uiState.nodes.find((n) => n.pinned) || { x: 0, y: 0 };
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1658,7 +1660,6 @@ function loadGraphFromState(graphData) {
   uiState.enterUntil = reduceMotion ? 0 : now + 60 + 30 * 14 + ENTER_MS;
   fitCameraToGraph();
   uiState.fitCameraAtTick = null;
-  uiState.layoutSettlesAtTick = uiState.animTick;
 
   const canvas = document.getElementById('knowledge-graph-canvas');
   if (canvas) {
@@ -1782,72 +1783,6 @@ function isNodeVisibleByFilter(node) {
   return true;
 }
 
-function stepGraphPhysics() {
-  const nodes = uiState.nodes;
-  const edges = uiState.edges;
-  if (nodes.length === 0) return;
-
-  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-
-  // Gentle repulsion between nodes
-  for (let i = 0; i < nodes.length; i++) {
-    const a = nodes[i];
-    for (let j = i + 1; j < nodes.length; j++) {
-      const b = nodes[j];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const distSq = Math.max(120, dx * dx + dy * dy);
-      if (distSq > 95000) continue;
-      const force = 420 / distSq;
-      const fx = dx * force;
-      const fy = dy * force;
-      if (a !== uiState.draggingNode) {
-        a.vx -= fx;
-        a.vy -= fy;
-      }
-      if (b !== uiState.draggingNode) {
-        b.vx += fx;
-        b.vy += fy;
-      }
-    }
-  }
-
-  // Spring attraction along edges
-  for (const edge of edges) {
-    const s = nodeMap.get(edge.sourceId);
-    const t = nodeMap.get(edge.targetId);
-    if (!s || !t) continue;
-    const dx = t.x - s.x;
-    const dy = t.y - s.y;
-    const dist = Math.max(1, Math.hypot(dx, dy));
-    const targetDist = edge.edgeType === 'CONTAINS' ? 140 : 175;
-    const delta = (dist - targetDist) * 0.004;
-    const fx = (dx / dist) * delta;
-    const fy = (dy / dist) * delta;
-    if (s !== uiState.draggingNode && !s.pinned) {
-      s.vx += fx;
-      s.vy += fy;
-    }
-    if (t !== uiState.draggingNode && !t.pinned) {
-      t.vx -= fx;
-      t.vy -= fy;
-    }
-  }
-
-  // Apply velocity & damping
-  for (const n of nodes) {
-    if (n === uiState.draggingNode || n.pinned) {
-      n.vx = 0;
-      n.vy = 0;
-      continue;
-    }
-    n.x += n.vx;
-    n.y += n.vy;
-    n.vx *= 0.82;
-    n.vy *= 0.82;
-  }
-}
-
 /** Centers and scales the map so every visible item fits inside the canvas. */
 function fitCameraToGraph() {
   const canvas = document.getElementById('knowledge-graph-canvas');
@@ -1855,6 +1790,17 @@ function fitCameraToGraph() {
   if (!canvas || nodes.length === 0) return;
   const rect = canvas.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
+
+  // A whole level is placed for the window's size; marks the user moved stay where they are
+  if (!uiState.marksMoved && nodes.length === uiState.nodes.length) {
+    const fits = uiState.levelLayout && uiState.levelLayout.width === rect.width && uiState.levelLayout.height === rect.height;
+    if (!fits) uiState.levelLayout = layOutLevel(rect);
+    if (uiState.levelLayout) {
+      uiState.camera = { ...uiState.levelLayout.camera };
+      uiState.lastDrawnSignature = null;
+      return;
+    }
+  }
 
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const n of nodes) {
@@ -1931,16 +1877,13 @@ function renderGraphCanvas() {
     fitCameraToGraph();
   }
   if (uiState.activeTab === 'graph' && uiState.nodes.length > 0) {
-    // The layout runs until it has settled, then rests; dragging a mark wakes it up. A map
-    // at rest is only redrawn when something it shows has changed.
+    // Marks grow into their places, then rest; dragging moves only the mark that is held. A
+    // map at rest is only redrawn when something it shows has changed.
     const entering = performance.now() < (uiState.enterUntil || 0);
     if (entering) {
       stepEntrance();
     }
-    const moving = entering || uiState.draggingNode || uiState.animTick < uiState.layoutSettlesAtTick;
-    if (!entering && (uiState.draggingNode || uiState.animTick < uiState.layoutSettlesAtTick)) {
-      stepGraphPhysics();
-    }
+    const moving = entering || uiState.draggingNode;
     const signature = mapSignature();
     if (moving || signature !== uiState.lastDrawnSignature) {
       uiState.lastDrawnSignature = signature;
@@ -1948,6 +1891,63 @@ function renderGraphCanvas() {
     }
   }
   requestAnimationFrame(renderGraphCanvas);
+}
+
+// Marks keep a minimum on-screen size so the glyph inside stays readable when zoomed out.
+function minScreenRadius(node) {
+  return node.nodeType === 'AI_APPLICATION' ? 14 : node.nodeType === 'ARTIFACT' ? 8 : node.nodeType === 'OPERATION' ? 0 : 11;
+}
+
+/** The lines under a mark, in screen pixels: its name, then its files and size. `base` is measured from the mark's edge. */
+function mapLabelLines(node, withTotals = true, maxLength = uiState.levelLayout?.maxLabel) {
+  const isApp = node.nodeType === 'AI_APPLICATION';
+  const size = isApp ? 12 : 11;
+  const summary = node.nodeType !== 'ARTIFACT' ? node.metadata?.summary : null;
+  const bar = summary ? 9 : 0;
+  const lines = [{ text: shortLabel(node.label, maxLength), size, weight: isApp ? '600 ' : '', base: 3 + size + bar, quiet: false }];
+  if (summary && withTotals) {
+    lines.push({ text: totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes), size: 10, weight: '', base: 17 + size + bar, quiet: true });
+  }
+  return lines;
+}
+
+/** A line's width in screen pixels, at the size it is drawn: a font spaces its letters by size. */
+function lineWidth(ctx, line) {
+  ctx.font = `${line.weight}${line.size}px -apple-system, sans-serif`;
+  return ctx.measureText(line.text).width;
+}
+
+/** Places the level's marks for the window as it is now, so that no label lies on another. */
+function layOutLevel(rect) {
+  // Measured on the map's own canvas: its letter spacing comes from the page's styles
+  const ctx = document.getElementById('knowledge-graph-canvas').getContext('2d');
+  const files = uiState.nodes.filter((n) => n.nodeType === 'ARTIFACT').length;
+  const marksWith = ({ withTotals, maxLabel }) => uiState.nodes.map((n) => {
+    const lines = n.nodeType === 'ARTIFACT' && files > 14 ? [] : mapLabelLines(n, withTotals, maxLabel);
+    const widths = lines.map((l) => lineWidth(ctx, l));
+    return { id: n.id, radius: n.radius, minRadius: minScreenRadius(n), pinned: n.pinned, labelWidth: Math.max(0, ...widths), labelHeight: lines.length ? lines[lines.length - 1].base + 3 : 0 };
+  });
+  // Clear of the path above the map and the legend below it
+  const area = { width: rect.width - 32, height: rect.height - 120 };
+  // Too many for this window: room for the names comes first, then for the start and end of them
+  let placed = null;
+  let maxLabel;
+  for (const labels of [{ withTotals: true, maxLabel: 34 }, { withTotals: false, maxLabel: 34 }, { withTotals: false, maxLabel: 24 }, { withTotals: false, maxLabel: 16 }]) {
+    placed = placeMarks(marksWith(labels), area);
+    maxLabel = labels.maxLabel;
+    if (!placed || placed.overlaps === 0) break;
+  }
+  if (!placed) return null;
+  for (const n of uiState.nodes) {
+    const at = placed.positions.get(n.id);
+    n.toX = at.x;
+    n.toY = at.y;
+    if ((n.enter ?? 1) >= 1) {
+      n.x = at.x;
+      n.y = at.y;
+    }
+  }
+  return { width: rect.width, height: rect.height, maxLabel, camera: { scale: placed.zoom, x: 0, y: 0 } };
 }
 
 /**
@@ -2025,6 +2025,7 @@ function drawGraph() {
   // Items
   const showFileLabels =
     uiState.camera.scale >= 0.95 || uiState.nodes.filter((n) => n.nodeType === 'ARTIFACT').length <= 14;
+  const marks = [];
   for (const node of uiState.nodes) {
     if (!visibleNodeIds.has(node.id)) continue;
 
@@ -2033,10 +2034,7 @@ function drawGraph() {
     const isHighlighted = highlightedNodes ? highlightedNodes.has(node.id) : true;
     const isDimmed = highlightedNodes && !isHighlighted;
     const isFile = node.nodeType === 'ARTIFACT';
-    // Marks keep a minimum on-screen size so the glyph inside stays readable when zoomed out.
-    const minScreenRadius =
-      node.nodeType === 'AI_APPLICATION' ? 14 : isFile ? 8 : node.nodeType === 'OPERATION' ? 0 : 11;
-    const r = Math.max(node.radius, minScreenRadius / uiState.camera.scale);
+    const r = Math.max(node.radius, minScreenRadius(node) / uiState.camera.scale);
 
     ctx.save();
     ctx.globalAlpha = (isDimmed ? 0.15 : 1) * (node.enter ?? 1);
@@ -2121,50 +2119,63 @@ function drawGraph() {
       }
     }
 
+    ctx.restore();
+    marks.push({ node, r, isFile, isSelected, isHighlighted, isDimmed });
+  }
+
+  // Labels last, so no mark lies on one. They keep a constant on-screen size at any zoom, so
+  // zoomed out they may meet: then the one that matters less gives way
+  const px = 1 / uiState.camera.scale;
+  const taken = marks.map(({ node, r }) => ({ node, left: node.x - r, right: node.x + r, top: node.y - r, bottom: node.y + r }));
+  const isFree = (box, node) =>
+    taken.every((t) => t.node === node || box.right <= t.left || box.left >= t.right || box.bottom <= t.top || box.top >= t.bottom);
+  const weight = (m) =>
+    (uiState.hoveredNode === m.node ? 8 : 0) + (m.isSelected ? 4 : 0) + (m.node.nodeType === 'AI_APPLICATION' ? 2 : 0) + (m.isFile ? 0 : 1);
+  const bytesOf = (m) => (m.node.metadata?.summary ? m.node.metadata.summary.bytes + (m.node.metadata.summary.measuredBytes || 0) : m.node.sizeBytes) || 0;
+  marks.sort((a, b) => weight(b) - weight(a) || bytesOf(b) - bytesOf(a));
+  // Every name first, then the totals where there is still room
+  for (const pass of [0, 1]) for (const mark of marks) {
+    const { node, r, isFile, isSelected, isHighlighted, isDimmed } = mark;
     const isStructural = !isFile && node.nodeType !== 'OPERATION';
-    const showLabel =
-      isStructural ||
-      isSelected ||
-      uiState.hoveredNode === node ||
-      (highlightedNodes && isHighlighted) ||
-      showFileLabels;
-    if (showLabel) {
-      // Labels keep a constant on-screen size at any zoom level
-      const labelPx = (node.nodeType === 'AI_APPLICATION' ? 12 : 11) / uiState.camera.scale;
-      ctx.font = `${node.nodeType === 'AI_APPLICATION' ? '600 ' : ''}${labelPx}px -apple-system, sans-serif`;
-      ctx.fillStyle = isStructural || isSelected ? colors.ink : colors.ink2;
-      ctx.textAlign = 'center';
-      const summary = !isFile ? node.metadata?.summary : null;
-      // Kinds, sessions and folders carry a thin bar with their share of each risk level
-      const barGap = summary ? 9 / uiState.camera.scale : 0;
-      if (summary && summary.artifactCount > 0) {
-        const px = 1 / uiState.camera.scale;
-        const barWidth = Math.max(r * 2, 44 * px);
-        const barHeight = 3 * px;
-        let x = node.x - barWidth / 2;
-        const y = node.y + r + 5 * px;
-        for (const risk of ['LOW', 'REVIEW', 'HIGH', 'PROTECTED']) {
-          const share = (summary.riskCounts?.[risk] || 0) / summary.artifactCount;
-          if (share <= 0) continue;
-          ctx.fillStyle = colors[risk];
-          ctx.fillRect(x, y, Math.max(px, barWidth * share - px), barHeight);
-          x += barWidth * share;
-        }
-      }
-      ctx.fillStyle = isStructural || isSelected ? colors.ink : colors.ink2;
-      ctx.fillText(node.label, node.x, node.y + r + 3 + labelPx + barGap);
-      if (summary && (isStructural || isSelected)) {
-        const metaPx = 10 / uiState.camera.scale;
-        ctx.font = `${metaPx}px -apple-system, sans-serif`;
-        ctx.fillStyle = colors.ink3;
-        ctx.fillText(
-          totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes),
-          node.x,
-          node.y + r + 5 + labelPx + metaPx + barGap
-        );
+    const isHovered = uiState.hoveredNode === node;
+    const showLabel = isStructural || isSelected || isHovered || (highlightedNodes && isHighlighted) || showFileLabels;
+    if (!showLabel) continue;
+    const line = mapLabelLines(node, isStructural || isSelected)[pass];
+    if (!line || (pass === 1 && !mark.named)) continue;
+    ctx.save();
+    ctx.globalAlpha = (isDimmed ? 0.15 : 1) * (node.enter ?? 1);
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    const summary = !isFile ? node.metadata?.summary : null;
+    // Kinds, sessions and folders carry a thin bar with their share of each risk level
+    if (pass === 0 && summary && summary.artifactCount > 0) {
+      const barWidth = Math.max(r * 2, 44 * px);
+      let x = node.x - barWidth / 2;
+      for (const risk of ['LOW', 'REVIEW', 'HIGH', 'PROTECTED']) {
+        const share = (summary.riskCounts?.[risk] || 0) / summary.artifactCount;
+        if (share <= 0) continue;
+        ctx.fillStyle = colors[risk];
+        ctx.fillRect(x, node.y + r + 5 * px, Math.max(px, barWidth * share - px), 3 * px);
+        x += barWidth * share;
       }
     }
-
+    const half = (lineWidth(ctx, line) * px) / 2;
+    const base = node.y + r + line.base * px;
+    const box = { node, left: node.x - half, right: node.x + half, top: base - line.size * px, bottom: base + 2 * px };
+    if (!isFree(box, node) && !isHovered && !isSelected) {
+      ctx.restore();
+      continue;
+    }
+    if (pass === 0) mark.named = true;
+    taken.push(box);
+    // In screen pixels, as measured. The links pass behind the letters, not through them
+    ctx.translate(node.x, base);
+    ctx.scale(px, px);
+    ctx.strokeStyle = colors.surface;
+    ctx.lineWidth = 4;
+    ctx.strokeText(line.text, 0, 0);
+    ctx.fillStyle = line.quiet ? colors.ink3 : isStructural || isSelected ? colors.ink : colors.ink2;
+    ctx.fillText(line.text, 0, 0);
     ctx.restore();
   }
 
@@ -2198,7 +2209,16 @@ function initGraphCanvas() {
   const canvas = document.getElementById('knowledge-graph-canvas');
   const tooltip = document.getElementById('graph-hover-tooltip');
 
-  window.addEventListener('resize', resizeCanvas);
+  // The map's room changes with the window and with the notices above it. An untouched map is
+  // placed again for its new size; one the user zoomed or moved stays as they left it
+  new ResizeObserver(() => {
+    const layout = uiState.levelLayout;
+    const cam = uiState.camera;
+    const untouched = !layout || (cam.scale === layout.camera.scale && cam.x === layout.camera.x && cam.y === layout.camera.y);
+    resizeCanvas();
+    if (uiState.nodes.length > 0 && !uiState.marksMoved && untouched) fitCameraToGraph();
+    uiState.lastDrawnSignature = null;
+  }).observe(canvas.parentElement);
 
   let pointerDownPos = { x: 0, y: 0 };
 
@@ -2224,6 +2244,8 @@ function initGraphCanvas() {
       const world = screenToWorld(e.clientX, e.clientY);
       uiState.draggingNode.x = world.x;
       uiState.draggingNode.y = world.y;
+      // Clicking with a trembling hand is not moving a mark
+      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 4) uiState.marksMoved = true;
       return;
     }
 
@@ -2473,7 +2495,10 @@ function scopeNote(scan) {
 function madeWithHtml(m) {
   const appName = uiState.activeState.application?.name || 'the app';
   const scan = uiState.activeState.scan;
-  const size = (count, bytes) => `${pluralize(count, 'file')} · ${formatBytes(bytes)}`;
+  // Each part stays on one line; what does not fit goes below it
+  const part = (text) => `<span class="kv-part">${text}</span>`;
+  const size = (count, bytes) => part(`${pluralize(count, 'file')} · ${formatBytes(bytes)}`);
+  const measured = (bytes) => (bytes > 0 ? ` ${part(`(${formatBytes(bytes)} measured)`)}` : '');
   const likelyCount = m.likely.count + (m.likely.measuredFileCount || 0);
   const likelyBytes = m.likely.bytes + (m.likely.measuredBytes || 0);
   const projectCount = m.projects.count + (m.projects.measuredFileCount || 0);
@@ -2481,14 +2506,14 @@ function madeWithHtml(m) {
   return `<div class="inspector-section">
       <div class="inspector-section-title">Where it is</div>
       <div class="kv-list">
-        <div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${formatBytes(m.recorded.bytes)} recorded + ${formatBytes(likelyBytes)} likely</span></div>
-        <div class="kv-item"><span class="kv-key">&nbsp;&nbsp;Recorded by its tool calls</span><span class="kv-val">${size(m.recorded.count, m.recorded.bytes)}</span></div>
-        <div class="kv-item"><span class="kv-key">&nbsp;&nbsp;Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${m.likely.measuredBytes > 0 ? ` (${formatBytes(m.likely.measuredBytes)} measured)` : ''}</span></div>
+        <div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${part(`${formatBytes(m.recorded.bytes)} recorded`)} ${part(`+ ${formatBytes(likelyBytes)} likely`)}</span></div>
+        <div class="kv-item"><span class="kv-key kv-sub">Recorded by its tool calls</span><span class="kv-val">${size(m.recorded.count, m.recorded.bytes)}</span></div>
+        <div class="kv-item"><span class="kv-key kv-sub">Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${measured(m.likely.measuredBytes)}</span></div>
         <div class="kv-item"><span class="kv-key">${escapeHtml(appName)}'s own folders</span><span class="kv-val">${size(m.appData.count, m.appData.bytes)}</span></div>
-        <div class="kv-item" title="Your own work. Files here are not counted as made by ${escapeHtml(appName)} unless a session named them."><span class="kv-key">Your project folders, not counted as made by it</span><span class="kv-val">${size(projectCount, projectBytes)}${m.projects.measuredBytes > 0 ? ` (${formatBytes(m.projects.measuredBytes)} measured)` : ''}</span></div>
+        <div class="kv-item" title="Your own work. Files here are not counted as made by ${escapeHtml(appName)} unless a session named them."><span class="kv-key">Your project folders</span><span class="kv-val">${size(projectCount, projectBytes)}${measured(m.projects.measuredBytes)}</span></div>
         ${measuredRows(scan, { withBulk: false })}
       </div>
-      <div class="inspector-note">Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. ${escapeHtml(scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
+      <div class="inspector-note">Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. Files in your project folders are not counted as made by it. ${escapeHtml(scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
     </div>`;
 }
 
@@ -4607,6 +4632,9 @@ function bindExplorerControls() {
   });
 
   document.getElementById('reset-camera-btn').addEventListener('click', () => {
+    // Marks the user moved go back to their places too
+    uiState.marksMoved = false;
+    uiState.levelLayout = null;
     fitCameraToGraph();
   });
 
@@ -4988,7 +5016,7 @@ function bindPurgeEvents() {
 
 function updateQuarantineCountPill() {
   const activeCount = uiState.quarantine?.heldCount || 0;
-  document.getElementById('quarantine-count-pill').textContent = String(activeCount);
+  document.getElementById('quarantine-count-pill').textContent = Number(activeCount).toLocaleString('en-US');
 }
 
 /* =========================================================================
