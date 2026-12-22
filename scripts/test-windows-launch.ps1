@@ -49,6 +49,7 @@ $Summary = $Program.GetType('MenuSummary').GetMethod('Parse', $Any).Invoke($null
 if (-not $Summary) { throw 'the summary was not understood' }
 foreach ($Logo in Get-ChildItem $Logos -Filter *.svg) {
   $Shape = $Program.GetType('SvgPath').GetMethod('Load', $Any).Invoke($null, @($Logo.FullName))
+  $Shape.Flatten() # else the bounds hold the curves' handles too
   $Box = $Shape.GetBounds()
   if ($Shape.PointCount -lt 3 -or $Box.Left -lt -0.5 -or $Box.Top -lt -0.5 -or $Box.Right -gt 24.5 -or $Box.Bottom -gt 24.5) { throw "$($Logo.Name) is not drawn on its 24 unit grid: $Box" }
 }
