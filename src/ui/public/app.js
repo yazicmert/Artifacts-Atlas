@@ -235,7 +235,7 @@ function baseName(filePath) {
 
 function appNameFromPath(appPath) {
   // The picker knows the application's name; a typed path only has its file name
-  const listed = (uiState.bootstrap?.availableBundles || []).find((b) => b.bundlePath === appPath);
+  const listed = [...(uiState.bootstrap?.availableBundles || []), uiState.menuApp].find((b) => b?.bundlePath === appPath);
   return listed ? listed.name : baseName(appPath).replace(/\.(app|lnk|exe)$/i, '');
 }
 
@@ -1089,6 +1089,14 @@ async function openAppPickerModal(focusWorkspace = false) {
   }
 }
 
+/* How the sessions of an app are read, before it is scanned (/api/app/identify). */
+const SESSION_RECORD_LABELS = {
+  traced: 'Traced to each tool call',
+  recognised: 'Read from its own records',
+  counted: 'Counted, never opened',
+  searched: 'Listed if its records are recognised'
+};
+
 async function previewIdentifiedBundleInModal(bundlePath) {
   const previewEl = document.getElementById('identified-app-preview');
   try {
@@ -1098,11 +1106,11 @@ async function previewIdentifiedBundleInModal(bundlePath) {
     previewEl.classList.remove('hidden');
     const folderCount = app.knownDataDirectories.filter((d) => d.matchedBy || d.role).length;
     previewEl.innerHTML = `
-      <strong>${escapeHtml(app.name)} ${escapeHtml(app.version)}</strong>
+      <strong>${escapeHtml(app.name)}${app.version && app.version !== 'Unknown' ? ` ${escapeHtml(app.version)}` : ''}</strong>
       <div class="kv-list">
         <div class="kv-item"><span class="kv-key">Identifier</span><span class="kv-val mono">${escapeHtml(app.bundleId || 'None')}</span></div>
         <div class="kv-item"><span class="kv-key">Data folders to check</span><span class="kv-val">${folderCount}</span></div>
-        <div class="kv-item"><span class="kv-key">Session tracing</span><span class="kv-val">${app.isSupportedAIApp ? 'Supported' : 'Not available for this app'}</span></div>
+        <div class="kv-item"><span class="kv-key">Sessions</span><span class="kv-val">${SESSION_RECORD_LABELS[res.sessionRecords] || SESSION_RECORD_LABELS.searched}</span></div>
       </div>
     `;
   } catch (err) {
@@ -6198,7 +6206,6 @@ async function syncShellMenu() {
   try {
     const scanning = uiState.scanningName || null;
     const state = await apiRequest('/api/shell', 'POST', { scanning });
-    uiState.recentApps = state.recent;
     const quarantine = state.quarantineBytes > 0 ? formatBytes(state.quarantineBytes) : null;
     await window.webkit?.messageHandlers?.atlasDock?.postMessage({ recent: state.recent.map((a) => a.name), scanning, update: state.update, quarantine });
   } catch {
@@ -6206,11 +6213,22 @@ async function syncShellMenu() {
   }
 }
 
-/* An item chosen in one of those menus: the same as the window's own button for it, with the
-   same questions. A dialog that is open is not swept away: it may be in the middle of a decision. */
-async function handleShellAction({ action, name = '' } = {}) {
+/* An item chosen in one of those menus, or an app's row in the summary: the same as the window's
+   own button for it, with the same questions. A dialog that is open is not swept away: it may be
+   in the middle of a decision. */
+async function handleShellAction({ action, name = '', bundleId = null } = {}) {
   // Chosen while the window was still opening
   await uiState.ready;
+  // Asked before anything else, so nothing below waits and a second click finds the first one's scan
+  let app = null;
+  if (action === 'scan-app') {
+    try {
+      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId })).app;
+    } catch (err) {
+      showToast(`Could not scan ${name || 'that app'}: ${err.message}`);
+      return;
+    }
+  }
   const openDialog = [...document.querySelectorAll('.modal-backdrop:not(.hidden)')];
   const settings = document.getElementById('settings-modal');
   if (openDialog.some((d) => d !== settings && d.id !== 'app-picker-modal')) {
@@ -6226,9 +6244,13 @@ async function handleShellAction({ action, name = '' } = {}) {
   }
   if (action === 'scan') return openAppPickerModal();
   if (action === 'scan-app') {
-    const app = (uiState.recentApps || []).find((a) => a.name === name);
-    if (app) return handleDroppedOrSelectedBundle(app.bundlePath);
-    showToast(`${name || 'That app'} is not in the list of apps any more. Choose it here.`);
+    // What was asked last counts, not a Wrapped that waited for another app
+    uiState.tabAfterScan = null;
+    if (app) {
+      uiState.menuApp = app;
+      return handleDroppedOrSelectedBundle(app.bundlePath);
+    }
+    showToast(`${name || 'That app'} was not found on ${deviceName()}. If you moved it, choose it here.`, 8000);
     return openAppPickerModal();
   }
   if (action === 'quarantine') return showExplorerTab('quarantine');

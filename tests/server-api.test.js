@@ -46,6 +46,7 @@ test('HTTP Desktop UI Server & REST API end-to-end integration test', async () =
     const idData = await idRes.json();
     assert.equal(idData.ok, true);
     assert.equal(idData.application.bundleId, 'com.anthropic.claudefordesktop');
+    assert.equal(idData.sessionRecords, 'traced');
 
     // 4. Verify /api/scan/start
     const scanRes = await fetch(`${baseUrl}/api/scan/start`, {

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "ollama",
+  "name": "Ollama",
+  "apps": [
+    "ollama"
+  ],
+  "checked": false,
+  "note": "Written from what is publicly known of the database of Ollama's own window (db.sqlite: chats, messages, tool_calls). What is typed in a terminal with `ollama run` is not in it. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        "Library/Application Support/Ollama",
+        "AppData/Local/Ollama"
+      ],
+      "fileName": "^db\\.sqlite$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "ollama-db"
+    }
+  ]
+}

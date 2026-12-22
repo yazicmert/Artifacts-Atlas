@@ -50,6 +50,7 @@
 
 ### Milestone 7 — Expanded AI Ecosystem Adapters
 - [x] Definitions written from each app's source, read as likely (not verified) sessions: Gemini CLI, Antigravity (its transcripts; the encoded conversations are never opened), Jan, Windsurf Cascade, LM Studio and ChatGPT Classic (never opened), GitHub Copilot CLI, Qwen Code, Cline, Roo Code and Kilo Code inside the editors they run in, Continue, OpenCode, Kilo Code 7, Goose, and Copilot Chat in VS Code (the last four through readers in code: databases read-only, only the fields named).
+- [x] Sixteen more, written from the tools' published packages or published readers of their files: Zed, Warp, Kiro (command line and editor), Factory Droid, Amp, Auggie, Kimi, Mistral Vibe, Pi, OpenClaw, Grok, OpenHands, CodeBuddy, Hermes Agent, Ollama's own window, and GPT4All (never opened); iFlow and Qoder by the shape of their records. Their folders are explained and labelled, with Crush, Junie, Letta, Amazon Q, AnythingLLM and Cherry Studio. Not yet compared with real files.
 - [x] VS Code, VS Code Insiders and VSCodium split by AI extension: on the map and in Insights, with earlier versions the editor replaced and data of extensions no longer installed. Not yet checked against a real VS Code folder.
 - [x] Wrapped's results: how the work was asked and done against what became of it, from traces only, with only the differences that hold up.
 - [ ] Results that also see files changed by commands (today only recorded writes count).
@@ -57,8 +58,8 @@
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.
 - [ ] Check each definition against real files (`checked: true`).
-- [ ] Not read yet: Zed's threads (zstd-compressed, which the bundled Node cannot open), Kiro and Trae (formats not confirmed), Amp, Crush (inside projects), Copilot Chat before VS Code 1.99 (in `state.vscdb`), OpenCode's JSON files before 1.2, and the tool calls Cline and Roo Code wrote into the AI's text before they recorded them natively.
-- Add validated adapters for **Windsurf**, **Continue.dev**, **Aider** (`.aider.chat.history.md`), **Zed AI**, **Ollama** (`~/.ollama/models` blob/manifest deduplication), and **LM Studio** (`~/.cache/lm-studio`).
+- [ ] Not read yet: Trae, Junie, Amazon Q's command line, AnythingLLM and Cherry Studio (formats not confirmed), Crush and Aider (their sessions are inside each project), Copilot Chat before VS Code 1.99 (in `state.vscdb`), OpenCode's JSON files before 1.2, and the tool calls Cline and Roo Code wrote into the AI's text before they recorded them natively.
+- Add validated adapters for **Windsurf**, **Continue.dev**, **Aider** (`.aider.chat.history.md`), **Ollama** (`~/.ollama/models` blob/manifest deduplication), and **LM Studio** (`~/.cache/lm-studio`).
 - Content-addressable weight blob awareness so shared GGUF/Safetensors layers across multiple model manifests are visualized accurately.
 
 ### Milestone 8 — Cross-Platform Native Packaging (In Progress)

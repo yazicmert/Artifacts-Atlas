@@ -118,7 +118,7 @@ test('SB6. A new version is only shown outside the window: compared with this co
   assert.equal(swift.match(/badgeLabel/g).length, 1);
   for (const text of [tray, launcher]) assert.match(text, /UpdateMark\.Newer\([a-z]+\.Update, UpdateMark\.Running\(\)\)/);
   // Choosing it asks the window, like the Dock menu's item
-  assert.match(swift, /target == \.update \{ dockMenu\.ask\("update"\) \}/);
+  assert.match(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'ShellRequest.swift'), /case \.update: return ShellRequest\("update"\)/);
   assert.match(tray, /Ask\(new ShellAction\("update", null\)\)/);
   assert.ok(SHELL_ACTIONS.includes('update'));
   for (const text of [swift, tray, launcher]) {
@@ -129,4 +129,105 @@ test('SB6. A new version is only shown outside the window: compared with this co
   assert.ok(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'MenuBarIcon.swift').includes(`"${label}"`) && tray.includes(`"${label}"`));
   assert.ok(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'MenuSummary.swift').includes('"Version \\(version) is available"'));
   assert.ok(tray.includes('"Version " + version + " is available"'));
+});
+
+/** A made-up Mac: apps as a user has them, whose own names differ from the picker's. */
+function macWithApps(dir) {
+  const home = path.join(dir, 'home');
+  const apps = path.join(dir, 'Applications');
+  const install = (folder, file, name, bundleId) => {
+    const contents = path.join(folder, `${file}.app`, 'Contents');
+    fs.mkdirSync(contents, { recursive: true });
+    fs.writeFileSync(path.join(contents, 'Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>${name}</string></dict></plist>`);
+    return path.join(folder, `${file}.app`);
+  };
+  const write = (...p) => {
+    fs.mkdirSync(path.dirname(path.join(home, ...p)), { recursive: true });
+    fs.writeFileSync(path.join(home, ...p), '{}');
+  };
+  write('.codex', 'config.json');
+  write('.claude', 'settings.json');
+  write('.cline', 'data', 'settings.json');
+  write('.gemini', 'settings.json');
+  write('Library', 'Application Support', 'Code', 'User', 'settings.json');
+  return {
+    home, apps, install,
+    paths: {
+      Claude: install(apps, 'Claude', 'Claude', 'com.anthropic.claudefordesktop'),
+      Cline: 'atlas-known:cline',
+      Code: install(apps, 'Visual Studio Code', 'Code', 'com.microsoft.VSCode'),
+      Antigravity: install(apps, 'Antigravity', 'Antigravity', 'com.google.antigravity'),
+      ChatGPT: install(apps, 'ChatGPT', 'ChatGPT', 'com.openai.codex')
+    }
+  };
+}
+
+test('SB7. Every app in the summary is found by the name on its row, wherever it is now', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-shell-')));
+  const mac = macWithApps(dir);
+  const data = path.join(dir, 'data');
+  const start = async () => {
+    const atlas = createAtlasServer({ scheduledDeletions: false, menuSummaryDelayMs: 0, platform: 'darwin', dataDir: data, homeDir: mac.home, applicationDirs: [mac.apps] });
+    await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+    const headers = { 'Content-Type': 'application/json', 'X-Atlas-Token': atlas.sessionToken };
+    const call = async (route, body) => (await fetch(`http://127.0.0.1:${atlas.server.address().port}${route}`, { method: 'POST', headers, body: JSON.stringify(body) })).json();
+    return { ...atlas, call, find: async (name, bundleId) => (await call('/api/shell/app', { name, bundleId })).app?.bundlePath ?? null };
+  };
+  let running = null;
+  try {
+    running = await start();
+    for (const bundlePath of Object.values(mac.paths)) assert.equal((await running.call('/api/scan/start', { bundlePath })).ok, true, bundlePath);
+    await running.call('/api/settings/menu-bar', { on: true });
+    const file = path.join(data, 'menu-summary.json');
+    for (let i = 0; i < 200 && !fs.existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const rows = JSON.parse(fs.readFileSync(file, 'utf8')).apps;
+    assert.deepEqual(rows.map((r) => r.name), ['ChatGPT', 'Antigravity', 'Code', 'Cline', 'Claude']);
+    assert.equal((await running.call('/api/shell', {})).recent.length, 3, 'the menus list fewer than the summary');
+    await running.shutdown();
+
+    // A row is chosen while nothing runs: a new backend knows them all
+    running = await start();
+    for (const row of rows) assert.equal(await running.find(row.name, row.bundleId), mac.paths[row.name], row.name);
+    assert.equal(await running.find('Code'), mac.paths.Code, 'the Windows panel and the menus give a name only');
+    assert.equal(await running.find('ChatGPT', 'com.openai.chat'), null, 'another app of that name is not taken for it');
+    assert.equal(await running.find('Never scanned'), null);
+    assert.equal(await running.find(''), null);
+    assert.equal(await running.find({ a: 1 }), null);
+
+    // Dropped on the window from elsewhere, so the picker does not list it
+    const elsewhere = mac.install(path.join(dir, 'Downloads'), 'Notes AI', 'Notes AI', 'test.notes-ai');
+    await running.call('/api/scan/start', { bundlePath: elsewhere });
+    assert.equal(await running.find('Notes AI', 'test.notes-ai'), elsewhere);
+    fs.rmSync(elsewhere, { recursive: true });
+    assert.equal(await running.find('Notes AI', 'test.notes-ai'), null, 'gone');
+
+    // Moved within the Applications folders: found by its bundle identifier
+    const moved = path.join(mac.apps, 'ChatGPT Work.app');
+    fs.renameSync(mac.paths.ChatGPT, moved);
+    assert.equal(await running.find('ChatGPT', 'com.openai.codex'), null, 'a name the app list does not know has no identifier');
+    fs.renameSync(moved, path.join(mac.apps, 'Codex.app'));
+    assert.equal(await running.find('ChatGPT', 'com.openai.codex'), path.join(mac.apps, 'Codex.app'));
+
+    // Offered by its data only, which is gone too
+    fs.rmSync(path.join(mac.home, '.cline'), { recursive: true });
+    assert.equal(await running.find('Cline'), null);
+  } finally {
+    await running?.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('SB8. An app\'s row asks for a scan of that app on both systems, and one chosen before the backend ran still arrives', () => {
+  const request = repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'ShellRequest.swift');
+  assert.match(request, /case \.app\(let name, let bundleId\): return ShellRequest\("scan-app", name: name, bundleId: bundleId\)/);
+  assert.match(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'MenuSummaryView.swift'), /onOpen\(\.app\(name: app\.name, bundleId: app\.bundleId\)\)/);
+  assert.match(repoFile('Sources', 'ArtifactAtlasApp', 'MenuBarSummary.swift'), /open\(\)\s+if let request = target\.request \{ dockMenu\.ask\(request\) \}/);
+  assert.match(repoFile('packaging', 'windows', 'Tray.cs'), /string name = app\.Name;\s+Row\([^\n]*Ask\(new ShellAction\("scan-app", name\)\)/);
+
+  // Windows: the line is read before the window has connected
+  const bridge = createShellBridge({ write: () => {} });
+  bridge.receive(line({ action: 'scan-app', name: 'ChatGPT' }));
+  const got = [];
+  bridge.connect({ writeHead() {}, on() {}, write: (t) => t.startsWith('data:') && got.push(JSON.parse(t.slice(5))) });
+  assert.deepEqual(got, [{ action: 'scan-app', name: 'ChatGPT' }]);
 });

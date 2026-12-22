@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "gpt4all",
+  "name": "GPT4All",
+  "apps": [
+    "gpt4all"
+  ],
+  "checked": false,
+  "note": "GPT4All keeps each chat as a file of its own, gpt4all-<id>.chat, in a binary form. Atlas never opens them: one file is one session, with the file's dates. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        "Library/Application Support/nomic.ai/GPT4All",
+        "AppData/Local/nomic.ai/GPT4All",
+        ".local/share/nomic.ai/GPT4All"
+      ],
+      "fileName": "^gpt4all-[A-Za-z0-9-]{4,80}\\.chat$",
+      "maxDepth": 0,
+      "container": "opaque",
+      "session": {
+        "id": [
+          "$fileStem"
+        ]
+      }
+    }
+  ]
+}

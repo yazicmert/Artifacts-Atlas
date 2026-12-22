@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "auggie",
+  "name": "Auggie",
+  "apps": [
+    "augment"
+  ],
+  "checked": false,
+  "note": "Written from Augment's own command-line package (@augmentcode/auggie): ~/.augment/sessions/<id>.json, whose chatHistory holds what was asked and the tool calls of the reply. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".augment/sessions",
+      "fileName": "^[A-Za-z0-9_-]{8,80}\\.json$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "auggie-json"
+    }
+  ]
+}

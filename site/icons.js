@@ -100,7 +100,13 @@
     [/\bcline\b/, 'cline'],
     [/\bopencode\b/, 'opencode'],
     [/\bqwen\b/, 'qwen'],
-    [/\btrae\b/, 'trae']
+    [/\btrae\b/, 'trae'],
+    [/\bmistral\b/, 'mistralai'],
+    [/\bkimi\b/, 'kimi'],
+    [/\bcodebuddy\b/, 'codebuddy'],
+    // Only these by their whole name: Cloudflare WARP and other names with "pi" are not them
+    [/^warp\s*$|dev\.warp\./, 'warp'],
+    [/^pi\s*$/, 'pi']
   ];
 
   // The name and bundle identifier decide; the adapter only when they match nothing, so

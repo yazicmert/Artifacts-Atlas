@@ -1,8 +1,8 @@
 # Third-party logos
 
 These SVG files come unchanged from [Simple Icons](https://simpleicons.org) 16.37.0 (the
-`simple-icons` npm package, `icons/<slug>.svg`); `cline.svg`, `opencode.svg` and `qodo.svg`
-from 16.41.0. Simple Icons publishes its icon data under
+`simple-icons` npm package, `icons/<slug>.svg`); `cline.svg`, `codebuddy.svg`, `kimi.svg`,
+`opencode.svg`, `pi.svg`, `qodo.svg` and `warp.svg` from 16.41.0. Simple Icons publishes its icon data under
 CC0 1.0; the marks marked below carry a licence of their own, as recorded in Simple Icons'
 data. Only marks under CC0, MIT or Apache 2.0 are used; none of them is covered by this
 repository's MIT license. Nothing is fetched while the
@@ -25,13 +25,18 @@ cannot be read, and for the built-in sample apps (`logoForApp` in `../icons.js`)
 | --- | --- | --- |
 | `claude.svg` | Claude | CC0 |
 | `claudecode.svg` | Claude Code | CC0 |
+| `codebuddy.svg` | CodeBuddy | CC0 |
 | `cursor.svg` | Cursor | CC0 |
 | `githubcopilot.svg` | GitHub Copilot | MIT |
 | `googlegemini.svg` | Google Gemini | CC0 |
+| `kimi.svg` | Kimi | CC0 |
 | `lmstudio.svg` | LM Studio | CC0 |
+| `mistralai.svg` | Mistral AI (Mistral Vibe) | CC0 |
 | `ollama.svg` | Ollama | CC0 |
 | `perplexity.svg` | Perplexity | CC0 |
+| `pi.svg` | Pi (pi.dev) | CC0 |
 | `trae.svg` | Trae | CC0 |
+| `warp.svg` | Warp | CC0 |
 | `windsurf.svg` | Windsurf | CC0 |
 | `zedindustries.svg` | Zed | CC0 |
 
@@ -105,6 +110,10 @@ drawn, traced, approximated or fetched for them.
 - **ChatGPT, Codex, OpenAI and OpenAI's models** (`gpt-…`, `o3`, …): Simple Icons removed
   OpenAI's marks at the owner's request. Do not add an OpenAI logo from anywhere. (The project
   site shows Codex's and ChatGPT's, by the project owner's decision; see `site/logos/README.md`.)
+- **Amp** and **Hermes Agent**: Simple Icons' `amp` is the AMP web format and its `hermes` a parcel
+  service, not these tools.
+- **Kiro**, **Grok**, **Junie**, **Qoder**, **OpenClaw**, **OpenHands**, **Cherry Studio**, **Factory Droid**,
+  **Auggie**, **Crush**, **iFlow**, **Letta**, **Amazon Q**, **AnythingLLM**, **GPT4All**, **Aider**: no mark in Simple Icons.
 - **Devin Desktop** (formerly Windsurf): no mark in Simple Icons.
 - **Java**, **C#**, **PowerShell**, **Playwright**: no mark in Simple Icons 16.37.0.
 - **C/C++**: one entry for two languages; neither mark would be exact.

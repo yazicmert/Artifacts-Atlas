@@ -15,7 +15,7 @@ const SITE_DIR = path.resolve('site');
 const Logos = globalThis.AtlasLogos;
 
 // The marks of the applications and systems the site names, added at the owner's request; it gets no others.
-const SITE_APP_LOGOS = ['claude', 'claudecode', 'cursor', 'githubcopilot', 'googlegemini', 'lmstudio', 'ollama', 'perplexity', 'trae', 'windsurf', 'zedindustries', 'visualstudiocode', 'codex', 'apple', 'windows11', 'antigravity', 'cline', 'goose', 'kilocode', 'kiro', 'openai', 'opencode', 'qwen', 'roocode'];
+const SITE_APP_LOGOS = ['claude', 'claudecode', 'cursor', 'githubcopilot', 'googlegemini', 'lmstudio', 'ollama', 'perplexity', 'trae', 'windsurf', 'zedindustries', 'visualstudiocode', 'codex', 'apple', 'windows11', 'antigravity', 'cline', 'goose', 'kilocode', 'kiro', 'openai', 'opencode', 'qwen', 'roocode', 'amp', 'cherrystudio', 'codebuddy', 'grok', 'hermesagent', 'junie', 'kimi', 'mistralai', 'openclaw', 'openhands', 'pi', 'qoder', 'warp'];
 
 function appLogoSlugs() {
   const source = fs.readFileSync(path.join(PUBLIC_DIR, 'icons.js'), 'utf8');

@@ -2,14 +2,6 @@
 import AppKit
 import SwiftUI
 
-/// What a click in the menu bar summary asks for.
-public enum MenuSummaryTarget: Equatable, Sendable {
-    case window
-    case app(String)
-    case quarantine
-    case update
-}
-
 /// What the menu bar item opens: what can go, the last scan of each app, and the Quarantine.
 /// Sizes and app names only; the menu bar is seen by whoever sees the screen.
 @MainActor
@@ -125,7 +117,7 @@ public struct MenuSummaryView: View {
     private func appList(_ summary: MenuSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(summary.apps.enumerated()), id: \.offset) { _, app in
-                PanelRow(colors: colors, label: MenuSummaryText.spoken(app, now: now), action: { onOpen(.app(app.name)) }) {
+                PanelRow(colors: colors, label: MenuSummaryText.spoken(app, now: now), hint: "Scans it again in Artifact Atlas", action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) }) {
                     appRow(app)
                 }
             }
@@ -322,6 +314,7 @@ private struct RowIcon: View {
 private struct PanelRow<Content: View>: View {
     let colors: MenuSummaryColors
     let label: String
+    var hint = "Opens Artifact Atlas"
     let action: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var isHovered = false
@@ -341,7 +334,7 @@ private struct PanelRow<Content: View>: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .accessibilityLabel(label)
-        .accessibilityHint("Opens Artifact Atlas")
+        .accessibilityHint(hint)
     }
 }
 

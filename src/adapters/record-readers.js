@@ -8,99 +8,17 @@
  * person's text (only with `withText`), and tool calls by name with only the arguments
  * genericToolCall keeps (a path, the text a write carries, a command). The AI's text, its
  * thinking and tool results are never read: from a database, SQL takes out only the fields
- * named here (`json_extract`), so the rest of a row never reaches this process.
+ * named here (`json_extract`), so the rest of a row never reaches this process. Where a row can
+ * only be read whole (Zed's packed threads, OpenClaw's event lines) it is parsed in memory, like a
+ * line of a log, and these fields are taken from it at once (record-readers-tools.js).
  *
  * Databases are opened read-only and closed before the reader returns.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
-
-const MAX_LOG_BYTES = 64 * 1024 * 1024;
-
-function isoTime(v) {
-  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return new Date(v < 1e12 ? v * 1000 : v).toISOString();
-  if (typeof v === 'string') {
-    if (/^\d+$/.test(v)) return isoTime(Number(v));
-    // SQLite's CURRENT_TIMESTAMP: UTC without a zone
-    const s = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(v) ? `${v.replace(' ', 'T')}Z` : v;
-    const t = Date.parse(s);
-    if (Number.isFinite(t)) return new Date(t).toISOString();
-  }
-  return null;
-}
-
-function parseJson(raw) {
-  if (raw && typeof raw === 'object') return raw;
-  if (typeof raw !== 'string' || !raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-/** A path a tool call names, made absolute against the session's folder when it is relative. */
-function resolveArgs(args, dir, keys) {
-  const a = parseJson(args);
-  if (!a || typeof a !== 'object' || Array.isArray(a)) return a;
-  if (!dir || !path.isAbsolute(dir)) return a;
-  const out = { ...a };
-  for (const k of keys) if (typeof out[k] === 'string' && out[k] && !path.isAbsolute(out[k]) && !/^[a-z][a-z0-9+.-]*:/i.test(out[k])) out[k] = path.join(dir, out[k]);
-  return out;
-}
-
-function withDatabase(file, fn) {
-  let db;
-  try {
-    db = new DatabaseSync(file, { readOnly: true });
-    return fn(db);
-  } catch {
-    return [];
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      /* closed */
-    }
-  }
-}
-
-const tablesOf = (db) => new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
-/** A JSON column that is not valid JSON is read as empty, so one bad row does not stop the query. */
-const json = (col, empty = '{}') => `(CASE WHEN json_valid(${col}) THEN ${col} ELSE '${empty}' END)`;
-
-function userRecord(sessionId, timestamp, cwd, text) {
-  const t = typeof text === 'string' ? text.trim() : '';
-  if (!t) return null;
-  return { sessionId, timestamp, ...(cwd ? { cwd } : {}), type: 'user', message: { role: 'user', content: t } };
-}
-
-function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage = null, model = null, toolCall, tools, failed = new Set() }) {
-  const content = [];
-  const failedToolIds = [];
-  calls.forEach((c, i) => {
-    if (typeof c.name !== 'string' || !c.name) return;
-    const id = `${sessionId}:${timestamp || ''}:${content.length}:${i}`;
-    content.push({ type: 'tool_use', id, ...toolCall(c.name, c.args, tools) });
-    if (c.failed || (c.callId && failed.has(c.callId))) failedToolIds.push(id);
-  });
-  const u = usage && (usage.input > 0 || usage.output > 0 || usage.cacheRead > 0)
-    ? { input_tokens: Math.max(0, usage.input || 0), output_tokens: Math.max(0, usage.output || 0), ...(usage.cacheRead > 0 ? { cache_read_input_tokens: usage.cacheRead } : {}) }
-    : null;
-  if (!content.length && !u) return null;
-  return {
-    sessionId,
-    timestamp,
-    ...(cwd ? { cwd } : {}),
-    type: 'assistant',
-    message: { role: 'assistant', ...(typeof model === 'string' && model.length <= 120 ? { model } : {}), ...(u ? { usage: u } : {}), content },
-    failedToolIds
-  };
-}
-
-const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
+import { TOOL_READERS } from './record-readers-tools.js';
 
 /* ---------- OpenCode and Kilo Code 7 (opencode.db, kilo.db) ---------- */
 
@@ -313,26 +231,6 @@ function readGooseDb(file, { withText, sessionId: only, toolCall }) {
     }
     return out;
   });
-}
-
-function* jsonLinesOf(file) {
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!st || !st.isFile() || st.size > MAX_LOG_BYTES) return;
-  let body;
-  try {
-    body = fs.readFileSync(file, 'utf8');
-  } catch {
-    return;
-  }
-  for (const line of body.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const v = JSON.parse(line);
-      if (v && typeof v === 'object' && !Array.isArray(v)) yield v;
-    } catch {
-      /* a line cut short */
-    }
-  }
 }
 
 /** Goose's older session files: a first line about the session, then one message a line. */
@@ -671,5 +569,6 @@ export const RECORD_READERS = Object.freeze({
   'goose-jsonl': Object.freeze({ many: false, read: readGooseJsonl }),
   'vscode-chat': Object.freeze({ many: false, read: readVscodeChat }),
   // The app, its IDE and its CLI may each hold a copy: the one changed last is read
-  'antigravity-transcript': Object.freeze({ many: false, newestFirst: true, read: readAntigravityTranscript })
+  'antigravity-transcript': Object.freeze({ many: false, newestFirst: true, read: readAntigravityTranscript }),
+  ...TOOL_READERS
 });

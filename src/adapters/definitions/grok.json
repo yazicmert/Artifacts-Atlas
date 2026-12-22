@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "grok",
+  "name": "Grok",
+  "apps": [
+    "grok"
+  ],
+  "checked": false,
+  "note": "Written from a published reader of the Grok command line's files (codeburn) and the Agent Client Protocol its updates follow: ~/.grok/sessions/<folder>/<id>/updates.jsonl with its details in summary.json. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".grok/sessions",
+      "fileName": "^updates\\.jsonl$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "grok-updates"
+    }
+  ]
+}

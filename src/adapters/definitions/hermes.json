@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "hermes",
+  "name": "Hermes Agent",
+  "apps": [
+    "hermes"
+  ],
+  "checked": false,
+  "note": "Written from a published reader of Hermes Agent's database (codeburn): state.db, also one for each profile. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        ".hermes",
+        "AppData/Local/hermes"
+      ],
+      "fileName": "^state\\.db$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "hermes-db"
+    }
+  ]
+}

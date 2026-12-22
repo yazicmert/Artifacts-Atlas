@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "openhands",
+  "name": "OpenHands",
+  "apps": [
+    "openhands"
+  ],
+  "checked": false,
+  "note": "Written from OpenHands's own package (openhands-sdk): a folder a conversation with base_state.json and a file an event in events/. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        ".openhands/conversations",
+        ".openhands/v1_conversations"
+      ],
+      "fileName": "^base_state\\.json$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "openhands-events"
+    }
+  ]
+}
