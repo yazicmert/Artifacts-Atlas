@@ -2872,7 +2872,7 @@ h3.platform span {
   align-items: center;
   gap: 12px;
 }
-.install-os svg {
+.install-os .app-logo {
   width: 26px;
   height: 26px;
   flex: none;
