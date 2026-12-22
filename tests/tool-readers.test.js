@@ -21,8 +21,9 @@ import { WRITE_OPERATION_TYPES } from '../src/models/entities.js';
 const NEVER = ['AI_REPLY', 'AI_THINKING', 'TOOL_RESULT', 'SYSTEM_TEXT', 'HIDDEN_TEXT', 'OWN_COMMAND', 'SECRET_VALUE'];
 const PROMPT = 'Create hello.txt that says hi';
 const SECOND = 'Now add a title';
-const DIR = '/Users/alex/code/demo';
-const FILE = `${DIR}/hello.txt`;
+// With a drive on Windows, as the records there have it
+const DIR = path.resolve('/Users/alex/code/demo');
+const FILE = path.join(DIR, 'hello.txt');
 const T = Date.parse('2026-11-10T09:00:00.000Z');
 const at = (s) => new Date(T + s * 1000).toISOString();
 const ID = '7f3c2b1a-0d4e-4f5a-8b6c-9d0e1f2a3b4c';
@@ -223,7 +224,7 @@ const CASES = [
       [`.augment/sessions/${ID}.json`]: {
         sessionId: ID, created: at(0), modified: at(60),
         chatHistory: [
-          { finishedAt: at(5), exchange: { request_message: PROMPT, response_text: 'AI_REPLY', response_nodes: [{ thinking: { summary: 'AI_THINKING' } }, { tool_use: { tool_use_id: 'c1', tool_name: 'save-file', input_json: JSON.stringify({ path: FILE, file_content: 'hi\n' }) } }, { tool_use: { tool_use_id: 'c2', tool_name: 'launch-process', input_json: '{"command":"ls","cwd":"/Users/alex/code/demo"}' } }] } },
+          { finishedAt: at(5), exchange: { request_message: PROMPT, response_text: 'AI_REPLY', response_nodes: [{ thinking: { summary: 'AI_THINKING' } }, { tool_use: { tool_use_id: 'c1', tool_name: 'save-file', input_json: JSON.stringify({ path: FILE, file_content: 'hi\n' }) } }, { tool_use: { tool_use_id: 'c2', tool_name: 'launch-process', input_json: JSON.stringify({ command: 'ls', cwd: DIR }) } }] } },
           { finishedAt: at(9), exchange: { request_message: '', request_nodes: [{ tool_result_node: { tool_use_id: 'c2', is_error: true, content: 'TOOL_RESULT' } }], response_text: 'AI_REPLY', response_nodes: [] } },
           { exchange: { request_message: SECOND, response_nodes: [] } }
         ]
