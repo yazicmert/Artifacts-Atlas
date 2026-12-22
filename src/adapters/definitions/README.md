@@ -97,6 +97,7 @@ Give at least one of these:
 | `messages` | For `json` only. The field holding the list of messages. If it is not set, Atlas uses the file itself when it is a list, or its `messages` field. |
 | `replacedBy` | An extension such as `.jsonl`. A file is skipped when a file with the same name and this extension sits beside it, for an app that moved its older files to a new format. |
 | `log` | For `jsonl` only. The file is a log of changes; see below. |
+| `companions` | A pattern for files the app keeps beside a session's record that are no session of their own, such as a second copy of the conversation. They are never read. |
 
 ### `opaque` files
 
@@ -116,10 +117,11 @@ or binary file. With `"container": "opaque"`:
 ### `reader`
 
 Some formats cannot be described field by field: a database that holds many sessions,
-or a log of changes to one object. Atlas reads a few of them in its own code
-(`src/adapters/record-readers.js`), and a definition can name one with
+or a log of changes to one object. Atlas reads some of them in its own code
+(`src/adapters/record-readers.js` and `record-readers-tools.js`), and a definition can name one with
 `"container": "reader"` and `"reader": "<name>"`. The definition then says only where
-the files are (`folder` or `folders`, `base`, `fileName`, `dirName`, `maxDepth`, `replacedBy`);
+the files are (`folder` or `folders`, `base`, `fileName`, `dirName`, `maxDepth`, `replacedBy`,
+`companions`);
 `session`, `message`, `messages`, `log`, `tools` and `args` are not allowed.
 
 | `reader` | Reads |
@@ -129,10 +131,28 @@ the files are (`folder` or `folders`, `base`, `fileName`, `dirName`, `maxDepth`,
 | `goose-jsonl` | Goose's older `<id>.jsonl` session files. |
 | `vscode-chat` | VS Code's chat sessions, where GitHub Copilot Chat works: `<id>.json` and the `<id>.jsonl` change log. |
 | `antigravity-transcript` | Antigravity's transcript of a conversation, `brain/<id>/.system_generated/logs/transcript_full.jsonl` or `transcript.jsonl`. |
+| `zed-threads` | Zed's agent threads, `threads.db`. One file holds many sessions. |
+| `warp-db` | Warp's `warp.sqlite`: what you asked its agent and the commands the agent ran. Your own terminal commands and all output are never read. One file holds many sessions. |
+| `kiro-cli` | Kiro's command line: `<id>.jsonl` with `<id>.json` beside it. |
+| `kiro-editor` | Kiro's editor: `messages.jsonl` with `session.json` beside it. |
+| `droid-jsonl` | Factory Droid's `<id>.jsonl` with `<id>.settings.json` beside it. |
+| `pi-jsonl` | Pi's session files, and OpenClaw's older ones. |
+| `openclaw-db` | An OpenClaw agent's `openclaw-agent.sqlite`. One file holds many sessions. |
+| `kimi-wire` | Kimi CLI's `wire.jsonl`; the project's folder comes from `~/.kimi/kimi.json`. |
+| `kimi-code` | Kimi Code's `agents/main/wire.jsonl` with the session's `state.json`. |
+| `vibe-jsonl` | Mistral Vibe's `messages.jsonl` with `meta.json` beside it. |
+| `grok-updates` | Grok's `updates.jsonl` with `summary.json` beside it. |
+| `openhands-events` | An OpenHands conversation: `base_state.json` and the files in `events/`. |
+| `auggie-json` | Auggie's `<id>.json`. |
+| `codebuddy-jsonl` | CodeBuddy's `<id>.jsonl`. |
+| `hermes-db` | Hermes Agent's `state.db`. One file holds many sessions. |
+| `ollama-db` | The chats of Ollama's own window, `db.sqlite`. One file holds many sessions. |
 
 A database is opened read-only. Only the fields a reader names are taken from it (the
 person's text, tool names and the arguments Atlas keeps, times, token counts), so the
-AI's text, its thinking and tool results never leave the database. A session found
+AI's text, its thinking and tool results never leave the database. Where a row can only
+be read whole (Zed's packed threads, OpenClaw's event lines), it is read in memory, like
+a line of a log, and only these fields are taken from it. A session found
 both in a database and in an older file the app imported and left beside it is one
 session.
 

@@ -1089,6 +1089,14 @@ async function openAppPickerModal(focusWorkspace = false) {
   }
 }
 
+/* How the sessions of an app are read, before it is scanned (/api/app/identify). */
+const SESSION_RECORD_LABELS = {
+  traced: 'Traced to each tool call',
+  recognised: 'Read from its own records',
+  counted: 'Counted, never opened',
+  searched: 'Listed if its records are recognised'
+};
+
 async function previewIdentifiedBundleInModal(bundlePath) {
   const previewEl = document.getElementById('identified-app-preview');
   try {
@@ -1098,11 +1106,11 @@ async function previewIdentifiedBundleInModal(bundlePath) {
     previewEl.classList.remove('hidden');
     const folderCount = app.knownDataDirectories.filter((d) => d.matchedBy || d.role).length;
     previewEl.innerHTML = `
-      <strong>${escapeHtml(app.name)} ${escapeHtml(app.version)}</strong>
+      <strong>${escapeHtml(app.name)}${app.version && app.version !== 'Unknown' ? ` ${escapeHtml(app.version)}` : ''}</strong>
       <div class="kv-list">
         <div class="kv-item"><span class="kv-key">Identifier</span><span class="kv-val mono">${escapeHtml(app.bundleId || 'None')}</span></div>
         <div class="kv-item"><span class="kv-key">Data folders to check</span><span class="kv-val">${folderCount}</span></div>
-        <div class="kv-item"><span class="kv-key">Session tracing</span><span class="kv-val">${app.isSupportedAIApp ? 'Supported' : 'Not available for this app'}</span></div>
+        <div class="kv-item"><span class="kv-key">Sessions</span><span class="kv-val">${SESSION_RECORD_LABELS[res.sessionRecords] || SESSION_RECORD_LABELS.searched}</span></div>
       </div>
     `;
   } catch (err) {

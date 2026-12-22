@@ -205,7 +205,7 @@ export const KNOWN_APP_PROFILES = [
     ai: true,
     bundleIdPrefixes: ['dev.zed.'],
     names: ['zed'],
-    extraLocations: [],
+    extraLocations: ['Library/Application Support/Zed', '.local/share/zed', '.config/zed'],
     // Settings in %APPDATA%\Zed, data (database, logs, extensions) in %LOCALAPPDATA%\Zed
     // (zed-industries/zed, crates/paths/src/paths.rs: config_dir and data_dir on Windows)
     windowsLocations: ['AppData/Roaming/Zed', 'AppData/Local/Zed']

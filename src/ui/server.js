@@ -59,7 +59,7 @@ import { createShellBridge, MAX_RECENT_APPS, nameOf } from './shell-bridge.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
-import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
+import { definitionsForApplication, describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
 import {
   checkForUpdate,
   compareVersions,
@@ -1308,10 +1308,11 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 400, { ok: false, error: 'bundlePath is required' });
         }
         const application = activeService().identifyApplication(body.bundlePath);
-        return sendJson(res, 200, {
-          ok: true,
-          application
-        });
+        // How its sessions are read: traced by an adapter, recognised or only counted by a
+        // definition, or looked for by the shape of its records
+        const records = application.isSupportedAIApp ? [] : definitionsForApplication(application, activeService().appDefinitions().definitions).flatMap((d) => d.records);
+        const sessionRecords = application.isSupportedAIApp ? 'traced' : !records.length ? 'searched' : records.every((r) => r.container === 'opaque') ? 'counted' : 'recognised';
+        return sendJson(res, 200, { ok: true, application, sessionRecords });
       }
 
       if (url.pathname === '/api/scan/start' && req.method === 'POST') {

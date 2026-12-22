@@ -10,6 +10,7 @@ import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { loadAppDefinitions } from '../src/adapters/app-definitions.js';
 import { KNOWN_APP_PROFILES, findKnownAppProfile, profileDisplayName } from '../src/discovery/app-footprint.js';
 import { TOOL_READERS } from '../src/adapters/record-readers-tools.js';
+import { createAtlasServer } from '../src/ui/server.js';
 import { WRITE_OPERATION_TYPES } from '../src/models/entities.js';
 
 /*
@@ -403,5 +404,24 @@ test('Tool readers: GPT4All chats are counted by file and never opened', async (
 test('Tool readers: the name every known app is listed under leads back to that app', () => {
   for (const profile of KNOWN_APP_PROFILES) {
     for (const name of [profileDisplayName(profile), profile.dataName].filter(Boolean)) assert.equal(findKnownAppProfile({ name })?.id, profile.id, name);
+  }
+});
+
+test('Tool readers: before a scan, the window is told how the sessions of an app are read', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-tool-ui-')));
+  const home = path.join(root, 'home');
+  for (const rel of ['.vibe/a', '.junie/a', `${SUPPORT}/nomic.ai/GPT4All/a`, `${SUPPORT}/Zed/a`, '.claude/a']) put(home, rel, 'x');
+  const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sb'), dataDir: path.join(root, 'd'), platform: 'darwin', liveHomeDir: home, applicationDirs: [path.join(root, 'none')] });
+  await new Promise((done) => atlas.server.listen(0, '127.0.0.1', done));
+  const headers = { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' };
+  const api = async (p, body) => (await fetch(`http://127.0.0.1:${atlas.server.address().port}${p}`, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers })).json();
+  try {
+    await api('/api/permissions/home-folder-scan', { granted: true });
+    const how = {};
+    for (const id of ['claude', 'vibe', 'zed', 'gpt4all', 'junie']) how[id] = (await api('/api/app/identify', { bundlePath: `atlas-known:${id}` })).sessionRecords;
+    assert.deepEqual(how, { claude: 'traced', vibe: 'recognised', zed: 'recognised', gpt4all: 'counted', junie: 'searched' });
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
