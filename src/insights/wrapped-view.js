@@ -91,6 +91,7 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
         id: flow.sessionId,
         label: sessionLabel(flow),
         project: flow.project ? flow.project.name : null,
+        extension: flow.extension || null,
         // Known only from the prompt history: prompts and times, no tool calls or files
         fromPromptHistory: Boolean(flow.fromPromptHistory),
         startedAt: flow.numbers.startedAt,
@@ -125,6 +126,8 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       const t = wrapped.timeline ? wrapped.timeline.projects.find((x) => (x.id || null) === (p.id || null)) : null;
       return { ...p, path: undefined, slot: t ? t.slot : 'other' };
     }),
+    // The AI extensions of a scanned editor: those with sessions, and how each one's went
+    extensions: wrapped.extensions || null,
     projectCount: wrapped.projects.filter((p) => p.prompts > 0).length,
     sessions,
     sessionCount: wrapped.sessions.length,

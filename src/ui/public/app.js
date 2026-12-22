@@ -1447,6 +1447,12 @@ function transitionToExplorerView() {
   renderQuarantineVaultView();
   updateContextualToolbar();
   updateQuarantineCountPill();
+  // What was picked in Wrapped belongs to the scan before; an open tab shows the new scan
+  uiState.wrappedExtension = null;
+  uiState.wrappedProject = null;
+  uiState.wrappedRange = null;
+  if (uiState.activeTab === 'wrapped') renderWrappedView();
+  if (uiState.activeTab === 'insights') renderInsightsView();
 }
 
 // A path with the home folder written as ~, for notices
@@ -3318,6 +3324,7 @@ function wrappedFilterBarHtml(w) {
   else if (w.days) parts.push(`last ${w.days} days`);
   const project = w.projectId ? (uiState.wrappedProjects || []).find((p) => p.id === w.projectId) : null;
   if (project) parts.push(escapeHtml(project.name));
+  if (w.extensions?.picked) parts.unshift(escapeHtml(w.extensions.picked.name));
   if (!parts.length) return '';
   return `<div class="wrapped-filterbar"><span>Showing ${parts.join(' · ')}</span><button type="button" class="link-btn" data-wrapped-clear>Show everything</button></div>`;
 }
@@ -3620,7 +3627,7 @@ function bindWrappedActions(body) {
   if (body.dataset.bound) return;
   body.dataset.bound = '1';
   body.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-clear],[data-wrapped-jump]');
+    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-extension],[data-wrapped-scan],[data-wrapped-clear],[data-wrapped-jump]');
     if (!el || el.disabled) return;
     if (el.dataset.wrappedRange) {
       const [from, to] = el.dataset.wrappedRange.split(':').map(Number);
@@ -3629,7 +3636,15 @@ function bindWrappedActions(body) {
       uiState.wrappedDays = null;
     } else if (el.dataset.wrappedProject) {
       uiState.wrappedProject = uiState.wrappedProject === el.dataset.wrappedProject ? null : el.dataset.wrappedProject;
+    } else if (el.dataset.wrappedExtension) {
+      pickWrappedExtension(el.dataset.wrappedExtension);
+      document.querySelector('#panel-wrapped .insights-head')?.scrollIntoView({ block: 'start' });
+    } else if (el.dataset.wrappedScan) {
+      // Its sessions are in a folder of their own: that app is scanned, and Wrapped stays open
+      requestScan({ bundlePath: el.dataset.wrappedScan });
+      return;
     } else if ('wrappedClear' in el.dataset) {
+      uiState.wrappedExtension = null;
       uiState.wrappedRange = null;
       uiState.wrappedDays = null;
       uiState.wrappedProject = null;
@@ -3705,6 +3720,55 @@ function wrappedWordsHtml(w) {
   );
 }
 
+/* An AI extension has projects of its own, so a picked project is let go */
+function pickWrappedExtension(key) {
+  uiState.wrappedExtension = key || null;
+  uiState.wrappedProject = null;
+}
+
+/* In an editor such as VS Code: how the work with each AI extension went, each a way into its own
+   Wrapped, and the extensions whose sessions this scan does not have */
+function wrappedExtensionsHtml(w) {
+  const x = w.extensions;
+  if (!x || x.picked) return '';
+  const elsewhere = x.elsewhere || [];
+  const unreadable = x.unreadable || [];
+  if (!x.choices.length && !elsewhere.length && !unreadable.length) return '';
+  const max = Math.max(...x.rows.map((e) => e.prompts), 1);
+  const rows = x.rows
+    .map((e, i) => {
+      const sub = [
+        pluralize(e.sessions, 'session'),
+        e.steps ? `${(e.prompts / e.steps).toFixed(1)} prompts per request` : '',
+        pluralize(e.corrections, 'correction'),
+        e.filesWritten ? `${e.filesKept} of ${pluralize(e.filesWritten, 'file')} still as left` : '',
+        formatDuration(e.activeMs)
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const tip = `${e.name}: ${pluralize(e.prompts, 'prompt')} · ${sub}. Click to see its own Wrapped.`;
+      return `<button type="button" class="viz-ranked-row viz-clickable" data-wrapped-extension="${escapeHtml(e.key)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+        <span class="viz-ranked-name">${brandLogo(logoFor('forExtension', e.key))}${escapeHtml(e.name)}</span>
+        <span class="insight-num">${pluralize(e.prompts, 'prompt')}</span>
+        <span class="viz-ranked-track"><span class="viz-ranked-bar viz-s-other" style="width:${Math.max(1, Math.round((e.prompts / max) * 100))}%;--i:${i}"></span></span>
+        <span class="viz-ranked-sub">${escapeHtml(sub)}</span>
+      </button>`;
+    })
+    .join('');
+  const scans = elsewhere
+    .map((e) => `<div class="insight-row wrapped-elsewhere"><span>${brandLogo(logoFor('forExtension', e.key))}<strong>${escapeHtml(e.name)}</strong> <span class="insight-quiet">${e.here ? 'also keeps sessions' : 'keeps its sessions'} in <span class="mono">${escapeHtml(shortPath(e.folder))}</span></span></span><button type="button" class="secondary-btn" data-wrapped-scan="${escapeHtml(e.bundlePath)}">Scan ${escapeHtml(e.app)}</button></div>`)
+    .join('');
+  return insightCard(
+    'By AI extension',
+    `${rows ? `<div class="viz-ranked viz-ranked-stacked">${rows}</div>
+     ${vizTableHtml(['AI extension', 'Sessions', 'Prompts', 'Requests', 'Corrections', 'Files written', 'Still as left'], x.rows.map((e) => [e.name, e.sessions, e.prompts, e.steps, e.corrections, e.filesWritten, e.filesKept]))}
+     <p class="insight-quiet">Click one to see its own Wrapped.</p>` : '<p class="insight-quiet">No AI extension has prompts in this editor\'s folders for this period.</p>'}
+     ${scans ? `<div class="insight-subtitle">Kept outside the editor</div>${scans}<p class="insight-quiet">Scanning one opens its Wrapped here. It covers all of that app's sessions, those outside the editor too.</p>` : ''}
+     ${unreadable.length ? `<p class="insight-quiet">No conversation Artifact Atlas can read was found for ${escapeHtml(unreadable.join(', '))}.</p>` : ''}`,
+    { wide: true, id: 'wrapped-extensions' }
+  );
+}
+
 function wrappedProjectsHtml(w) {
   if (!w.projects.length) return '';
   const max = Math.max(...w.projects.map((p) => p.prompts), 1);
@@ -3741,7 +3805,7 @@ function wrappedProjectsHtml(w) {
 function wrappedSessionsHtml(w) {
   if (!w.sessions.length) return '';
   const rows = w.sessions
-    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${[pluralize(s.prompts, 'prompt'), pluralize(s.steps, 'step'), pluralize(s.corrections, 'correction'), s.fromPromptHistory ? '' : s.filesFolderGone && s.filesFolderGone === s.filesWritten ? 'folder moved or deleted' : `${s.filesKept}/${s.filesWritten} kept`, s.tokens ? `${formatCount(s.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>`)
+    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.extension && !w.extensions?.picked ? ` <span class="insight-tag">${escapeHtml(s.extension)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${[pluralize(s.prompts, 'prompt'), pluralize(s.steps, 'step'), pluralize(s.corrections, 'correction'), s.fromPromptHistory ? '' : s.filesFolderGone && s.filesFolderGone === s.filesWritten ? 'folder moved or deleted' : `${s.filesKept}/${s.filesWritten} kept`, s.tokens ? `${formatCount(s.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>`)
     .join('');
   const more = w.sessionCount > w.sessions.length ? `<p class="insight-quiet">The ${w.sessions.length} sessions with the most prompts of ${w.sessionCount}.</p>` : '';
   return insightCard('Sessions', rows + more, { wide: true });
@@ -4010,6 +4074,13 @@ function fillWrappedFilters(w) {
     .concat((w.dayChoices || []).map((d) => `<option value="${d}"${w.days === d ? ' selected' : ''}>Last ${d} days</option>`))
     .concat(range ? [`<option value="range" selected>${escapeHtml(range.label)}</option>`] : [])
     .join('');
+  // In an editor, its AI extensions with sessions of their own
+  const extension = document.getElementById('wrapped-extension');
+  const choices = w.extensions?.choices || [];
+  extension.classList.toggle('hidden', choices.length < 2 && !w.extensions?.picked);
+  extension.innerHTML = ['<option value="">All AI extensions</option>']
+    .concat(choices.map((e) => `<option value="${escapeHtml(e.key)}"${w.extensions.picked?.key === e.key ? ' selected' : ''}>${escapeHtml(e.name)}</option>`))
+    .join('');
   // The project list comes from the whole period, so a chosen project can be changed back
   if (!w.projectId) uiState.wrappedProjects = w.projects.filter((p) => p.id);
   project.innerHTML = ['<option value="">All projects</option>']
@@ -4026,6 +4097,7 @@ async function renderWrappedView() {
     params.set('to', String(uiState.wrappedRange.to));
   } else if (uiState.wrappedDays) params.set('days', String(uiState.wrappedDays));
   if (uiState.wrappedProject) params.set('project', uiState.wrappedProject);
+  if (uiState.wrappedExtension) params.set('extension', uiState.wrappedExtension);
   const ticket = (uiState.wrappedTicket = (uiState.wrappedTicket || 0) + 1);
   body.innerHTML = '<p class="insight-quiet">Reading the session records…</p>';
   let w;
@@ -4035,6 +4107,10 @@ async function renderWrappedView() {
     if (ticket !== uiState.wrappedTicket) return;
     // A newer request took over, or the chosen project belongs to an earlier scan
     if (err.message === 'WRAPPED_CANCELLED') return;
+    if (err.message === 'UNKNOWN_EXTENSION') {
+      pickWrappedExtension(null);
+      return renderWrappedView();
+    }
     if (err.message === 'UNKNOWN_PROJECT') {
       uiState.wrappedProject = null;
       return renderWrappedView();
@@ -4047,7 +4123,7 @@ async function renderWrappedView() {
   ensureVizTooltip();
   if (!w.numbers.sessionCount && w.activity) {
     bindWrappedActions(body);
-    body.innerHTML = wrappedActivityHtml(w);
+    body.innerHTML = wrappedActivityHtml(w) + wrappedExtensionsHtml(w);
     return;
   }
   if (!w.numbers.sessionCount) {
@@ -4056,13 +4132,14 @@ async function renderWrappedView() {
       `Nothing in ${wrappedPeriodLabel(w)}`,
       `${wrappedFilterBarHtml(w)}<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor, Gemini CLI and the other apps whose records it recognises).</p>${wrappedTimelineHtml(w)}`,
       { wide: true }
-    );
+    ) + wrappedExtensionsHtml(w);
     return;
   }
   const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w), wrappedDocsHtml(w)].filter(Boolean);
   bindWrappedActions(body);
   body.innerHTML = [
     wrappedSummaryHtml(w),
+    wrappedExtensionsHtml(w),
     wrappedStoryCardsHtml(w),
     '<h3 class="wrapped-section-title">The details</h3>',
     charts.length ? `<div class="wrapped-charts">${charts.join('')}</div>` : '',
@@ -4672,6 +4749,10 @@ function bindExplorerControls() {
     if (e.target.value === 'range') return;
     uiState.wrappedRange = null;
     uiState.wrappedDays = e.target.value === 'all' ? null : Number(e.target.value);
+    renderWrappedView();
+  });
+  document.getElementById('wrapped-extension').addEventListener('change', (e) => {
+    pickWrappedExtension(e.target.value);
     renderWrappedView();
   });
   document.getElementById('wrapped-project').addEventListener('change', (e) => {

@@ -217,6 +217,20 @@ test('Editors: the window lists VS Code by its AI extensions and points to sessi
     const claude = extensions.extensions.find((e) => e.key === 'claude-code');
     assert.equal(claude.elsewhere.folder, path.join(home, '.claude'));
     assert.equal(claude.elsewhere.bundlePath, 'atlas-known:claude');
+
+    // Wrapped: every extension with sessions, and each on its own
+    const { wrapped } = await call('/api/wrapped');
+    assert.deepEqual(wrapped.extensions.rows.map((e) => [e.key, e.sessions, e.prompts]).sort(), [['cline', 1, 1], ['github-copilot', 1, 1]]);
+    assert.deepEqual(wrapped.sessions.map((s) => s.extension).sort(), ['Cline', 'GitHub Copilot']);
+    assert.deepEqual(wrapped.extensions.elsewhere.map((e) => [e.name, e.bundlePath, e.here]), [['Claude Code', 'atlas-known:claude', false]]);
+    assert.deepEqual(wrapped.extensions.unreadable, ['Roo Code']);
+    const cline = (await call('/api/wrapped?extension=cline')).wrapped;
+    assert.deepEqual([cline.application.name, cline.numbers.sessionCount, cline.numbers.promptCount], ['Cline', 1, 1]);
+    assert.equal(cline.extensions.picked.key, 'cline');
+    assert.equal(cline.extensions.choices.length, 2, 'the others can still be picked');
+    assert.equal(cline.timeline.buckets.reduce((n, b) => n + b.total, 0) + cline.timeline.earlierSessions, 1, 'its own timeline');
+    // Only an extension with sessions in this scan
+    for (const key of ['claude-code', 'nope']) assert.equal((await call(`/api/wrapped?extension=${key}`)).error, 'UNKNOWN_EXTENSION');
   } finally {
     await atlas.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
