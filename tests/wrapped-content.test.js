@@ -382,7 +382,7 @@ test('shellMarkdownReads: only Markdown a reader names, never a guess', () => {
     assert.deepEqual(reads(cmd), [], cmd);
   }
   assert.deepEqual(reads('cat rel.md', null), [], 'a relative path needs the folder');
-  assert.deepEqual(codexShellCommand({}, { command: ['bash', '-lc', 'cat a.md'], workdir: W }), { script: 'cat a.md', workdir: W });
+  assert.deepEqual(codexShellCommand({}, { command: ['bash', '-lc', 'cat a.md'], workdir: W }), { script: 'cat a.md', workdir: W, powershell: false });
   assert.equal(skillOfSkillFile('/h/.claude/skills/x/SKILL.md'), 'x');
   assert.equal(skillOfSkillFile('/repo/SKILL.md'), null);
   assert.equal(isMarkdownPath('/r/.cursor/rules/a.mdc'), true);

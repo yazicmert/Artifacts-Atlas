@@ -237,7 +237,10 @@ internal sealed class ShellAction
         items.Add(new Taskbar.Item("Wrapped", "--open=wrapped", "How the work with an app went"));
         items.Add(new Taskbar.Item("Quarantine", "--open=quarantine", "Removed files, which can be put back"));
         items.Add(null);
-        items.Add(new Taskbar.Item("Check for updates", "--open=update", "Look for a new version"));
+        string newer = UpdateMark.Newer(state.Update, UpdateMark.Running());
+        items.Add(newer == null
+            ? new Taskbar.Item("Check for updates", "--open=update", "Look for a new version")
+            : new Taskbar.Item("Update to " + newer, "--open=update", "Shows the new version in the window, which asks first"));
         items.Add(new Taskbar.Item("Settings", "--open=settings", "Settings of Artifact Atlas"));
         return items;
     }

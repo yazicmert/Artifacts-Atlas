@@ -494,3 +494,65 @@ test('SH7. Codex: shell calls in rollouts link the paths they name as output, IN
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+/* ----------------------------------------------------------------- Windows */
+
+/** The parser as it runs on Windows, whatever this system is: the same source with Windows' paths. */
+async function onWindows() {
+  const source = fs.readFileSync(path.resolve('src', 'provenance', 'shell-outputs.js'), 'utf8');
+  const swapped = source.replace("import path from 'node:path';", "import { win32 as path } from 'node:path';");
+  assert.notEqual(swapped, source);
+  return import(`data:text/javascript,${encodeURIComponent(swapped)}`);
+}
+
+test('SH8. On Windows: Git Bash names for drives, and PowerShell read only where it is read the same way', async () => {
+  const win = await onWindows();
+  const cwd = 'C:\\Users\\sam\\app';
+  const homeDir = 'C:\\Users\\sam';
+  const reads = (command, powershell = false) => win.shellFileReads(command, cwd, { homeDir, powershell });
+  const outputs = (command, powershell = false) => win.shellOutputPaths(command, cwd, { homeDir, powershell });
+  const at = (p) => `${cwd}\\${p}`;
+
+  // Git Bash: /c/ is the drive, and its own folders are not known
+  assert.deepEqual(reads('cat /c/Users/sam/app/src/a.js'), [at('src\\a.js')]);
+  assert.deepEqual(reads('cd /d/work && head -5 b.md'), ['D:\\work\\b.md']);
+  assert.deepEqual(reads('cat /tmp/x.log ~/notes.md "C:\\Users\\sam\\app\\c.js"'), ['C:\\Users\\sam\\notes.md', at('c.js')]);
+  assert.deepEqual(outputs('cd /c/Users/sam/app/web && npm ci; echo x > /tmp/y.txt'), [at('web\\node_modules')]);
+  assert.deepEqual(outputs('mkdir -p /c /c/Users /c/Users/sam/app'), [], 'never a drive, the home folder, the working folder or above');
+
+  // PowerShell: a backslash is only a backslash
+  assert.deepEqual(reads('Get-Content docs\\a.md -TotalCount 5; cat src\\b.js', true), [at('docs\\a.md'), at('src\\b.js')]);
+  assert.deepEqual(outputs('npm install; mkdir out\\gen; echo hi > out\\a.txt', true).sort(), [at('node_modules'), at('out\\a.txt'), at('out\\gen')]);
+  // What only PowerShell understands: the whole command is left out rather than read wrongly
+  for (const command of [
+    'Set-Location web; npm install', 'sl web; npm install', 'Push-Location web; npm install',
+    'cat a.js, b.js', 'if (Test-Path a.js) { cat a.js }', 'cat (Join-Path src a.js)', 'cat `\n  a.js',
+    "$t = @'\ncat a.js\n'@", 'cp -Destination b.txt a.txt'
+  ]) {
+    assert.deepEqual([reads(command, true), outputs(command, true)], [[], []], command);
+  }
+
+  // Which shell a tool's command is for
+  assert.deepEqual(['Bash', 'PowerShell', 'Shell', 'shell_command'].map((n) => win.isPowerShellTool(n)), [false, true, true, true]);
+  assert.deepEqual(['Bash', 'PowerShell', 'Shell'].map((n) => win.isPowerShellTool(n, '/')), [false, true, false]);
+  const codex = (command) => win.codexShellCommand({}, { command });
+  assert.deepEqual(codex(['powershell.exe', '-NoProfile', '-Command', 'cat docs\\a.md']), { script: 'cat docs\\a.md', workdir: null, powershell: true });
+  assert.equal(codex(['bash', '-lc', 'cat a.md']).powershell, false);
+  assert.equal(codex('cat docs\\a.md').powershell, true);
+  assert.equal(win.windowsPathOf('/c/x', '/'), '/c/x', 'a Mac folder of that name stays what it is');
+});
+
+test('SH9. A PowerShell tool call of Claude Code counts as a command, and keeps only its paths', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-pwsh-'));
+  try {
+    const file = path.join(root, 's.jsonl');
+    const block = { type: 'tool_use', name: 'PowerShell', input: { command: `npm install; Write-Output ${MARKER}` } };
+    fs.writeFileSync(file, `${JSON.stringify({ sessionId: 's', cwd: path.join(root, 'app'), type: 'assistant', message: { role: 'assistant', content: [block] } })}\n`);
+    const structure = readTranscriptStructure(file, { homeDir: root });
+    assert.ok(!JSON.stringify(structure).includes(MARKER));
+    const [call] = structure.records.flatMap((r) => (r.record || r).message?.content || []);
+    assert.deepEqual(call.input.shellOutputs, [{ path: path.join(root, 'app', 'node_modules'), tree: true }]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -776,6 +776,46 @@ function tarOutputs(args, ctx) {
   if (create && file && file.word !== '-' && !isRemote(file.word)) ctx.out(file, false);
 }
 
+/* --------------------------------------------------------------- Windows */
+
+/**
+ * On Windows a Bash tool runs in Git Bash, which calls a drive's folder `/c/Users/...`: the path
+ * as Windows has it. Null for one of Git Bash's own folders (`/tmp`, `/usr`), which is not known.
+ */
+export function windowsPathOf(word, sep = path.sep) {
+  if (sep !== '\\' || !word.startsWith('/') || word.startsWith('//')) return word;
+  const drive = /^\/([A-Za-z])(?=\/|$)/.exec(word);
+  return drive ? `${drive[1].toUpperCase()}:/${word.slice(3)}` : null;
+}
+
+// What PowerShell reads another way than this parser: its escape, blocks, expressions, lists,
+// here-strings, a destination named out of order, and a change of folder by a name of its own
+const POWERSHELL_ONLY = /[`{}(),]|@['"]|\s-dest|(?:^|[\s;&|])(?:(?:set|push|pop)-location|sl)(?=[\s;]|$)/i;
+
+/**
+ * A PowerShell command as this parser reads commands, or null when it holds something only
+ * PowerShell understands: the whole command is then left out rather than read wrongly. In
+ * PowerShell a backslash is only a backslash.
+ */
+export function plainPowerShell(command) {
+  if (POWERSHELL_ONLY.test(command)) return null;
+  return command.replace(/\\/g, '/').replace(/(^|[;&|\n]\s*)(?:get-content|gc|type)(?=\s)/gi, '$1cat');
+}
+
+const readable = (command, powershell) => {
+  if (typeof command !== 'string' || command.length === 0 || command.length > MAX_COMMAND_CHARS) return null;
+  return powershell ? plainPowerShell(command) : command;
+};
+
+/**
+ * Whether a tool's commands are PowerShell: Claude Code has a tool of that name, and on Windows
+ * the other apps' shell tools use it, while Claude Code's Bash is Git Bash.
+ */
+export function isPowerShellTool(name, sep = path.sep) {
+  const tool = String(name || '').toLowerCase();
+  return tool === 'powershell' || (sep === '\\' && tool !== 'bash');
+}
+
 /* ---------------------------------------------------------------- driver */
 
 const isInsideOrSame = (child, parent) => {
@@ -787,11 +827,12 @@ const isInsideOrSame = (child, parent) => {
 /**
  * @param {string} command  the command text, as a shell would read it
  * @param {string|null} cwd the folder it ran in (absolute), or null when unknown
- * @param {{homeDir?: string|null, isProtected?: (p: string) => boolean}} options
+ * @param {{homeDir?: string|null, isProtected?: (p: string) => boolean, powershell?: boolean}} options
  * @returns {{path: string, tree: boolean}[]}
  */
-export function shellOutputs(command, cwd, { homeDir = null, isProtected = null } = {}) {
-  if (typeof command !== 'string' || command.length === 0 || command.length > MAX_COMMAND_CHARS) return [];
+export function shellOutputs(command, cwd, { homeDir = null, isProtected = null, powershell = false } = {}) {
+  const script = readable(command, powershell);
+  if (!script) return [];
   const startCwd = typeof cwd === 'string' && path.isAbsolute(cwd) ? path.resolve(cwd) : null;
   const home = typeof homeDir === 'string' && path.isAbsolute(homeDir) ? path.resolve(homeDir) : null;
   const found = new Map();
@@ -818,8 +859,10 @@ export function shellOutputs(command, cwd, { homeDir = null, isProtected = null 
       },
       resolve(word, base = cwdNow) {
         if (!word || !word.safe || !word.word || isUrl(word.word)) return null;
-        if (path.isAbsolute(word.word)) return path.resolve(word.word);
-        return base ? path.resolve(base, word.word) : null;
+        const named = windowsPathOf(word.word);
+        if (!named) return null;
+        if (path.isAbsolute(named)) return path.resolve(named);
+        return base ? path.resolve(base, named) : null;
       },
       out(word, tree, base = cwdNow) {
         if (!word || !word.safe) return;
@@ -875,7 +918,7 @@ export function shellOutputs(command, cwd, { homeDir = null, isProtected = null 
     flush();
   };
 
-  run(command, startCwd, 0);
+  run(script, startCwd, 0);
   return [...found.values()];
 }
 
@@ -892,21 +935,34 @@ const shellQuote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
 /**
  * The command a Codex shell call runs, as one shell string, with the folder it ran in. An
  * argument list (`["bash", "-lc", "npm install"]`) is the script after -c, or else the list
- * quoted word by word. Read only to derive paths (outputs here, Markdown files read in Wrapped); never kept.
+ * quoted word by word. `powershell` says which shell it is for, by the list's program or else as
+ * Codex does on this system. Read only to derive paths (outputs here, Markdown files read in Wrapped); never kept.
  */
 export function codexShellCommand(payload, args) {
   const action = payload?.action && typeof payload.action === 'object' ? payload.action : null;
   const raw = args?.command ?? args?.cmd ?? action?.command ?? null;
   const workdir = [args?.workdir, args?.working_directory, args?.cwd, action?.working_directory].find((v) => typeof v === 'string') || null;
   let script = null;
+  let powershell = isPowerShellTool('codex');
   if (typeof raw === 'string') script = raw;
   else if (Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')) {
     const prog = path.basename(raw[0]);
     if (prog === 'apply_patch' || prog === 'applypatch') return null;
-    if (['bash', 'sh', 'zsh', 'dash'].includes(prog) && /^-\w*c$/.test(raw[1] || '') && typeof raw[2] === 'string') script = raw[2];
-    else script = raw.map(shellQuote).join(' ');
+    if (['bash', 'sh', 'zsh', 'dash'].includes(prog) && /^-\w*c$/.test(raw[1] || '') && typeof raw[2] === 'string') {
+      script = raw[2];
+      powershell = false;
+    } else if (/^(?:powershell|pwsh)(?:\.exe)?$/i.test(prog.split('\\').pop())) {
+      // The script is what follows -Command, the last option
+      const at = raw.findIndex((v) => /^-c(?:ommand)?$/i.test(v));
+      if (at === -1 || at !== raw.length - 2) return null;
+      script = raw[at + 1];
+      powershell = true;
+    } else {
+      script = raw.map(shellQuote).join(' ');
+      powershell = false;
+    }
   }
-  return script ? { script, workdir } : null;
+  return script ? { script, workdir, powershell } : null;
 }
 
 /* ------------------------------------------------------ Markdown read by shell */
@@ -935,7 +991,7 @@ const PATTERN_FIRST = {
  *
  * @param {string} command
  * @param {string|null} cwd
- * @param {{homeDir?: string|null}} options
+ * @param {{homeDir?: string|null, powershell?: boolean}} options
  * @returns {string[]}
  */
 export function shellMarkdownReads(command, cwd, options = {}) {
@@ -952,8 +1008,9 @@ export function shellFileReads(command, cwd, options = {}) {
   return shellReads(command, cwd, { ...options, wanted: FILE_WITH_ENDING });
 }
 
-function shellReads(command, cwd, { homeDir = null, wanted }) {
-  if (typeof command !== 'string' || command.length === 0 || command.length > MAX_COMMAND_CHARS) return [];
+function shellReads(command, cwd, { homeDir = null, powershell = false, wanted }) {
+  const script = readable(command, powershell);
+  if (!script) return [];
   const startCwd = typeof cwd === 'string' && path.isAbsolute(cwd) ? path.resolve(cwd) : null;
   const home = typeof homeDir === 'string' && path.isAbsolute(homeDir) ? path.resolve(homeDir) : null;
   const found = new Set();
@@ -971,8 +1028,10 @@ function shellReads(command, cwd, { homeDir = null, wanted }) {
     let inputs = [];
     const resolve = (word) => {
       if (!word || !word.safe || !word.word || isUrl(word.word)) return null;
-      if (path.isAbsolute(word.word)) return path.resolve(word.word);
-      return cwdNow ? path.resolve(cwdNow, word.word) : null;
+      const named = windowsPathOf(word.word);
+      if (!named) return null;
+      if (path.isAbsolute(named)) return path.resolve(named);
+      return cwdNow ? path.resolve(cwdNow, named) : null;
     };
     const add = (word) => {
       if (!word || !word.safe || word.word.startsWith('-') || /[*?[\]{}]/.test(word.word) || !wanted.test(word.word)) return;
@@ -1058,6 +1117,6 @@ function shellReads(command, cwd, { homeDir = null, wanted }) {
     flush();
   };
 
-  run(command, startCwd, 0);
+  run(script, startCwd, 0);
   return [...found];
 }

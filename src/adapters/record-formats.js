@@ -73,7 +73,7 @@ export function genericToolCall(name, args, { tools = null, args: argNames = nul
       return file ? { name: 'Read', input: { file_path: file } } : { name: String(name), input: {} };
     case 'shell': {
       const workdir = firstString(a, names.workdir);
-      return { name: 'Bash', input: { command: firstString(a, names.command) ?? '', ...(workdir ? { workdir } : {}) } };
+      return { name: key === 'powershell' ? 'PowerShell' : 'Bash', input: { command: firstString(a, names.command) ?? '', ...(workdir ? { workdir } : {}) } };
     }
     default:
       return { name: String(name || 'tool').slice(0, 80), input: {} };

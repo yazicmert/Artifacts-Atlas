@@ -78,11 +78,21 @@ internal sealed class Tray : IDisposable
         menu.Items.Clear();
         Add("Open Artifact Atlas", null).Font = new Font(menu.Font, FontStyle.Bold);
         menu.Items.Add(new ToolStripSeparator());
-        foreach (string name in state.Recent) { Add("Scan " + name + " again", new ShellAction("scan-app", name)); }
-        Add("Scan an app\u2026", new ShellAction("scan", null));
+        // As in the Mac's Dock menu: one scan at a time, and nothing it would interrupt
+        bool idle = state.Scanning == null;
+        if (idle)
+        {
+            foreach (string name in state.Recent) { Add("Scan " + name + " again", new ShellAction("scan-app", name)); }
+            Add("Scan an app\u2026", new ShellAction("scan", null));
+        }
+        else { Add("Scanning " + state.Scanning + "\u2026", null).Enabled = false; }
         menu.Items.Add(new ToolStripSeparator());
-        Add("Wrapped", new ShellAction("wrapped", null));
-        Add("Quarantine", new ShellAction("quarantine", null));
+        Add("Wrapped", new ShellAction("wrapped", null)).Enabled = idle;
+        MenuSummary summary = MenuSummary.Load(dataDir);
+        string held = summary != null && summary.HeldBytes > 0 ? " (" + SummaryText.Size(summary.HeldBytes) + ")" : "";
+        Add("Quarantine" + held, new ShellAction("quarantine", null)).Enabled = idle;
+        menu.Items.Add(new ToolStripSeparator());
+        Add(update == null ? "Check for updates" : "Update to " + update + "\u2026", new ShellAction("update", null));
         Add("Settings\u2026", new ShellAction("settings", null));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit", null, delegate { owner.Quit(); });

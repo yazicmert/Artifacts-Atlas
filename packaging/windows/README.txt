@@ -29,8 +29,9 @@ Window
 
 Summary beside the clock
   Off until you turn it on in Settings > General. Click the icon to see what can be removed
-  and each app's size at your last scans. With it on, the icon stays when you close the
-  window; choose Quit there to quit.
+  and each app's size at your last scans; click an app there to see what takes its space and
+  to scan it again. With it on, the icon stays when you close the window; choose Quit there
+  to quit.
 
 Updates
   A dot on the taskbar icon, and on the icon beside the clock, says that a new version is
