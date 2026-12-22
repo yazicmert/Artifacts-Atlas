@@ -119,6 +119,21 @@ for (const home of ['me', 'scratch/me', 'build', '.cache/logs', 'src/out']) {
   });
 }
 
+test('DP1b. The same file gets the same label on Windows, also in the folders of a Microsoft Store app', () => {
+  const root = path.join(path.resolve(path.sep), 'Users', 'me');
+  const label = (platform, rel) => {
+    const engine = new ClassificationEngine({ platformServices: new PlatformServices({ homeDir: root, platform }) });
+    const { riskCategory, artifactType } = engine.classifySingleArtifact(artifact(root, rel));
+    return `${riskCategory} ${artifactType}`;
+  };
+  for (const [rel] of PATHS) {
+    const mac = label('darwin', rel);
+    const places = [rel.replace(APP, 'AppData/Roaming')];
+    if (rel.startsWith(`${APP}/Claude/`)) places.push(rel.replace(APP, 'AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming'));
+    for (const place of places) assert.equal(label('win32', place), mac, place);
+  }
+});
+
 test('DP2. A file moved before the rules became more careful is not deleted on its date: it stays in the Quarantine and can be put back', async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-paths-')));
   const homeDir = path.join(dir, 'home');

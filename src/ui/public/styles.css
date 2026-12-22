@@ -419,6 +419,13 @@ button {
   flex-direction: column;
 }
 
+/* The Quarantine opened from the Dock menu or the taskbar before any scan: nothing else to show */
+.explorer-view.quarantine-only .active-app-summary,
+.explorer-view.quarantine-only .view-tab:not(#tab-quarantine-btn),
+.explorer-view.quarantine-only .graph-filter-bar,
+.explorer-view.quarantine-only .provenance-inspector { display: none; }
+.explorer-view.quarantine-only .explorer-split-pane { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+
 .explorer-toolbar {
   min-height: 48px;
   padding: 8px 12px 8px 16px;
