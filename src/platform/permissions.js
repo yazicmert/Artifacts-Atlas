@@ -187,14 +187,26 @@ export function describePermissions({ platform, homeDir, homeScanConsentAt = nul
   }));
 }
 
+// The pages Settings → Help links to
+const REPOSITORY_URL = 'https://github.com/yazicmert/Artifacts-Atlas';
+const HELP_PAGES = Object.freeze({
+  issues: `${REPOSITORY_URL}/issues`,
+  security: `${REPOSITORY_URL}/security/advisories/new`,
+  privacy: `${SITE_BASE_URL}/legal/privacy/`
+});
+
 /**
  * Resolves an allowlisted "open" target to a URL. The UI can only ask for a permission's
- * documentation page or its System Settings pane, never an arbitrary URL or path.
+ * documentation page or its System Settings pane, or a page Help links to, never an arbitrary
+ * URL or path.
  */
 export function resolveOpenTarget(target) {
   const [kind, id] = String(target || '').split(':');
   if (kind === 'update' && id === 'latest') {
     return RELEASES_PAGE_URL;
+  }
+  if (kind === 'help') {
+    return Object.hasOwn(HELP_PAGES, id || '') ? HELP_PAGES[id] : null;
   }
   const definition = listPermissionDefinitions().find((d) => d.id === id);
   if (kind === 'docs' && id === 'overview') {

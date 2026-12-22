@@ -55,7 +55,11 @@ AI coding tools leave far more on disk than the code you asked for: installs, ca
 
 ## Private by design
 
-Artifact Atlas runs on your computer and reads nothing until you allow it. It never starts the apps it scans, never stores your conversations, and never ties a file to a session on a guess. There is no account and no telemetry; the only network use is the update check, which you can turn off. Read the [privacy policy](https://yazicmert.github.io/Artifacts-Atlas/legal/privacy/) and what each [permission](https://yazicmert.github.io/Artifacts-Atlas/permissions/) allows.
+Artifact Atlas runs on your computer and reads nothing until you allow it. It never starts the apps it scans, never stores your conversations, and never ties a file to a session on a guess. There is no account and no telemetry; the only network use is the update check, which you can turn off, and the update you click. Read the [privacy policy](https://yazicmert.github.io/Artifacts-Atlas/legal/privacy/) and what each [permission](https://yazicmert.github.io/Artifacts-Atlas/permissions/) allows.
+
+## Report a problem
+
+**Help**, at the top right of the app, makes a report from what you write. It adds only the version, the system and whether the sample is shown, and you can change or remove any of it. **Open on GitHub** fills in a new issue in your own browser, where you read it once more and submit it; **Copy Report** gives you the text. The app sends nothing itself. Issues are public, so report a security problem [privately](SECURITY.md).
 
 ## From inside your AI app
 

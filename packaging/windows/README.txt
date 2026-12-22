@@ -33,6 +33,10 @@ Summary beside the clock
   to scan it again. With it on, the icon stays when you close the window; choose Quit there
   to quit.
 
+Something wrong, or an idea?
+  Help, at the top right of the window, makes a report from what you write and shows all of
+  it. You submit it on GitHub in your own browser; the app itself sends nothing.
+
 Updates
   A dot on the taskbar icon, and on the icon beside the clock, says that a new version is
   out. Nothing is downloaded until you choose it in the window.

@@ -615,12 +615,17 @@ export class SQLiteStore {
     this.db
       .prepare('INSERT OR REPLACE INTO scan_history (scan_id, application_id, scanned_at, summary_json) VALUES (?, ?, ?, ?)')
       .run(summary.scanId, summary.applicationId, summary.scannedAt, JSON.stringify(summary));
-    // Keep the last 50 scans of each application
+    // Keep the last 50 scans of each application, and of the 45 days before the newest the last one
+    // of each day, so that many scans in a week do not end the month's change
     this.db
       .prepare(
-        'DELETE FROM scan_history WHERE application_id = ? AND scan_id NOT IN (SELECT scan_id FROM scan_history WHERE application_id = ? ORDER BY scanned_at DESC LIMIT 50)'
+        `DELETE FROM scan_history WHERE application_id = :app
+            AND scan_id NOT IN (SELECT scan_id FROM scan_history WHERE application_id = :app ORDER BY scanned_at DESC LIMIT 50)
+            AND (julianday(scanned_at) < (SELECT MAX(julianday(scanned_at)) - 45 FROM scan_history WHERE application_id = :app)
+              OR EXISTS (SELECT 1 FROM scan_history later WHERE later.application_id = :app
+                    AND substr(later.scanned_at, 1, 10) = substr(scan_history.scanned_at, 1, 10) AND later.scanned_at > scan_history.scanned_at))`
       )
-      .run(summary.applicationId, summary.applicationId);
+      .run({ app: summary.applicationId });
   }
 
   /** The applications with kept scan summaries, most recently scanned first. */

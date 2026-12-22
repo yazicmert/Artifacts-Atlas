@@ -1039,16 +1039,22 @@ export class ArtifactAtlasService {
     const kept = this.sqliteStore.listScanSummaries(state.application.id, 1)[0];
     if (kept?.scanId !== state.scan.id) return;
     const { bytes: removableBytes } = reclaimableNow(state, { history: this.cleanupHistory(choices), now });
-    const movedBytes = (state.artifacts || []).reduce((sum, a) => sum + (a.quarantined ? a.sizeBytes || 0 : 0), 0);
+    let movedBytes = 0;
+    let movedLeftoverBytes = 0; // without the user's project folders
+    for (const a of state.artifacts || []) {
+      if (!a.quarantined) continue;
+      movedBytes += a.sizeBytes || 0;
+      if (!a.workspaceId) movedLeftoverBytes += a.sizeBytes || 0;
+    }
     if (kept.removableBytes === removableBytes && (kept.movedBytes || 0) === movedBytes) return;
-    this.sqliteStore.saveScanSummary({ ...kept, removableBytes, movedBytes });
+    this.sqliteStore.saveScanSummary({ ...kept, removableBytes, movedBytes, movedLeftoverBytes });
   }
 
   /** The numbers of the summary in the menu bar and beside the clock (graph/menu-summary.js). */
   menuSummary({ now = Date.now(), picture = null, update = null } = {}) {
     const apps = this.sqliteStore
       .listScannedApplications()
-      .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id) }));
+      .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id, 100) }));
     const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
     return buildMenuSummary(apps, quarantine, { now, picture, update });
   }

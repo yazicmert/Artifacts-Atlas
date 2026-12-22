@@ -21,6 +21,14 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let since: String
     }
 
+    /// The change since the scan at `since`.
+    public struct Change: Codable, Sendable, Equatable {
+        public let deltaBytes: Int64
+        public let since: String
+        /// The fall is mostly what the user moved to the Quarantine
+        public let cleanedUp: Bool
+    }
+
     public struct ScannedApp: Codable, Sendable, Equatable {
         public let name: String
         /// To show the icon of the user's own copy; missing in files written before 0.36
@@ -31,11 +39,16 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let logo: String?
         public let scannedAt: String
         public let bytes: Int64
+        /// The size without the user's project folders, which the changes are of; missing when the
+        /// scan did not keep its parts and in files before 0.41, where they are of the whole size
+        public let leftoverBytes: Int64?
         /// The change over the time since `since`; missing when there is no scan to compare with
         public let deltaBytes: Int64?
         public let since: String?
         /// The fall is mostly what the user moved to the Quarantine
         public let cleanedUp: Bool?
+        /// The change since about a week ago, when that is another scan than the one above
+        public let week: Change?
         /// Why there is no change to show: `FIRST_SCAN`, or `DIFFERENT_SCOPE` when the earlier
         /// scans counted other things. This and the two above are missing in files before 0.39
         public let uncompared: String?
@@ -147,14 +160,40 @@ public enum MenuSummaryText {
         guard let delta = app.deltaBytes else {
             switch app.uncompared {
             case "FIRST_SCAN": return "first scan"
-            case "DIFFERENT_SCOPE": return "counted differently now"
+            case "DIFFERENT_SCOPE": return "change after next scan"
             default: return nil
             }
         }
         let over = period(from: app.since, to: app.scannedAt).map { " in \($0)" } ?? ""
-        if isLittle(delta, of: app.bytes) { return "little change\(over)" }
+        if isLittle(delta, of: app.leftoverBytes ?? app.bytes) { return "little change\(over)" }
         if delta > 0 { return "+\(size(delta))\(over)" }
         return "\u{2212}\(size(-delta))\(app.cleanedUp == true ? " after cleanup" : over)"
+    }
+
+    public struct Line: Equatable, Sendable, Identifiable {
+        public let name: String
+        public let value: String
+        public var id: String { name }
+    }
+
+    /// Below what an opened app consists of: its size without project folders, and how that
+    /// changed over about a week and a month. Each line names the time between the two scans.
+    public static func leftovers(_ app: MenuSummary.ScannedApp) -> [Line] {
+        guard let bytes = app.leftoverBytes else { return [] }
+        var lines: [Line] = []
+        if bytes < app.bytes { lines.append(Line(name: "Without project folders", value: size(bytes))) }
+        let whole = app.deltaBytes.flatMap { delta in
+            app.since.map { MenuSummary.Change(deltaBytes: delta, since: $0, cleanedUp: app.cleanedUp == true) }
+        }
+        for change in [app.week, whole].compactMap({ $0 }) {
+            guard let time = period(from: change.since, to: app.scannedAt) else { continue }
+            let delta = change.deltaBytes
+            let value = isLittle(delta, of: bytes) ? "little"
+                : delta > 0 ? "+\(size(delta))" : "\u{2212}\(size(-delta))\(change.cleanedUp ? " after cleanup" : "")"
+            lines.append(Line(name: "Change in \(time)", value: value))
+        }
+        if whole == nil { lines.append(Line(name: "Change", value: "after next scan")) }
+        return lines
     }
 
     /// The time the change is counted over: "12 days".
@@ -179,11 +218,11 @@ public enum MenuSummaryText {
         }
     }
 
-    /// "Grew most in 12 days: session records, +2 GB".
-    public static func grewMost(_ app: MenuSummary.ScannedApp) -> String? {
-        guard let grew = app.grew, let name = partName(grew.id) else { return nil }
-        let over = period(from: grew.since, to: app.scannedAt).map { " in \($0)" } ?? ""
-        return "Grew most\(over): \(grew.id == "models" ? name : name.lowercased()), +\(size(grew.bytes))"
+    /// Beside the part that grew most, over the time the last change below is of: "Session records, grew most, +2 GB".
+    public static func partLabel(_ id: String, of app: MenuSummary.ScannedApp) -> String {
+        let name = partName(id) ?? ""
+        guard let grew = app.grew, grew.id == id else { return name }
+        return "\(name) \u{00B7} grew most, +\(size(grew.bytes))"
     }
 
     /// Instead of the parts, for a scan that did not keep them.
@@ -216,11 +255,11 @@ public enum MenuSummaryText {
     public static func spoken(_ app: MenuSummary.ScannedApp, now: Date) -> String {
         var parts = ["\(app.name), \(size(app.bytes))", scanned(app, now: now)]
         if let delta = app.deltaBytes {
-            if isLittle(delta, of: app.bytes) {
+            if isLittle(delta, of: app.leftoverBytes ?? app.bytes) {
                 parts.append("Little change" + (period(from: app.since, to: app.scannedAt).map { " in \($0)" } ?? ""))
             } else {
                 let before = period(from: app.since, to: app.scannedAt).map { "\($0) before" } ?? "the scan before"
-                parts.append("\(size(abs(delta))) \(delta > 0 ? "more" : "less") than \(before)\(app.cleanedUp == true ? ", after a cleanup" : "")")
+                parts.append("\(size(abs(delta))) \(delta > 0 ? "more" : "less")\(app.leftoverBytes == nil ? "" : " without project folders") than \(before)\(app.cleanedUp == true ? ", after a cleanup" : "")")
             }
         } else if let why = change(app) {
             parts.append(why.prefix(1).uppercased() + why.dropFirst())

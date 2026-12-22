@@ -213,9 +213,14 @@ internal sealed class MenuSummary
         internal string Logo;
         internal DateTime? ScannedAt;
         internal long Bytes;
+        /// <summary>The size without project folders, which the changes are of; null when the scan did not keep its parts.</summary>
+        internal long? Leftovers;
         internal long? Delta;
         internal DateTime? Since;
         internal bool CleanedUp;
+        internal long? WeekDelta;
+        internal DateTime? WeekSince;
+        internal bool WeekCleanedUp;
         internal string Uncompared;
         internal long? Removable;
         internal List<long> History = new List<long>();
@@ -223,7 +228,6 @@ internal sealed class MenuSummary
         internal List<KeyValuePair<string, long>> Parts = new List<KeyValuePair<string, long>>();
         internal string Grew;
         internal long GrewBytes;
-        internal DateTime? GrewSince;
     }
 
     internal List<App> Apps = new List<App>();
@@ -263,8 +267,12 @@ internal sealed class MenuSummary
             app.Bytes = Json.Number(from, "bytes") ?? 0;
             app.Delta = Json.Number(from, "deltaBytes");
             app.Since = Date(Json.Text(from, "since"));
-            object cleaned;
-            app.CleanedUp = from.TryGetValue("cleanedUp", out cleaned) && cleaned is bool && (bool)cleaned;
+            app.CleanedUp = Flag(from, "cleanedUp");
+            app.Leftovers = Json.Number(from, "leftoverBytes");
+            Dictionary<string, object> week = Json.Object(from, "week");
+            app.WeekDelta = Json.Number(week, "deltaBytes");
+            app.WeekSince = Date(Json.Text(week, "since"));
+            app.WeekCleanedUp = Flag(week, "cleanedUp");
             app.Uncompared = Json.Text(from, "uncompared");
             app.Removable = Json.Number(from, "removableBytes");
             foreach (object point in Json.List(from, "history"))
@@ -282,7 +290,6 @@ internal sealed class MenuSummary
             Dictionary<string, object> grew = Json.Object(from, "grew");
             app.Grew = Json.Text(grew, "id");
             app.GrewBytes = Json.Number(grew, "bytes") ?? 0;
-            app.GrewSince = Date(Json.Text(grew, "since"));
             summary.Apps.Add(app);
         }
         summary.MoreApps = (int)(Json.Number(raw, "moreApps") ?? 0);
@@ -299,6 +306,12 @@ internal sealed class MenuSummary
         summary.WaitingBytes = Json.Number(quarantine, "waitingBytes") ?? 0;
         summary.NextReadyAt = Date(Json.Text(quarantine, "nextReadyAt"));
         return summary;
+    }
+
+    private static bool Flag(Dictionary<string, object> from, string key)
+    {
+        object value;
+        return from != null && from.TryGetValue(key, out value) && value is bool && (bool)value;
     }
 
     private static DateTime? Date(string text)
@@ -331,14 +344,43 @@ internal static class SummaryText
     {
         if (!app.Delta.HasValue)
         {
-            return app.Uncompared == "FIRST_SCAN" ? "first scan" : app.Uncompared == "DIFFERENT_SCOPE" ? "counted differently now" : null;
+            return app.Uncompared == "FIRST_SCAN" ? "first scan" : app.Uncompared == "DIFFERENT_SCOPE" ? "change after next scan" : null;
         }
         long delta = app.Delta.Value;
         string period = Period(app.Since, app.ScannedAt);
         string over = period == null ? "" : " in " + period;
-        if (Math.Abs(delta) < Math.Max(1024 * 1024, app.Bytes / 1000)) { return "little change" + over; }
+        if (IsLittle(delta, app)) { return "little change" + over; }
         if (delta > 0) { return "+" + Size(delta) + over; }
         return Minus + Size(-delta) + (app.CleanedUp ? " after cleanup" : over);
+    }
+
+    private static bool IsLittle(long delta, MenuSummary.App app)
+    {
+        return Math.Abs(delta) < Math.Max(1024 * 1024, (app.Leftovers ?? app.Bytes) / 1000);
+    }
+
+    /// <summary>
+    /// Below what an opened app consists of: its size without project folders, and how that changed
+    /// over about a week and a month. Each line names the time between the two scans.
+    /// </summary>
+    internal static List<KeyValuePair<string, string>> Leftovers(MenuSummary.App app)
+    {
+        List<KeyValuePair<string, string>> lines = new List<KeyValuePair<string, string>>();
+        if (!app.Leftovers.HasValue) { return lines; }
+        if (app.Leftovers.Value < app.Bytes) { lines.Add(new KeyValuePair<string, string>("Without project folders", Size(app.Leftovers.Value))); }
+        AddChange(lines, app, app.WeekDelta, app.WeekSince, app.WeekCleanedUp);
+        AddChange(lines, app, app.Delta, app.Since, app.CleanedUp);
+        if (!app.Delta.HasValue) { lines.Add(new KeyValuePair<string, string>("Change", "after next scan")); }
+        return lines;
+    }
+
+    private static void AddChange(List<KeyValuePair<string, string>> lines, MenuSummary.App app, long? delta, DateTime? since, bool cleanedUp)
+    {
+        string period = Period(since, app.ScannedAt);
+        if (!delta.HasValue || period == null) { return; }
+        string value = IsLittle(delta.Value, app) ? "little"
+            : delta.Value > 0 ? "+" + Size(delta.Value) : Minus + Size(-delta.Value) + (cleanedUp ? " after cleanup" : "");
+        lines.Add(new KeyValuePair<string, string>("Change in " + period, value));
     }
 
     /// <summary>The time the change is counted over: "12 days".</summary>
@@ -375,13 +417,10 @@ internal static class SummaryText
         }
     }
 
-    /// <summary>"Grew most in 12 days: session records, +2 GB", or null.</summary>
-    internal static string GrewMost(MenuSummary.App app)
+    /// <summary>Beside the part that grew most, over the time the last change below is of.</summary>
+    internal static string PartLabel(string id, MenuSummary.App app)
     {
-        string name = PartName(app.Grew);
-        if (name == null) { return null; }
-        string period = Period(app.GrewSince, app.ScannedAt);
-        return "Grew most" + (period == null ? "" : " in " + period) + ": " + (app.Grew == "models" ? name : name.ToLowerInvariant()) + ", +" + Size(app.GrewBytes);
+        return PartName(id) + (app.Grew == id ? " \u00B7 grew most, +" + Size(app.GrewBytes) : "");
     }
 
     /// <summary>How wide each part of the bar is (MenuSummaryBar): a small one stays visible, the largest gives up what that takes.</summary>
@@ -614,9 +653,8 @@ internal sealed class SummaryPanel : Form
         if (app.Parts.Count == 0) { return app.Name + ". " + SummaryText.NoParts; }
         List<string> said = new List<string>();
         said.Add(app.Name);
-        foreach (KeyValuePair<string, long> part in app.Parts) { said.Add(SummaryText.PartName(part.Key) + " " + SummaryText.Size(part.Value)); }
-        string grew = SummaryText.GrewMost(app);
-        if (grew != null) { said.Add(grew); }
+        foreach (KeyValuePair<string, long> part in app.Parts) { said.Add(SummaryText.PartLabel(part.Key, app) + " " + SummaryText.Size(part.Value)); }
+        foreach (KeyValuePair<string, string> line in SummaryText.Leftovers(app)) { said.Add(line.Key + " " + line.Value); }
         return string.Join(". ", said.ToArray());
     }
 
@@ -871,15 +909,21 @@ internal sealed class SummaryPanel : Form
             foreach (KeyValuePair<string, long> part in app.Parts)
             {
                 FillRound(g, new RectangleF(56, y + 4, 8, 8), 2, colors.Part(part.Key));
-                Write(g, SummaryText.PartName(part.Key), 11, false, colors.Ink2, 71, y, 200, false);
-                Write(g, SummaryText.Size(part.Value), 11, false, colors.Ink, 256, y, 100, true);
+                Write(g, SummaryText.PartLabel(part.Key, app), 11, false, colors.Ink2, 71, y, 218, false);
+                Write(g, SummaryText.Size(part.Value), 11, false, colors.Ink, 292, y, 64, true);
                 y += 16;
             }
-            string grew = SummaryText.GrewMost(app);
-            if (grew != null)
+            List<KeyValuePair<string, string>> leftovers = SummaryText.Leftovers(app);
+            if (leftovers.Count > 0)
             {
-                Write(g, grew, 11, false, colors.Ink2, 56, y + 4, 300, false);
-                y += 19;
+                using (Brush brush = new SolidBrush(colors.Line)) { g.FillRectangle(brush, 56, y + 4, 300, 1); }
+                y += 9;
+            }
+            foreach (KeyValuePair<string, string> line in leftovers)
+            {
+                Write(g, line.Key, 11, false, colors.Ink2, 56, y, 150, false);
+                Write(g, line.Value, 11, false, colors.Ink, 206, y, 150, true);
+                y += 16;
             }
         }
         Button(g, new RectangleF(56, y + 8, 88, 24), "Scan Again", false, delegate { Ask(new ShellAction("scan-app", name)); });

@@ -41,7 +41,7 @@ final class ArtifactAtlasCoreTests: XCTestCase {
     private static let mb: Int64 = 1024 * 1024
     private static let gb: Int64 = 1024 * 1024 * 1024
 
-    private static func app(_ name: String, _ history: [Int64], removable: Int64? = nil, bundleId: String? = nil, logo: String? = nil, since: String? = "2026-01-01T10:00:00.000Z", cleanedUp: Bool = false, uncompared: String? = nil, parts: [MenuSummary.Part]? = nil, grew: MenuSummary.Growth? = nil) -> MenuSummary.ScannedApp {
+    private static func app(_ name: String, _ history: [Int64], removable: Int64? = nil, bundleId: String? = nil, logo: String? = nil, since: String? = "2026-01-01T10:00:00.000Z", cleanedUp: Bool = false, uncompared: String? = nil, parts: [MenuSummary.Part]? = nil, grew: MenuSummary.Growth? = nil, leftovers: Int64? = nil, week: MenuSummary.Change? = nil) -> MenuSummary.ScannedApp {
         let last = history[history.count - 1]
         return MenuSummary.ScannedApp(
             name: name,
@@ -50,9 +50,11 @@ final class ArtifactAtlasCoreTests: XCTestCase {
             logo: logo,
             scannedAt: "2026-01-10T10:00:00.000Z",
             bytes: last,
+            leftoverBytes: leftovers,
             deltaBytes: history.count > 1 ? last - history[0] : nil,
             since: history.count > 1 ? since : nil,
             cleanedUp: cleanedUp,
+            week: week,
             uncompared: history.count > 1 ? nil : uncompared,
             removableBytes: removable,
             parts: parts,
@@ -109,7 +111,7 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         XCTAssertEqual(MenuSummaryText.removable(Self.app("A", [1], removable: 0)), "nothing suggested")
         XCTAssertEqual(MenuSummaryText.removable(Self.app("A", [1], removable: Self.gb)), "1 GB removable")
         XCTAssertEqual(MenuSummaryText.change(Self.app("A", [1], uncompared: "FIRST_SCAN")), "first scan")
-        XCTAssertEqual(MenuSummaryText.change(Self.app("A", [1], uncompared: "DIFFERENT_SCOPE")), "counted differently now")
+        XCTAssertEqual(MenuSummaryText.change(Self.app("A", [1], uncompared: "DIFFERENT_SCOPE")), "change after next scan")
         XCTAssertNil(MenuSummaryText.change(Self.app("A", [1])), "a file from before does not say")
         let grown = Self.app("A", [Self.gb, 3 * Self.gb])
         XCTAssertEqual(MenuSummaryText.detail(grown, now: now), "2 hr ago \u{00B7} +2 GB in 9 days")
@@ -125,8 +127,8 @@ final class ArtifactAtlasCoreTests: XCTestCase {
 
     func testMenuSummaryRowSaysWhatItConsistsOf() {
         let grew = Self.app("A", [Self.gb], grew: MenuSummary.Growth(id: "temp", bytes: 2 * Self.gb, since: "2025-12-29T10:00:00.000Z"))
-        XCTAssertEqual(MenuSummaryText.grewMost(grew), "Grew most in 12 days: caches, logs, temp, +2 GB")
-        XCTAssertNil(MenuSummaryText.grewMost(Self.app("A", [Self.gb])))
+        XCTAssertEqual(MenuSummaryText.partLabel("temp", of: grew), "Caches, logs, temp \u{00B7} grew most, +2 GB")
+        XCTAssertEqual(MenuSummaryText.partLabel("sessions", of: grew), "Session records")
         XCTAssertNil(MenuSummaryText.partName("something new"))
         // The bar is as wide as it is meant to be, and a small part can still be seen
         let widths = MenuSummaryBar.widths([600, 399, 1], total: 304, gap: 2, least: 3)
@@ -135,6 +137,25 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         XCTAssertGreaterThan(widths[0], widths[1])
         XCTAssertEqual(MenuSummaryBar.widths([], total: 304, gap: 2, least: 3), [])
         XCTAssertEqual(MenuSummaryBar.widths([0], total: 304, gap: 2, least: 3), [])
+    }
+
+    func testMenuSummaryRowSaysHowTheLeftoversChanged() throws {
+        let now = try XCTUnwrap(MenuSummary.date("2026-01-10T12:00:00.000Z"))
+        let week = MenuSummary.Change(deltaBytes: -Self.gb, since: "2026-01-04T10:00:00.000Z", cleanedUp: true)
+        let row = Self.app("A", [12 * Self.gb, 15 * Self.gb], leftovers: 14 * Self.gb, week: week)
+        XCTAssertEqual(MenuSummaryText.leftovers(row), [
+            MenuSummaryText.Line(name: "Without project folders", value: "14 GB"),
+            MenuSummaryText.Line(name: "Change in 6 days", value: "\u{2212}1 GB after cleanup"),
+            MenuSummaryText.Line(name: "Change in 9 days", value: "+3 GB")
+        ])
+        XCTAssertTrue(MenuSummaryText.spoken(row, now: now).contains("3 GB more without project folders than 9 days before"))
+        // Nothing to compare with yet, and no project folders to leave out
+        XCTAssertEqual(MenuSummaryText.leftovers(Self.app("A", [Self.gb], leftovers: Self.gb)), [MenuSummaryText.Line(name: "Change", value: "after next scan")])
+        XCTAssertEqual(MenuSummaryText.leftovers(Self.app("A", [Self.gb, 2 * Self.gb])), [], "a file from before does not say what the change is of")
+        // What is little is measured by the leftovers, not by a large project
+        let small = Self.app("A", [100 * Self.gb, 100 * Self.gb + 50 * Self.mb], leftovers: Self.gb)
+        XCTAssertEqual(MenuSummaryText.leftovers(small).last?.value, "+50 MB")
+        XCTAssertEqual(MenuSummaryText.change(small), "+50 MB in 9 days")
     }
 
     func testMenuSummaryLineAndTextNeverDisagree() {
@@ -274,7 +295,7 @@ final class ArtifactAtlasCoreTests: XCTestCase {
                 MenuSummary.Part(id: "sessions", bytes: 21 * Self.gb), MenuSummary.Part(id: "projects", bytes: 15 * Self.gb),
                 MenuSummary.Part(id: "temp", bytes: 9 * Self.gb), MenuSummary.Part(id: "models", bytes: 5 * Self.gb),
                 MenuSummary.Part(id: "other", bytes: 512 * Self.mb)
-            ], grew: MenuSummary.Growth(id: "temp", bytes: 1023 * Self.mb, since: "2025-12-15T10:00:00.000Z")),
+            ], grew: MenuSummary.Growth(id: "temp", bytes: 1023 * Self.mb, since: "2025-12-15T10:00:00.000Z"), leftovers: 35 * Self.gb + 512 * Self.mb, week: MenuSummary.Change(deltaBytes: -1023 * Self.mb, since: "2026-01-03T10:00:00.000Z", cleanedUp: true)),
             Self.app("Claude", [72 * Self.gb, 73 * Self.gb, 66 * Self.gb, 64 * Self.gb], cleanedUp: true),
             Self.app("Visual Studio Code Insiders", [2 * Self.gb, 1023 * Self.mb], removable: 953 * Self.mb)
         ]

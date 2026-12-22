@@ -53,6 +53,7 @@
 - [x] Sixteen more, written from the tools' published packages or published readers of their files: Zed, Warp, Kiro (command line and editor), Factory Droid, Amp, Auggie, Kimi, Mistral Vibe, Pi, OpenClaw, Grok, OpenHands, CodeBuddy, Hermes Agent, Ollama's own window, and GPT4All (never opened); iFlow and Qoder by the shape of their records. Their folders are explained and labelled, with Crush, Junie, Letta, Amazon Q, AnythingLLM and Cherry Studio. Not yet compared with real files.
 - [x] VS Code, VS Code Insiders and VSCodium split by AI extension: on the map and in Insights, with earlier versions the editor replaced and data of extensions no longer installed. Not yet checked against a real VS Code folder.
 - [x] Wrapped's results: how the work was asked and done against what became of it, from traces only, with only the differences that hold up.
+- [x] A problem report written in Help, read in full before it opens as a GitHub issue in the user's own browser.
 - [x] The Network view: which files each prompt looked at and changed, with the files commands changed as Claude Code lists them, and the later prompts that came back.
 - [x] The path of a prompt in the Network view: its steps in order, the files it returned to, and the piece of work it belongs to.
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).

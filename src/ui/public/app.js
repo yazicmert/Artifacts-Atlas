@@ -1,5 +1,6 @@
 import { placeMarks, shortLabel } from '/map-layout.js';
 import { createPromptNetworkView } from '/prompt-network.js';
+import { helpPanelHtml, wireHelpPanel } from '/help.js';
 
 const uiState = {
   bootstrap: null,
@@ -216,6 +217,33 @@ function showToast(message, durationMs = 3800) {
   }, durationMs);
 }
 
+/* The app's own mistake, not a refusal it words itself: one offer to report it, at the only place
+   all of them pass. The message is not put into the report, since it can name a file. */
+function offerReport() {
+  const container = document.getElementById('toast-container');
+  if (!container || container.querySelector('.toast-report') || uiState.reportOffered) return;
+  uiState.reportOffered = true;
+  const el = document.createElement('div');
+  el.className = 'toast-item toast-report';
+  const text = document.createElement('span');
+  text.textContent = 'Something went wrong in Artifact Atlas.';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'link-btn';
+  button.textContent = 'Report a Problem';
+  button.addEventListener('click', () => {
+    el.remove();
+    openHelp();
+  });
+  el.append(text, button);
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 15000);
+}
+// The backend not answering (the app is quitting) is a TypeError too, and no mistake
+const isOwnMistake = (err) => (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) && !/fetch|network|load failed/i.test(err.message);
+window.addEventListener('error', (e) => isOwnMistake(e.error) && offerReport());
+window.addEventListener('unhandledrejection', (e) => isOwnMistake(e.reason) && offerReport());
+
 /* Platform wording: the same window runs inside the macOS app and the Windows app. */
 function isWindows() {
   return uiState.bootstrap?.platform === 'win32';
@@ -262,6 +290,7 @@ async function apiRequest(path, method = 'GET', body = null) {
   const res = await fetch(path, opts);
   const data = await res.json();
   if (!res.ok || data.ok === false) {
+    if (data.unexpected) offerReport();
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data;
@@ -894,6 +923,7 @@ function bindTopBarEvents() {
   document.getElementById('settings-btn').addEventListener('click', () => {
     openSettingsModal();
   });
+  document.getElementById('help-btn').addEventListener('click', openHelp);
 }
 
 /* =========================================================================
@@ -6387,6 +6417,11 @@ async function bindMenuBarSetting() {
   await ask(null);
 }
 
+function openHelp() {
+  uiState.settingsTab = 'help';
+  openSettingsModal();
+}
+
 function openSettingsModal() {
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-modal-body');
@@ -6456,16 +6491,7 @@ function openSettingsModal() {
     </div>
     </div>
     <div class="settings-panel" id="settings-panel-help" role="tabpanel" aria-labelledby="settings-tab-help"${tab === 'help' ? '' : ' hidden'}>
-    <div class="inspector-section">
-      <div class="inspector-section-title">Help support more apps</div>
-      <p class="inspector-note">Collects how the scanned app keeps its records: where its files are, and their field names, types and kinds, never a prompt, a reply or a path of yours. Nothing is sent; you copy it and share it if you want to.</p>
-      <label class="settings-check"><input type="checkbox" id="settings-diagnostics-all"> <span>Every app Atlas knows, not only the scanned one (longer)</span></label>
-      <button id="settings-diagnostics-btn" class="secondary-btn" type="button">Collect Diagnostics</button>
-      <div id="settings-diagnostics" class="diagnostics-box hidden">
-        <textarea id="settings-diagnostics-text" class="diagnostics-text mono" readonly spellcheck="false" aria-label="Diagnostics"></textarea>
-        <button id="settings-diagnostics-copy" class="secondary-btn" type="button">Copy</button>
-      </div>
-    </div>
+    ${helpPanelHtml({ windows: isWindows(), device: deviceName(), waits: quarantineWaits(), escapeHtml })}
     </div>
   `;
   modal.classList.remove('hidden');
@@ -6506,37 +6532,8 @@ function openSettingsModal() {
     }
   });
 
-  document.getElementById('settings-diagnostics-btn').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    btn.textContent = 'Collecting…';
-    try {
-      const res = await apiRequest('/api/diagnostics', 'POST', { all: document.getElementById('settings-diagnostics-all').checked });
-      const area = document.getElementById('settings-diagnostics-text');
-      area.value = res.text;
-      document.getElementById('settings-diagnostics').classList.remove('hidden');
-      area.focus();
-      area.select();
-      btn.textContent = 'Collect Again';
-    } catch (err) {
-      showToast(`Could not collect diagnostics: ${err.message}`);
-      btn.textContent = 'Collect Diagnostics';
-    } finally {
-      btn.disabled = false;
-    }
-  });
-  document.getElementById('settings-diagnostics-copy').addEventListener('click', async () => {
-    const area = document.getElementById('settings-diagnostics-text');
-    area.focus();
-    area.select();
-    try {
-      await navigator.clipboard.writeText(area.value);
-      showToast('Copied.');
-    } catch {
-      // The text is selected, so the usual copy shortcut works
-      showToast(`Selected. Press ${isWindows() ? 'Ctrl' : '⌘'}+C to copy.`);
-    }
-  });
+  uiState.reportDraft ||= {};
+  wireHelpPanel({ root: document.getElementById('settings-panel-help'), draft: uiState.reportDraft, apiRequest, showToast, openTarget: openSystemTarget, windows: isWindows() });
 
   bindMenuBarSetting();
   const checkbox = document.getElementById('settings-update-check');

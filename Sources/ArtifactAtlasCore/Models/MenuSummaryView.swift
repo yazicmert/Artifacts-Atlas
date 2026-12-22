@@ -202,8 +202,9 @@ public struct MenuSummaryView: View {
                             .fill(colors.part(part.id))
                             .frame(width: 8, height: 8)
                             .accessibilityHidden(true)
-                        Text(MenuSummaryText.partName(part.id) ?? "")
+                        Text(MenuSummaryText.partLabel(part.id, of: app))
                             .foregroundColor(colors.ink2)
+                            .minimumScaleFactor(0.85)
                         Spacer(minLength: 8)
                         Text(MenuSummaryText.size(part.bytes))
                             .foregroundColor(colors.ink)
@@ -211,11 +212,24 @@ public struct MenuSummaryView: View {
                     .frame(height: 16)
                     .accessibilityElement(children: .combine)
                 }
-                if let grew = MenuSummaryText.grewMost(app) {
-                    Text(grew)
-                        .foregroundColor(colors.ink2)
-                        .minimumScaleFactor(0.85)
-                        .padding(.top, 4)
+                let leftovers = MenuSummaryText.leftovers(app)
+                if !leftovers.isEmpty {
+                    Rectangle()
+                        .fill(colors.line)
+                        .frame(height: 1)
+                        .padding(.vertical, 4)
+                        .accessibilityHidden(true)
+                    ForEach(leftovers) { line in
+                        HStack(spacing: 0) {
+                            Text(line.name)
+                                .foregroundColor(colors.ink2)
+                            Spacer(minLength: 8)
+                            Text(line.value)
+                                .foregroundColor(colors.ink)
+                        }
+                        .frame(height: 16)
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
             PanelButton(title: "Scan Again", isPrimary: false, isSmall: true, colors: colors, action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) })
