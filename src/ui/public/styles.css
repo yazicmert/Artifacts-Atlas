@@ -226,6 +226,30 @@ button {
   gap: 2px;
 }
 
+/* Too narrow for both in one row: the actions get a row of their own */
+@media (max-width: 720px) {
+  :root {
+    --titlebar-height: 72px;
+  }
+  .window-titlebar {
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 2px 16px;
+  }
+  .window-title-group {
+    flex: 1 0 100%;
+  }
+  .window-actions {
+    max-width: 100%;
+    margin-left: -8px;
+    overflow-x: auto;
+  }
+  .window-actions .update-pill {
+    margin-left: 8px;
+    flex: none;
+  }
+}
+
 /* ---------- Stage ---------- */
 
 .app-stage {
@@ -469,6 +493,7 @@ button {
   background: transparent;
   color: var(--ink-2);
   font-size: 13px;
+  white-space: nowrap;
 }
 .view-tab.active {
   background: var(--surface-raised);
@@ -1578,6 +1603,12 @@ button {
 }
 .settings-tabs {
   align-self: flex-start;
+  max-width: 100%;
+}
+@media (max-width: 480px) {
+  .settings-tabs .view-tab {
+    padding: 0 9px;
+  }
 }
 .settings-panel {
   display: flex;
@@ -3309,4 +3340,108 @@ button.viz-ranked-row {
 @media (prefers-reduced-motion: reduce) {
   .net-link,
   .net-row { transition: none; }
+}
+
+/* ---------- Settings → Help ---------- */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.help-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  border: 0;
+  min-width: 0;
+}
+.help-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.help-optional {
+  font-weight: 400;
+}
+.help-text {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.help-text.mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.help-text::placeholder {
+  color: var(--ink-3);
+}
+.help-handover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+}
+.help-handover .text-input {
+  width: 100%;
+  height: 30px;
+}
+.help-status {
+  font-size: 12.5px;
+}
+.help-status:empty {
+  display: none;
+}
+.help-collect {
+  align-self: flex-start;
+}
+.help-answers {
+  display: flex;
+  flex-direction: column;
+}
+.help-answer {
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.help-answer summary {
+  padding: 8px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+.help-answer p {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+}
+.help-answer strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.help-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.toast-report {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  pointer-events: auto;
+}
+.toast-report .link-btn {
+  color: inherit;
 }
