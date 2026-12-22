@@ -34,6 +34,9 @@ import { normalizeScanScope } from './platform/permissions.js';
 import { readSessionFirstPrompt, promptExcerpt } from './provenance/session-prompt.js';
 import { computePromptCosts } from './graph/prompt-costs.js';
 import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
+import { folderTrends } from './graph/folder-history.js';
+import { belongings } from './graph/belongs-to.js';
+import { fileFacts } from './graph/file-facts.js';
 import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildCleanupHistory, groupLeftOut } from './graph/cleanup-history.js';
@@ -944,9 +947,25 @@ export class ArtifactAtlasService {
     const state = this.activeState;
     const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}:${[...kept].sort().join('|')}`;
     if (!this.reviewGroupsCache || this.reviewGroupsCache.stamp !== stamp || this.reviewGroupsCache.artifacts !== state.artifacts) {
-      this.reviewGroupsCache = { stamp, artifacts: state.artifacts, result: buildReviewGroups(state, { kept, now }) };
+      this.reviewGroupsCache = { stamp, artifacts: state.artifacts, result: buildReviewGroups(state, { kept, now, belongs: this.belongs() }) };
     }
     return this.reviewGroupsCache.result;
+  }
+
+  /** What the files of the scan still belong to (graph/belongs-to.js), worked out once per scan, move or restore. */
+  belongs() {
+    const state = this.activeState;
+    const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}`;
+    if (this.belongsCache?.stamp !== stamp || this.belongsCache.artifacts !== state.artifacts) {
+      this.belongsCache = { stamp, artifacts: state.artifacts, result: belongings(state) };
+    }
+    return this.belongsCache.result;
+  }
+
+  /** How the app's folders behaved over its last scans, up to the one shown (graph/folder-history.js). */
+  folderTrends(history = this.cleanupHistory()) {
+    const summaries = this.sqliteStore.listScanSummaries(this.activeState.application?.id || null, 50);
+    return folderTrends(summaries[0]?.scanId === this.activeState.scan?.id ? summaries : [], { movedAt: history.lastTouched });
   }
 
   /**
@@ -1005,11 +1024,15 @@ export class ArtifactAtlasService {
     return buildMenuSummary(apps, quarantine, { now });
   }
 
-  /** Why a file has its label and whether it is suggested, for the details pane; null for anything but a file. */
+  /** What a file is, why it has its label and whether it is suggested, for the details pane; null for anything but a file. */
   explainFile(artifactId, { choices = {}, now = Date.now() } = {}) {
     const artifact = (this.activeState.artifacts || []).find((a) => a.id === artifactId);
     if (!artifact) return null;
-    return explainDecision(artifact, { state: this.activeState, history: this.cleanupHistory(choices), now });
+    const history = this.cleanupHistory(choices);
+    return {
+      ...explainDecision(artifact, { state: this.activeState, history, now }),
+      ...fileFacts(artifact, { belongs: this.belongs(), trends: this.folderTrends(history), keyOf: history.keyOf, now })
+    };
   }
 
   /** Suggested cleanups for the Insights card: folders of the app's own files left untouched. */

@@ -11,6 +11,7 @@ import { ArtifactAtlasService } from '../src/atlas-service.js';
 
 const DAY = 86400000;
 const APP = 'Library/Application Support';
+const ID = '99999999-2222-4333-8444-555555555555';
 
 /*
  * Places below the home folder with the label they must have, and whether Suggested cleanup may
@@ -27,15 +28,43 @@ const PATHS = [
   [`${APP}/Claude/Cookies`, 'HIGH', false],
   [`${APP}/Claude/local-agent-mode-sessions/a/b/outputs/out/report.docx`, 'HIGH', false],
   ['.cache/lm-studio/conversations/1750000000000.json', 'HIGH', false],
-  ['.cache/lm-studio/config-presets/mine.preset.json', 'HIGH', false],
+  ['.cache/lm-studio/config-presets/mine.preset.json', 'PROTECTED', false],
   ['.cache/lm-studio/user-files/pic.png', 'HIGH', false],
   ['.codex/worktrees/ab12/app/out/render-final.mov', 'HIGH', false],
   ['.codex/worktrees/ab12/app/logs/results.log', 'HIGH', false],
   ['.gemini/tmp/0f0f0f0f/shell_history', 'HIGH', false],
+  // Named by the table of known places (known-places.js): what you set up, wrote or cannot get back
+  ['.claude/hooks/notify', 'HIGH', false],
+  ['.claude/themes/mine.json', 'PROTECTED', false],
+  ['.claude/output-styles/teach', 'PROTECTED', false],
+  ['.claude/agent-memory/rev/data.json', 'PROTECTED', false],
+  [`.claude/projects/-Users-me-app/${ID}.jsonl.superseded-1760000000000`, 'HIGH', false],
+  [`.claude/file-history/${ID}/abcdef0123456789@v1`, 'HIGH', false],
+  ['.local/share/claude/versions/2.1.300', 'HIGH', false],
+  [`${APP}/Claude/vm_bundles/claudevm.bundle/rootfs.img`, 'HIGH', false],
+  [`${APP}/Claude/Claude Extensions/ext.a/server/index.node`, 'HIGH', false],
+  ['.codex/automations/daily/automation.toml', 'PROTECTED', false],
+  ['.codex/themes/mine.tmTheme', 'PROTECTED', false],
+  ['.codex/.tmp/x/leveldb/000003.log', 'HIGH', false],
+  ['.cursor/worktrees/app/abc/photo.psd', 'HIGH', false],
+  ['.cursor/chats/abc/def/store.db', 'HIGH', false],
+  ['.gemini/antigravity/knowledge/topic/metadata.json', 'HIGH', false],
+  ['.gemini/antigravity/mcp_config.json', 'PROTECTED', false],
+  ['.gemini/history/0f0f0f0f/refs', 'PROTECTED', false],
+  ['.gemini/policies/p.toml', 'PROTECTED', false],
+  ['.lmstudio/user-files/pic.png', 'HIGH', false],
+  ['.lmstudio/extensions/backends/a/x.node', 'HIGH', false],
+  ['.ollama/history', 'HIGH', false],
+  [`${APP}/Ollama/db.sqlite`, 'HIGH', false],
+  [`${APP}/Jan/data/threads/t1/thread.json`, 'HIGH', false],
+  [`${APP}/com.openai.chat/recordings/r.m4a`, 'HIGH', false],
+  // Known and explained, with the label it had
+  ['.claude/paste-cache/0a1b2c3d.txt', 'REVIEW', false],
+  ['.claude/usage-data/report', 'REVIEW', false],
+  ['.cursor/projects/p/terminals/1.txt', 'REVIEW', false],
   // Named like a log or a build output only: kept for a look, not offered
   ['.claude/odd/run.log', 'REVIEW', false],
   ['.claude/odd/out/picture.png', 'REVIEW', false],
-  ['.claude/hooks/notify', 'REVIEW', false],
   // What the apps do make again is still offered
   ['.claude/debug/a.txt', 'LOW', true],
   ['.claude/shell-snapshots/snap-1.sh', 'LOW', true],
@@ -64,7 +93,7 @@ for (const home of ['me', 'scratch/me', 'build', '.cache/logs', 'src/out']) {
   test(`DP1. What nobody makes again is never offered, what the app makes again still is (home folder ${home})`, () => {
     const homeDir = path.join(path.resolve(path.sep), 'Users', ...home.split('/'));
     const engine = new ClassificationEngine({ platformServices: new PlatformServices({ homeDir }) });
-    const folders = ['.gemini', '.claude', '.codex', '.cache/lm-studio', `${APP}/Claude`, `${APP}/Code`];
+    const folders = ['.gemini', '.claude', '.codex', '.cursor', '.lmstudio', '.ollama', '.local/share/claude', '.cache/lm-studio', `${APP}/Claude`, `${APP}/Code`, `${APP}/Ollama`, `${APP}/Jan`, `${APP}/com.openai.chat`];
     const state = {
       application: { knownDataDirectories: folders.map((f) => ({ path: path.join(homeDir, ...f.split('/')) })) },
       artifacts: [], sessions: [], workspaces: [], operations: [], scan: { completedAt: new Date().toISOString() }

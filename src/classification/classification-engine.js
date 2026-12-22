@@ -11,7 +11,7 @@ import {
 import { PlatformServices } from '../platform/platform-services.js';
 import { toPathKey } from '../platform/path-keys.js';
 import { editorFileKind } from './editor-paths.js';
-import { heldPlace } from './held-places.js';
+import { knownPlace, placeRef } from './known-places.js';
 
 const CREDENTIAL_PATTERNS = [
   /^\.env(\..+)?$/i,
@@ -176,6 +176,8 @@ export class ClassificationEngine {
       artifact.cleanupClassification = result.riskCategory;
       artifact.cleanupExplanation = result.explanation;
       artifact.deletionConsequences = result.consequences;
+      // What the place is, for the details pane and the review groups (known-places.js)
+      artifact.knownPlace = placeRef(result.place);
 
       const groupKey = `${artifact.applicationId || 'workspace'}:${artifact.artifactType}`;
       if (!groupsByKey.has(groupKey)) {
@@ -227,7 +229,7 @@ export class ClassificationEngine {
    * workspace or Git repository, and not an arbitrary file inside a Git working tree.
    */
   classifySingleArtifact(artifact, gitRootCache = null) {
-    const result = this.classifyWithHeldPlaces(artifact);
+    const result = this.classifyWithKnownPlaces(artifact);
     const gitRepositoryRoot = this.platformServices.findGitRepositoryRoot(
       artifact.parentDir || path.dirname(artifact.canonicalPath),
       gitRootCache
@@ -310,19 +312,34 @@ export class ClassificationEngine {
   /** The label the place alone gives, with everything else assumed in favour of removing the file. */
   classifyByPlace(filePath) {
     const name = path.basename(filePath);
-    return this.classifyWithHeldPlaces({
+    return this.classifyWithKnownPlaces({
       canonicalPath: filePath, name, extension: path.extname(name), workspaceId: null, provenanceConfidence: ProvenanceConfidence.INFERRED,
       sharedDependencyIndicators: [], sessionIds: [], evidence: []
     });
   }
 
-  /** The rules below, raised where the place holds what nobody makes again (held-places.js). */
-  classifyWithHeldPlaces(artifact) {
+  /**
+   * The rules below, with what is known of the place (known-places.js): it explains a file they do
+   * not recognise, and raises a label where the place holds what nobody makes again. Never lowers one.
+   */
+  classifyWithKnownPlaces(artifact) {
     const result = this.classifyByContextRules(artifact);
-    if (result.riskCategory !== RiskCategory.LOW && result.riskCategory !== RiskCategory.REVIEW) return result;
-    const held = heldPlace(this.placeOf(artifact.canonicalPath).toLowerCase(), { inProject: Boolean(artifact.workspaceId) });
-    if (!held) return result;
-    return { artifactType: ArtifactType.USER_CONTENT, riskCategory: RiskCategory.HIGH, explanation: held.explanation, consequences: held.consequences };
+    const place = knownPlace(this.placeOf(artifact.canonicalPath).toLowerCase(), { inProject: Boolean(artifact.workspaceId) });
+    if (!place) return result;
+    // A file recognised as a session's record is known by more than its place
+    if (result.artifactType === ArtifactType.SESSION_HISTORY && result.riskCategory === RiskCategory.HIGH) return { ...result, place };
+    if (place.raise && elevateRisk(result.riskCategory, place.raise.raise) !== result.riskCategory) {
+      const by = place.raise;
+      return { artifactType: by.type || ArtifactType.USER_CONTENT, riskCategory: by.raise, explanation: by.what, consequences: by.lose, place };
+    }
+    if (result.artifactType === ArtifactType.UNKNOWN) {
+      return { ...result, artifactType: place.raise?.type || result.artifactType, explanation: place.rule.what, consequences: place.rule.lose, place };
+    }
+    // Protected by its ending alone, in an app's folder: not a project's source
+    if (result.byExtension) {
+      return { ...result, explanation: 'A document or source file by its ending. Protected because someone may have written it.', consequences: place.rule.lose, place };
+    }
+    return { ...result, place };
   }
 
   classifyByContextRules(artifact) {
@@ -666,6 +683,7 @@ export class ClassificationEngine {
       return {
         artifactType: ArtifactType.USER_CONTENT,
         riskCategory: RiskCategory.PROTECTED,
+        byExtension: !artifact.workspaceId,
         explanation: isMultiSession
           ? `Project source code or documentation modified across ${artifact.sessionIds.length} AI sessions. Protected from automated cleanup.`
           : 'Project source code or documentation file inside workspace. Protected from automated cleanup.',

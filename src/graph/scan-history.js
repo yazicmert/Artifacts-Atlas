@@ -1,8 +1,8 @@
 /**
  * What changed since the last scan of the same application. After each scan a summary of
- * numbers is kept: totals, sizes by kind, by session and by worktree. Only IDs, paths of
- * worktrees and numbers are stored; never conversation text (AGENTS.md rule 6). Session names
- * are looked up in the current scan when the change is shown.
+ * numbers is kept: totals, sizes by kind, by session and by folder of the app (folder-history.js).
+ * Only IDs, those folders' paths and numbers are stored; never conversation text (AGENTS.md
+ * rule 6). Session names are looked up in the current scan when the change is shown.
  *
  * Two scans are compared only when they counted the same things: same application and same
  * scan permissions (whole project folders, dependency folders). Otherwise the totals differ for
@@ -11,13 +11,16 @@
  * kind and by session covers listed files only and is left out.
  */
 
+import { summarizeFolders } from './folder-history.js';
+
 export const MAX_SESSIONS_KEPT = 200;
 
 // Bumped when a scan of the same app starts reading more places (2: the temp folder, the CLI
 // cache, moved app folders, archived Codex sessions; 3: kept folders and sign-in files
-// classified; 4: files named as output by commands a session ran count for that session), so
-// new places, kinds or links are never shown as growth
-const LOCATIONS_VERSION = 4;
+// classified; 4: files named as output by commands a session ran count for that session; 5: the
+// table of known places gives more files a kind), so new places, kinds or links are never shown
+// as growth
+const LOCATIONS_VERSION = 5;
 const scopeKey = (scope = {}) => `${scope.projectFolders ? 'P' : '-'}${scope.dependencyFolders ? 'D' : '-'}@${LOCATIONS_VERSION}${scope.extensionHomes?.length ? `+${scope.extensionHomes.join(',')}` : ''}`;
 
 export function summarizeScanForHistory(state) {
@@ -47,7 +50,8 @@ export function summarizeScanForHistory(state) {
     measuredBytes: scan.measuredPhysicalBytes || 0,
     fileCount: live.length,
     kinds,
-    sessions
+    sessions,
+    folders: summarizeFolders(state)
   };
 }
 

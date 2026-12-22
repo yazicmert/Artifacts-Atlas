@@ -3,14 +3,16 @@
  *
  * Files are grouped by where they are: the app's data folder (or project) they are in, then up
  * to three folders below it, with session IDs and other IDs replaced by `*`, so the working files
- * of every session fall in one group. Each group says only what can be shown: that the app makes
- * these files again (a temp, cache or log folder), that they are the working files of sessions,
- * or that they are not recognised. Never conversation text; examples are file names.
+ * of every session fall in one group. Each group says only what can be shown: what the place is,
+ * when all its files are in one the table of known places names (known-places.js); else that the
+ * app makes these files again (a temp, cache or log folder), that they are the working files of
+ * sessions, or that they are not recognised. Never conversation text; examples are file names.
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { computePromptCosts } from './prompt-costs.js';
 import { isRemadeFolder } from '../classification/app-folders.js';
+import { placeById } from '../classification/known-places.js';
 
 export const MAX_REVIEW_GROUPS = 40;
 const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,}|(?=[a-f]*\d)[0-9a-f]{8,11}|\d{6,}|[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*[0-9a-f]{8,}[A-Za-z0-9_-]*)$/i;
@@ -50,9 +52,10 @@ function describe(parts, rootRole) {
 
 /**
  * The groups, largest first. `kept` is a set of group keys the user chose to keep; those are
- * returned apart. Each group carries its file ids only on the server (`artifactIds`).
+ * returned apart. Each group carries its file ids only on the server (`artifactIds`). `belongs`
+ * (belongs-to.js) counts the files whose session or project is no longer there.
  */
-export function buildReviewGroups(state, { kept = new Set(), now = Date.now() } = {}) {
+export function buildReviewGroups(state, { kept = new Set(), now = Date.now(), belongs = null } = {}) {
   const dataDirs = state.application?.knownDataDirectories || [];
   const roots = [...dataDirs.map((d) => d.path), ...(state.workspaces || []).map((w) => w.canonicalPath)].filter(Boolean);
   const roleOf = new Map(dataDirs.map((d) => [d.path, d.role]));
@@ -85,6 +88,9 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now() } 
         inUse: false,
         examples: [],
         kinds: new Set(),
+        places: new Set(),
+        sessionsGone: 0,
+        projectsGone: 0,
         artifactIds: []
       };
       groups.set(key, g);
@@ -94,6 +100,9 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now() } 
     seen.add(inode);
     g.count += 1;
     g.kinds.add(a.artifactType);
+    g.places.add(a.knownPlace?.id || null);
+    if (belongs?.session(a)?.state === 'gone') g.sessionsGone += 1;
+    if (belongs?.project(a)?.state === 'gone') g.projectsGone += 1;
     g.artifactIds.push(a.id);
     if (a.modifiedAt && (!g.newestChange || a.modifiedAt > g.newestChange)) g.newestChange = a.modifiedAt;
     for (const sid of a.sessionIds || []) {
@@ -108,7 +117,9 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now() } 
       if (g.kind === 'unrecognised' && projectRoots.has(g.root) && [...g.kinds].every((k) => k === 'BUILD_OUTPUT' || k === 'DERIVED_DATA')) {
         Object.assign(g, { kind: 'remade', what: 'Build outputs: the project\'s build makes these again.' });
       }
-      return { ...g, sessionCount: g.sessions.size, sessions: undefined, kinds: undefined };
+      const place = g.places.size === 1 ? placeById([...g.places][0]) : null;
+      if (place) Object.assign(g, { kind: 'known', what: place.what });
+      return { ...g, place: place?.id || null, lose: place?.lose || null, basis: place?.basis || null, sessionCount: g.sessions.size, sessions: undefined, kinds: undefined, places: undefined };
     })
     .sort((x, y) => y.bytes - x.bytes || y.count - x.count);
   const open = all.filter((g) => !kept.has(g.key));
