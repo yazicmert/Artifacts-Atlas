@@ -9,6 +9,11 @@
  * There is no total of the apps' sizes: a scan may count project files, and two scans may count
  * the same ones (an editor and an extension in it). What can be removed is added up, as "up to".
  *
+ * The change over time is that of the leftovers: the user's own project folders, often most of an
+ * app's size, are left out of it, so that a project that grows does not look like the app keeping
+ * more. What is left is the same whether a scan counted project folders or not, so such scans are
+ * compared too.
+ *
  * What is not known is said, not left blank: `removableBytes` is null when it was never worked
  * out and 0 when nothing is suggested, `uncompared` says why there is no change to show.
  */
@@ -20,8 +25,14 @@ import { parseVersion } from '../platform/update-check.js';
 export const MENU_SUMMARY_FILE = 'menu-summary.json';
 const MAX_APPS = 6;
 const MAX_POINTS = 12;
+const PARTS = ['sessions', 'projects', 'temp', 'models', 'other'];
+const LEFTOVER_PARTS = PARTS.filter((id) => id !== 'projects');
 // The change shown is the one over this time, so that scanning twice does not hide it
-const PERIOD_MS = 30 * 86400000;
+const DAY_MS = 86400000;
+const PERIOD_MS = 30 * DAY_MS;
+// A row that opens also says the change since the scan nearest to a week before, when one is about
+// that old; the time shown is always the one between the two scans
+const WEEK_DAYS = [4, 7, 11];
 const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+$/;
 
 /**
@@ -40,28 +51,40 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
       const last = finished[0];
       const period = scansOfPeriod(finished);
       const base = period.at(-1);
-      const deltaBytes = period.length > 1 ? sizeOf(last) - sizeOf(base) : null;
-      // What the user moved to the Quarantine from the scans before this one
-      const moved = finished
-        .slice(1)
-        .filter((s) => timeOf(s) >= timeOf(base))
-        .reduce((sum, s) => sum + (s.movedBytes || 0), 0);
+      const sizeOf = last.parts ? leftoversOf : totalOf;
+      const movedOf = (s) => (last.parts ? s.movedLeftoverBytes : null) ?? s.movedBytes ?? 0;
+      const changeSince = (from) => {
+        const deltaBytes = sizeOf(last) - sizeOf(from);
+        // What the user moved to the Quarantine from the scans before this one
+        const moved = finished
+          .slice(1)
+          .filter((s) => timeOf(s) >= timeOf(from))
+          .reduce((sum, s) => sum + movedOf(s), 0);
+        // A fall that is mostly the user's own cleanup is not the app keeping less
+        return { deltaBytes, since: from.scannedAt, cleanedUp: deltaBytes < 0 && moved * 2 >= -deltaBytes };
+      };
+      const change = period.length > 1 ? changeSince(base) : null;
+      const week = scanOfAWeekAgo(period);
       return {
         app,
         name: String(name || 'App').slice(0, 80),
         bundleId: typeof bundleId === 'string' && bundleId.length <= 100 && BUNDLE_ID.test(bundleId) ? bundleId : null,
         scannedAt: last.scannedAt,
-        bytes: sizeOf(last),
-        deltaBytes,
+        bytes: totalOf(last),
+        // The size without project folders, which the change below is of; null when the scan did
+        // not keep its parts, and the change is of the whole size
+        leftoverBytes: last.parts ? leftoversOf(last) : null,
+        deltaBytes: change?.deltaBytes ?? null,
         // The scan the change is counted from
-        since: deltaBytes === null ? null : base.scannedAt,
-        // A fall that is mostly the user's own cleanup is not the app keeping less
-        cleanedUp: deltaBytes < 0 && moved * 2 >= -deltaBytes,
-        uncompared: deltaBytes !== null ? null : finished.length > 1 ? 'DIFFERENT_SCOPE' : 'FIRST_SCAN',
+        since: change?.since ?? null,
+        cleanedUp: change?.cleanedUp ?? false,
+        // The same since about a week ago, when that is another time than the one above
+        week: week && timeOf(week) - timeOf(base) >= DAY_MS ? changeSince(week) : null,
+        uncompared: change ? null : finished.length > 1 ? 'DIFFERENT_SCOPE' : 'FIRST_SCAN',
         removableBytes: Number.isFinite(last.removableBytes) ? last.removableBytes : null,
         // What the size consists of, and which of it grew most
         parts: partsOf(last),
-        grew: grewMost(period),
+        grew: grewMost(period, sizeOf),
         history: thinned(period).reverse().map((s) => ({ at: s.scannedAt, bytes: sizeOf(s) }))
       };
     })
@@ -96,7 +119,8 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
   };
 }
 
-const sizeOf = (s) => (s.listedBytes || 0) + (s.measuredBytes || 0);
+const totalOf = (s) => (s.listedBytes || 0) + (s.measuredBytes || 0);
+const leftoversOf = (s) => LEFTOVER_PARTS.reduce((sum, id) => sum + (s.parts[id] || 0), 0);
 const timeOf = (s) => Date.parse(s.scannedAt);
 
 /**
@@ -104,12 +128,22 @@ const timeOf = (s) => Date.parse(s.scannedAt);
  * is shown for; when all of them are older, the one before. Others would look like growth.
  */
 function scansOfPeriod(finished) {
-  const same = finished.filter((s) => s.scope === finished[0].scope);
+  const [last] = finished;
+  const same = finished.filter((s) => (last.parts ? s.parts && placesOf(s) === placesOf(last) : s.scope === last.scope));
   const recent = same.filter((s) => timeOf(same[0]) - timeOf(s) <= PERIOD_MS);
   return recent.length > 1 ? recent : same.slice(0, 2);
 }
 
-const PARTS = ['sessions', 'projects', 'temp', 'models', 'other'];
+/** The places a scan read, without its permissions for project and dependency folders (scopeKey in scan-history.js). */
+const placesOf = (s) => String(s.scope).replace(/^[P-][D-]@/, '@');
+
+/** The scan nearest to a week before the last, or null when none is about that old. */
+function scanOfAWeekAgo(period) {
+  const [least, week, most] = WEEK_DAYS;
+  const days = (s) => (timeOf(period[0]) - timeOf(s)) / DAY_MS;
+  const near = period.filter((s) => days(s) >= least && days(s) <= most);
+  return near.sort((a, b) => Math.abs(days(a) - week) - Math.abs(days(b) - week))[0] || null;
+}
 
 /** The parts of a scan's size that are there, always in the same order; null when it was not kept. */
 function partsOf(scan) {
@@ -117,12 +151,12 @@ function partsOf(scan) {
   return PARTS.filter((id) => scan.parts[id] > 0).map((id) => ({ id, bytes: scan.parts[id] }));
 }
 
-/** The part that grew most since the oldest scan of the period that says what it consists of. */
-function grewMost(period) {
+/** The part of the leftovers that grew most over the period. */
+function grewMost(period, sizeOf) {
   const last = period[0];
-  const base = period.findLast((s) => s.parts);
-  if (!last.parts || !base || base === last) return null;
-  const [top] = PARTS.map((id) => ({ id, bytes: (last.parts[id] || 0) - (base.parts[id] || 0) })).sort((a, b) => b.bytes - a.bytes);
+  const base = period.at(-1);
+  if (!last.parts || base === last) return null;
+  const [top] = LEFTOVER_PARTS.map((id) => ({ id, bytes: (last.parts[id] || 0) - (base.parts[id] || 0) })).sort((a, b) => b.bytes - a.bytes);
   // As little as the row itself calls little change is not named
   return top.bytes >= Math.max(1024 * 1024, sizeOf(last) / 1000) ? { ...top, since: base.scannedAt } : null;
 }

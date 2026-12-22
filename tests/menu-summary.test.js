@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createAtlasServer } from '../src/ui/server.js';
 import { createDeterministicDemoEnvironment } from '../src/fixtures/demo-environment.js';
 import { summarizeScanForHistory } from '../src/graph/scan-history.js';
+import { SQLiteStore } from '../src/persistence/sqlite-store.js';
 import { buildMenuSummary, keepMenuUpdate, MENU_SUMMARY_FILE, readMenuUpdate, writeMenuSummary } from '../src/graph/menu-summary.js';
 
 const scan = (day, bytes, extra = {}) => ({
@@ -70,10 +71,50 @@ test('MS7. A row says what the size consists of, and what grew most', () => {
   const row = (...summaries) => buildMenuSummary([{ name: 'A', summaries }], EMPTY).apps[0];
   const a = row(scan(9, 100 * MB, parts(60, 30, 10)), scan(5, 70 * MB, parts(50, 5, 15)), scan(2, 60 * MB));
   assert.deepEqual(a.parts, [{ id: 'sessions', bytes: 60 * MB }, { id: 'projects', bytes: 30 * MB }, { id: 'temp', bytes: 10 * MB }], 'only what is there, in one order');
-  assert.deepEqual(a.grew, { id: 'projects', bytes: 25 * MB, since: scan(5).scannedAt }, 'from the first scan that says it');
+  assert.deepEqual(a.grew, { id: 'sessions', bytes: 10 * MB, since: scan(5).scannedAt }, 'the most that grew besides project folders, from the first scan that says it');
   assert.equal(row(scan(9, 50 * MB, parts(50, 0, 0)), scan(5, 70 * MB, parts(50, 5, 15))).grew, null, 'nothing grew');
   const old = row(scan(9, 5));
   assert.deepEqual([old.parts, old.grew], [null, null], 'a scan from before this was kept');
+});
+
+test('MS9. The change is that of the leftovers, over about a week and a month, whatever a project does', () => {
+  const GB = 1024 ** 3;
+  const row = (...summaries) => buildMenuSummary([{ name: 'A', summaries }], EMPTY).apps[0];
+  const at = (day, leftovers, projects, extra) => scan(day, (leftovers + projects) * GB, { scope: '--@5', parts: { sessions: leftovers * GB, projects: projects * GB, temp: 0, models: 0, other: 0 }, ...extra });
+  // A project folder is counted now and was not before: only the rest is compared
+  const a = row(at(28, 14, 49, { scope: 'PD@5' }), at(26, 13, 1), at(20, 12, 1), at(3, 10, 0));
+  assert.deepEqual([a.bytes, a.leftoverBytes, a.deltaBytes, a.since], [63 * GB, 14 * GB, 4 * GB, scan(3).scannedAt]);
+  assert.deepEqual(a.week, { deltaBytes: 2 * GB, since: scan(20).scannedAt, cleanedUp: false }, 'the scan nearest to a week before');
+  assert.deepEqual(a.history.map((p) => p.bytes / GB), [10, 12, 13, 14], 'the line is of the same');
+  // Other places read are other things counted, and a scan without parts says nothing of them
+  assert.equal(row(at(28, 14, 0), at(20, 12, 0, { scope: '--@4' })).uncompared, 'DIFFERENT_SCOPE');
+  assert.equal(row(at(28, 14, 0), at(20, 12, 0, { scope: '--@5+cline' })).uncompared, 'DIFFERENT_SCOPE');
+  assert.equal(row(at(28, 14, 0), at(20, 12, 0, { parts: null })).uncompared, 'DIFFERENT_SCOPE');
+  // Past the file limit the parts are not known: the whole size, and it is not called leftovers
+  const whole = row(at(28, 14, 1, { parts: null }), at(20, 12, 1, { parts: null }));
+  assert.deepEqual([whole.leftoverBytes, whole.deltaBytes, whole.uncompared], [null, 2 * GB, null]);
+  // One scan is not told twice, and none that is not about a week old is called one
+  assert.equal(row(at(28, 14, 0), at(21, 12, 0)).week, null);
+  assert.equal(row(at(28, 14, 0), at(18, 12, 0), at(17, 11, 0, { scannedAt: '2026-01-17T18:00:00.000Z' })).week, null, 'less than a day apart, both would read the same');
+  assert.equal(row(at(28, 14, 0), at(26, 12, 0), at(10, 12, 0)).week, null);
+  // Files moved out of a project do not explain a fall of the leftovers
+  const fell = (movedLeftoverBytes) => row(at(28, 4, 0), at(20, 14, 0, { movedBytes: 10 * GB, movedLeftoverBytes }), at(3, 14, 0));
+  assert.deepEqual([fell(0).cleanedUp, fell(0).week.cleanedUp, fell(8 * GB).cleanedUp, fell(8 * GB).week.cleanedUp], [false, false, true, true]);
+});
+
+test('MS10. Many scans in a few days do not push the month out of what is kept', () => {
+  const store = new SQLiteStore(':memory:');
+  const from = Date.UTC(2026, 0, 1);
+  const save = (days, n) => store.saveScanSummary({ scanId: `${days}-${n}`, applicationId: 'a', scannedAt: new Date(from + days * 86400000 + n * 60000).toISOString() });
+  try {
+    for (const day of [0, 20, 40]) for (const n of [1, 2]) save(day, n);
+    for (let n = 0; n < 60; n++) save(60, n);
+    const kept = store.listScanSummaries('a', 100).map((s) => s.scanId);
+    assert.equal(kept.length, 52);
+    assert.deepEqual(kept.slice(-2), ['40-2', '20-2'], 'the last of each day, for 45 days');
+  } finally {
+    store.close();
+  }
 });
 
 test('MS8. The parts of a scan add up to its size, each physical file once', () => {

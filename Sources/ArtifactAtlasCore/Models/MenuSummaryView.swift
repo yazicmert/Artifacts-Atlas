@@ -211,6 +211,25 @@ public struct MenuSummaryView: View {
                     .frame(height: 16)
                     .accessibilityElement(children: .combine)
                 }
+                let leftovers = MenuSummaryText.leftovers(app)
+                if !leftovers.isEmpty {
+                    Rectangle()
+                        .fill(colors.line)
+                        .frame(height: 1)
+                        .padding(.vertical, 5)
+                        .accessibilityHidden(true)
+                    ForEach(leftovers) { line in
+                        HStack(spacing: 0) {
+                            Text(line.name)
+                                .foregroundColor(colors.ink2)
+                            Spacer(minLength: 8)
+                            Text(line.value)
+                                .foregroundColor(colors.ink)
+                        }
+                        .frame(height: 16)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
                 if let grew = MenuSummaryText.grewMost(app) {
                     Text(grew)
                         .foregroundColor(colors.ink2)
