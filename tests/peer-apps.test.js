@@ -198,7 +198,8 @@ test('PA8. Nothing the person or the other app said is kept, nor any command', a
     const state = await env.scan('claude', { peerApps: ['codex'] });
     const kept = JSON.stringify(state.peers.map((p) => ({ ...p, writeTimes: [...p.writeTimes] }))) + JSON.stringify(state.artifacts) + JSON.stringify(sharedProjects(state));
     assert.ok(!kept.includes(SECRET) && !kept.includes('echo'));
-    assert.deepEqual(Object.keys(state.peers[0].sessions[0]).sort(), ['endedAt', 'folder', 'id', 'recordPath', 'startedAt'], 'no title');
+    assert.deepEqual(Object.keys(state.peers[0].sessions[0]).sort(), ['endedAt', 'folder', 'id', 'record', 'recordPath', 'startedAt'], 'no title');
+    assert.deepEqual(Object.keys(state.peers[0].sessions[0].record).sort(), ['adapterId', 'externalSessionId', 'recordSource', 'sourcePath', 'transcriptPath'], 'where its record is, not what it says');
     for (const f of fs.readdirSync(env.root).filter((n) => n.includes('.sqlite'))) assert.ok(!fs.readFileSync(path.join(env.root, f)).includes(CODEX_ID), 'the other app’s sessions are not stored');
     const csv = reportCsv(reportData(state));
     assert.match(csv, /shared project,shop,\d+,34000,[^\n]*only Codex/);

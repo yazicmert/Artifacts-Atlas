@@ -195,7 +195,8 @@ export function createAtlasServer(options = {}) {
   const normalizePeerApps = (raw) => {
     const keys = (list) => (Array.isArray(list) ? [...new Set(list)] : []).filter((key) => PEER_APPS.some((p) => p.key === key));
     const included = keys(raw?.included);
-    return { included, declined: keys(raw?.declined).filter((key) => !included.includes(key)) };
+    // `prompts`: those whose prompts the Network view may show too, asked apart
+    return { included, declined: keys(raw?.declined).filter((key) => !included.includes(key)), prompts: keys(raw?.prompts).filter((key) => included.includes(key)) };
   };
   const loadSettings = () => {
     try {
@@ -503,6 +504,7 @@ export function createAtlasServer(options = {}) {
       included: read.has(p.key),
       failed: failed.has(p.name),
       declined: settings.peerApps.declined.includes(p.key),
+      prompts: settings.peerApps.prompts.includes(p.key),
       offer: currentMode() === 'live' && inProjects && !settings.peerApps.included.includes(p.key) && !settings.peerApps.declined.includes(p.key)
     }));
   }
@@ -1440,7 +1442,8 @@ export function createAtlasServer(options = {}) {
         const { included: out } = normalizePeerApps({ included: body?.leaveOut });
         settings.peerApps = normalizePeerApps({
           included: [...settings.peerApps.included, ...include].filter((key) => !out.includes(key)),
-          declined: [...settings.peerApps.declined, ...out, ...normalizePeerApps({ included: body?.decline }).included].filter((key) => !include.includes(key))
+          declined: [...settings.peerApps.declined, ...out, ...normalizePeerApps({ included: body?.decline }).included].filter((key) => !include.includes(key)),
+          prompts: [...settings.peerApps.prompts, ...normalizePeerApps({ included: body?.showPrompts }).included].filter((key) => !out.includes(key) && !(Array.isArray(body?.hidePrompts) && body.hidePrompts.includes(key)))
         });
         saveSettings();
         return sendJson(res, 200, { ok: true, peerApps: peerAppsNow(activeService().activeState) });
@@ -1982,9 +1985,11 @@ export function createAtlasServer(options = {}) {
           const network = await service.promptNetwork({
             from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
             projectKey: asked === 'all' ? null : asked || 'latest',
+            // Another app's prompts only when the user allowed them; the sample's are made up
+            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.prompts,
             signal: abort.signal
           });
-          return sendJson(res, 200, { ok: true, network: { ...network, days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, dayChoices: WRAPPED_DAY_CHOICES } });
+          return sendJson(res, 200, { ok: true, network: { ...network, peers: currentMode() === 'demo' ? [] : peerAppsNow(service.activeState), days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, dayChoices: WRAPPED_DAY_CHOICES } });
         } catch (err) {
           if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
           throw err;

@@ -43,7 +43,7 @@ export function explainDecision(artifact, { state, history = null, now = Date.no
   if (a.gitRepositoryRoot) against.push('It is inside a Git repository.');
   const sessions = (a.sessionIds || []).length;
   if (sessions > 1) against.push(`${plural(sessions, 'session')} use it.`);
-  else if ((a.peers || []).length) against.push(`${a.peers.map((p) => p.name).join(' and ')} worked on it too.`);
+  else if ((a.peers || []).length) against.push(`${new Intl.ListFormat('en-GB').format(a.peers.map((p) => p.name))} worked on it too.`);
   else if ((a.sharedDependencyIndicators || []).length) against.push('It is shared with something else on this disk.');
   if ((a.sessionIds || []).some((sid) => costs.sessions[sid]?.possiblyRunning)) against.push('Its session may still be running, so it stays for now.');
   else if (a.peers) {

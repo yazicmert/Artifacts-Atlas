@@ -7,8 +7,10 @@
  * become this app's, and no size changes. It can only ask for more care: a file both touched is
  * shared, and one an open session of the other app worked on is not moved.
  *
- * Kept of the other app: its sessions' project and hours, and the paths and times of its writes.
- * Never a title, a prompt or a command.
+ * Kept of the other app: its sessions' project, hours and record, and the paths and times of its
+ * writes. Never a title, a prompt or a command. For the Network view what a session wrote is also
+ * kept by stretch of work (`stretches`), and with the user's yes its prompts are read there when
+ * the view opens (networkFlows() in atlas-service.js), never kept.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +20,10 @@ import { buildShellOutputIndex, BORN_BEFORE_SESSION_MS, UNKNOWN_ORIGIN_RULE_ID }
 import { ACTIVE_SESSION_WINDOW_MS } from './prompt-costs.js';
 
 const MAX_UNLISTED = 100_000;
+/** What an app without an adapter wrote: recognised from its records, so likely and no more. */
+const LIKELY_WRITE_TYPES = new Set(['LIKELY_WRITE', 'LIKELY_EDIT']);
+/** A session's writes this far apart are two stretches of work, as in Wrapped. */
+const STRETCH_GAP_MS = 30 * 60 * 1000;
 const inside = (p, dir) => p === dir || p.startsWith(dir + path.sep);
 
 /** Another app's records cut down to what is kept, for the projects of this scan. */
@@ -28,15 +34,17 @@ export function peerFromRecords({ key, name, records }) {
     name,
     sessions: (records.sessions || []).map((s) => ({
       id: s.id,
-      folder: place.get(s.workspaceId) || null,
+      folder: place.get(s.workspaceId) || s.recordFolder || null,
       startedAt: s.startedAt || null,
       endedAt: s.endedAt || null,
       // A session's own file says when it was last used; a database holds many sessions
-      recordPath: /\.(jsonl|jsonl\.zst)$/.test(s.sourcePath || '') ? s.sourcePath : null
+      recordPath: /\.(jsonl|jsonl\.zst)$/.test(s.sourcePath || '') ? s.sourcePath : null,
+      // Where its prompts are, for the Network view when the user allowed that
+      record: { externalSessionId: s.externalSessionId || null, sourcePath: s.sourcePath || null, transcriptPath: s.transcriptPath || null, adapterId: s.adapterId || null, recordSource: s.recordSource || null }
     })),
     folders: [...new Set(place.values())],
     operations: (records.operations || [])
-      .filter((op) => typeof op.targetPath === 'string' && path.isAbsolute(op.targetPath) && (WRITE_OPERATION_TYPES.has(op.operationType) || SHELL_OUTPUT_OPERATION_TYPES.has(op.operationType)))
+      .filter((op) => typeof op.targetPath === 'string' && path.isAbsolute(op.targetPath) && (WRITE_OPERATION_TYPES.has(op.operationType) || LIKELY_WRITE_TYPES.has(op.operationType) || SHELL_OUTPUT_OPERATION_TYPES.has(op.operationType)))
       .map((op) => ({ sessionId: op.sessionId, operationType: op.operationType, targetPath: op.targetPath, timestamp: op.timestamp || null }))
   };
 }
@@ -47,8 +55,10 @@ export function peerFromRecords({ key, name, records }) {
  * list. Returns what is kept with the scan.
  *
  * @param {object[]} peers from peerFromRecords()
+ * @param {string[]} workFolders folders the scan's own records name as their project without
+ *   making them one (recognised records); for the Network view only
  */
-export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [], platformServices, provenanceEdges = [] }) {
+export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [], platformServices, provenanceEdges = [], workFolders = [] }) {
   if (!peers.length) return [];
   const listed = new Set(artifacts.map((a) => a.canonicalPath));
   // Deepest first, so a file in a project inside another belongs to the inner one
@@ -60,20 +70,26 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
   const kept = peers.map((peer) => {
     const started = new Map(peer.sessions.map((s) => [s.id, Date.parse(s.startedAt || '')]));
     const writes = new Map();
+    const likelyWrites = new Map();
     for (const op of peer.operations) {
-      if (!WRITE_OPERATION_TYPES.has(op.operationType)) continue;
-      const list = writes.get(op.targetPath);
+      const to = WRITE_OPERATION_TYPES.has(op.operationType) ? writes : LIKELY_WRITE_TYPES.has(op.operationType) ? likelyWrites : null;
+      if (!to) continue;
+      const list = to.get(op.targetPath);
       if (list) list.push(op);
-      else writes.set(op.targetPath, [op]);
+      else to.set(op.targetPath, [op]);
     }
     const outputs = buildShellOutputIndex(peer.operations, { blockedRoots: [...projects.map((w) => w.canonicalPath), ...peer.folders, ...appDataRoots] });
     const note = (target, basis, ops) => {
-      (target.peers ||= []).push({ key: peer.key, name: peer.name, basis, sessionIds: [...new Set(ops.map((o) => o.sessionId))] });
+      (target.peers ||= []).push({ key: peer.key, name: peer.name, basis, ...(basis === 'likely' && LIKELY_WRITE_TYPES.has(ops[0].operationType) ? { how: 'record' } : {}), sessionIds: [...new Set(ops.map((o) => o.sessionId))] });
     };
     for (const art of artifacts) {
       const recorded = writes.get(art.canonicalPath);
       if (recorded) {
         note(art, 'recorded', recorded);
+        continue;
+      }
+      if (likelyWrites.has(art.canonicalPath)) {
+        note(art, 'likely', likelyWrites.get(art.canonicalPath));
         continue;
       }
       if (!outputs.size || !art.workspaceId) continue;
@@ -89,7 +105,7 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
 
     // Files it recorded in these projects that this scan did not list: their size only
     const unlisted = [];
-    for (const target of writes.keys()) {
+    for (const target of new Set([...writes.keys(), ...likelyWrites.keys()])) {
       if (unlisted.length >= MAX_UNLISTED) break;
       if (listed.has(target) || platformServices.isProtectedSystemPath(target)) continue;
       const project = projectOf(target);
@@ -108,7 +124,8 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
       const times = ops.map((o) => Date.parse(o.timestamp || '')).filter(Number.isFinite);
       if (times.length) writeTimes.set(target, times);
     }
-    return { key: peer.key, name: peer.name, sessions: peer.sessions, unlisted, writeTimes };
+    const inWork = (p) => Boolean(projectOf(p)) || workFolders.some((dir) => inside(p, dir));
+    return { key: peer.key, name: peer.name, sessions: peer.sessions, unlisted, writeTimes, stretches: stretchesOf(peer.operations, inWork) };
   });
 
   const unknown = new Map();
@@ -116,18 +133,44 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
     if (!art.peers) continue;
     for (const p of art.peers) {
       const count = `${p.sessionIds.length === 1 ? 'a session' : `${p.sessionIds.length} sessions`} of ${p.name}`;
-      art.sharedDependencyIndicators.push(p.basis === 'recorded' ? `Written by ${count}, by its own records.` : `Likely made by ${count}: a command it ran names it as output.`);
+      art.sharedDependencyIndicators.push(p.basis === 'recorded' ? `Written by ${count}, by its own records.` : `Likely made by ${count}: ${p.how === 'record' ? 'its record names it as written' : 'a command it ran names it as output'}.`);
     }
     // "No session" would be wrong; for this app its origin stays unknown
     if (art.provenanceConfidence === ProvenanceConfidence.UNKNOWN) {
       const ev = (art.evidence || []).find((e) => e.ruleId === UNKNOWN_ORIGIN_RULE_ID);
       if (!ev) continue;
-      ev.summary = `No record of the scanned app names this file. ${art.peers.map((p) => p.name).join(' and ')} ${art.peers.some((p) => p.basis === 'recorded') ? 'recorded it' : 'likely made it'}, so for this scan its origin stays unknown.`;
+      ev.summary = `No record of the scanned app names this file. ${new Intl.ListFormat('en-GB').format(art.peers.map((p) => p.name))} ${art.peers.some((p) => p.basis === 'recorded') ? 'recorded it' : 'likely made it'}, so for this scan its origin stays unknown.`;
       unknown.set(ev.id, ev.summary);
     }
   }
   if (unknown.size) for (const edge of provenanceEdges) for (const id of edge.evidenceIds || []) if (unknown.has(id)) edge.explanation = unknown.get(id);
   return kept;
+}
+
+/**
+ * When each session of another app wrote which files, a stretch of work at a time: what the
+ * Network view shows of it without its prompts. Paths and times only.
+ * @returns {Array<{sessionId: string, time: number|null, files: Array<{path: string, time: number|null, likely: boolean}>}>}
+ */
+export function stretchesOf(operations, keep = () => true) {
+  const bySession = new Map();
+  for (const op of operations) {
+    if (SHELL_OUTPUT_OPERATION_TYPES.has(op.operationType) || !keep(op.targetPath)) continue;
+    const at = Date.parse(op.timestamp || '');
+    (bySession.get(op.sessionId) || bySession.set(op.sessionId, []).get(op.sessionId)).push({ path: op.targetPath, time: Number.isFinite(at) ? at : null, likely: LIKELY_WRITE_TYPES.has(op.operationType) });
+  }
+  const out = [];
+  for (const [sessionId, list] of bySession) {
+    list.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+    let current = null;
+    let last = null;
+    for (const w of list) {
+      if (!current || (current.time === null) !== (w.time === null) || (w.time !== null && w.time - last > STRETCH_GAP_MS)) out.push((current = { sessionId, time: w.time, files: [] }));
+      last = w.time;
+      if (!current.files.some((f) => f.path === w.path)) current.files.push(w);
+    }
+  }
+  return out;
 }
 
 /**

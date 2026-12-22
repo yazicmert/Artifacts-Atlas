@@ -1,0 +1,218 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createAtlasServer } from '../src/ui/server.js';
+import { ArtifactAtlasService } from '../src/atlas-service.js';
+import { buildPromptNetwork } from '../src/insights/prompt-network.js';
+import { stretchesOf, sharedProjects } from '../src/graph/peer-links.js';
+import { peerAppsFor, peerAppOf } from '../src/discovery/peer-apps.js';
+import { fileStory, networkPage, storyNote } from '../src/ui/public/prompt-network.js';
+
+/*
+ * Several apps in one network: where they changed the same files, in which order, and what is
+ * shown of an app whose prompts the user did not allow.
+ */
+const MIN = 60000;
+const T0 = Date.UTC(2026, 10, 1, 10);
+const NEVER = ['SECRET_REPLY', 'SECRET_OUTPUT', 'SECRET_COMMAND', 'SECRET_CONTENT'];
+const CLAUDE_SAYS = 'Build the cart page';
+const CODEX_SAYS = 'Split the cart into functions';
+const ANTIGRAVITY_SAYS = 'Make the cart fit a phone';
+
+/** One flow as buildWrapped gives it: prompts [minute|null, text, [[file, minute|null, kind]]]. */
+function flow(app, id, prompts, extra = {}) {
+  const at = (m) => (m === null ? null : T0 + m * MIN);
+  return {
+    app: { key: app, name: app },
+    sessionId: id,
+    project: { name: 'shop', path: '/w/shop' },
+    numbers: { startedAt: T0 },
+    prompts: prompts.map(([m, text], i) => ({ time: at(m), text, work: i })),
+    links: prompts.flatMap(([, , files], turn) => files.map(([p, m, kind = 'changed']) => ({ turn, path: `/w/shop/${p}`, kind, how: 'tool', time: at(m), lines: 3 }))),
+    calls: [],
+    ...extra
+  };
+}
+const idOf = (net, name) => net.files.findIndex((f) => f.name === name);
+
+test('where apps meet: every file more than one changed, in one row, by exactly which', () => {
+  const net = buildPromptNetwork([
+    flow('Claude Code', 'a', [[0, 'one', [['cart.js', 1], ['page.js', 1], ['own.js', 1]]]]),
+    flow('Codex', 'b', [[10, 'two', [['cart.js', 11], ['page.js', 11], ['own.js', 12, 'read']]]]),
+    flow('Antigravity', 'c', [[20, 'three', [['cart.js', 21]]]], { likely: true })
+  ]);
+  assert.deepEqual(net.meetings.map((m) => [m.apps.map((a) => net.apps[a].name), m.files.map((f) => net.files[f].name)]), [
+    [['Claude Code', 'Codex', 'Antigravity'], ['cart.js']],
+    [['Claude Code', 'Codex'], ['page.js']]
+  ], 'a file another app only looked at is no meeting');
+  assert.deepEqual(net.prompts[2].files.map((f) => f.likely), [true], 'a recognised record is likely, not recorded');
+  const { prompts, files } = networkPage(net, 0, new Set(net.meetings[1].files));
+  assert.deepEqual([prompts.map((p) => net.prompts[p].text), files.map((f) => net.files[f].name)], [['two', 'one'], ['page.js']]);
+});
+
+test('the order between apps is that of the changes, and is not told without both times', () => {
+  // Claude Code was asked first and changed the file last
+  const net = buildPromptNetwork([
+    flow('Claude Code', 'a', [[0, 'slow', [['cart.js', 50]]]]),
+    flow('Codex', 'b', [[10, 'quick', [['cart.js', 11]]]]),
+    flow('Cursor', 'c', [[null, 'no times', [['cart.js', null]]]])
+  ]);
+  const said = (i) => net.prompts[i].text;
+  assert.deepEqual(net.steps.map((s) => [said(s.from), said(s.to)]), [['quick', 'slow']]);
+  const story = fileStory(net, idOf(net, 'cart.js'));
+  assert.deepEqual(story.chapters.map((c) => [net.apps[c.app].name, c.entries.map((e) => said(e.prompt))]), [['Codex', ['quick']], ['Claude Code', ['slow']]]);
+  assert.deepEqual(story.undated.map((e) => said(e.prompt)), ['no times']);
+});
+
+test('a file’s story: changes, a try that failed, what it ran after, and who took over', () => {
+  const file = '/w/shop/cart.js';
+  const call = (turn, kind, extra = {}) => ({ turn, kind, labels: [], read: [], changed: kind === 'change' ? [file] : [], failed: false, time: null, ...extra });
+  const claude = flow('Claude Code', 'a', [[0, 'build', [['cart.js', 1]]], [90, 'again', []]]);
+  claude.calls = [call(0, 'change'), call(0, 'command', { labels: ['test'], failed: true }), call(1, 'change', { failed: true })];
+  claude.prompts[1].interrupted = true;
+  const codex = flow('Codex', 'b', [[30, 'fix', [['cart.js', 31]]]]);
+  codex.calls = [call(0, 'change'), call(0, 'command', { labels: ['test'] })];
+  const net = buildPromptNetwork([claude, codex]);
+  const story = fileStory(net, 0);
+  assert.deepEqual(story.chapters.map((c) => net.apps[c.app].name), ['Claude Code', 'Codex', 'Claude Code']);
+  assert.deepEqual(story.chapters.flatMap((c) => c.entries.map((e) => storyNote(net, e))), [
+    'changed it, 3 lines · tests after it ended with an error',
+    'changed it, 3 lines · then ran tests',
+    'tried to change it, which ended with an error · you stopped it'
+  ]);
+  assert.equal(net.numbers.changing, 2, 'a try that failed changed nothing');
+});
+
+test('an app without its prompts: stretches of work, by session and half an hour', () => {
+  const op = (sessionId, m, p, operationType = 'EDIT') => ({ sessionId, operationType, targetPath: p, timestamp: new Date(T0 + m * MIN).toISOString() });
+  const list = stretchesOf([op('s', 0, '/w/a'), op('s', 5, '/w/b'), op('s', 6, '/w/a'), op('s', 90, '/w/a'), op('t', 5, '/w/a', 'LIKELY_EDIT'), op('t', 6, '/elsewhere/x'), op('s', 7, '/w/dist', 'SHELL_OUTPUT_DIR')], (p) => p.startsWith('/w/'));
+  assert.deepEqual(list.map((s) => [s.sessionId, (s.time - T0) / MIN, s.files.map((f) => f.path)]), [['s', 0, ['/w/a', '/w/b']], ['s', 90, ['/w/a']], ['t', 5, ['/w/a']]]);
+  assert.deepEqual(list.map((s) => s.files[0].likely), [false, false, true]);
+});
+
+/** A project Claude Code, Codex and Antigravity each changed `cart.js` in. */
+function madeHome() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-meet-')));
+  const home = path.join(root, 'home');
+  const project = path.join(home, 'Projects', 'shop');
+  const file = (n) => path.join(project, n);
+  const at = (m) => new Date(T0 + m * MIN).toISOString();
+  const write = (p, lines) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, Array.isArray(lines) ? lines.map((l) => JSON.stringify(l)).join('\n') + '\n' : lines);
+  };
+  for (const n of ['cart.js', 'theme.css']) write(file(n), 'x');
+  const b = { sessionId: 'aaaaaaaa-1111-4111-8111-111111111111', cwd: project };
+  write(path.join(home, '.claude', 'projects', 'shop', `${b.sessionId}.jsonl`), [
+    { ...b, type: 'user', timestamp: at(0), origin: { kind: 'human' }, message: { role: 'user', content: CLAUDE_SAYS } },
+    { ...b, type: 'assistant', timestamp: at(1), message: { role: 'assistant', content: [{ type: 'text', text: 'SECRET_REPLY' }, { type: 'tool_use', id: 'c1', name: 'Write', input: { file_path: file('cart.js'), content: 'SECRET_CONTENT' } }] } }
+  ]);
+  const id = '11111111-1111-4111-8111-111111111111';
+  const event = (m, payload) => ({ timestamp: at(m), type: 'event_msg', payload });
+  write(path.join(home, '.codex', 'sessions', '2026', '11', '01', `rollout-2026-11-01T10-00-00-${id}.jsonl`), [
+    { timestamp: at(60), type: 'session_meta', payload: { id, cwd: project, thread_source: 'user', source: 'exec' } },
+    event(60, { type: 'user_message', message: CODEX_SAYS }),
+    event(62, { type: 'item_completed', item: { type: 'FileChange', id: 'e1', status: 'completed', changes: { [file('cart.js')]: { type: 'update', unified_diff: '@@ -1 +1 @@\n-a\n+SECRET_CONTENT\n', move_path: null } } } }),
+    event(63, { type: 'item_completed', item: { type: 'CommandExecution', id: 'e2', status: 'completed', exit_code: 0, command: ['/bin/bash', '-lc', 'echo SECRET_COMMAND'], aggregated_output: 'SECRET_OUTPUT' } })
+  ]);
+  const conv = '22222222-2222-4222-8222-222222222222';
+  const step = (i, m, x) => ({ step_index: i, created_at: at(m), status: 'DONE', ...x });
+  write(path.join(home, '.gemini', 'antigravity', 'brain', conv, '.system_generated', 'logs', 'transcript_full.jsonl'), [
+    step(0, 120, { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>${ANTIGRAVITY_SAYS}</USER_REQUEST>` }),
+    step(1, 121, { source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'SECRET_REPLY', tool_calls: [{ name: 'replace_file_content', args: { TargetFile: file('cart.js'), ReplacementContent: 'SECRET_CONTENT' } }, { name: 'run_command', args: { CommandLine: 'ls', Cwd: project } }] })
+  ]);
+  return { root, home, project };
+}
+
+test('the window: another app’s prompts only after a yes of their own, and never again after a no', async () => {
+  const { root, home } = madeHome();
+  const dataDir = path.join(root, 'd');
+  const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sb'), dataDir, platform: 'darwin', liveHomeDir: home, applicationDirs: [path.join(root, 'none')] });
+  await new Promise((done) => atlas.server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${atlas.server.address().port}`;
+  const headers = { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' };
+  const call = async (p, body) => (await fetch(base + p, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) })).json();
+  const network = async () => {
+    const text = JSON.stringify((await call('/api/prompt-network')).network);
+    for (const word of NEVER) assert.ok(!text.includes(word), word);
+    return { text, net: JSON.parse(text) };
+  };
+  const has = (text) => [CLAUDE_SAYS, CODEX_SAYS, ANTIGRAVITY_SAYS].map((w) => text.includes(w));
+  try {
+    await call('/api/permissions/home-folder-scan', { granted: true });
+    const scan = () => call('/api/scan/start', { bundlePath: 'atlas-known:claude' });
+    await scan();
+    const alone = await network();
+    assert.deepEqual([has(alone.text), alone.net.apps.length, alone.net.meetings], [[true, false, false], 1, []]);
+    assert.deepEqual(alone.net.peers.map((p) => [p.key, p.included, p.prompts]), [['codex', false, false], ['antigravity', false, false]]);
+    // Prompts cannot be allowed for an app that is not added
+    await call('/api/peer-apps', { showPrompts: ['codex'] });
+    await call('/api/peer-apps', { include: ['codex', 'antigravity'] });
+    await scan();
+    const silent = await network();
+    assert.deepEqual(has(silent.text), [true, false, false]);
+    assert.deepEqual(silent.net.meetings.map((m) => m.apps.map((a) => silent.net.apps[a].name)), [['Claude Code', 'Codex', 'Antigravity']]);
+    assert.deepEqual(silent.net.prompts.map((p) => [p.unread, p.text === null]), [[false, false], [true, true], [true, true]]);
+    assert.equal(silent.net.numbers.prompts, 1, 'a stretch of work is not counted as a prompt');
+    await call('/api/peer-apps', { showPrompts: ['codex', '/etc'] });
+    assert.deepEqual(has((await network()).text), [true, true, false]);
+    await call('/api/peer-apps', { showPrompts: ['antigravity'] });
+    const all = await network();
+    assert.deepEqual(has(all.text), [true, true, true]);
+    assert.deepEqual(all.net.prompts.map((p) => p.files.filter((f) => f.changed).map((f) => f.likely)), [[false], [false], [true]]);
+    assert.ok(!all.text.includes(JSON.stringify(home).slice(1, -1)) || all.net.peers.some((p) => p.folder), 'only the offer names a folder');
+    assert.ok(all.net.files.every((f) => !path.isAbsolute(f.name)));
+    // Kept nowhere, and not part of the scan
+    const state = JSON.stringify(await call('/api/bootstrap')) + JSON.stringify(await call('/api/wrapped'));
+    assert.ok(!state.includes(CODEX_SAYS) && !state.includes(ANTIGRAVITY_SAYS));
+    for (const e of fs.readdirSync(dataDir, { recursive: true, withFileTypes: true }).filter((x) => x.isFile())) {
+      const body = fs.readFileSync(path.join(e.parentPath, e.name)).toString('latin1');
+      for (const word of [...NEVER, CLAUDE_SAYS, CODEX_SAYS, ANTIGRAVITY_SAYS]) assert.ok(!body.includes(word), `${e.name}: ${word}`);
+    }
+    await call('/api/peer-apps', { hidePrompts: ['codex'] });
+    assert.deepEqual(has((await network()).text), [true, false, true]);
+    // An app left out takes its yes with it
+    await call('/api/peer-apps', { leaveOut: ['antigravity'] });
+    await call('/api/peer-apps', { include: ['antigravity'] });
+    await scan();
+    assert.deepEqual(has((await network()).text), [true, false, false]);
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('Antigravity among the other apps: its transcripts only, likely, and never a safer label', async () => {
+  const { root, home, project } = madeHome();
+  // An encoded conversation is not a place that is read
+  fs.mkdirSync(path.join(home, '.gemini', 'antigravity', 'conversations'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.gemini', 'antigravity', 'conversations', '33333333-2222-4222-8222-222222222222.pb'), 'x');
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+  try {
+    const before = await service.scanAndAnalyze({ bundlePath: 'atlas-known:claude' });
+    const ps = service.platformServices;
+    const offered = peerAppsFor(before.application, ps).find((p) => p.key === 'antigravity');
+    assert.deepEqual(offered.folders, [path.join(home, '.gemini', 'antigravity', 'brain')]);
+    const after = await service.scanAndAnalyze({ bundlePath: 'atlas-known:claude', peerApps: ['antigravity'] });
+    assert.equal(after.peers[0].sessions.length, 1);
+    const pick = (s) => s.artifacts.find((a) => a.canonicalPath === path.join(project, 'cart.js'));
+    assert.deepEqual([pick(after).cleanupClassification, pick(after).provenanceConfidence, pick(after).sessionIds], [pick(before).cleanupClassification, pick(before).provenanceConfidence, pick(before).sessionIds]);
+    assert.deepEqual(pick(after).peers.map((p) => [p.name, p.basis]), [['Antigravity', 'likely']]);
+    assert.match(pick(after).sharedDependencyIndicators.join(), /Likely made by a session of Antigravity: its record names it as written/);
+    assert.equal(sharedProjects(after).projects[0].several.count, 1);
+    // A scan of Antigravity can add the others; another app without an adapter cannot
+    const its = await service.scanAndAnalyze({ bundlePath: 'atlas-known:gemini' });
+    assert.equal(peerAppOf(its.application).key, 'antigravity');
+    assert.deepEqual(peerAppsFor(its.application, ps).map((p) => p.key), ['claude-code', 'codex']);
+    assert.deepEqual(peerAppsFor({ ...its.application, name: 'Zed', bundleId: null }, ps), []);
+    await service.scanAndAnalyze({ bundlePath: 'atlas-known:gemini', peerApps: ['claude-code', 'codex'] });
+    const net = await service.promptNetwork({ projectKey: 'latest', peerPrompts: ['codex'] });
+    assert.deepEqual(net.meetings.map((m) => m.apps.map((a) => net.apps[a].name)), [['Antigravity', 'Claude Code', 'Codex']]);
+    assert.deepEqual(net.prompts.map((p) => p.text), [null, CODEX_SAYS, ANTIGRAVITY_SAYS]);
+  } finally {
+    service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
