@@ -64,3 +64,11 @@ test('the example has a story for every week and project, and the page starts wi
   assert.ok(html.includes(views.all.s.overall));
   for (const n of views.all.n) assert.ok(html.includes(`>${n}</dd>`), n);
 });
+
+test('the sitemap names every page, and the walkthrough shows only real applications', () => {
+  const base = 'https://yazicmert.github.io/Artifacts-Atlas/';
+  const pages = fs.readdirSync(site, { recursive: true }).map(String).filter((f) => path.basename(f) === 'index.html');
+  const expected = pages.map((f) => base + f.split(path.sep).slice(0, -1).map((d) => `${d}/`).join(''));
+  assert.deepEqual([...read(site, 'sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]).sort(), expected.sort());
+  assert.doesNotMatch(read(site, 'demo.js'), /NebulaSketch/, 'an application made up for the sample; the owner had it removed');
+});

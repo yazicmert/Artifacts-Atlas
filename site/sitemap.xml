@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://yazicmert.github.io/Artifacts-Atlas/</loc></url>
+  <url><loc>https://yazicmert.github.io/Artifacts-Atlas/wrapped/</loc></url>
   <url><loc>https://yazicmert.github.io/Artifacts-Atlas/permissions/</loc></url>
   <url><loc>https://yazicmert.github.io/Artifacts-Atlas/permissions/home-folder-scan/</loc></url>
   <url><loc>https://yazicmert.github.io/Artifacts-Atlas/permissions/full-disk-access/</loc></url>

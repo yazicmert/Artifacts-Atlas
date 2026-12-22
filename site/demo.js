@@ -101,7 +101,7 @@
     { text: 'Still slow on large indexes. Keep the SIMD path but add a scalar fallback for older CPUs.', meta: '2 changed', changed: [0, 6], read: [], calls: '2 tool calls', path: [['Changed', [0, 6]]] }
   ];
 
-  const SAMPLE_APPS = [['Claude Code', 'logo:claudecode'], ['Cursor', 'logo:cursor'], ['Codex CLI', 'logo:codex'], ['NebulaSketch', 'app']];
+  const SAMPLE_APPS = [['Claude Code', 'logo:claudecode'], ['Cursor', 'logo:cursor'], ['Codex CLI', 'logo:codex'], ['VS Code', 'logo:visualstudiocode']];
   // The Claude Code mark as path data, for the app's mark inside the map
   const APP_LOGO_PATH = 'M21 10.5h3v3h-3v3h-1.5v3H18v-3h-1.5v3H15v-3H9v3H7.5v-3H6v3H4.5v-3H3v-3H0v-3h3v-6h18Zm-15 0h1.5v-3H6Zm10.5 0H18v-3h-1.5z';
   // Artifact Atlas's own mark, on the 64-unit tile of favicon.svg and the Mac app's icon
@@ -1094,7 +1094,7 @@
     desktop.append(finder, tile);
     const dock = document.getElementById('mac-dock');
     if (dock) {
-      [['folder', ''], ['logo:claudecode', ''], ['logo:cursor', ''], ['logo:codex', ''], ['atlas', 'running']].forEach(([name, cls]) => dock.append(h('span', 'dock-item ' + cls, appTile(name, 20))));
+      [['folder', ''], ['logo:claudecode', ''], ['logo:cursor', ''], ['logo:codex', ''], ['logo:visualstudiocode', ''], ['atlas', 'running']].forEach(([name, cls]) => dock.append(h('span', 'dock-item ' + cls, appTile(name, 20))));
     }
     const clock = document.getElementById('mac-clock');
     if (clock) {
