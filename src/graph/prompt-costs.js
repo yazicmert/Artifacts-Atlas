@@ -161,6 +161,7 @@ export function sessionLeftoverIds(state, sessionId, costs) {
       if (
         art.quarantined ||
         art.workspaceId ||
+        (art.peers || []).length > 0 ||
         (art.sessionIds || []).length !== 1 ||
         art.sessionIds[0] !== sessionId ||
         art.cleanupClassification === RiskCategory.PROTECTED

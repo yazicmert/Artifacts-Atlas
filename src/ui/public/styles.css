@@ -573,6 +573,53 @@ button {
   align-items: center;
   gap: 12px;
 }
+/* Insights: a project several AI apps worked in, opened for its parts */
+.shared-projects {
+  margin: 12px 0;
+}
+.shared-project {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.shared-project summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+.shared-project-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shared-project-name::before {
+  content: '▸';
+  display: inline-block;
+  width: 16px;
+  color: var(--ink-3);
+}
+.shared-project[open] .shared-project-name::before {
+  content: '▾';
+}
+/* The parts below the bar name its colours */
+.shared-project .viz-legend {
+  display: none;
+}
+.shared-project > .insight-quiet {
+  margin: 4px 0 8px;
+}
+.shared-project .viz-segbar {
+  margin-bottom: 8px;
+}
+.shared-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.shared-project-name .mono {
+  color: var(--ink-3);
+  font-size: 11px;
+}
 /* The icon an installed AI extension carries, next to its name */
 .extension-icon {
   flex: none;

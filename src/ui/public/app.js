@@ -1504,6 +1504,7 @@ function transitionToExplorerView() {
 
   renderScanNoticesBanner(state);
   renderExtensionHomesOffer(state);
+  renderPeerAppsOffer(state);
   uiState.sessionLabels = null;
   runScanSearch();
   // VS Code's own kinds of files say little about its AI: its map opens by extension
@@ -1585,6 +1586,62 @@ async function changeExtensionHomes(change) {
   }
 }
 
+/* After a scan of a coding app: other ones with session records here. With them a project they
+   share is counted once and told apart by who wrote what (src/graph/peer-links.js). */
+function renderPeerAppsOffer(state) {
+  const box = document.getElementById('peer-apps-offer');
+  const offered = (state.peerApps || []).filter((p) => p.offer);
+  box.classList.toggle('hidden', offered.length === 0);
+  if (!offered.length) {
+    box.innerHTML = '';
+    return;
+  }
+  const one = offered.length === 1;
+  const app = state.application.name;
+  box.innerHTML = `
+    <div class="offer-text">
+      <strong>${one ? `${escapeHtml(offered[0].name)} also works on ${escapeHtml(deviceName())}` : `Other AI apps also work on ${escapeHtml(deviceName())}`}</strong>
+      <span>In projects you use ${one ? 'both' : 'several'} in, this scan knows only what ${escapeHtml(app)} wrote. Read ${one ? 'its' : 'their'} session records too to see who wrote what, and to keep files an open session is using. Only file paths and times are kept, never a prompt.</span>
+    </div>
+    <div class="offer-choices">
+      ${offered.map((p) => `<label class="offer-choice" title="${escapeHtml(p.folder)}"><input type="checkbox" value="${escapeHtml(p.key)}" checked /><span>${escapeHtml(p.name)}</span><span class="mono">${escapeHtml(shortPath(p.folder))}</span></label>`).join('')}
+    </div>
+    <div class="offer-actions">
+      <button type="button" class="primary-btn" data-offer="add">Add and Scan Again</button>
+      <button type="button" class="link-btn" data-offer="later">Not Now</button>
+    </div>`;
+  const add = box.querySelector('[data-offer="add"]');
+  const inputs = [...box.querySelectorAll('input')];
+  const picked = () => inputs.filter((i) => i.checked).map((i) => i.value);
+  for (const input of inputs) input.addEventListener('change', () => (add.disabled = picked().length === 0));
+  add.addEventListener('click', () => {
+    const include = picked();
+    changePeerApps({ include, decline: offered.map((p) => p.key).filter((key) => !include.includes(key)) });
+  });
+  box.querySelector('[data-offer="later"]').addEventListener('click', async () => {
+    try {
+      const res = await apiRequest('/api/peer-apps', 'POST', { decline: offered.map((p) => p.key) });
+      uiState.activeState.peerApps = res.peerApps;
+      renderPeerAppsOffer(uiState.activeState);
+      showToast('You can add them later under Insights → Shared projects.');
+    } catch (err) {
+      showToast(`Could not save that: ${err.message}`);
+    }
+  });
+}
+
+/* Reads another app's session records with this app's scans, or no longer, and scans again */
+async function changePeerApps(change) {
+  const bundlePath = uiState.activeState?.application?.bundlePath;
+  if (!bundlePath) return;
+  try {
+    await apiRequest('/api/peer-apps', 'POST', change);
+    await requestScan({ bundlePath });
+  } catch (err) {
+    showToast(`Could not change the scan: ${err.message}`);
+  }
+}
+
 function renderScanNoticesBanner(state) {
   const banner = document.getElementById('scan-notices-banner');
   const notices = [];
@@ -1600,6 +1657,8 @@ function renderScanNoticesBanner(state) {
   }
   const addedHomes = (state.extensionHomes || []).filter((h) => h.included);
   if (addedHomes.length) notices.push(`Also read, as you chose: ${addedHomes.map((h) => `${shortPath(h.folder)} (${h.name})`).join(', ')}.`);
+  const unread = (state.peerApps || []).filter((p) => p.failed).map((p) => p.name);
+  if (unread.length) notices.push(`The session records of ${unread.join(' and ')} could not be read, so what ${unread.length === 1 ? 'it' : 'they'} wrote in your projects is not told apart in this scan.`);
   if (state.application && (state.application.unreadableContainers || []).length > 0) {
     const folders = state.application.unreadableContainers;
     notices.push(
@@ -3421,7 +3480,7 @@ function pastLimitCardHtml(scan) {
 async function renderInsightsView() {
   const body = document.getElementById('insights-body');
   if (!body || !uiState.activeState?.scan) return;
-  const [leftovers, copies, unused, suggestions, shared, reviewGroups, extensions, space] = await Promise.all([
+  const [leftovers, copies, unused, suggestions, shared, reviewGroups, extensions, space, projects] = await Promise.all([
     apiRequest('/api/project-leftovers', 'GET').then((r) => r.leftovers).catch(() => null),
     apiRequest('/api/insights/copies', 'GET').then((r) => r.copies).catch(() => null),
     // A preview: it never replaces a confirmation that is open
@@ -3430,13 +3489,15 @@ async function renderInsightsView() {
     apiRequest('/api/insights/shared-caches', 'GET').then((r) => r.shared).catch(() => null),
     apiRequest('/api/review-groups', 'GET').then((r) => r.review).catch(() => null),
     apiRequest('/api/insights/extensions', 'GET').then((r) => r.extensions).catch(() => null),
-    apiRequest('/api/insights/space', 'GET').then((r) => r.space).catch(() => null)
+    apiRequest('/api/insights/space', 'GET').then((r) => r.space).catch(() => null),
+    apiRequest('/api/insights/shared-projects', 'GET').then((r) => r.shared).catch(() => null)
   ]);
   uiState.suggestions = suggestions;
   uiState.reviewGroups = reviewGroups;
   const cards = [
     spaceCardHtml(space),
     extensionsCardHtml(extensions),
+    sharedProjectsCardHtml(projects),
     suggestionsCardHtml(suggestions),
     reviewGroupsCardHtml(reviewGroups),
     unusedCardHtml(unused),
@@ -3462,6 +3523,7 @@ const WRAPPED_STATUS_LABELS = {
   kept: 'as left',
   reworked: 'rewritten in a later request',
   'rewritten-later': 'rewritten in a later session',
+  'rewritten-by-other-app': 'rewritten later by another app',
   'changed-in-session': 'changed while the session ran',
   'changed-in-other-session': 'changed during another session',
   'changed-outside': 'changed outside sessions',
@@ -3723,6 +3785,7 @@ function wrappedStoryVizHtml(item, w) {
         [
           { name: 'Still as last left', value: n.filesKept, slot: 3 },
           { name: 'Rewritten in a later session', value: n.filesRewrittenLater, slot: 1 },
+          { name: 'Rewritten by another app', value: n.filesRewrittenByOtherApp || 0, slot: 6 },
           { name: 'Changed while a session ran', value: (n.filesChangedInSession || 0) + (n.filesChangedInOtherSession || 0), slot: 5 },
           { name: 'Changed outside sessions', value: n.filesChangedOutside, slot: 4 },
           { name: 'Changed later', value: n.filesChangedLater - (n.filesChangedInSession || 0) - (n.filesChangedInOtherSession || 0) - (n.filesChangedOutside || 0), slot: 4 },
@@ -3988,7 +4051,7 @@ function wrappedAllNumbersHtml(w) {
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session, ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
 }
 
 function wrappedStepHtml(step) {
@@ -4147,7 +4210,7 @@ function segmentedBarHtml(parts, { label, unit }) {
       const share = p.value / total;
       const slot = p.other ? 'other' : String(p.slot ?? i + 1);
       const pct = `${Math.round(share * 100)}%`;
-      const tip = `${p.name}: ${formatCount(p.value)} ${unit} · ${pct}${p.other ? ` · ${p.names.slice(0, 8).join(', ')}${p.names.length > 8 ? '…' : ''}` : ''}`;
+      const tip = `${p.name}: ${p.figure ?? `${formatCount(p.value)} ${unit}`} · ${pct}${p.other ? ` · ${p.names.slice(0, 8).join(', ')}${p.names.length > 8 ? '…' : ''}` : ''}`;
       return `<span class="viz-seg viz-s-${slot}" style="flex-grow:${p.value}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${share >= 0.07 ? `<span class="viz-seg-label">${pct}</span>` : ''}</span>`;
     })
     .join('');
@@ -4765,6 +4828,65 @@ function extensionsCardHtml(x) {
   );
 }
 
+/* Projects this app shares with other AI apps the user added: each file once, by who wrote it
+   (src/graph/peer-links.js). A file several wrote is not split: whose bytes are whose is not recorded. */
+function sharedProjectsCardHtml(x) {
+  const state = uiState.activeState;
+  const known = state?.peerApps || [];
+  const app = state?.application?.name || 'This app';
+  const missing = state?.isDemoEnvironment ? [] : known.filter((p) => !p.included);
+  const read = state?.isDemoEnvironment ? [] : known.filter((p) => p.included);
+  const addButtons = missing.map((p) => `<button class="secondary-btn" type="button" data-peer-app="${escapeHtml(p.key)}" data-add="1">Add ${escapeHtml(p.name)}</button>`).join('');
+  const leaveButtons = read.map((p) => `<button class="link-btn" type="button" data-peer-app="${escapeHtml(p.key)}">Stop Reading ${escapeHtml(p.name)}</button>`).join('');
+  const actions = addButtons || leaveButtons ? `<div class="settings-actions">${addButtons}${leaveButtons}</div>` : '';
+  if (!x) {
+    if (!missing.length || !state?.workspaces?.length) return '';
+    const names = missing.map((p) => p.name).join(' and ');
+    return insightCard('Shared projects', `<p class="insight-quiet">Which files in your projects ${escapeHtml(names)} wrote is not known to this scan. Add ${missing.length === 1 ? 'it' : 'them'} to tell apart projects you use with ${escapeHtml(app)} too. Only file paths and times are kept from the session records, never a prompt.</p>${actions}`, { wide: true });
+  }
+  const others = x.apps.map((a) => a.name).join(' and ');
+  if (!x.projects.length) {
+    return insightCard('Shared projects', `<p class="insight-quiet">No project that both ${escapeHtml(app)} and ${escapeHtml(x.apps.map((a) => a.name).join(' or '))} worked in was found.</p>${actions}`, { wide: true });
+  }
+  // One colour per app in every row, whatever is missing from it
+  const partsOf = (r) =>
+    [
+      { name: `Only ${app}`, slot: 1, ...r.own },
+      ...x.apps.map((a, i) => ({ name: `Only ${a.name}`, slot: [2, 5][i] || 6, ...r.peers[a.key] })),
+      { name: x.apps.length > 1 ? 'More than one of them' : 'Both', slot: 3, ...r.several },
+      ...(r.none ? [{ name: 'No record of either', slot: 'other', ...r.none }] : [])
+    ].map((p) => (p.name === 'No record of either' && x.apps.length > 1 ? { ...p, name: 'No record of any' } : p));
+  const bar = (r, label) => segmentedBarHtml(partsOf(r).filter((p) => p.bytes > 0).map((p) => ({ name: p.name, slot: p.slot, value: p.bytes, figure: formatBytes(p.bytes) })), { label, unit: '' });
+  const table = (r) =>
+    partsOf(r)
+      .filter((p) => p.count > 0)
+      .map((p) => `<div class="insight-row"><span class="shared-part"><span class="viz-swatch viz-s-${p.slot}"></span>${escapeHtml(p.name)}</span><span class="insight-num">${formatBytes(p.bytes)} <span class="insight-quiet">${pluralize(p.count, 'file')}</span></span></div>`)
+      .join('');
+  const rows = x.projects
+    .slice(0, 12)
+    .map((r) => {
+      const sessions = [`${pluralize(r.sessions, 'session')} of ${app}`, ...x.apps.map((a) => `${r.peerSessions[a.key].toLocaleString('en-US')} of ${a.name}`)].join(', ');
+      return `<details class="shared-project"${x.projects.length === 1 ? ' open' : ''}><summary><span class="shared-project-name"><strong>${escapeHtml(r.name)}</strong> <span class="mono">${escapeHtml(shortPath(r.path))}</span></span><span class="insight-num">${formatBytes(r.bytes)}</span></summary>
+        <p class="insight-quiet">${escapeHtml(sessions)}</p>${x.projects.length === 1 ? '' : bar(r, `${r.name} by who wrote it`)}${table(r)}</details>`;
+    })
+    .join('');
+  const notes = [
+    'A file several apps wrote is counted once and not split: whose part is whose is not recorded.',
+    x.everyFile ? 'No record means you, another program, or a command that does not say what it makes.' : 'Only files a session recorded are counted here. To count the rest of these projects, allow whole project folders under Permissions.',
+    x.everyFile && !x.dependencies ? 'Dependency and Git folders are left out, as set under Permissions.' : ''
+  ].filter(Boolean).join(' ');
+  return insightCard(
+    'Shared projects',
+    `<div class="insight-split">
+       <div><div class="insight-figure">${formatBytes(x.bytes)}</div><div class="insight-meta">in ${pluralize(x.projects.length, 'project')} ${escapeHtml(app)} and ${escapeHtml(others)} worked in, each file counted once</div></div>
+       <div>${bar({ own: x.totals.own, peers: x.totals.peers, several: x.totals.several, none: x.totals.none }, 'Shared projects by who wrote the files')}</div>
+     </div>
+     <div class="shared-projects">${rows}</div>${x.projects.length > 12 ? `<p class="insight-quiet">${pluralize(x.projects.length - 12, 'smaller project')} not shown; all are in the total.</p>` : ''}
+     <p class="insight-quiet">${escapeHtml(notes)}</p>${actions}`,
+    { wide: true }
+  );
+}
+
 /* Caches AI tools share with other programs: measured on request, never anyone's leftovers,
    never cleaned up from here. Each row says which tool clears it. */
 function sharedCachesCardHtml(shared) {
@@ -4975,6 +5097,9 @@ function bindInsightsActions(box) {
   );
   box.querySelectorAll('[data-extension-home]').forEach((btn) =>
     btn.addEventListener('click', () => changeExtensionHomes(btn.dataset.add ? { include: [btn.dataset.extensionHome] } : { leaveOut: [btn.dataset.extensionHome] }))
+  );
+  box.querySelectorAll('[data-peer-app]').forEach((btn) =>
+    btn.addEventListener('click', () => changePeerApps(btn.dataset.add ? { include: [btn.dataset.peerApp] } : { leaveOut: [btn.dataset.peerApp] }))
   );
   const setKept = async (groupId, keep) => {
     try {

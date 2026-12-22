@@ -78,7 +78,7 @@ export function whyNotSuggested(a, { cutoff, costs, history, dataFolders }) {
   if (a.cleanupClassification === 'REVIEW' && !remadeByApp(a, root)) return 'not-remade';
   // A link from a command a session ran is not a known origin for cleanup (AGENTS.md rule 3)
   if (a.provenanceConfidence === 'UNKNOWN' || a.provenanceBasis === 'SHELL_OUTPUT') return 'origin';
-  if ((a.sessionIds || []).length > 1) return 'shared';
+  if ((a.sessionIds || []).length > 1 || (a.peers || []).length) return 'shared';
   if ((a.sessionIds || []).some((sid) => costs.sessions[sid]?.possiblyRunning)) return 'running';
   const changed = Date.parse(a.modifiedAt || '');
   if (!Number.isFinite(changed) || changed > cutoff) return 'recent';

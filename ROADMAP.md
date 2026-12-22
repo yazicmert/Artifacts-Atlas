@@ -59,6 +59,7 @@
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.
+- [x] Projects Claude Code, Codex and Cursor share, counted once and told apart by who wrote what, from session records the user adds.
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.
 - [ ] Check each definition against real files (`checked: true`).
 - [ ] Not read yet: Trae, Junie, Amazon Q's command line, AnythingLLM and Cherry Studio (formats not confirmed), Crush and Aider (their sessions are inside each project), Copilot Chat before VS Code 1.99 (in `state.vscdb`), OpenCode's JSON files before 1.2, and the tool calls Cline and Roo Code wrote into the AI's text before they recorded them natively.

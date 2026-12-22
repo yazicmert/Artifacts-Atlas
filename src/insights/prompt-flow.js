@@ -846,6 +846,7 @@ export function groupSteps(turns, alsoTouched = null) {
  * recorded and with the hours each session ran (`history`, writeHistory()):
  *   kept                       its time is the session's last write: as the session left it
  *   rewritten-later            a later session wrote it again (recorded)
+ *   rewritten-by-other-app     another app the user added wrote it later (recorded; peer-links.js)
  *   changed-in-session         saved again while this session still ran, by no write it
  *                              recorded: a command it ran (a formatter, a build), or you
  *   changed-in-other-session   saved again while another session ran, which recorded no write
@@ -868,9 +869,10 @@ export function fileStatus(filePath, lastWriteAt, platformServices, { history = 
   if (!st.isFile()) return 'unknown';
   if (lastWriteAt === null) return 'kept';
   if (history && history.writtenLaterBy(filePath, lastWriteAt + CHANGED_LATER_SLACK_MS, sessionKey)) return 'rewritten-later';
+  if (history && history.otherAppWroteLater(filePath, lastWriteAt + CHANGED_LATER_SLACK_MS)) return 'rewritten-by-other-app';
   if (st.mtimeMs <= lastWriteAt + CHANGED_LATER_SLACK_MS) return 'kept';
   if (!history) return 'changed-later';
-  const running = history.sessionsAt(st.mtimeMs);
+  const running = history.sessionsAt(st.mtimeMs, filePath);
   if (running.includes(sessionKey)) return 'changed-in-session';
   return running.length ? 'changed-in-other-session' : 'changed-outside';
 }
@@ -880,9 +882,10 @@ export const CHANGED_STATUSES = new Set(['changed-later', 'changed-in-session', 
 /**
  * The writes every session of a scan recorded (WRITE / EDIT / PATCH operations with a time)
  * and the hours each ran, for fileStatus(). `operations` and `sessions` are the scan's models:
- * numbers, paths and times only.
+ * numbers, paths and times only. `peers` are other apps the user added (peerWriteHistory()): what
+ * they wrote, and when they ran in the project a file is in.
  */
-export function writeHistory(operations, sessions, { writeTypes = new Set(['WRITE', 'EDIT', 'PATCH']) } = {}) {
+export function writeHistory(operations, sessions, { writeTypes = new Set(['WRITE', 'EDIT', 'PATCH']), peers = [] } = {}) {
   const byPath = new Map();
   for (const op of operations || []) {
     if (!op || !writeTypes.has(op.operationType) || !op.targetPath) continue;
@@ -898,6 +901,12 @@ export function writeHistory(operations, sessions, { writeTypes = new Set(['WRIT
     const to = Date.parse(s.endedAt || s.startedAt || '');
     if (Number.isFinite(from) && Number.isFinite(to)) windows.push({ sessionKey: s.id, from: from - 60000, to: to + CHANGED_LATER_SLACK_MS });
   }
+  for (const s of peers.flatMap((p) => p.sessions)) {
+    const from = Date.parse(s.startedAt || '');
+    const to = Date.parse(s.endedAt || s.startedAt || '');
+    if (s.folder && Number.isFinite(from) && Number.isFinite(to)) windows.push({ sessionKey: `other-app:${s.id}`, folder: s.folder, from: from - 60000, to: to + CHANGED_LATER_SLACK_MS });
+  }
+  const peerTimes = (filePath) => peers.flatMap((p) => p.writeTimes.get(filePath) || []);
   const writesOf = (filePath) => {
     const direct = byPath.get(filePath);
     if (direct) return direct;
@@ -909,10 +918,12 @@ export function writeHistory(operations, sessions, { writeTypes = new Set(['WRIT
   };
   return {
     /** The times any session recorded a write to the file. */
-    writeTimes: (filePath) => writesOf(filePath).map((w) => w.time),
+    writeTimes: (filePath) => [...writesOf(filePath).map((w) => w.time), ...peerTimes(filePath)],
+    otherAppWroteLater: (filePath, after) => peerTimes(filePath).some((time) => time > after),
     writtenLaterBy: (filePath, after, sessionKey) => writesOf(filePath).some((w) => w.sessionKey !== sessionKey && w.time > after),
     sessionsWriting: (filePath) => new Set(writesOf(filePath).map((w) => w.sessionKey)),
-    sessionsAt: (time) => windows.filter((w) => time >= w.from && time <= w.to).map((w) => w.sessionKey)
+    sessionsAt: (time, filePath = '') =>
+      windows.filter((w) => time >= w.from && time <= w.to && (!w.folder || filePath.startsWith(w.folder + path.sep))).map((w) => w.sessionKey)
   };
 }
 
@@ -922,6 +933,7 @@ function countOutcomes(files) {
     filesWritten: files.length,
     filesKept: is('kept'),
     filesRewrittenLater: is('rewritten-later'),
+    filesRewrittenByOtherApp: is('rewritten-by-other-app'),
     filesChangedLater: files.filter((f) => CHANGED_STATUSES.has(f.status)).length,
     filesChangedInSession: is('changed-in-session'),
     filesChangedInOtherSession: is('changed-in-other-session'),

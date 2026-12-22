@@ -97,6 +97,7 @@ export function wrappedStory(w) {
     const otherChange = Math.max(0, (n.filesChangedLater || 0) - inSession - outside);
     const parts = [kept === 0 ? 'none is still as it was last left' : `${count(kept, 'is', 'are')} still as ${kept === 1 ? 'it was' : 'they were'} last left`];
     if (n.filesRewrittenLater) parts.push(`${count(n.filesRewrittenLater, 'was', 'were')} rewritten in a later session`);
+    if (n.filesRewrittenByOtherApp) parts.push(`${count(n.filesRewrittenByOtherApp, 'was', 'were')} rewritten later by another app you added to the scan`);
     if (inSession) parts.push(`${count(inSession, 'was', 'were')} changed while a session ran (by a command it ran, or by you)`);
     if (outside) parts.push(`${count(outside, 'was', 'were')} changed by you or another program while no session ran`);
     if (otherChange) parts.push(`${count(otherChange, 'was', 'were')} changed later`);
@@ -204,6 +205,7 @@ export const WRAPPED_GLOSSARY = Object.freeze([
   { term: 'Stop', text: 'You stopped a reply before it finished.' },
   { term: 'Still as it was last left', text: 'A file whose last save is the last write a session recorded on it. Each file counts once, as the last session that wrote it left it.' },
   { term: 'Rewritten in a later session', text: 'Another session recorded a write to the file after this one.' },
+  { term: 'Rewritten by another app', text: 'Another coding app, whose session records you added to the scan, recorded a write to the file after this one.' },
   { term: 'Changed while a session ran', text: 'The file was saved again, with no write recorded, while a session was running: usually a command it ran (a formatter, a build), or you at the same time.' },
   { term: 'Changed when no session ran', text: 'The file was saved again while no session was running: by you or another program. Only the last save is known, so earlier changes are not seen.' },
   { term: 'Active time', text: 'Time between records, not counting gaps of more than five minutes.' }
