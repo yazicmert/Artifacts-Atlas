@@ -88,10 +88,11 @@ const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep)
  *   `project: {name, path}|null`, `app: {key, name}`, `likely` when its records are recognised
  *   and not verified, `unread` for a stretch of work without its prompt, and `onlyTurns` (a Set)
  *   when only some of its prompts belong here
- * @param {{from?: number|null, to?: number|null, nameOf?: (p: string) => string, statusOf?: (p: string) => string|null, maxPrompts?: number}} options
+ * @param {{from?: number|null, to?: number|null, nameOf?: (p: string) => string, statusOf?: (p: string) => string|null, isHere?: (p: string) => boolean, maxPrompts?: number}} options
+ *   `isHere`: whether what is shown knows everyone who changed this file, so apps can meet in it;
  *   `nameOf` gives the name a file is shown by, `statusOf` whether a changed file is still there
  */
-export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
+export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
   const prompts = [];
   // A file a command only names is taken when it is in the session's project, or when a record
   // names it too: a word that merely looks like a file name stays out
@@ -118,13 +119,14 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
       if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
-      const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null }).get(file);
+      const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [] }).get(file);
       e[l.kind] += 1;
       if (!likely) e.likely = false;
       if (!l.subagent) e.subagent = false;
       if (l.kind === 'changed' && l.lines !== null) e.lines = (e.lines || 0) + l.lines;
       const when = l.kind === 'read' ? 'readAt' : 'changedAt';
       if (l.time !== null && (e[when] === null || l.time < e[when])) e[when] = l.time;
+      if (l.time !== null && l.kind === 'changed') e.times.push(l.time);
     }
     const callsByTurn = new Map();
     for (const c of flow.calls || []) (callsByTurn.get(c.turn) || callsByTurn.set(c.turn, []).get(c.turn)).push(c);
@@ -154,7 +156,23 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   // Where apps meet: the files more than one of them changed, by which ones
   const appsOfFile = new Map();
   for (const p of prompts) for (const [file, e] of p.files) if (e.changed) (appsOfFile.get(file) || appsOfFile.set(file, new Set()).get(file)).add(p.app);
-  const met = new Map([...appsOfFile].filter(([, a]) => a.size > 1));
+  const met = new Map([...appsOfFile].filter(([file, a]) => a.size > 1 && isHere(file)));
+  // One prompt can change a file, see another app change it, and change it again. For the files
+  // apps meet in: each prompt's turns with the file, [first, last] change, which no change of
+  // another app's falls into
+  for (const file of met.keys()) {
+    const timesOf = (p, e) => (!e?.changed ? [] : e.times.length ? e.times : p.timed ? [p.time] : []);
+    const all = prompts.flatMap((p, i) => timesOf(p, p.files.get(file)).map((at) => ({ i, at, app: p.app }))).sort((a, b) => a.at - b.at || a.i - b.i);
+    const open = new Map();
+    let app = null;
+    for (const c of all) {
+      if (c.app !== app) open.clear();
+      app = c.app;
+      const e = prompts[c.i].files.get(file);
+      if (!open.has(c.i)) open.set(c.i, (e.turns ||= [])[e.turns.push([c.at, c.at]) - 1]);
+      open.get(c.i)[1] = c.at;
+    }
+  }
   const hubs = new Set([...changedBy].filter(([, n]) => n >= HUB_MIN_PROMPTS && n >= changing * HUB_MIN_SHARE).map(([f]) => f));
 
   // From one prompt to a later one: it changed again, or looked at, what the earlier one left.
@@ -239,7 +257,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         unread: p.unread,
         timed: p.timed,
         text: p.unread ? null : promptExcerpt(p.text, EXCERPT_CHARS),
-        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at })),
+        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.turns ? { turns: e.turns } : {}) })),
         tried: [...triedBy(p)].map(([file, n]) => ({ file: indexOf(file), n })),
         work: works.get(p.work).length > 1 ? workIds.get(p.work) : null,
         correction: p.correction,

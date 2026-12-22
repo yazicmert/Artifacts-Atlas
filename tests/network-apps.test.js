@@ -252,23 +252,68 @@ test('a project that holds another: work in the inner one is told there, never w
   const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
   const stops = async (state, folder, peerPrompts) => {
     const net = await service.promptNetwork({ projectKey: state.workspaces.find((w) => w.canonicalPath === folder).id, peerPrompts });
-    return [...new Set(projectStory(net).scenes.map((s) => net.apps[s.app].name))];
+    return projectStory(net).scenes.map((s) => net.apps[s.app].name);
   };
   try {
+    const everyone = ['Claude Code', 'Codex', 'Antigravity'];
     for (const [name, inHome] of [
       [path.join(home, 'notes.md'), []],
-      // A file its session here changed too is a meeting here as well
-      [path.join(project, 'cart.js'), ['Codex', 'Antigravity', 'Claude Code']]
+      // A file its session here changed too is a meeting here as well, told from its beginning
+      [path.join(project, 'cart.js'), [...everyone, 'Claude Code']]
     ]) {
       fs.writeFileSync(record, lines(name));
       const state = await service.scanAndAnalyze({ bundlePath: 'atlas-known:claude', peerApps: ['codex', 'antigravity'] });
       for (const prompts of [[], ['antigravity'], ['codex', 'antigravity']]) {
         assert.deepEqual(await stops(state, home, prompts), inHome, `${path.basename(name)}, prompts of ${prompts}`);
-        assert.deepEqual(await stops(state, project, prompts), ['Claude Code', 'Codex', 'Antigravity']);
+        // Also what its session started in the home folder did in the project
+        assert.deepEqual(await stops(state, project, prompts), inHome.length ? inHome : everyone);
       }
       const rows = sharedProjects(state).projects;
       assert.deepEqual(rows.filter((r) => r.path === home).map((r) => r.peerSessions), [], 'their sessions are the inner project’s');
     }
+  } finally {
+    service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('apps at work at the same time: a prompt is told in parts, and who took over from whom holds', () => {
+  const net = buildPromptNetwork([
+    // Asked first, and changed page.js again after Codex had
+    flow('Claude Code', 'a', [[0, 'long', [['cart.js', 1], ['page.js', 2], ['page.js', 50]]]]),
+    flow('Codex', 'b', [[10, 'short', [['page.js', 20], ['page.js', 25]]]])
+  ]);
+  const { scenes, files } = projectStory(net);
+  const names = (list) => list.map((f) => net.files[f].name);
+  assert.deepEqual(scenes.map((s) => [net.apps[s.app].name, names(s.files), s.took.map((t) => net.apps[t.app].name), s.gap && s.gap / MIN]), [
+    ['Claude Code', ['page.js'], [], null],
+    ['Codex', ['page.js'], ['Claude Code'], 18],
+    ['Claude Code', ['page.js'], ['Codex'], 25]
+  ]);
+  assert.match(sceneNote(net, scenes[2]), /still the prompt from before/);
+  assert.equal(files[0].passes, 2);
+  const story = fileStory(net, idOf(net, 'page.js'));
+  assert.deepEqual(story.chapters.map((c) => [net.apps[c.app].name, c.entries.length]), [['Claude Code', 1], ['Codex', 1], ['Claude Code', 1]]);
+  assert.match(storyNote(net, story.chapters[2].entries[0]), /still the same prompt/);
+});
+
+test('without its prompts, a file an app wrote twice in one stretch keeps both times', () => {
+  const op = (m) => ({ sessionId: 's', operationType: 'EDIT', targetPath: '/w/a', timestamp: new Date(T0 + m * MIN).toISOString() });
+  assert.deepEqual(stretchesOf([op(0), op(20)]).map((s) => s.files.map((f) => f.times.map((t) => (t - T0) / MIN))), [[[0, 20]]]);
+});
+
+test('one file written two ways is one file: accents, case, a link to the folder, a worktree', async () => {
+  const { root, home, project } = madeHome();
+  const link = path.join(home, 'p');
+  fs.symlinkSync(path.join(home, 'Projects'), link, 'junction');
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+  try {
+    const keyOf = service.fileKeys();
+    const key = keyOf(path.join(project, 'cart.js'));
+    for (const other of [path.join(link, 'shop', 'cart.js'), path.join(project, 'CART.js'), path.join(project, '.claude', 'worktrees', 'try', 'cart.js')]) assert.equal(keyOf(other), key, other);
+    assert.equal(keyOf(path.join(link, 'shop', 'gone', 'x.js')), keyOf(path.join(project, 'gone', 'x.js')), 'also where nothing is any more');
+    assert.equal(keyOf(path.join(project, '\u00d6dev', 'a.js')), keyOf(path.join(project, 'O\u0308dev', 'a.js')));
+    assert.notEqual(keyOf(path.join(project, 'cart.ts')), key);
   } finally {
     service.sqliteStore.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
