@@ -97,6 +97,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
+const PLAIN_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -211,7 +212,8 @@ export function createAtlasServer(options = {}) {
             ? {
                 version: raw.pendingUpdate.version,
                 stagingDir: raw.pendingUpdate.stagingDir,
-                ...(typeof raw.pendingUpdate.relocatedFrom === 'string' ? { relocatedFrom: raw.pendingUpdate.relocatedFrom } : {})
+                ...(typeof raw.pendingUpdate.relocatedFrom === 'string' ? { relocatedFrom: raw.pendingUpdate.relocatedFrom } : {}),
+                ...(typeof raw.pendingUpdate.from === 'string' ? { from: raw.pendingUpdate.from } : {})
               }
             : null,
         scanPermissionsReviewedAt:
@@ -367,14 +369,18 @@ export function createAtlasServer(options = {}) {
   // An update that installed this copy somewhere else (from the disk image into Applications):
   // the Dock icon the user opened it from still names the old copy. Reported once.
   let relocatedFrom = null;
+  // The first start after an update: the window opens on the finished wall (update-wall.js), once
+  let justUpdated = null;
   if (settings.pendingUpdate) {
     if (settings.pendingUpdate.version !== appVersion) {
       lastFailure = {
         version: settings.pendingUpdate.version,
         detail: readSwapFailure(settings.pendingUpdate.stagingDir) || 'the app was reopened before the new version was in place'
       };
-    } else if (settings.pendingUpdate.relocatedFrom && settings.pendingUpdate.relocatedFrom !== appBundlePath) {
-      relocatedFrom = settings.pendingUpdate.relocatedFrom;
+    } else {
+      const { from, relocatedFrom: movedFrom } = settings.pendingUpdate;
+      justUpdated = { version: appVersion, from: PLAIN_VERSION.test(from || '') ? from : null };
+      if (movedFrom && movedFrom !== appBundlePath) relocatedFrom = movedFrom;
     }
     settings.pendingUpdate = null;
     try {
@@ -434,6 +440,7 @@ export function createAtlasServer(options = {}) {
       // The helper waits for the app (this backend's parent) to quit, swaps it and reopens it
       settings.pendingUpdate = {
         version: status.latestVersion,
+        from: appVersion,
         stagingDir,
         ...(possible.relocates && !isWindowsUpdate ? { relocatedFrom: appBundlePath } : {})
       };
@@ -1528,7 +1535,7 @@ export function createAtlasServer(options = {}) {
       }
 
       // Scan scope: what a scan may count beyond the application's own folders. Asked before
-      // the first real scan and changeable in the Permissions window at any time.
+      // the first real scan and changeable under Settings → Permissions at any time.
       if (url.pathname === '/api/permissions/scan-scope' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const key = SCAN_SCOPE_PERMISSIONS[body.id];
@@ -2264,10 +2271,18 @@ export function createAtlasServer(options = {}) {
         if (relPath === '/index.html') {
           headers['Set-Cookie'] = `atlas_token=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`;
           const rawHtml = fs.readFileSync(filePath, 'utf8');
-          const injectedHtml = rawHtml.replace(
+          let injectedHtml = rawHtml.replace(
             '</head>',
             `  <meta name="atlas-api-token" content="${sessionToken}" />\n</head>`
           );
+          if (justUpdated && PLAIN_VERSION.test(justUpdated.version)) {
+            // Marked in the page itself, so the app does not show for a moment before the wall
+            injectedHtml = injectedHtml.replace(
+              '<html lang="en">',
+              `<html lang="en" class="is-opening" data-updated-to="${justUpdated.version}" data-updated-from="${justUpdated.from || ''}">`
+            );
+          }
+          justUpdated = null;
           res.writeHead(200, headers);
           res.end(injectedHtml);
           return;

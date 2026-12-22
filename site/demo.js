@@ -290,13 +290,11 @@
   const notInPreview = (what) => () => toast(`${what} is in the app. This preview only has the sample.`);
 
   const chooseAnother = button('demo-link optional', 'Choose Another App', notInPreview('Choosing another app'));
-  const permissions = h('a', 'demo-link', 'Permissions');
-  permissions.href = 'permissions/';
   const mark = h('span', 'demo-mark');
   mark.innerHTML = ATLAS_MARK;
   const titlebar = h('div', 'demo-titlebar',
     h('div', 'demo-title-group', mark, h('strong', null, 'Artifact Atlas'), h('span', 'demo-muted', 'Sample data')),
-    h('div', 'demo-links', chooseAnother, permissions, button('demo-link', 'Settings', notInPreview('Settings')), button('demo-link', 'Help', notInPreview('Help'))));
+    h('div', 'demo-links', chooseAnother, button('demo-link', 'Settings', notInPreview('Settings'))));
 
   const totals = h('span', 'demo-muted', countAndSize(files));
   const VIEWS = [['map', 'Map'], ['sizes', 'Sizes'], ['insights', 'Insights'], ['wrapped', 'Wrapped'], ['network', 'Network'], ['quarantine', 'Quarantine']];

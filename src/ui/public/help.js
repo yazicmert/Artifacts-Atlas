@@ -46,7 +46,7 @@ function answersHtml({ windows, device, waits }) {
       'An app or some files are missing',
       `Choose App lists the AI apps found on ${device}; one that is not there can be chosen by its path.`,
       'Project, dependency and Git folders are counted only when you allow them under Permissions.',
-      windows ? 'Claude Code and Codex inside Linux (WSL) are read once you add your Linux home under Other Apps.' : 'Folders macOS protects need Full Disk Access; Permissions shows whether it is on.'
+      windows ? 'Claude Code and Codex inside Linux (WSL) are read once you add your Linux home under Other Apps.' : 'Folders macOS protects need Full Disk Access; the Permissions section shows whether it is on.'
     ),
     answer(
       'What the four labels mean',

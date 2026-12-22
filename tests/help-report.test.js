@@ -219,3 +219,14 @@ test('The report goes to the browser and is kept nowhere', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Help and Permissions have one place each: a section of Settings', () => {
+  const read = (f) => fs.readFileSync(new URL(`../src/ui/public/${f}`, import.meta.url), 'utf8');
+  const html = read('index.html');
+  const top = html.slice(html.indexOf('class="window-actions"'), html.indexOf('</header>'));
+  assert.deepEqual([...top.matchAll(/<button id="([\w-]+)"/g)].map((m) => m[1]), ['update-available-btn', 'back-to-dropzone-btn', 'settings-btn']);
+  const tabs = read('app.js').match(/const SETTINGS_TABS = \[([\s\S]*?)\];/)[1];
+  assert.deepEqual([...tabs.matchAll(/id: '(\w+)'/g)].map((m) => m[1]), ['general', 'permissions', 'cleanup', 'apps', 'help']);
+  // The questions before a scan are the same content, not a copy that could say something else
+  assert.equal(html.match(/id="permissions-content"/g).length, 1);
+});

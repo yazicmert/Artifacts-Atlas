@@ -1,6 +1,7 @@
 import { placeMarks, shortLabel } from '/map-layout.js';
 import { createPromptNetworkView } from '/prompt-network.js';
 import { helpPanelHtml, wireHelpPanel } from '/help.js';
+import { finishWall, startWall } from '/update-wall.js';
 
 const uiState = {
   bootstrap: null,
@@ -336,7 +337,7 @@ async function initApp() {
   }
 
   // Permissions are asked when a scan of a real application starts (see requestScan), and
-  // can be changed afterwards in the Permissions window.
+  // can be changed afterwards under Settings → Permissions.
   uiState.ready = loadBootstrap().then(syncShellMenu);
   await uiState.ready;
 }
@@ -413,20 +414,24 @@ async function openSystemTarget(target) {
   }
 }
 
-/* The Permissions window has two uses. Opened from the title bar it shows and changes the
-   permissions. Opened by a scan ("pre-scan") it asks the same questions before anything on
-   the real disk is read, and its main button starts the scan. */
-function renderPermissionsModal(payload) {
+/* The permissions are shown in two places, with one and the same content: Settings →
+   Permissions shows and changes them; a scan ("pre-scan") asks them in a window of its own
+   before anything on the real disk is read, and that window's main button starts the scan. */
+function placePermissions(where) {
+  document.getElementById(where).appendChild(document.getElementById('permissions-content'));
+}
+
+const permissionsShown = () => document.getElementById('permissions-content').getClientRects().length > 0;
+
+function renderPermissions(payload) {
   const granted = homeScanGranted(payload.permissions);
   const isLive = payload.mode === 'live';
   const pending = uiState.pendingScan;
   const where = payload.platform === 'win32' ? 'this PC' : 'this Mac';
 
-  document.getElementById('permissions-modal-title').textContent = pending
-    ? `Before scanning ${pending.label}`
-    : 'Permissions';
+  if (pending) document.getElementById('permissions-modal-title').textContent = `Before scanning ${pending.label}`;
   document.getElementById('permissions-intro').textContent = pending
-    ? `Choose what this scan may read. Nothing about your files leaves ${where}. You can change these later under Permissions.`
+    ? `Choose what this scan may read. Nothing about your files leaves ${where}. You can change these later in Settings, under Permissions.`
     : !payload.canSwitchMode
       ? `The home folder is fixed by the command line to ${payload.liveHomeDir}.`
       : isLive
@@ -457,13 +462,8 @@ function renderPermissionsModal(payload) {
 
   const done = document.getElementById('done-permissions-modal-btn');
   if (pending) {
-    done.textContent = 'Scan';
     done.disabled = !granted && payload.canSwitchMode;
     done.title = done.disabled ? 'Allow the home folder scan first' : '';
-  } else {
-    done.textContent = granted || !payload.canSwitchMode ? 'Done' : 'Use Sample Data';
-    done.disabled = false;
-    done.title = '';
   }
 }
 
@@ -644,25 +644,39 @@ function renderPermissionCard(perm, payload) {
   return card;
 }
 
-async function openPermissionsModal() {
+async function loadPermissions() {
   try {
     const payload = await apiRequest('/api/permissions');
     rememberPermissionStatus(payload);
-    renderPermissionsModal(payload);
+    renderPermissions(payload);
     renderReopenHints(Boolean(uiState.settingsOpenedAt) && uiState.fullDiskAccess !== 'GRANTED');
-    document.getElementById('permissions-modal').classList.remove('hidden');
+    return true;
   } catch (err) {
     showToast(`Could not load permissions: ${err.message}`);
+    return false;
   }
+}
+
+/** The questions a scan asks before it starts (uiState.pendingScan). */
+async function askBeforeScan() {
+  placePermissions('permissions-modal-body');
+  if (await loadPermissions()) document.getElementById('permissions-modal').classList.remove('hidden');
+}
+
+/** Settings → Permissions. */
+function openPermissions() {
+  uiState.pendingScan = null;
+  uiState.settingsTab = 'permissions';
+  openSettingsModal();
 }
 
 /* =========================================================================
    Full Disk Access turned on in System Settings: noticed without being asked
    ========================================================================= */
 
-// While the Permissions window or a scan waiting on folders is open, the window looks again
+// While the permissions are shown or a scan waits on folders, the window looks again
 // when it is back in front and every few seconds. Turning Full Disk Access on updates the
-// Permissions window and lets a waiting scan try those folders again. Looking is listing one
+// permissions shown and lets a waiting scan try those folders again. Looking is listing one
 // folder (probeFullDiskAccess); it never makes macOS ask anything.
 const PERMISSION_WATCH_MS = 3000;
 
@@ -683,7 +697,7 @@ function noteSettingsOpened(permissionId) {
 
 function permissionWatchActive() {
   const visible = (id) => !document.getElementById(id)?.classList.contains('hidden');
-  return visible('permissions-modal') || (visible('scan-permission-modal') && uiState.scanPermissionMac);
+  return permissionsShown() || (visible('scan-permission-modal') && uiState.scanPermissionMac);
 }
 
 async function checkPermissionsAgain({ returned = false } = {}) {
@@ -694,12 +708,11 @@ async function checkPermissionsAgain({ returned = false } = {}) {
     const before = uiState.fullDiskAccess;
     rememberPermissionStatus(payload);
     const now = uiState.fullDiskAccess;
-    const permissionsOpen = !document.getElementById('permissions-modal').classList.contains('hidden');
     if (now === 'GRANTED' && before && before !== 'GRANTED') {
       uiState.settingsOpenedAt = null;
       uiState.fdaJustGranted = true;
       renderReopenHints();
-      if (permissionsOpen) renderPermissionsModal(payload);
+      if (permissionsShown()) renderPermissions(payload);
       if (uiState.scanPermissionId && uiState.scanPermissionMac) {
         showToast('Full Disk Access is on. Reading those folders again.', 6000);
         answerScanPermission('retry');
@@ -790,7 +803,8 @@ async function setHomeScanConsent(granted) {
       // The sample project folder belongs to the sample data, not to a real scan
       if (sampleFolder && pending.workspacePath === sampleFolder) pending.workspacePath = '';
     }
-    renderPermissionsModal(payload);
+    renderPermissions(payload);
+    showSettingsFacts();
     if (!pending) {
       showToast(granted ? 'Ready. Choose an app to see what it left behind.' : 'Back to sample data.');
     }
@@ -803,7 +817,7 @@ async function setScanScope(id, granted) {
   try {
     const payload = await apiRequest('/api/permissions/scan-scope', 'POST', { id, granted });
     if (uiState.bootstrap) uiState.bootstrap.scanScope = payload.scanScope;
-    renderPermissionsModal(payload);
+    renderPermissions(payload);
     if (!uiState.pendingScan && uiState.activeState && !uiState.activeState.isDemoEnvironment) {
       showToast('Saved. Scan again to see the change.');
     }
@@ -838,7 +852,7 @@ async function requestScan({ bundlePath = null, workspacePath = null }) {
       label: bundlePath ? appNameFromPath(bundlePath) : baseName(workspacePath) || 'this folder'
     };
     document.getElementById('app-picker-modal').classList.add('hidden');
-    await openPermissionsModal();
+    await askBeforeScan();
     return;
   }
   await executeScan({ bundlePath, workspacePath });
@@ -897,16 +911,9 @@ function resetToEmptyWorkspace() {
 function bindPermissionsEvents() {
   const close = closePermissionsModal;
   bindPermissionWatch();
-  document.getElementById('permissions-btn').addEventListener('click', () => {
-    uiState.pendingScan = null;
-    openPermissionsModal();
-  });
   document.getElementById('close-permissions-modal-btn').addEventListener('click', close);
-  document.getElementById('done-permissions-modal-btn').addEventListener('click', () => {
-    if (uiState.pendingScan) startPendingScan();
-    else close();
-  });
-  document.getElementById('permissions-recheck-btn').addEventListener('click', openPermissionsModal);
+  document.getElementById('done-permissions-modal-btn').addEventListener('click', startPendingScan);
+  document.getElementById('permissions-recheck-btn').addEventListener('click', loadPermissions);
   document.getElementById('permissions-overview-btn').addEventListener('click', () =>
     openSystemTarget('docs:overview')
   );
@@ -923,7 +930,6 @@ function bindTopBarEvents() {
   document.getElementById('settings-btn').addEventListener('click', () => {
     openSettingsModal();
   });
-  document.getElementById('help-btn').addEventListener('click', openHelp);
 }
 
 /* =========================================================================
@@ -1737,7 +1743,7 @@ function renderScanNoticesBanner(state) {
       btn.textContent = 'Open Permissions';
       btn.addEventListener('click', () => {
         uiState.pendingScan = null;
-        openPermissionsModal();
+        openPermissions();
       });
       banner.appendChild(btn);
     }
@@ -2833,7 +2839,7 @@ function renderGlobalInspectorSummary() {
   if (scopeBtn) {
     scopeBtn.addEventListener('click', () => {
       uiState.pendingScan = null;
-      openPermissionsModal();
+      openPermissions();
     });
   }
 }
@@ -6286,6 +6292,7 @@ async function addWslHome(body) {
 // Settings is split in a few sections, so each stays short; the last one opened is opened again
 const SETTINGS_TABS = [
   { id: 'general', label: 'General' },
+  { id: 'permissions', label: 'Permissions' },
   { id: 'cleanup', label: 'Cleanup' },
   { id: 'apps', label: 'Other Apps' },
   { id: 'help', label: 'Help' }
@@ -6304,6 +6311,7 @@ function wireSettingsTabs(body) {
     }
     for (const p of body.querySelectorAll('.settings-panel')) p.hidden = p.id !== `settings-panel-${id}`;
     body.scrollTop = 0;
+    if (id === 'permissions') loadPermissions();
   };
   for (const t of tabs) {
     t.addEventListener('click', () => select(t.dataset.settingsTab));
@@ -6589,24 +6597,33 @@ function openHelp() {
   openSettingsModal();
 }
 
+/** What Settings says about the data shown; it changes with the home folder permission. */
+function showSettingsFacts() {
+  const boot = uiState.bootstrap || {};
+  const isLive = boot.mode === 'live';
+  document.getElementById('reset-demo-sandbox-btn').classList.toggle('hidden', isLive);
+  const box = document.getElementById('settings-facts');
+  if (!box) return;
+  box.innerHTML = `
+    <div class="kv-item"><span class="kv-key">Showing</span><span class="kv-val">${isLive ? (isWindows() ? 'Your PC' : 'Your Mac') : 'Sample data'}</span></div>
+    <div class="kv-item"><span class="kv-key">Home folder</span><span class="kv-val mono">${escapeHtml(boot.homeDir || '')}</span></div>
+    <div class="kv-item"><span class="kv-key">Quarantine folder</span><span class="kv-val mono">${escapeHtml(boot.quarantineVaultLocation || '')}</span></div>`;
+}
+
 function openSettingsModal() {
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-modal-body');
   const boot = uiState.bootstrap || {};
 
-  const isLive = boot.mode === 'live';
-  document.getElementById('reset-demo-sandbox-btn').classList.toggle('hidden', isLive);
   const tab = SETTINGS_TABS.some((t) => t.id === uiState.settingsTab) ? uiState.settingsTab : 'general';
+  // Out of the way before the sections are written anew
+  placePermissions('permissions-modal-body');
   body.innerHTML = `
     <div class="view-mode-tabs settings-tabs" role="tablist" aria-label="Settings sections">
       ${SETTINGS_TABS.map((t) => `<button type="button" class="view-tab${t.id === tab ? ' active' : ''}" role="tab" id="settings-tab-${t.id}" aria-controls="settings-panel-${t.id}" aria-selected="${t.id === tab}" tabindex="${t.id === tab ? 0 : -1}" data-settings-tab="${t.id}">${t.label}</button>`).join('')}
     </div>
     <div class="settings-panel" id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general"${tab === 'general' ? '' : ' hidden'}>
-    <div class="kv-list">
-      <div class="kv-item"><span class="kv-key">Showing</span><span class="kv-val">${isLive ? (isWindows() ? 'Your PC' : 'Your Mac') : 'Sample data'}</span></div>
-      <div class="kv-item"><span class="kv-key">Home folder</span><span class="kv-val mono">${escapeHtml(boot.homeDir || '')}</span></div>
-      <div class="kv-item"><span class="kv-key">Quarantine folder</span><span class="kv-val mono">${escapeHtml(boot.quarantineVaultLocation || '')}</span></div>
-    </div>
+    <div class="kv-list" id="settings-facts"></div>
     <p class="inspector-note">Nothing about you or your files leaves ${deviceName()}. Apps you choose are read, never opened. Removed files go to Quarantine and can be put back. Unused leftovers you cleaned up are deleted after ${quarantineWaits().scheduledDays} days unless their app makes them again; anything else can be emptied after ${quarantineWaits().manualDays} days.</p>
     <div class="inspector-section">
       <div class="inspector-section-title">Updates</div>
@@ -6633,6 +6650,7 @@ function openSettingsModal() {
       <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It scans and deletes nothing. While it is on, Artifact Atlas stays ${isWindows() ? 'there after you close its window. Windows may keep new icons behind the arrow; drag it out to keep it in sight.' : 'in the menu bar after you close its window.'}</p>
     </div>` : ''}
     </div>
+    <div class="settings-panel" id="settings-panel-permissions" role="tabpanel" aria-labelledby="settings-tab-permissions"${tab === 'permissions' ? '' : ' hidden'}></div>
     <div class="settings-panel" id="settings-panel-cleanup" role="tabpanel" aria-labelledby="settings-tab-cleanup"${tab === 'cleanup' ? '' : ' hidden'}>
       <div id="settings-cleanup" aria-live="polite"><p class="inspector-note">Loading…</p></div>
     </div>
@@ -6661,8 +6679,11 @@ function openSettingsModal() {
     ${helpPanelHtml({ windows: isWindows(), device: deviceName(), waits: quarantineWaits(), escapeHtml })}
     </div>
   `;
+  showSettingsFacts();
+  placePermissions('settings-panel-permissions');
   modal.classList.remove('hidden');
   wireSettingsTabs(body);
+  if (tab === 'permissions') loadPermissions();
   loadCleanupSettings();
 
   if (isWindows()) {
@@ -6827,29 +6848,36 @@ async function installOrOpenUpdate() {
   }
   uiState.updateArmed = false;
   uiState.updateInstalling = true;
-  uiState.update = { ...update, install: { ...update.install, phase: 'downloading' } };
+  uiState.update = { ...update, install: { ...update.install, phase: 'downloading', received: 0, total: 0 } };
   renderUpdatePill();
+  // Drawn while the update runs, never waited for
+  const wall = startWall(update.latestVersion);
+  wall?.update(uiState.update.install);
   const poll = setInterval(async () => {
     try {
       const res = await apiRequest('/api/update');
       if (uiState.updateInstalling && res.update.install?.phase && res.update.install.phase !== 'idle') {
         uiState.update = res.update;
         renderUpdatePill();
+        wall?.update(res.update.install);
       }
     } catch {
       // The backend stops while the app restarts
     }
-  }, 500);
+  }, 250);
   try {
     await apiRequest('/api/update/install', 'POST', {});
+    clearInterval(poll);
     uiState.update = { ...uiState.update, install: { ...update.install, phase: 'restarting' } };
     renderUpdatePill();
-    showToast(`Installing ${update.latestVersion}. Artifact Atlas will reopen in a moment.`);
+    wall?.update({ phase: 'restarting' });
+    if (!wall?.isOpen()) showToast(`Installing ${update.latestVersion}. Artifact Atlas will reopen in a moment.`);
     // On Windows the window is a browser app window: closing it lets the launcher quit, so
     // the helper can replace the app and open it again
     if (isWindows()) setTimeout(() => window.close(), 1500);
   } catch (err) {
     clearInterval(poll);
+    wall?.close();
     uiState.updateInstalling = false;
     uiState.update = { ...update, install: { ...update.install, phase: 'failed' } };
     renderUpdatePill();
@@ -6956,6 +6984,9 @@ function renderAppCopyNotice(update) {
 
 window.addEventListener('DOMContentLoaded', () => {
   initApp();
+  // The first start of a new version (the backend marks the page once)
+  const { updatedTo, updatedFrom } = document.documentElement.dataset;
+  if (updatedTo) finishWall(updatedTo, updatedFrom).finally(() => document.documentElement.classList.remove('is-opening'));
   document.getElementById('update-available-btn').addEventListener('click', installOrOpenUpdate);
   checkForAppUpdate();
   // A window that stays open keeps looking, so a new version shows up without a restart.

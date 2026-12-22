@@ -20,9 +20,7 @@
     <div class="window-actions">
       <button id="update-available-btn" class="update-pill hidden" type="button"></button>
       <button id="back-to-dropzone-btn" class="ghost-btn hidden" type="button">Choose Another App</button>
-      <button id="permissions-btn" class="icon-btn" type="button">Permissions</button>
       <button id="settings-btn" class="icon-btn" type="button">Settings</button>
-      <button id="help-btn" class="icon-btn" type="button">Help</button>
     </div>
   </header>
 
@@ -360,7 +358,7 @@
 
   <!-- MODAL 3: Settings & Safety Policy Modal -->
   <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
-    <div class="modal-dialog">
+    <div class="modal-dialog modal-dialog-wide">
       <div class="modal-header">
         <h2 id="settings-modal-title">Settings</h2>
         <button id="close-settings-modal-btn" class="icon-btn" type="button" aria-label="Close" title="Close">Close</button>
@@ -373,22 +371,26 @@
     </div>
   </div>
 
-  <!-- MODAL 4: Permissions & Data Scope -->
+  <!-- MODAL 4: What a scan may read, asked before it starts. The same content is a section of Settings. -->
   <div id="permissions-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="permissions-modal-title">
     <div class="modal-dialog modal-dialog-wide">
       <div class="modal-header">
         <h2 id="permissions-modal-title">Permissions</h2>
         <button id="close-permissions-modal-btn" class="icon-btn" type="button" aria-label="Close" title="Close">Close</button>
       </div>
-      <div class="modal-body">
-        <p id="permissions-intro" class="panel-subheading"></p>
-        <div id="permissions-reopen" class="reopen-hint hidden" role="status"></div>
-        <div id="permissions-list" class="permissions-list"></div>
+      <div class="modal-body" id="permissions-modal-body">
+        <div id="permissions-content" class="permissions-content">
+          <p id="permissions-intro" class="panel-subheading"></p>
+          <div id="permissions-reopen" class="reopen-hint hidden" role="status"></div>
+          <div id="permissions-list" class="permissions-list"></div>
+          <div class="settings-actions">
+            <button id="permissions-recheck-btn" class="secondary-btn" type="button">Check Again</button>
+            <button id="permissions-overview-btn" class="ghost-btn" type="button">About Permissions</button>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
-        <button id="permissions-overview-btn" class="ghost-btn" type="button">About Permissions</button>
-        <button id="permissions-recheck-btn" class="secondary-btn" type="button">Check Again</button>
-        <button id="done-permissions-modal-btn" class="primary-btn" type="button">Use Sample Data</button>
+        <button id="done-permissions-modal-btn" class="primary-btn" type="button">Scan</button>
       </div>
     </div>
   </div>
