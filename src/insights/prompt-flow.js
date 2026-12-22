@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandKinds, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -44,6 +44,9 @@ const WRITE_TOOLS = new Set(['write', 'create_file', 'write_to_file']);
 const EDIT_TOOLS = new Set(['edit', 'multiedit', 'str_replace_editor', 'notebookedit', 'apply_patch']);
 const READ_TOOLS = new Set(['read', 'view', 'read_file', 'notebookread']);
 const SHELL_TOOLS = new Set(['bash', 'run_command', 'shell', 'shell_command', 'local_shell', 'exec_command', 'container.exec', 'powershell']);
+// For the path of a prompt in the network: calls that look for something, and those on the web
+const SEARCH_TOOLS = new Set(['grep', 'glob', 'ls', 'list_dir', 'list_directory', 'search', 'codebase_search', 'grep_search', 'file_search', 'glob_file_search', 'ripgrep', 'search_files', 'list_files', 'find']);
+const WEB_TOOLS = new Set(['websearch', 'webfetch', 'web_search', 'web_fetch', 'web_search_call', 'fetch']);
 /** Subagent transcripts read per session, at most. */
 const MAX_SUBAGENT_FILES = 200;
 
@@ -419,6 +422,26 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // it is the prompt before it
   const linked = [];
   const failedCalls = new Set();
+  // What each prompt did, call by call in order (its own calls, not a subagent's): what kind of
+  // call, the files it names and whether the app says it failed
+  const calls = [];
+  const callById = new Map();
+  const addCall = (kind, name, tool, id, time, shell) => {
+    if (!at) return;
+    const n = String(name || '').toLowerCase();
+    const c = {
+      turn: at,
+      kind: kind === 'write' || kind === 'edit' ? 'change' : kind === 'read' || SEARCH_TOOLS.has(n) ? 'look' : kind === 'shell' ? 'command' : tool.helper === 'agent' ? 'agent' : WEB_TOOLS.has(n) ? 'web' : 'other',
+      // Of a command only whether it runs tests, a build or a check leaves here
+      labels: kind === 'shell' && shell && typeof shell.script === 'string' ? shellCommandKinds(shell.script, { powershell: shell.powershell }) : [],
+      read: kind === 'read' ? [...tool.targets] : [],
+      changed: kind === 'write' || kind === 'edit' ? [...tool.targets] : [],
+      id: id || null,
+      time
+    };
+    calls.push(c);
+    if (id) callById.set(id, c);
+  };
   const turnOfPrompt = new Map();
   const callTurn = new Map();
   let at = null;
@@ -451,7 +474,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (typeof p !== 'string' || !p) return;
       const n = Array.isArray(diff.changedLines) ? diff.changedLines[i] : null;
       const lines = n && Number.isFinite(n.added) && Number.isFinite(n.removed) ? n.added + n.removed : null;
-      addLink(resolveTarget(local(p), cwd), 'changed', 'command', null, time, subagent, lines, callTurn.get(id) || at);
+      const target = resolveTarget(local(p), cwd);
+      addLink(target, 'changed', 'command', null, time, subagent, lines, callTurn.get(id) || at);
+      if (target) callById.get(id)?.changed.push(target);
     });
   };
   /** A call's command with the shell it is for; other apps' records carry the name `Bash` for any shell. */
@@ -471,7 +496,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       const base = typeof sh.workdir === 'string' && path.isAbsolute(sh.workdir) ? sh.workdir : sh.workdir && cwd ? path.resolve(cwd, sh.workdir) : cwd;
       // Any file a command reads in Claude Code's own records; Markdown only in other apps'
       const reads = shell || !keepsParts ? shellMarkdownReads : shellFileReads;
-      for (const p of reads(sh.script, base, { homeDir, powershell: sh.powershell })) addLink(p, 'read', 'command', id, time, subagent);
+      for (const p of reads(sh.script, base, { homeDir, powershell: sh.powershell })) {
+        addLink(p, 'read', 'command', id, time, subagent);
+        callById.get(id)?.read.push(p);
+      }
     }
   };
 
@@ -491,7 +519,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       addSkill(skill, 'tool', time, subagent);
       tool.helper = 'skill';
     }
-    if (withLinks) linkTool(kind, name, tool, input, id, time, subagent, shell);
+    if (withLinks) {
+      if (!subagent) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null);
+      linkTool(kind, name, tool, input, id, time, subagent, shell);
+    }
     if (subagent) return;
     toolCalls += 1;
     if (id) toolById.set(id, tool);
@@ -743,6 +774,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     links: linked
       .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
+    calls: calls.map(({ turn, id, ...c }) => ({ ...c, turn: indexOfTurn.get(turn), failed: Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError)) })),
     toolCalls,
     writes,
     events,
@@ -778,9 +810,10 @@ function turnEnd(turn) {
  * a short "go on" or its reply works on a file the step's latest reply worked on. A file most
  * of the session works on (one in nearly every request, such as a main stylesheet) says
  * nothing about which request a prompt belongs to and is left out of that check.
+ * `alsoTouched` adds files a turn changed that its tool calls do not name (the network only).
  */
-export function groupSteps(turns) {
-  const touched = turns.map(touchedFiles);
+export function groupSteps(turns, alsoTouched = null) {
+  const touched = turns.map((t) => new Set([...touchedFiles(t), ...(alsoTouched?.get(t) || [])]));
   const turnsPerFile = new Map();
   for (const files of touched) for (const f of files) turnsPerFile.set(f, (turnsPerFile.get(f) || 0) + 1);
   const hub = new Set([...turnsPerFile].filter(([, n]) => n >= 4 && n >= turns.length * 0.3).map(([f]) => f));
@@ -960,7 +993,15 @@ function summarizeStep(step, index) {
  */
 export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false } = {}) {
   const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks });
-  const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i));
+  const grouped = groupSteps(read.turns);
+  // For the network also by the files commands changed, which the app lists itself
+  const workOf = new Map();
+  if (withLinks) {
+    const byCommand = new Map();
+    for (const l of read.links) if (l.kind === 'changed' && l.how === 'command') byCommand.set(read.turns[l.turn], (byCommand.get(read.turns[l.turn]) || new Set()).add(l.path));
+    groupSteps(read.turns, byCommand).forEach((s, i) => s.turns.forEach((t) => workOf.set(t, i)));
+  }
+  const steps = grouped.map((s, i) => summarizeStep(s, i));
   const changes = changesOf(read.turns);
   // Each file once for the session: what became of it after the session's last write
   const lastWrites = new Map();
@@ -1012,7 +1053,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     changes,
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
-    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text })), links: read.links } : {})
+    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted) })), links: read.links, calls: read.calls } : {})
   };
 }
 
