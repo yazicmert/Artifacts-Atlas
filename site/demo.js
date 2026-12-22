@@ -106,8 +106,16 @@
     return span;
   }
 
+  // Artifact Atlas's own mark, on the 64-unit tile of favicon.svg and the Mac app's icon
+  // (scripts/generate-app-icon.swift). The tile stays dark in both themes, as in the Dock.
+  var ATLAS_MARK = '<svg viewBox="0 0 64 64" aria-hidden="true">' +
+    '<path d="M33.5 19 20.5 42.5 46.5 38.5" fill="none" stroke="#fcfcfb" stroke-width="5"/>' +
+    '<circle cx="33.5" cy="19" r="8.125" fill="#0ca30c" stroke="#1b1b1a" stroke-width="1.75"/>' +
+    '<circle cx="46.5" cy="38.5" r="5" fill="#1b1b1a" stroke="#fcfcfb" stroke-width="4"/>' +
+    '<circle cx="20.5" cy="42.5" r="8.75" fill="#fcfcfb"/></svg>';
+
   // An application tile: a glyph on an ink square, like the app's own fallback icon.
-  // `icon` is a glyph name, or `logo:<slug>` for a product logo in site/logos/.
+  // `icon` is a glyph name, `logo:<slug>` for a product logo in site/logos/, or `atlas`.
   function appTileEl(icon, size) {
     var t = document.createElement('span');
     t.className = 'demo-appicon';
@@ -118,6 +126,9 @@
       mark.style.webkitMaskImage = url;
       mark.style.maskImage = url;
       t.appendChild(mark);
+    } else if (icon === 'atlas') {
+      t.classList.add('demo-atlas');
+      t.innerHTML = ATLAS_MARK;
     } else {
       t.innerHTML = Icons.svg(icon, size || 15);
     }

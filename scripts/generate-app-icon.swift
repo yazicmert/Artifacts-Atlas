@@ -55,15 +55,20 @@ func renderIconPNG(size: Int, to fileURL: URL) throws {
         throw NSError(domain: "IconGen", code: 2)
     }
 
+    // Apple's icon grid: on a 1024 canvas the tile is 824 wide with a corner radius of 185.4,
+    // centered in a transparent margin, so it is the size of the other icons in the Dock.
     let s = CGFloat(size)
-    let pad = s * 0.08
+    let grid = s / 1024.0
+    let pad = 100.0 * grid
     let rect = CGRect(x: pad, y: pad, width: s - pad * 2, height: s - pad * 2)
-    let corner = s * 0.22
+    let corner = 185.4 * grid
 
     // The mark matches the favicon (site/favicon.svg): an ink tile with a provenance link.
     // Coordinates below are on the favicon's 64-unit grid, with y measured from the top.
+    // Keep the numbers the same in both; the ICO and the PNGs are drawn from the favicon.
     let ink = CGColor(red: 0.106, green: 0.106, blue: 0.102, alpha: 1.0)
     let paper = CGColor(red: 0.988, green: 0.988, blue: 0.984, alpha: 1.0)
+    let rim = CGColor(red: 0.988, green: 0.988, blue: 0.984, alpha: 0.2)
     let safeGreen = CGColor(red: 0.047, green: 0.639, blue: 0.047, alpha: 1.0)
     let unit = rect.width / 64.0
     func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -79,41 +84,50 @@ func renderIconPNG(size: Int, to fileURL: URL) throws {
     ctx.setFillColor(ink)
     ctx.fillPath()
 
-    let hub = point(20, 45)
-    let recorded = point(34, 18)
-    let likely = point(51, 38)
+    // A faint rim inside its edge, so the dark tile keeps its shape on a dark Dock
+    let rimWidth = 8.0 * grid
+    let rimRect = CGRect(
+        x: rect.minX + rimWidth / 2,
+        y: rect.minY + rimWidth / 2,
+        width: rect.width - rimWidth,
+        height: rect.height - rimWidth
+    )
+    let rimCorner = corner - rimWidth / 2
+    ctx.addPath(CGPath(roundedRect: rimRect, cornerWidth: rimCorner, cornerHeight: rimCorner, transform: nil))
+    ctx.setStrokeColor(rim)
+    ctx.setLineWidth(rimWidth)
+    ctx.strokePath()
 
-    // Recorded link: solid
+    let hub = point(20.5, 42.5)
+    let recorded = point(33.5, 19)
+    let likely = point(46.5, 38.5)
+
+    // The links
     ctx.setStrokeColor(paper)
-    ctx.setLineWidth(4 * unit)
-    ctx.setLineCap(.round)
+    ctx.setLineWidth(5 * unit)
+    ctx.setLineCap(.butt)
     ctx.move(to: hub)
     ctx.addLine(to: recorded)
     ctx.strokePath()
-
-    // Likely link: dashed
-    ctx.setLineCap(.butt)
-    ctx.setLineDash(phase: 0, lengths: [4 * unit, 6.5 * unit])
     ctx.move(to: hub)
     ctx.addLine(to: likely)
     ctx.strokePath()
-    ctx.setLineDash(phase: 0, lengths: [])
 
     // A file that is safe to remove
     ctx.setFillColor(ink)
-    ctx.fillEllipse(in: disc(recorded, 8.25 * unit))
+    ctx.fillEllipse(in: disc(recorded, 9 * unit))
     ctx.setFillColor(safeGreen)
-    ctx.fillEllipse(in: disc(recorded, 7 * unit))
+    ctx.fillEllipse(in: disc(recorded, 7.25 * unit))
 
     // A file whose link is only likely: hollow
     ctx.setFillColor(paper)
-    ctx.fillEllipse(in: disc(likely, 7.25 * unit))
+    ctx.fillEllipse(in: disc(likely, 7 * unit))
     ctx.setFillColor(ink)
-    ctx.fillEllipse(in: disc(likely, 3.75 * unit))
+    ctx.fillEllipse(in: disc(likely, 3 * unit))
 
     // The application
     ctx.setFillColor(paper)
-    ctx.fillEllipse(in: disc(hub, 8.5 * unit))
+    ctx.fillEllipse(in: disc(hub, 8.75 * unit))
 
     NSGraphicsContext.restoreGraphicsState()
 
