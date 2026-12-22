@@ -5,7 +5,6 @@
   --s2: #f47230;
   --s3: #00b894;
   --s4: #f2a600;
-  --s5: #ee7fac;
   --s-other: #c4c4bf;
   --mark: rgba(244, 114, 48, 0.2);
 }
@@ -15,7 +14,6 @@
     --s2: #e76624;
     --s3: #00a888;
     --s4: #d28e05;
-    --s5: #e24d8b;
     --s-other: #5c5c58;
     --mark: rgba(231, 102, 36, 0.32);
   }
@@ -24,7 +22,8 @@
 .wrapped-page .s2 { background: var(--s2); }
 .wrapped-page .s3 { background: var(--s3); }
 .wrapped-page .s4 { background: var(--s4); }
-.wrapped-page .s5 { background: var(--s5); }
+/* Same family as s4, told apart by its stripes, as in the app */
+.wrapped-page .s4b { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--surface) 4px 6px), var(--s4); }
 .wrapped-page .sother { background: var(--s-other); }
 
 .visually-hidden {
@@ -36,9 +35,6 @@
   white-space: nowrap;
 }
 .wrapped-page { overflow-x: clip; }
-@media not (prefers-color-scheme: dark) {
-  .wrapped-page { --ink-3: #6a6a64; } /* 4.5:1 on the sunken band too */
-}
 .wrapped-page h1 { max-width: 13ch; }
 .wrapped-page .hero { padding-block: 80px 48px; }
 

@@ -3785,12 +3785,12 @@ function wrappedStoryVizHtml(item, w) {
         [
           { name: 'Still as last left', value: n.filesKept, slot: 3 },
           { name: 'Rewritten in a later session', value: n.filesRewrittenLater, slot: 1 },
-          { name: 'Rewritten by another app', value: n.filesRewrittenByOtherApp || 0, slot: 6 },
-          { name: 'Changed while a session ran', value: (n.filesChangedInSession || 0) + (n.filesChangedInOtherSession || 0), slot: 5 },
+          { name: 'Changed while a session ran', value: (n.filesChangedInSession || 0) + (n.filesChangedInOtherSession || 0), slot: 1, striped: true },
+          { name: 'Rewritten by another app', value: n.filesRewrittenByOtherApp || 0, slot: 4, striped: true },
           { name: 'Changed outside sessions', value: n.filesChangedOutside, slot: 4 },
           { name: 'Changed later', value: n.filesChangedLater - (n.filesChangedInSession || 0) - (n.filesChangedInOtherSession || 0) - (n.filesChangedOutside || 0), slot: 4 },
-          { name: 'Gone', value: n.filesGone, slot: 2 },
-          { name: 'Project folder moved or deleted', value: n.filesFolderGone, slot: 'other' }
+          { name: 'Gone', value: n.filesGone, slot: 'other' },
+          { name: 'Project folder moved or deleted', value: n.filesFolderGone, slot: 'other', striped: true }
         ].filter((p) => p.value > 0),
         { label: 'Files it wrote by what became of them', unit: 'files' }
       );
@@ -4202,6 +4202,8 @@ function foldParts(parts, valueOf, nameOf) {
   return head;
 }
 
+// Empty parts are left out, so any two can end up side by side, and some pairs of the six colors look
+// the same to a color-blind reader. A related part takes the same color, striped, not another one.
 function segmentedBarHtml(parts, { label, unit }) {
   const total = parts.reduce((n, p) => n + p.value, 0);
   if (!total) return '';
@@ -4211,11 +4213,11 @@ function segmentedBarHtml(parts, { label, unit }) {
       const slot = p.other ? 'other' : String(p.slot ?? i + 1);
       const pct = `${Math.round(share * 100)}%`;
       const tip = `${p.name}: ${p.figure ?? `${formatCount(p.value)} ${unit}`} · ${pct}${p.other ? ` · ${p.names.slice(0, 8).join(', ')}${p.names.length > 8 ? '…' : ''}` : ''}`;
-      return `<span class="viz-seg viz-s-${slot}" style="flex-grow:${p.value}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${share >= 0.07 ? `<span class="viz-seg-label">${pct}</span>` : ''}</span>`;
+      return `<span class="viz-seg viz-s-${slot}${p.striped ? ' viz-striped' : ''}" style="flex-grow:${p.value}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${share >= 0.07 ? `<span class="viz-seg-label">${pct}</span>` : ''}</span>`;
     })
     .join('');
   const legend = parts
-    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : p.slot ?? i + 1}"></span>${brandLogo(p.logo)}${escapeHtml(p.name)}</span>`)
+    .map((p, i) => `<span class="viz-legend-item"><span class="viz-swatch viz-s-${p.other ? 'other' : p.slot ?? i + 1}${p.striped ? ' viz-striped' : ''}"></span>${brandLogo(p.logo)}${escapeHtml(p.name)}</span>`)
     .join('');
   return `<div class="viz-segbar" role="img" aria-label="${escapeHtml(label)}">${blocks}</div><div class="viz-legend">${legend}</div>`;
 }
@@ -4852,15 +4854,15 @@ function sharedProjectsCardHtml(x) {
   const partsOf = (r) =>
     [
       { name: `Only ${app}`, slot: 1, ...r.own },
-      ...x.apps.map((a, i) => ({ name: `Only ${a.name}`, slot: [2, 5][i] || 6, ...r.peers[a.key] })),
+      ...x.apps.map((a, i) => ({ name: `Only ${a.name}`, slot: 2, striped: i > 0, ...r.peers[a.key] })),
       { name: x.apps.length > 1 ? 'More than one of them' : 'Both', slot: 3, ...r.several },
       ...(r.none ? [{ name: 'No record of either', slot: 'other', ...r.none }] : [])
     ].map((p) => (p.name === 'No record of either' && x.apps.length > 1 ? { ...p, name: 'No record of any' } : p));
-  const bar = (r, label) => segmentedBarHtml(partsOf(r).filter((p) => p.bytes > 0).map((p) => ({ name: p.name, slot: p.slot, value: p.bytes, figure: formatBytes(p.bytes) })), { label, unit: '' });
+  const bar = (r, label) => segmentedBarHtml(partsOf(r).filter((p) => p.bytes > 0).map((p) => ({ name: p.name, slot: p.slot, striped: p.striped, value: p.bytes, figure: formatBytes(p.bytes) })), { label, unit: '' });
   const table = (r) =>
     partsOf(r)
       .filter((p) => p.count > 0)
-      .map((p) => `<div class="insight-row"><span class="shared-part"><span class="viz-swatch viz-s-${p.slot}"></span>${escapeHtml(p.name)}</span><span class="insight-num">${formatBytes(p.bytes)} <span class="insight-quiet">${pluralize(p.count, 'file')}</span></span></div>`)
+      .map((p) => `<div class="insight-row"><span class="shared-part"><span class="viz-swatch viz-s-${p.slot}${p.striped ? ' viz-striped' : ''}"></span>${escapeHtml(p.name)}</span><span class="insight-num">${formatBytes(p.bytes)} <span class="insight-quiet">${pluralize(p.count, 'file')}</span></span></div>`)
       .join('');
   const rows = x.projects
     .slice(0, 12)
