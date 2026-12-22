@@ -55,7 +55,14 @@ foreach ($Logo in Get-ChildItem $Logos -Filter *.svg) {
 }
 foreach ($Dark in $true, $false) {
   $Colors = $Program.GetType('SummaryColors').GetMethod('Of', $Any).Invoke($null, @($Dark))
-  $Panel = $Program.GetType('SummaryPanel').GetConstructors($Any)[0].Invoke(@($Summary, $DataDir, $Logos, [DateTime]::UtcNow, $Colors))
+  # Reflection takes the plain objects only, not the wrapped ones a cmdlet returns
+  $Given = New-Object object[] 5
+  $Given[0] = $Summary.PSObject.BaseObject
+  $Given[1] = $DataDir.PSObject.BaseObject
+  $Given[2] = $Logos.PSObject.BaseObject
+  $Given[3] = [DateTime]::UtcNow
+  $Given[4] = $Colors.PSObject.BaseObject
+  $Panel = $Program.GetType('SummaryPanel').GetConstructors($Any)[0].Invoke($Given)
   $Picture = New-Object System.Drawing.Bitmap $Panel.Width, $Panel.Height
   $Panel.DrawToBitmap($Picture, (New-Object System.Drawing.Rectangle 0, 0, $Panel.Width, $Panel.Height))
   $Inks = @{}
@@ -86,8 +93,7 @@ Write-Host "  window: $($Window.Name) (pid $($Window.ProcessId))"
 $Backend = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.ExecutablePath -eq $Node } | Select-Object -First 1
 if (-not $Backend) { throw 'the backend process was not found' }
 
-# The app's own place in the taskbar
-Add-Type -Path (Join-Path $Root 'packaging\windows\Taskbar.cs') -ReferencedAssemblies System.Drawing
+# [Taskbar] below is the program's own class, loaded with it above
 Write-Host '==> [Launch 5/7] The window is the app''s own in the taskbar, with a list of its own'
 $WindowId = $Window.ProcessId
 $Id = ''
