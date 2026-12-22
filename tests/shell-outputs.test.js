@@ -21,6 +21,9 @@ const T = (p) => ({ path: p, tree: true });
 const sorted = (list) => [...list].sort((a, b) => a.path.localeCompare(b.path));
 // A path as it is written in a shell command (forward slashes, also on Windows)
 const sh = (p) => p.split(path.sep).join('/');
+// The start of an absolute path in a command: `/`, or a drive (`D:/`) on Windows, where a bare
+// `/srv` is a folder of Git Bash's own and is left out (SH8)
+const ROOT = sh(path.resolve('/'));
 
 /* ------------------------------------------------------------------ parser */
 
@@ -43,7 +46,7 @@ const TABLE = [
   ['touch a.txt "b c.txt"', [F(at('a.txt')), F(at('b c.txt'))]],
   // cd is followed through the chain, also into ( ) and back out
   ['cd web && npm ci', [T(at('web', 'node_modules'))]],
-  ['cd /srv/app; mkdir logs', [T(path.resolve('/srv/app/logs'))]],
+  [`cd ${ROOT}srv/app; mkdir logs`, [T(path.resolve('/srv/app/logs'))]],
   ['(cd sub && make) > build.log', [F(at('build.log'))]],
   ['cd sub || exit 1; touch x', [F(at('sub', 'x'))]],
   // cp, mv, rsync: the destination, and each source under it when it is a folder
@@ -59,7 +62,7 @@ const TABLE = [
   ['git clone https://github.com/acme/widget.git', [T(at('widget'))]],
   ['git clone --depth 1 -b main git@github.com:acme/widget.git vendor/widget', [T(at('vendor', 'widget'))]],
   ['git clone --bare https://example.com/x/repo', [T(at('repo.git'))]],
-  ['git -C /srv clone https://example.com/x/tool', [T(path.resolve('/srv/tool'))]],
+  [`git -C ${ROOT}srv clone https://example.com/x/tool`, [T(path.resolve('/srv/tool'))]],
   ['git worktree add -b feature ../proj-feature', [T(path.resolve(CWD, '..', 'proj-feature'))]],
   // Package managers
   ['npm install', [T(at('node_modules'))]],
@@ -95,7 +98,7 @@ const TABLE = [
   ['swift build -c release', [T(at('.build'))]],
   ['swift test --package-path Pkg', [T(at('Pkg', '.build'))]],
   ['cargo build --release', [T(at('target'))]],
-  ['cargo test --target-dir /tmp/t', [T(path.resolve('/tmp/t'))]],
+  [`cargo test --target-dir ${ROOT}tmp/t`, [T(path.resolve('/tmp/t'))]],
   ['cargo fmt', []],
   ['go build -o bin/server ./cmd/server', [F(at('bin', 'server'))]],
   ['go test ./...', []],
@@ -114,7 +117,7 @@ const TABLE = [
   // Wrappers, assignments, nested shells, keywords
   ['CI=1 FOO=bar npm ci', [T(at('node_modules'))]],
   ['env NODE_ENV=test npm install', [T(at('node_modules'))]],
-  ['sudo mkdir /opt/acme', [T(path.resolve('/opt/acme'))]],
+  [`sudo mkdir ${ROOT}opt/acme`, [T(path.resolve('/opt/acme'))]],
   ['sudo -u other mkdir /opt/x', []],
   ['bash -lc "cd sub && cargo build"', [T(at('sub', 'target'))]],
   ['if [ ! -d out ]; then mkdir out; fi', [T(at('out'))]],
@@ -159,7 +162,7 @@ test('SH2. Shell outputs: variables, globs, substitutions and unknown folders ar
   // A glob in a source leaves only what is certain: the destination itself
   assert.deepEqual(shellOutputs('cp *.txt out/', CWD), [F(at('out'))]);
   // Without a known folder, only absolute paths are kept
-  assert.deepEqual(shellOutputs('mkdir rel /abs/dir && touch x', null), [T(path.resolve('/abs/dir'))]);
+  assert.deepEqual(shellOutputs(`mkdir rel ${ROOT}abs/dir && touch x`, null), [T(path.resolve('/abs/dir'))]);
   // ~ is read only when the home folder is known
   assert.deepEqual(shellOutputs('mkdir ~/scratch', CWD), []);
   assert.deepEqual(shellOutputs('mkdir ~/scratch', CWD, { homeDir: HOME }), [T(path.join(HOME, 'scratch'))]);
@@ -172,6 +175,7 @@ test('SH2. Shell outputs: variables, globs, substitutions and unknown folders ar
 test('SH3. Shell outputs: never a root, the home folder, the working folder or above it, or a protected path', () => {
   const NONE = [
     'mkdir -p /',
+    `mkdir -p ${ROOT}`,
     'mkdir -p .',
     'mkdir -p ..',
     'git clone https://example.com/a/b.git .',
@@ -184,7 +188,7 @@ test('SH3. Shell outputs: never a root, the home folder, the working folder or a
     assert.deepEqual(shellOutputs(command, CWD, { homeDir: HOME }), [], command);
   }
   const isProtected = (p) => p.startsWith(path.resolve('/etc'));
-  assert.deepEqual(shellOutputs('echo x > /etc/hosts; touch ok.txt', CWD, { isProtected }), [F(at('ok.txt'))]);
+  assert.deepEqual(shellOutputs(`echo x > ${ROOT}etc/hosts; touch ok.txt`, CWD, { isProtected }), [F(at('ok.txt'))]);
   // The same path named as a file and a folder is a folder
   assert.deepEqual(shellOutputs('touch out; mkdir -p out', CWD), [T(at('out'))]);
   // Long or odd input does not throw
