@@ -132,9 +132,14 @@ function hasPhrase(foldedText, phrase) {
   return false;
 }
 
+/** The person's own lines: a quoted one ("> …") repeats what someone else wrote. */
+function withoutQuotes(text) {
+  return String(text || '').replace(/^[ \t]*>.*$/gm, ' ');
+}
+
 /** Whether a prompt says the previous reply missed. */
 export function isCorrectionPrompt(text) {
-  const folded = ` ${fold(text)} `;
+  const folded = ` ${fold(withoutQuotes(text))} `;
   if (CORRECTION_PHRASES.some((p) => hasPhrase(folded, fold(p)))) return true;
   return WEAK_CORRECTION_MARKERS.some((p) => hasPhrase(folded, fold(p))) && FAILURE_CUE.test(folded);
 }

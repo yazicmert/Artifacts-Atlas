@@ -15,6 +15,7 @@ import {
   writeHistory,
   STEP_GAP_MS
 } from '../src/insights/prompt-flow.js';
+import { readSessionFirstPrompt } from '../src/provenance/session-prompt.js';
 
 const SID = '11111111-2222-4333-8444-555555555555';
 
@@ -326,4 +327,36 @@ test('file outcomes: the last save time against every session\'s writes and hour
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('only what the person wrote is a prompt: messages the app added are not, a quote is not a correction', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-added-'));
+  try {
+    const at = (min) => new Date(Date.UTC(2026, 11, 1, 10, min)).toISOString();
+    const user = (min, content, extra = {}) => ({ type: 'user', sessionId: SID, cwd: dir, timestamp: at(min), message: { role: 'user', content }, ...extra });
+    const edit = (min, id) => ({
+      type: 'assistant', sessionId: SID, cwd: dir, timestamp: at(min),
+      message: { id: `m${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Edit', input: { file_path: path.join(dir, 'a.js') } }] }
+    });
+    const ended = '<task-notification>\n<summary>The build failed again</summary>\n</task-notification>';
+    const file = path.join(dir, `${SID}.jsonl`);
+    const records = [
+      user(0, ended), // An older record without an origin
+      user(1, 'Build the page', { origin: { kind: 'human' }, promptSource: 'sdk' }),
+      user(2, ended, { origin: { kind: 'task-notification' }, promptSource: 'system' }),
+      edit(3, 't1'),
+      user(4, 'From another agent', { origin: { kind: 'peer' } }),
+      user(5, 'What does <task-notification> mean?')
+    ];
+    fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n'));
+    const flow = analyzeSessionFlow(file, { sessionId: SID });
+    assert.equal(flow.numbers.promptCount, 2);
+    assert.equal(flow.numbers.corrections, 0);
+    assert.equal(flow.steps[0].numbers.toolCalls, 1, 'the work after an added message belongs to the prompt before it');
+    assert.deepEqual(readSessionFirstPrompt({ sourcePath: file, externalSessionId: SID }).text, 'Build the page');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(isCorrectionPrompt('> It still crashes on start\n\nAdd a note about this'), false);
+  assert.equal(isCorrectionPrompt('> I fixed the start\n\nIt still crashes'), true);
 });
