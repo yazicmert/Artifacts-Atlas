@@ -228,7 +228,6 @@ internal sealed class MenuSummary
         internal List<KeyValuePair<string, long>> Parts = new List<KeyValuePair<string, long>>();
         internal string Grew;
         internal long GrewBytes;
-        internal DateTime? GrewSince;
     }
 
     internal List<App> Apps = new List<App>();
@@ -291,7 +290,6 @@ internal sealed class MenuSummary
             Dictionary<string, object> grew = Json.Object(from, "grew");
             app.Grew = Json.Text(grew, "id");
             app.GrewBytes = Json.Number(grew, "bytes") ?? 0;
-            app.GrewSince = Date(Json.Text(grew, "since"));
             summary.Apps.Add(app);
         }
         summary.MoreApps = (int)(Json.Number(raw, "moreApps") ?? 0);
@@ -419,13 +417,10 @@ internal static class SummaryText
         }
     }
 
-    /// <summary>"Grew most in 12 days: session records, +2 GB", or null.</summary>
-    internal static string GrewMost(MenuSummary.App app)
+    /// <summary>Beside the part that grew most, over the time the last change below is of.</summary>
+    internal static string PartLabel(string id, MenuSummary.App app)
     {
-        string name = PartName(app.Grew);
-        if (name == null) { return null; }
-        string period = Period(app.GrewSince, app.ScannedAt);
-        return "Grew most" + (period == null ? "" : " in " + period) + ": " + (app.Grew == "models" ? name : name.ToLowerInvariant()) + ", +" + Size(app.GrewBytes);
+        return PartName(id) + (app.Grew == id ? " \u00B7 grew most, +" + Size(app.GrewBytes) : "");
     }
 
     /// <summary>How wide each part of the bar is (MenuSummaryBar): a small one stays visible, the largest gives up what that takes.</summary>
@@ -658,10 +653,8 @@ internal sealed class SummaryPanel : Form
         if (app.Parts.Count == 0) { return app.Name + ". " + SummaryText.NoParts; }
         List<string> said = new List<string>();
         said.Add(app.Name);
-        foreach (KeyValuePair<string, long> part in app.Parts) { said.Add(SummaryText.PartName(part.Key) + " " + SummaryText.Size(part.Value)); }
+        foreach (KeyValuePair<string, long> part in app.Parts) { said.Add(SummaryText.PartLabel(part.Key, app) + " " + SummaryText.Size(part.Value)); }
         foreach (KeyValuePair<string, string> line in SummaryText.Leftovers(app)) { said.Add(line.Key + " " + line.Value); }
-        string grew = SummaryText.GrewMost(app);
-        if (grew != null) { said.Add(grew); }
         return string.Join(". ", said.ToArray());
     }
 
@@ -916,27 +909,21 @@ internal sealed class SummaryPanel : Form
             foreach (KeyValuePair<string, long> part in app.Parts)
             {
                 FillRound(g, new RectangleF(56, y + 4, 8, 8), 2, colors.Part(part.Key));
-                Write(g, SummaryText.PartName(part.Key), 11, false, colors.Ink2, 71, y, 200, false);
-                Write(g, SummaryText.Size(part.Value), 11, false, colors.Ink, 256, y, 100, true);
+                Write(g, SummaryText.PartLabel(part.Key, app), 11, false, colors.Ink2, 71, y, 218, false);
+                Write(g, SummaryText.Size(part.Value), 11, false, colors.Ink, 292, y, 64, true);
                 y += 16;
             }
             List<KeyValuePair<string, string>> leftovers = SummaryText.Leftovers(app);
             if (leftovers.Count > 0)
             {
-                using (Brush brush = new SolidBrush(colors.Line)) { g.FillRectangle(brush, 56, y + 5, 300, 1); }
-                y += 11;
+                using (Brush brush = new SolidBrush(colors.Line)) { g.FillRectangle(brush, 56, y + 4, 300, 1); }
+                y += 9;
             }
             foreach (KeyValuePair<string, string> line in leftovers)
             {
                 Write(g, line.Key, 11, false, colors.Ink2, 56, y, 150, false);
                 Write(g, line.Value, 11, false, colors.Ink, 206, y, 150, true);
                 y += 16;
-            }
-            string grew = SummaryText.GrewMost(app);
-            if (grew != null)
-            {
-                Write(g, grew, 11, false, colors.Ink2, 56, y + 4, 300, false);
-                y += 19;
             }
         }
         Button(g, new RectangleF(56, y + 8, 88, 24), "Scan Again", false, delegate { Ask(new ShellAction("scan-app", name)); });

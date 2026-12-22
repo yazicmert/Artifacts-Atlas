@@ -202,8 +202,9 @@ public struct MenuSummaryView: View {
                             .fill(colors.part(part.id))
                             .frame(width: 8, height: 8)
                             .accessibilityHidden(true)
-                        Text(MenuSummaryText.partName(part.id) ?? "")
+                        Text(MenuSummaryText.partLabel(part.id, of: app))
                             .foregroundColor(colors.ink2)
+                            .minimumScaleFactor(0.85)
                         Spacer(minLength: 8)
                         Text(MenuSummaryText.size(part.bytes))
                             .foregroundColor(colors.ink)
@@ -216,7 +217,7 @@ public struct MenuSummaryView: View {
                     Rectangle()
                         .fill(colors.line)
                         .frame(height: 1)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 4)
                         .accessibilityHidden(true)
                     ForEach(leftovers) { line in
                         HStack(spacing: 0) {
@@ -229,12 +230,6 @@ public struct MenuSummaryView: View {
                         .frame(height: 16)
                         .accessibilityElement(children: .combine)
                     }
-                }
-                if let grew = MenuSummaryText.grewMost(app) {
-                    Text(grew)
-                        .foregroundColor(colors.ink2)
-                        .minimumScaleFactor(0.85)
-                        .padding(.top, 4)
                 }
             }
             PanelButton(title: "Scan Again", isPrimary: false, isSmall: true, colors: colors, action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) })

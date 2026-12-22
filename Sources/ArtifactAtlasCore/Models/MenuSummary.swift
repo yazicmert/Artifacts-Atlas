@@ -218,11 +218,11 @@ public enum MenuSummaryText {
         }
     }
 
-    /// "Grew most in 12 days: session records, +2 GB".
-    public static func grewMost(_ app: MenuSummary.ScannedApp) -> String? {
-        guard let grew = app.grew, let name = partName(grew.id) else { return nil }
-        let over = period(from: grew.since, to: app.scannedAt).map { " in \($0)" } ?? ""
-        return "Grew most\(over): \(grew.id == "models" ? name : name.lowercased()), +\(size(grew.bytes))"
+    /// Beside the part that grew most, over the time the last change below is of: "Session records, grew most, +2 GB".
+    public static func partLabel(_ id: String, of app: MenuSummary.ScannedApp) -> String {
+        let name = partName(id) ?? ""
+        guard let grew = app.grew, grew.id == id else { return name }
+        return "\(name) \u{00B7} grew most, +\(size(grew.bytes))"
     }
 
     /// Instead of the parts, for a scan that did not keep them.

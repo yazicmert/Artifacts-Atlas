@@ -127,8 +127,8 @@ final class ArtifactAtlasCoreTests: XCTestCase {
 
     func testMenuSummaryRowSaysWhatItConsistsOf() {
         let grew = Self.app("A", [Self.gb], grew: MenuSummary.Growth(id: "temp", bytes: 2 * Self.gb, since: "2025-12-29T10:00:00.000Z"))
-        XCTAssertEqual(MenuSummaryText.grewMost(grew), "Grew most in 12 days: caches, logs, temp, +2 GB")
-        XCTAssertNil(MenuSummaryText.grewMost(Self.app("A", [Self.gb])))
+        XCTAssertEqual(MenuSummaryText.partLabel("temp", of: grew), "Caches, logs, temp \u{00B7} grew most, +2 GB")
+        XCTAssertEqual(MenuSummaryText.partLabel("sessions", of: grew), "Session records")
         XCTAssertNil(MenuSummaryText.partName("something new"))
         // The bar is as wide as it is meant to be, and a small part can still be seen
         let widths = MenuSummaryBar.widths([600, 399, 1], total: 304, gap: 2, least: 3)
