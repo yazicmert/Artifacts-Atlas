@@ -4594,13 +4594,15 @@ function renderNetworkPeers(net) {
   const parts = [];
   if (silent.length) parts.push(line(`What you asked ${escapeHtml(list(silent))} is not shown. ${silent.length === 1 ? 'Its' : 'Their'} prompts can be: they are read when this view opens, shown only here and never kept.`, silent.map((p) => button(p, 'prompts', `Show ${p.name}'s Prompts`)).join('')));
   if (missing.length) parts.push(line(`${escapeHtml(list(missing))} ${missing.length === 1 ? 'keeps' : 'keep'} session records here too. Add ${missing.length === 1 ? 'it' : 'one'} to see the files several apps changed. Atlas scans again and keeps only file paths and times from ${missing.length === 1 ? 'it' : 'them'}.`, missing.map((p) => button(p, 'add', `Add ${p.name}`)).join('')));
-  if (shown.length) parts.push(`<div class="net-peer-actions">${shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')).join('')}</div>`);
+  const read = net.peers.filter((p) => p.included);
+  if (read.length) parts.push(line(`${escapeHtml(list(read))} ${read.length === 1 ? 'is' : 'are'} here because you added ${read.length === 1 ? 'it' : 'them'}. Every scan reads ${read.length === 1 ? 'it' : 'them'} until you leave ${read.length === 1 ? 'it' : 'one'} out; Atlas then scans again.`, [...shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')), ...read.map((p) => button(p, 'leave', `Leave Out ${p.name}`, 'link-btn'))].join('')));
   box.innerHTML = parts.join('');
   box.classList.toggle('hidden', !parts.length);
   for (const b of box.querySelectorAll('button')) {
     b.addEventListener('click', async () => {
       const key = b.dataset.peer;
       if (b.dataset.act === 'add') return changePeerApps({ include: [key] });
+      if (b.dataset.act === 'leave') return changePeerApps({ leaveOut: [key] });
       try {
         await apiRequest('/api/peer-apps', 'POST', b.dataset.act === 'prompts' ? { showPrompts: [key] } : { hidePrompts: [key] });
         await renderNetworkView();

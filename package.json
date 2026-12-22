@@ -1,6 +1,6 @@
 {
   "name": "artifact-atlas",
-  "version": "0.46.0",
+  "version": "0.46.1",
   "description": "Artifact Atlas — Local-First AI Artifact Provenance & Cleanup Explorer",
   "license": "MIT",
   "type": "module",
