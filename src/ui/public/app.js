@@ -323,6 +323,7 @@ async function loadBootstrap() {
           sd.neededAgain ? ` ${pluralize(sd.neededAgain, 'file')} ${sd.neededAgain === 1 ? 'was' : 'were'} made again by ${sd.neededAgain === 1 ? 'its app and is' : 'their apps and are'} kept.` : ''
         }`.trim(), 8000), 800);
     }
+    syncMenuBar().catch(() => {});
     uiState.quarantine = boot.quarantine || null;
     uiState.pendingWorkspacePath = boot.defaultWorkspacePath || '';
     uiState.pendingBundlePath = null;
@@ -5994,6 +5995,37 @@ async function onForgetKeptGroup(e) {
   }
 }
 
+/* The Mac app's menu bar summary: only the Mac app has it, and it keeps the setting itself.
+   Asked with null it answers whether the summary is on; with true or false it changes it. */
+function menuBarBridge() {
+  return window.webkit?.messageHandlers?.atlasMenuBar || null;
+}
+
+/* The backend writes the summary's numbers only while it is on, so it is told each time: also at
+   the start, since the item can be dragged out of the menu bar while no window is open. */
+async function syncMenuBar(value = null) {
+  const bridge = menuBarBridge();
+  if (!bridge) return false;
+  const on = (await bridge.postMessage(value)) === true;
+  await apiRequest('/api/settings/menu-bar', 'POST', { on });
+  return on;
+}
+
+async function bindMenuBarSetting() {
+  const box = document.getElementById('settings-menu-bar');
+  if (!box) return;
+  const ask = async (value) => {
+    try {
+      box.checked = await syncMenuBar(value);
+      box.disabled = false;
+    } catch (err) {
+      showToast(`Could not change the menu bar: ${err?.message || err}`);
+    }
+  };
+  box.addEventListener('change', () => ask(box.checked));
+  await ask(null);
+}
+
 function openSettingsModal() {
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-modal-body');
@@ -6029,6 +6061,14 @@ function openSettingsModal() {
       </div>
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
+    ${menuBarBridge() ? `<div class="inspector-section">
+      <div class="inspector-section-title">Menu bar</div>
+      <label class="settings-check">
+        <input type="checkbox" id="settings-menu-bar" disabled />
+        <span>Show a summary in the menu bar</span>
+      </label>
+      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It scans and deletes nothing. While it is on, Artifact Atlas stays in the menu bar after you close its window.</p>
+    </div>` : ''}
     </div>
     <div class="settings-panel" id="settings-panel-cleanup" role="tabpanel" aria-labelledby="settings-tab-cleanup"${tab === 'cleanup' ? '' : ' hidden'}>
       <div id="settings-cleanup" aria-live="polite"><p class="inspector-note">Loading…</p></div>
@@ -6137,6 +6177,7 @@ function openSettingsModal() {
     }
   });
 
+  bindMenuBarSetting();
   const checkbox = document.getElementById('settings-update-check');
   const showUpdate = (update) => {
     uiState.update = update;

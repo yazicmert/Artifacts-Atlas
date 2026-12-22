@@ -162,7 +162,17 @@ jobs:
         run: npm test
 
       - name: Run Native macOS Swift XCTest Suite
+        env:
+          ATLAS_PREVIEW_DIR: ${{ runner.temp }}/previews
         run: swift test
+
+      - name: Upload Pictures of the Menu Bar Summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: menu-bar-previews
+          path: ${{ runner.temp }}/previews
+          if-no-files-found: error
+          retention-days: 7
 
       # CI builds are always ad-hoc signed. Apple signing secrets are only used by the
       # manually triggered release and signing-check workflows, so they are never exposed to

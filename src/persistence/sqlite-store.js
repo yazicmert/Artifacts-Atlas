@@ -623,6 +623,17 @@ export class SQLiteStore {
       .run(summary.applicationId, summary.applicationId);
   }
 
+  /** The applications with kept scan summaries, most recently scanned first. */
+  listScannedApplications(limit = 20) {
+    return this.db
+      .prepare(
+        `SELECT h.application_id AS id, a.name AS name, MAX(h.scanned_at) AS lastAt
+           FROM scan_history h JOIN applications a ON a.id = h.application_id
+          GROUP BY h.application_id ORDER BY lastAt DESC LIMIT ?`
+      )
+      .all(limit);
+  }
+
   /** Summaries of earlier scans of an application, newest first. */
   listScanSummaries(applicationId, limit = 50) {
     return this.db

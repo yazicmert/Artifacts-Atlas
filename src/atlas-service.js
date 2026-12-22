@@ -38,6 +38,7 @@ import { sessionLabel } from './graph/report.js';
 import { buildReviewGroups } from './graph/review-groups.js';
 import { buildCleanupHistory, groupLeftOut } from './graph/cleanup-history.js';
 import { explainDecision } from './graph/decision-factors.js';
+import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
@@ -982,6 +983,26 @@ export class ArtifactAtlasService {
    */
   setQuarantineWaits(waits) {
     this.quarantineWaits = normalizeQuarantineWaits(waits);
+  }
+
+  /**
+   * The numbers of the Mac app's menu bar summary. What the app now scanned has to remove is
+   * worked out here and kept with its scan's summary, for when another app is scanned.
+   */
+  menuSummary({ choices = {}, now = Date.now() } = {}) {
+    const state = this.activeState;
+    if (state?.scan?.id && state.application?.id) {
+      const kept = this.sqliteStore.listScanSummaries(state.application.id, 1)[0];
+      if (kept?.scanId === state.scan.id) {
+        const { bytes } = reclaimableNow(state, { history: this.cleanupHistory(choices), now });
+        if (kept.removableBytes !== bytes) this.sqliteStore.saveScanSummary({ ...kept, removableBytes: bytes });
+      }
+    }
+    const apps = this.sqliteStore
+      .listScannedApplications()
+      .map((a) => ({ name: a.name, summaries: this.sqliteStore.listScanSummaries(a.id) }));
+    const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
+    return buildMenuSummary(apps, quarantine, { now });
   }
 
   /** Why a file has its label and whether it is suggested, for the details pane; null for anything but a file. */

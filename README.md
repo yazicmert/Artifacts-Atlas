@@ -50,7 +50,7 @@ AI coding tools leave far more on disk than the code you asked for: installs, ca
 | **A risk for every file** | Safe to remove, review first, high risk or protected, judged by where a file lives and how it is used. Never by its extension alone. Review-first files are grouped by folder, so you decide a folder at a time. |
 | **Cleanup you can undo** | Files go to a Quarantine first and can be put back. The app suggests the folders it has left untouched, and you clear the ones you tick in one step: they are deleted after 7 days (or a longer wait you choose) unless their app makes them again. Each file says what speaks for and against removing it, a folder you put files back from is not suggested again unless you ask, and Insights shows by how much your free space would grow. |
 | **How the work went** | Wrapped tells your sessions back in plain words, with charts you can click: requests and corrections (estimated from your wording), what became of the files written, skills, languages and tokens, and every week or month by project. Prompts are read in memory and never stored. |
-| **Insights over time** | What changed since the last scan, worktrees, build outputs, identical files, the caches AI tools share, and a report you can keep. |
+| **Insights over time** | What changed since the last scan, worktrees, build outputs, identical files, the caches AI tools share, and a report you can keep. On a Mac, a menu bar summary (off until you turn it on in Settings) shows each app's size at your last scans and the next deletion. |
 
 ## Private by design
 
