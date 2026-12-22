@@ -277,6 +277,8 @@ async function initApp() {
       handleDroppedOrSelectedBundle(String(bundlePath).trim());
     }
   };
+  // The Dock menu's items
+  window.handleNativeShellAction = (action) => handleShellAction(action);
   window.handleNativeMacOSWorkspacePicked = (workspacePath) => {
     if (workspacePath) {
       uiState.pendingWorkspacePath = String(workspacePath).trim();
@@ -305,7 +307,8 @@ async function initApp() {
 
   // Permissions are asked when a scan of a real application starts (see requestScan), and
   // can be changed afterwards in the Permissions window.
-  await loadBootstrap();
+  uiState.ready = loadBootstrap().then(syncShellMenu);
+  await uiState.ready;
 }
 
 /**
@@ -326,6 +329,8 @@ async function loadBootstrap() {
         }`.trim(), sd.unscheduled ? 14000 : 8000), 800);
     }
     syncMenuBar().catch(() => {});
+    syncShellMenu();
+    listenForShellActions();
     uiState.quarantine = boot.quarantine || null;
     uiState.pendingWorkspacePath = boot.defaultWorkspacePath || '';
     uiState.pendingBundlePath = null;
@@ -1268,6 +1273,8 @@ async function executeScan({ bundlePath, workspacePath }) {
   const scannedBundle = (uiState.bootstrap?.availableBundles || []).find((b) => b.bundlePath === bundlePath);
   loadGraphAppIcon(scannedBundle || (bundlePath ? { name: appNameFromPath(bundlePath), bundlePath } : null));
   scanViz.start(bundlePath ? appNameFromPath(bundlePath) : 'Folder');
+  uiState.scanningName = bundlePath ? appNameFromPath(bundlePath) : 'A folder';
+  syncShellMenu();
   document.getElementById('scan-metric-roots').textContent = '0';
   document.getElementById('scan-metric-count').textContent = '0';
   document.getElementById('scan-metric-bytes').textContent = '0 B';
@@ -1365,7 +1372,10 @@ async function executeScan({ bundlePath, workspacePath }) {
   } finally {
     pollingProgress = false;
     uiState.scanCancelled = false;
+    uiState.scanningName = null;
+    uiState.tabAfterScan = null;
     scanViz.stop();
+    syncShellMenu();
   }
 }
 
@@ -1437,8 +1447,10 @@ function leaveScanningView() {
 
 function transitionToExplorerView() {
   document.getElementById('scanning-view').classList.add('hidden');
-  document.getElementById('explorer-view').classList.remove('hidden');
+  document.getElementById('explorer-view').classList.remove('hidden', 'quarantine-only');
   document.getElementById('back-to-dropzone-btn').classList.remove('hidden');
+  // A scan shows what it found, also when the Quarantine was open before it
+  if (uiState.tabAfterScan || uiState.activeTab === 'quarantine') uiState.switchTab(uiState.tabAfterScan || 'graph');
 
   const state = uiState.activeState;
   const app = state.application;
@@ -5432,6 +5444,8 @@ function bindPurgeEvents() {
 }
 
 function updateQuarantineCountPill() {
+  // Called after everything that changes the Quarantine
+  syncShellMenu();
   const activeCount = uiState.quarantine?.heldCount || 0;
   document.getElementById('quarantine-count-pill').textContent = Number(activeCount).toLocaleString('en-US');
 }
@@ -6031,10 +6045,14 @@ async function onForgetKeptGroup(e) {
   }
 }
 
-/* The Mac app's menu bar summary: only the Mac app has it, and it keeps the setting itself.
-   Asked with null it answers whether the summary is on; with true or false it changes it. */
+/* The summary in the Mac's menu bar or in Windows' notification area. The Mac app keeps the
+   setting itself; on Windows the backend does, and ArtifactAtlas.exe follows it. Asked with null
+   it answers whether the summary is on; with true or false it changes it. */
 function menuBarBridge() {
-  return window.webkit?.messageHandlers?.atlasMenuBar || null;
+  const mac = window.webkit?.messageHandlers?.atlasMenuBar;
+  if (mac) return mac;
+  if (!uiState.bootstrap?.windowsShell) return null;
+  return { postMessage: async (value) => (value === null ? uiState.bootstrap.menuBar === true : value) };
 }
 
 /* The backend writes the summary's numbers only while it is on, so it is told each time: also at
@@ -6044,7 +6062,107 @@ async function syncMenuBar(value = null) {
   if (!bridge) return false;
   const on = (await bridge.postMessage(value)) === true;
   await apiRequest('/api/settings/menu-bar', 'POST', { on });
+  if (uiState.bootstrap) uiState.bootstrap.menuBar = on;
   return on;
+}
+
+/* =========================================================================
+   THE MENUS OUTSIDE THE WINDOW: the Dock menu on a Mac, the taskbar's jump list and the
+   notification area on Windows (src/ui/shell-bridge.js)
+   ========================================================================= */
+
+function hasShellMenu() {
+  return Boolean(window.webkit?.messageHandlers?.atlasDock || uiState.bootstrap?.windowsShell);
+}
+
+/* Says what those menus have to offer now. Asked after anything that changes it. */
+async function syncShellMenu() {
+  if (!hasShellMenu()) return;
+  try {
+    const update = uiState.update?.updateAvailable ? uiState.update.latestVersion : null;
+    const scanning = uiState.scanningName || null;
+    const state = await apiRequest('/api/shell', 'POST', { scanning, update });
+    uiState.recentApps = state.recent;
+    const quarantine = state.quarantineBytes > 0 ? formatBytes(state.quarantineBytes) : null;
+    await window.webkit?.messageHandlers?.atlasDock?.postMessage({ recent: state.recent.map((a) => a.name), scanning, update, quarantine });
+  } catch {
+    // The menus keep what they had; the next change tries again
+  }
+}
+
+/* An item chosen in one of those menus: the same as the window's own button for it, with the
+   same questions. A dialog that is open is not swept away: it may be in the middle of a decision. */
+async function handleShellAction({ action, name = '' } = {}) {
+  // Chosen while the window was still opening
+  await uiState.ready;
+  const openDialog = [...document.querySelectorAll('.modal-backdrop:not(.hidden)')];
+  const settings = document.getElementById('settings-modal');
+  if (openDialog.some((d) => d !== settings && d.id !== 'app-picker-modal')) {
+    showToast('Finish or close the open window first.');
+    return;
+  }
+  openDialog.forEach((d) => d.classList.add('hidden'));
+  if (action === 'settings') return openSettingsModal();
+  if (action === 'update') return showUpdateFromMenu();
+  if (uiState.scanningName) {
+    showToast(`${uiState.scanningName} is still being scanned.`);
+    return;
+  }
+  if (action === 'scan') return openAppPickerModal();
+  if (action === 'scan-app') {
+    const app = (uiState.recentApps || []).find((a) => a.name === name);
+    if (app) return handleDroppedOrSelectedBundle(app.bundlePath);
+    showToast(`${name || 'That app'} is not in the list of apps any more. Choose it here.`);
+    return openAppPickerModal();
+  }
+  if (action === 'quarantine') return showExplorerTab('quarantine');
+  if (action === 'wrapped') {
+    if (uiState.activeState?.scan) return showExplorerTab('wrapped');
+    // Wrapped is about one scanned app: it opens when the scan of the app chosen now is done
+    uiState.tabAfterScan = 'wrapped';
+    showToast('Choose an app. Wrapped opens when it has been scanned.', 6000);
+    return openAppPickerModal();
+  }
+}
+
+/* Shows a tab whatever the window shows now. Without a scan there is only the Quarantine. */
+function showExplorerTab(tab) {
+  const scanned = Boolean(uiState.activeState?.scan);
+  document.getElementById('empty-workspace-view').classList.add('hidden');
+  document.getElementById('scanning-view').classList.add('hidden');
+  const explorer = document.getElementById('explorer-view');
+  explorer.classList.toggle('quarantine-only', !scanned);
+  explorer.classList.remove('hidden');
+  document.getElementById('back-to-dropzone-btn').classList.remove('hidden');
+  uiState.switchTab(tab);
+}
+
+async function showUpdateFromMenu() {
+  await checkForAppUpdate({ force: true });
+  const update = uiState.update;
+  if (!update?.enabled) {
+    uiState.settingsTab = 'general';
+    openSettingsModal();
+    showToast('Checking for new versions is turned off. You can turn it on here.', 6000);
+  } else if (update.updateAvailable) {
+    showToast(`Artifact Atlas ${update.latestVersion} is available. Use the button at the top to update.`, 8000);
+    document.getElementById('update-available-btn').focus();
+  } else {
+    showToast(update.error ? 'Could not reach GitHub to check for a new version.' : `Artifact Atlas ${update.currentVersion} is the latest version.`);
+  }
+}
+
+/* Windows: actions come from ArtifactAtlas.exe through the backend, as an event stream. */
+function listenForShellActions() {
+  if (!uiState.bootstrap?.windowsShell || uiState.shellEvents) return;
+  uiState.shellEvents = new EventSource('/api/shell/actions');
+  uiState.shellEvents.onmessage = (e) => {
+    try {
+      handleShellAction(JSON.parse(e.data));
+    } catch {
+      // Not an action
+    }
+  };
 }
 
 async function bindMenuBarSetting() {
@@ -6055,7 +6173,7 @@ async function bindMenuBarSetting() {
       box.checked = await syncMenuBar(value);
       box.disabled = false;
     } catch (err) {
-      showToast(`Could not change the menu bar: ${err?.message || err}`);
+      showToast(`Could not change the summary: ${err?.message || err}`);
     }
   };
   box.addEventListener('change', () => ask(box.checked));
@@ -6098,12 +6216,12 @@ function openSettingsModal() {
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
     ${menuBarBridge() ? `<div class="inspector-section">
-      <div class="inspector-section-title">Menu bar</div>
+      <div class="inspector-section-title">${isWindows() ? 'Notification area' : 'Menu bar'}</div>
       <label class="settings-check">
         <input type="checkbox" id="settings-menu-bar" disabled />
-        <span>Show a summary in the menu bar</span>
+        <span>Show a summary in the ${isWindows() ? 'notification area, next to the clock' : 'menu bar'}</span>
       </label>
-      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It scans and deletes nothing. While it is on, Artifact Atlas stays in the menu bar after you close its window.</p>
+      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It scans and deletes nothing. While it is on, Artifact Atlas stays ${isWindows() ? 'there after you close its window. Windows may keep new icons behind the arrow; drag it out to keep it in sight.' : 'in the menu bar after you close its window.'}</p>
     </div>` : ''}
     </div>
     <div class="settings-panel" id="settings-panel-cleanup" role="tabpanel" aria-labelledby="settings-tab-cleanup"${tab === 'cleanup' ? '' : ' hidden'}>
@@ -6390,11 +6508,11 @@ function noteNewVersion(update) {
   if (!first) showToast(`Artifact Atlas ${update.latestVersion} is available. Use the button at the top to update.`, 8000);
 }
 
-async function checkForAppUpdate() {
+async function checkForAppUpdate({ force = false } = {}) {
   if (uiState.updateInstalling) return;
   uiState.updateCheckedAt = Date.now();
   try {
-    const res = await apiRequest('/api/update');
+    const res = force ? await apiRequest('/api/update', 'POST', { checkNow: true }) : await apiRequest('/api/update');
     if (uiState.updateInstalling) return;
     const firstLook = !uiState.update;
     uiState.update = res.update;
@@ -6407,6 +6525,7 @@ async function checkForAppUpdate() {
       showToast(`Version ${failure.version} could not be installed: ${failure.detail}. This is still ${res.update.currentVersion}.`, 12000);
     }
     if (firstLook) renderAppCopyNotice(res.update);
+    syncShellMenu();
   } catch {
     // Offline or blocked: stay quiet
   }
@@ -6477,4 +6596,12 @@ window.addEventListener('DOMContentLoaded', () => {
   };
   document.addEventListener('visibilitychange', checkWhenBack);
   window.addEventListener('focus', checkWhenBack);
+  // The Mac app has these in its File menu; a window on Windows has no menu
+  window.addEventListener('keydown', (e) => {
+    if (!isWindows() || !e.ctrlKey || e.altKey || e.key.toLowerCase() !== 'o') return;
+    e.preventDefault();
+    if (uiState.scanningName || document.querySelector('.modal-backdrop:not(.hidden)')) return;
+    document.getElementById(e.shiftKey ? 'browse-workspace-btn' : 'choose-app-btn').dispatchEvent(new Event('click'));
+    if (e.shiftKey) openAppPickerModal(true);
+  });
 });

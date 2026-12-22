@@ -1008,7 +1008,7 @@ export class ArtifactAtlasService {
    * The numbers of the Mac app's menu bar summary. What the app now scanned has to remove is
    * worked out here and kept with its scan's summary, for when another app is scanned.
    */
-  menuSummary({ choices = {}, now = Date.now() } = {}) {
+  menuSummary({ choices = {}, now = Date.now(), picture = null } = {}) {
     const state = this.activeState;
     if (state?.scan?.id && state.application?.id) {
       const kept = this.sqliteStore.listScanSummaries(state.application.id, 1)[0];
@@ -1019,9 +1019,9 @@ export class ArtifactAtlasService {
     }
     const apps = this.sqliteStore
       .listScannedApplications()
-      .map((a) => ({ name: a.name, summaries: this.sqliteStore.listScanSummaries(a.id) }));
+      .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id) }));
     const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
-    return buildMenuSummary(apps, quarantine, { now });
+    return buildMenuSummary(apps, quarantine, { now, picture });
   }
 
   /** What a file is, why it has its label and whether it is suggested, for the details pane; null for anything but a file. */

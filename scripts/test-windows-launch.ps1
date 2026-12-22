@@ -4,6 +4,8 @@
 # Windows-only readers work on this machine's real Start Menu and Store folders, and that
 # the file-dialog and update scripts are valid Windows PowerShell.
 $ErrorActionPreference = 'Stop'
+# What went wrong also stands on the run's page, not only in its log
+trap { Write-Host "::error::$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"; break }
 $Root = Split-Path -Parent $PSScriptRoot
 $App = Join-Path $Root 'dist\ArtifactAtlas'
 $Exe = Join-Path $App 'ArtifactAtlas.exe'
@@ -12,7 +14,7 @@ $DataDir = Join-Path $env:LOCALAPPDATA 'ArtifactAtlas'
 $UrlFile = Join-Path $DataDir 'window-url.txt'
 $WindowProfile = Join-Path $DataDir 'window'
 
-Write-Host '==> [Launch 1/4] PowerShell scripts the app writes parse under Windows PowerShell'
+Write-Host '==> [Launch 1/7] PowerShell scripts the app writes parse under Windows PowerShell'
 $Check = Join-Path ([System.IO.Path]::GetTempPath()) ('atlas-scripts-' + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $Check | Out-Null
 $Src = ([System.Uri](Join-Path $Root 'src\platform')).AbsoluteUri
@@ -33,11 +35,44 @@ foreach ($f in Get-ChildItem $Check -Filter *.ps1) {
 }
 Remove-Item -LiteralPath $Check -Recurse -Force
 
-Write-Host '==> [Launch 2/4] Real Start Menu, program icons and Store folders of this machine'
+Write-Host '==> [Launch 2/7] Real Start Menu, program icons and Store folders of this machine'
 & $Node (Join-Path $Root 'scripts\probe-windows.mjs') $Exe
 if ($LASTEXITCODE -ne 0) { throw 'the Windows readers found nothing on this machine' }
 
-Write-Host '==> [Launch 3/4] Starting ArtifactAtlas.exe as a user would'
+Write-Host '==> [Launch 3/7] The summary beside the clock draws, with real logos'
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$Any = [System.Reflection.BindingFlags]'NonPublic,Public,Static,Instance'
+$Program = [System.Reflection.Assembly]::LoadFrom($Exe)
+$Logos = Join-Path $App 'app\src\ui\public\logos'
+$Json = '{"version":1,"apps":[{"name":"Cline","icon":null,"logo":"cline","scannedAt":"2026-01-10T10:00:00.000Z","bytes":2147483648,"deltaBytes":1073741824,"removableBytes":1048576,"history":[{"bytes":1073741824},{"bytes":2147483648}]}],"moreApps":0,"removable":{"bytes":1048576,"apps":1,"onlyApp":"Cline","unknownApps":0},"quarantine":{"heldBytes":5,"readyBytes":0,"scheduledBytes":0,"nextDueAt":null}}'
+$Summary = $Program.GetType('MenuSummary').GetMethod('Parse', $Any).Invoke($null, @($Json))
+if (-not $Summary) { throw 'the summary was not understood' }
+foreach ($Logo in Get-ChildItem $Logos -Filter *.svg) {
+  $Shape = $Program.GetType('SvgPath').GetMethod('Load', $Any).Invoke($null, @($Logo.FullName))
+  $Shape.Flatten() # else the bounds hold the curves' handles too
+  $Box = $Shape.GetBounds()
+  if ($Shape.PointCount -lt 3 -or $Box.Left -lt -0.5 -or $Box.Top -lt -0.5 -or $Box.Right -gt 24.5 -or $Box.Bottom -gt 24.5) { throw "$($Logo.Name) is not drawn on its 24 unit grid: $Box" }
+}
+foreach ($Dark in $true, $false) {
+  $Colors = $Program.GetType('SummaryColors').GetMethod('Of', $Any).Invoke($null, @($Dark))
+  # Reflection takes the plain objects only, not the wrapped ones a cmdlet returns
+  $Given = New-Object object[] 5
+  $Given[0] = $Summary.PSObject.BaseObject
+  $Given[1] = $DataDir.PSObject.BaseObject
+  $Given[2] = $Logos.PSObject.BaseObject
+  $Given[3] = [DateTime]::UtcNow
+  $Given[4] = $Colors.PSObject.BaseObject
+  $Panel = $Program.GetType('SummaryPanel').GetConstructors($Any)[0].Invoke($Given)
+  $Picture = New-Object System.Drawing.Bitmap $Panel.Width, $Panel.Height
+  $Panel.DrawToBitmap($Picture, (New-Object System.Drawing.Rectangle 0, 0, $Panel.Width, $Panel.Height))
+  $Inks = @{}
+  for ($x = 0; $x -lt $Picture.Width; $x += 2) { for ($y = 0; $y -lt $Picture.Height; $y += 2) { $Inks[$Picture.GetPixel($x, $y).ToArgb()] = $true } }
+  Write-Host "  dark=${Dark}: $($Panel.Width) x $($Panel.Height), $($Inks.Count) colors; $($Panel.AccessibleDescription)"
+  if ($Inks.Count -lt 20 -or $Panel.Height -lt 200) { throw 'the summary was drawn empty' }
+  $Panel.Dispose()
+}
+
+Write-Host '==> [Launch 4/7] Starting ArtifactAtlas.exe as a user would'
 Remove-Item -LiteralPath $UrlFile -Force -ErrorAction SilentlyContinue
 $Launcher = Start-Process -FilePath $Exe -PassThru
 $Url = $null
@@ -58,15 +93,84 @@ Write-Host "  window: $($Window.Name) (pid $($Window.ProcessId))"
 $Backend = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.ExecutablePath -eq $Node } | Select-Object -First 1
 if (-not $Backend) { throw 'the backend process was not found' }
 
-# A window that closes within 4 seconds is taken for one handed to another browser, and the
-# launcher then keeps the app running until the user says so; a user's window stays open longer
-Start-Sleep -Seconds 6
-Write-Host '==> [Launch 4/4] Closing the window quits the launcher and the backend'
-# All browser processes of this profile, as when the user closes the window
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($WindowProfile) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-if (-not $Launcher.WaitForExit(20000)) { throw 'the launcher kept running after its window closed' }
-for ($i = 0; $i -lt 100 -and (Get-Process -Id $Backend.ProcessId -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
-if (Get-Process -Id $Backend.ProcessId -ErrorAction SilentlyContinue) { throw 'the backend kept running after the app quit' }
+# [Taskbar] below is the program's own class, loaded with it above
+Write-Host '==> [Launch 5/7] The window is the app''s own in the taskbar, with a list of its own'
+$WindowId = $Window.ProcessId
+$Id = ''
+for ($i = 0; $i -lt 300 -and $Id -ne [Taskbar]::AppId; $i++) {
+  foreach ($Handle in [Taskbar]::WindowsOf($WindowId)) { $Id = [Taskbar]::IdOf($Handle) }
+  Start-Sleep -Milliseconds 100
+}
+if ($Id -ne [Taskbar]::AppId) { throw "the window's identity in the taskbar is '$Id'" }
+function Find-JumpList {
+  $Lists = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\CustomDestinations'
+  foreach ($File in Get-ChildItem $Lists -Filter *.customDestinations-ms -ErrorAction SilentlyContinue) {
+    try { if ([System.Text.Encoding]::Unicode.GetString([System.IO.File]::ReadAllBytes($File.FullName)).Contains('--open=quarantine') -or
+      [System.Text.Encoding]::Unicode.GetString([System.IO.File]::ReadAllBytes($File.FullName), 1, $File.Length - 1).Contains('--open=quarantine')) { return $File.FullName } } catch { }
+  }
+}
+for ($i = 0; $i -lt 100 -and -not (Find-JumpList); $i++) { Start-Sleep -Milliseconds 100 }
+$JumpList = Find-JumpList
+if (-not $JumpList) {
+  # Says why, which the app itself keeps quiet about
+  [Taskbar]::SetJumpList($Exe, [Taskbar+Item[]]@((New-Object 'Taskbar+Item' 'Quarantine', '--open=quarantine', 'test')))
+  throw 'the taskbar list was not written'
+}
+Write-Host "  identity $Id, list $(Split-Path -Leaf $JumpList)"
+
+Write-Host '==> [Launch 6/7] A second start hands its action to the open window'
+$Page = (Invoke-WebRequest -Uri "$Url/" -UseBasicParsing).Content
+$Token = [regex]::Match($Page, 'name="atlas-api-token" content="([^"]+)"').Groups[1].Value
+if (-not $Token) { throw 'the page holds no session token' }
+function Ask([string]$Route, [string]$Body) {
+  Invoke-RestMethod -Method Post -Uri "$Url$Route" -Headers @{ 'X-Atlas-Token' = $Token } -ContentType 'application/json' -Body $Body
+}
+$Second = Start-Process -FilePath $Exe -ArgumentList '--open=quarantine' -PassThru
+if (-not $Second.WaitForExit(15000)) { throw 'the second start kept running' }
+$Last = $null
+for ($i = 0; $i -lt 100 -and $Last -ne 'quarantine'; $i++) { Start-Sleep -Milliseconds 100; $Last = (Ask '/api/shell' '{}').lastAction }
+if ($Last -ne 'quarantine') { throw "the action did not arrive (last: '$Last')" }
+$Launchers = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $Exe })
+if ($Launchers.Count -ne 1) { throw "$($Launchers.Count) copies are running" }
+
+function Close-Window {
+  # A window that closes within 4 seconds is taken for one handed to another browser, and the
+  # launcher then keeps the app running until the user says so; a user's window stays open longer
+  Start-Sleep -Seconds 6
+  # All browser processes of this profile, as when the user closes the window
+  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($WindowProfile) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+function Wait-Backend-Gone([int]$ProcessId) {
+  for ($i = 0; $i -lt 100 -and (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+  if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { throw 'the backend kept running after its window closed' }
+}
+
+Write-Host '==> [Launch 7/7] Closing the window: with the summary on the icon stays, without it all quits'
+Ask '/api/settings/menu-bar' '{"on":true}' | Out-Null
+Close-Window
+Wait-Backend-Gone $Backend.ProcessId
+Start-Sleep -Seconds 2
+if ($Launcher.HasExited) { throw 'the icon beside the clock did not stay' }
 if (Test-Path $UrlFile) { throw 'window-url.txt was left behind' }
+Write-Host '  the icon stays and the backend stopped'
+$Again = Start-Process -FilePath $Exe -PassThru
+$Url = $null
+for ($i = 0; $i -lt 600 -and -not $Url; $i++) {
+  if (Test-Path $UrlFile) { $Url = (Get-Content $UrlFile -Raw).Trim() } else { Start-Sleep -Milliseconds 100 }
+}
+if (-not $Url) { throw 'starting it again did not open the app' }
+if (-not $Again.WaitForExit(15000)) { throw 'the second copy kept running' }
+$Page = (Invoke-WebRequest -Uri "$Url/" -UseBasicParsing).Content
+$Token = [regex]::Match($Page, 'name="atlas-api-token" content="([^"]+)"').Groups[1].Value
+Ask '/api/settings/menu-bar' '{"on":false}' | Out-Null
+$Backend = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.ExecutablePath -eq $Node } | Select-Object -First 1
+Close-Window
+if (-not $Launcher.WaitForExit(20000)) { throw 'the launcher kept running after its window closed' }
+Wait-Backend-Gone $Backend.ProcessId
+if (Test-Path $UrlFile) { throw 'window-url.txt was left behind' }
+
+# As the uninstaller does
+Start-Process -FilePath $Exe -ArgumentList '--forget-menus' -Wait
+if (Find-JumpList) { throw 'the taskbar list was left behind' }
 Write-Host 'WINDOWS_LAUNCH_VERIFIED: OK'
 exit 0

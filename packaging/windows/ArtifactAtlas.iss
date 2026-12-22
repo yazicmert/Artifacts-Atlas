@@ -79,11 +79,16 @@ Source: "{#AppFolder}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppFolder}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Artifact Atlas"; Filename: "{app}\ArtifactAtlas.exe"; WorkingDir: "{app}"; Comment: "See what an application left behind, and remove it safely."
-Name: "{autodesktop}\Artifact Atlas"; Filename: "{app}\ArtifactAtlas.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+; The identity the app gives its window (AppId in Taskbar.cs), so a pinned icon and the open window are one
+Name: "{autoprograms}\Artifact Atlas"; Filename: "{app}\ArtifactAtlas.exe"; WorkingDir: "{app}"; AppUserModelID: "ArtifactAtlas.Desktop"; Comment: "See what an application left behind, and remove it safely."
+Name: "{autodesktop}\Artifact Atlas"; Filename: "{app}\ArtifactAtlas.exe"; WorkingDir: "{app}"; AppUserModelID: "ArtifactAtlas.Desktop"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\ArtifactAtlas.exe"; Description: "{cm:LaunchProgram,Artifact Atlas}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; The taskbar's list for the app names the apps scanned last
+Filename: "{app}\ArtifactAtlas.exe"; Parameters: "--forget-menus"; Flags: runhidden skipifdoesntexist; RunOnceId: "ForgetMenus"
 
 [InstallDelete]
 ; Files a previous version had and this one does not: the app's own folders are replaced whole

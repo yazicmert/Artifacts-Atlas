@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { createAtlasServer } from './ui/server.js';
 import { ArtifactAtlasService } from './atlas-service.js';
 import { createDeterministicDemoEnvironment } from './fixtures/demo-environment.js';
@@ -80,10 +81,13 @@ async function runServe() {
   const parentPid = Number(parseFlagValue('--parent-pid', process.env.ATLAS_PARENT_PID || 0));
   const watchStdin = hasFlag('--watch-stdin');
 
-  const { server, demoEnv, sessionToken, shutdown } = createAtlasServer({
+  const windowsShell = process.env.ATLAS_WINDOWS_SHELL === '1';
+  const { server, demoEnv, sessionToken, shutdown, shell, publishShell } = createAtlasServer({
     homeDir,
     dataDir,
-    apiToken
+    apiToken,
+    // ArtifactAtlas.exe on Windows reads the state of its menus from this process's output
+    shellWrite: windowsShell ? (line) => console.log(line) : null
   });
 
   let shuttingDown = false;
@@ -99,6 +103,10 @@ async function runServe() {
   process.on('SIGTERM', gracefulExit);
   process.on('SIGINT', gracefulExit);
   process.on('SIGHUP', gracefulExit);
+
+  if (windowsShell) {
+    readline.createInterface({ input: process.stdin }).on('line', (line) => shell.receive(line));
+  }
 
   if (watchStdin) {
     process.stdin.resume();
@@ -131,6 +139,7 @@ async function runServe() {
 
     // Machine-readable readiness line for the native macOS Swift app launcher
     console.log(`ATLAS_SERVER_READY:${JSON.stringify(readyPayload)}`);
+    publishShell();
     console.log('===================================================================');
     console.log('  Artifact Atlas — AI Artifact Provenance & Cleanup Explorer');
     console.log('===================================================================');

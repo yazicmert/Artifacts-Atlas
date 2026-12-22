@@ -49,10 +49,13 @@ import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeE
 import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js';
 import { extensionHomesFor } from '../discovery/extension-homes.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
+import { extensionIconOfApp, keepMenuIcon } from '../discovery/menu-icons.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { groupFacts } from '../graph/file-facts.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
 import { removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
+import './public/icons.js'; // globalThis.AtlasIcons, the same choice of logos as in the window
+import { createShellBridge, MAX_RECENT_APPS } from './shell-bridge.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
@@ -238,6 +241,14 @@ export function createAtlasServer(options = {}) {
     }
   };
   const settings = loadSettings();
+  // The Dock menu, or the jump list and notification area on Windows (shell-bridge.js). `write`
+  // is there only when ArtifactAtlas.exe started this backend and reads its output.
+  const shell = createShellBridge({ write: options.shellWrite || null, now: options.now || Date.now });
+  let shellNow = {};
+  const publishShell = (changes = {}) => {
+    shellNow = { ...shellNow, ...changes };
+    shell.publish({ ...shellNow, recent: recentApps().map((a) => a.name), menuBar: settings.menuBar });
+  };
   const saveSettings = () => {
     fs.mkdirSync(defaultBaseDir, { recursive: true });
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
@@ -394,6 +405,8 @@ export function createAtlasServer(options = {}) {
           appPid: options.appPid || process.ppid,
           stagingDir
         });
+        // The window closes itself next; the launcher must quit with it, not stay by the clock
+        publishShell({ closing: true });
       } else {
         launchSwap({
           appBundlePath: possible.targetPath,
@@ -640,6 +653,17 @@ export function createAtlasServer(options = {}) {
   const discoverAvailableBundles = () =>
     currentMode() === 'live' ? installedBundles() : demoBundles();
 
+  // The apps scanned last that can be scanned again by name, for those menus; never the samples
+  const recentApps = () => {
+    if (currentMode() !== 'live') return [];
+    const listed = installedBundles();
+    return activeService()
+      .sqliteStore.listScannedApplications()
+      .map((a) => ({ name: a.name, bundlePath: listed.find((b) => b.bundlePath === a.bundlePath)?.bundlePath }))
+      .filter((a) => a.bundlePath)
+      .slice(0, MAX_RECENT_APPS);
+  };
+
   // The UI works from summaries. The file list, evidence and edge lists stay on the server:
   // a scan can hold hundreds of thousands of files, and the UI asks for file ids only when
   // the user selects something (see the /api/selection routes).
@@ -781,6 +805,11 @@ export function createAtlasServer(options = {}) {
   ]);
   // The numbers of the Mac app's menu bar summary, written after anything that changes them
   // while the user has it on.
+  // The icon of the user's own copy, else of its editor extension, else a logo Atlas ships
+  const menuPicture = (service) => (app) => ({
+    icon: keepMenuIcon(defaultBaseDir, cachedAppIcon(app.bundlePath || '') || extensionIconOfApp(app, service.platformServices.homeDir)),
+    logo: globalThis.AtlasIcons.logoForApp(app)
+  });
   // Soon after rather than at once, so the answer to the window does not wait for it
   let menuSummaryTimer = null;
   const refreshMenuSummary = () => {
@@ -791,7 +820,7 @@ export function createAtlasServer(options = {}) {
       if (currentMode() !== 'live') return;
       try {
         const service = activeService();
-        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock() }));
+        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock(), picture: menuPicture(service) }));
       } catch {
         // The menu keeps the numbers it has; the next change writes them again
       }
@@ -1184,6 +1213,9 @@ export function createAtlasServer(options = {}) {
           ...permissionsPayload(),
           arch: process.arch,
           systemPicker: nativePicker,
+          // Started by ArtifactAtlas.exe, which has the jump list and the notification area
+          windowsShell: shell.enabled,
+          menuBar: settings.menuBar,
           lastScheduledDeletion: takeScheduledDeletionNotice(),
           isDemoEnvironment: activeService().activeState.isDemoEnvironment,
           homeDir: activeService().platformServices.homeDir,
@@ -1683,7 +1715,26 @@ export function createAtlasServer(options = {}) {
         saveSettings();
         refreshMenuSummary();
         if (!body.on) removeMenuSummary(defaultBaseDir);
+        publishShell();
         return sendJson(res, 200, { ok: true, on: settings.menuBar });
+      }
+      // What the menus outside the window offer: the window asks after anything that changes it,
+      // and says what only it knows (a scan it shows, a version it found)
+      if (url.pathname === '/api/shell' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        publishShell({ scanning: body.scanning, update: body.update });
+        const quarantine = activeService().sqliteStore.quarantineOverview({ limit: 0 });
+        return sendJson(res, 200, {
+          ok: true,
+          recent: recentApps(),
+          quarantineBytes: currentMode() === 'live' ? quarantine.heldBytes || 0 : 0,
+          menuBar: settings.menuBar,
+          lastAction: shell.lastAction
+        });
+      }
+      if (url.pathname === '/api/shell/actions' && req.method === 'GET') {
+        if (!shell.enabled) return sendJson(res, 404, { ok: false, error: 'NO_SHELL' });
+        return shell.connect(res);
       }
       if (url.pathname === '/api/settings/kept-groups/forget' && req.method === 'POST') {
         const body = await readJsonBody(req);
@@ -2119,6 +2170,8 @@ export function createAtlasServer(options = {}) {
     demoEnv,
     sessionToken,
     shutdown,
+    shell,
+    publishShell,
     runScheduledDeletions
   };
 }

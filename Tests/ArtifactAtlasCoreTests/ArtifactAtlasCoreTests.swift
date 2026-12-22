@@ -25,36 +25,138 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         let summary = try XCTUnwrap(MenuSummary.decode(Data(Self.menuSummaryJSON.utf8)))
         let now = try XCTUnwrap(MenuSummary.date("2026-01-10T12:00:00.000Z"))
         XCTAssertEqual(summary.apps.count, 2)
-        XCTAssertEqual(MenuSummaryText.change(summary.apps[0]), "3 GB more than the scan before")
+        XCTAssertEqual(MenuSummaryText.change(summary.apps[0]), "+3 GB")
         XCTAssertNil(MenuSummaryText.change(summary.apps[1]))
         XCTAssertEqual(MenuSummaryText.scanned(summary.apps[0], now: now), "Scanned 2 days ago")
         XCTAssertEqual(MenuSummaryText.scanned(summary.apps[1], now: now), "Scanned just now")
-        XCTAssertEqual(MenuSummaryText.nextDeletion(summary.quarantine, now: now), "512 MB scheduled for deletion, next on Jan 15")
+        XCTAssertEqual(MenuSummaryText.nextDeletion(summary.quarantine, now: now), "512 MB scheduled, next Jan 15")
         let late = try XCTUnwrap(MenuSummary.date("2026-01-16T12:00:00.000Z"))
-        XCTAssertEqual(MenuSummaryText.nextDeletion(summary.quarantine, now: late), "512 MB is due: deleted when you open Artifact Atlas")
+        XCTAssertEqual(MenuSummaryText.nextDeletion(summary.quarantine, now: late), "512 MB due when you open Artifact Atlas")
         // A file of another version, or half a file, shows nothing
         XCTAssertNil(MenuSummary.decode(Data(Self.menuSummaryJSON.replacingOccurrences(of: "\"version\":1", with: "\"version\":2").utf8)))
         XCTAssertNil(MenuSummary.decode(Data("{\"version\":1".utf8)))
         XCTAssertNil(MenuSummary.load(from: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }
 
+    private static let mb: Int64 = 1024 * 1024
+    private static let gb: Int64 = 1024 * 1024 * 1024
+
+    private static func app(_ name: String, _ history: [Int64], removable: Int64? = nil, bundleId: String? = nil, logo: String? = nil) -> MenuSummary.ScannedApp {
+        let last = history[history.count - 1]
+        return MenuSummary.ScannedApp(
+            name: name,
+            bundleId: bundleId,
+            icon: nil,
+            logo: logo,
+            scannedAt: "2026-01-10T10:00:00.000Z",
+            bytes: last,
+            deltaBytes: history.count > 1 ? last - history[history.count - 2] : nil,
+            removableBytes: removable,
+            history: history.map { MenuSummary.Point(at: "2026-01-10T10:00:00.000Z", bytes: $0) }
+        )
+    }
+
+    private static func summary(_ apps: [MenuSummary.ScannedApp], more: Int = 0, held: Int64 = 0) -> MenuSummary {
+        MenuSummary(
+            version: 1,
+            updatedAt: "2026-01-10T12:00:00.000Z",
+            apps: apps,
+            moreApps: more,
+            removable: nil,
+            quarantine: MenuSummary.Quarantine(
+                heldBytes: held,
+                heldCount: held > 0 ? 3 : 0,
+                readyBytes: held / 2,
+                scheduledBytes: held / 4,
+                nextDueAt: held > 0 ? "2026-01-15T12:00:00.000Z" : nil
+            )
+        )
+    }
+
+    func testMenuSummaryHeadlineClaimsOnlyWhatIsKnown() throws {
+        let one = MenuSummaryText.headline(Self.summary([Self.app("Antigravity", [Self.gb], removable: 2 * Self.gb), Self.app("Claude", [Self.gb])]))
+        XCTAssertEqual(one, MenuSummaryText.Headline(isAmount: true, title: "2 GB", detail: "From Antigravity, at its last scan"))
+        // Two scans may count the same files
+        let two = MenuSummaryText.headline(Self.summary([Self.app("A", [Self.gb], removable: Self.gb), Self.app("B", [Self.gb], removable: Self.gb)]))
+        XCTAssertEqual(two.title, "Up to 2 GB")
+        XCTAssertEqual(MenuSummaryText.headline(Self.summary([Self.app("Cline", [Self.gb], removable: 0)])).detail, "At the last scan of Cline")
+        let unknown = MenuSummaryText.headline(Self.summary([Self.app("A", [Self.gb]), Self.app("B", [Self.gb])]))
+        XCTAssertEqual(unknown.title, "2 apps scanned")
+        let partly = MenuSummaryText.headline(Self.summary([Self.app("A", [Self.gb], removable: 0), Self.app("B", [Self.gb])]))
+        XCTAssertEqual(partly.detail, "In 1 of 2 apps; scan the others again to see")
+        // The backend's own numbers count, with the apps past the listed ones
+        let written = Self.menuSummaryJSON.replacingOccurrences(
+            of: "\"moreApps\":0,",
+            with: "\"moreApps\":4,\"removable\":{\"bytes\":5368709120,\"apps\":3,\"onlyApp\":null,\"unknownApps\":1},"
+        )
+        let decoded = try XCTUnwrap(MenuSummary.decode(Data(written.utf8)))
+        XCTAssertEqual(MenuSummaryText.headline(decoded).title, "Up to 5 GB")
+    }
+
+    func testMenuSummaryLineAndTextNeverDisagree() {
+        // What the text calls little change is drawn flat, for a small and for a large app
+        let steady: [[Int64]] = [
+            [7 * Self.gb, 7 * Self.gb + Self.mb / 2],
+            [64 * Self.gb, 64 * Self.gb + 60 * Self.mb],
+            [Self.mb, 2 * Self.mb - 1]
+        ]
+        for history in steady {
+            XCTAssertEqual(MenuSummaryText.change(Self.app("A", history)), "little change")
+            let heights = MenuSummaryLine.heights(history)
+            XCTAssertLessThan(abs(heights[1] - heights[0]), 0.04)
+        }
+        XCTAssertEqual(MenuSummaryText.change(Self.app("A", [3 * Self.gb, 2 * Self.gb])), "\u{2212}1 GB")
+        XCTAssertEqual(MenuSummaryLine.heights([3 * Self.gb, 2 * Self.gb]), [1, 0])
+        XCTAssertEqual(MenuSummaryLine.heights([Self.gb]), [])
+    }
+
+    @MainActor func testMenuSummaryShowsRealPictures() throws {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: data) }
+        let finder = try XCTUnwrap(MenuSummaryPicture.image(for: Self.app("Finder", [1], bundleId: "com.apple.finder"), dataDirectory: data))
+        XCTAssertFalse(finder.isTemplate)
+        let cline = try XCTUnwrap(MenuSummaryPicture.image(for: Self.app("Cline", [1], logo: "cline"), dataDirectory: data), "a shipped logo")
+        XCTAssertTrue(cline.isTemplate)
+        XCTAssertGreaterThan(cline.size.width, 0)
+        XCTAssertNil(MenuSummaryPicture.image(for: Self.app("A", [1], logo: "../../secret"), dataDirectory: data))
+        XCTAssertNil(MenuSummaryPicture.image(for: Self.app("B", [1]), dataDirectory: data))
+    }
+
     /// Draws the summary. With ATLAS_PREVIEW_DIR set (CI), the pictures are kept to be looked at.
     @MainActor func testMenuSummaryDraws() throws {
-        let summary = MenuSummary.decode(Data(Self.menuSummaryJSON.utf8))
         let now = try XCTUnwrap(MenuSummary.date("2026-01-10T12:00:00.000Z"))
+        let six: [MenuSummary.ScannedApp] = [
+            Self.app("Antigravity", [7 * Self.gb, 7 * Self.gb + Self.mb / 2], removable: 2 * Self.gb),
+            Self.app("Finder", [56 * Self.gb], bundleId: "com.apple.finder"),
+            Self.app("Cline", [284 * Self.mb], logo: "cline"),
+            Self.app("ChatGPT", [74 * Self.gb, 62 * Self.gb, 50 * Self.gb, 50 * Self.gb + 512 * Self.mb]),
+            Self.app("Claude", [72 * Self.gb, 73 * Self.gb, 66 * Self.gb, 64 * Self.gb]),
+            Self.app("Visual Studio Code Insiders", [2 * Self.gb, 1023 * Self.mb], removable: 953 * Self.mb)
+        ]
+        let states: [(String, MenuSummary?)] = [
+            ("two", MenuSummary.decode(Data(Self.menuSummaryJSON.utf8))),
+            ("six", Self.summary(six, more: 3, held: Self.gb)),
+            ("one", Self.summary([Self.app("Cline", [284 * Self.mb], removable: 0)])),
+            ("unknown", Self.summary([Self.app("Cline", [284 * Self.mb])])),
+            ("empty", nil)
+        ]
         let previews = ProcessInfo.processInfo.environment["ATLAS_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
-        for (name, shown, scheme) in [("dark", summary, ColorScheme.dark), ("light", summary, .light), ("empty", nil, .dark)] {
-            let view = MenuSummaryView(summary: shown, now: now, onOpen: {}, onQuit: {})
-                .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
-                .environment(\.colorScheme, scheme)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            let image = try XCTUnwrap(renderer.cgImage)
-            XCTAssertEqual(image.width, 640)
-            if let previews {
-                try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
-                let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-                try png.write(to: previews.appendingPathComponent("menu-summary-\(name).png"))
+        for (name, shown) in states {
+            for scheme in [ColorScheme.dark, .light] {
+                let view = MenuSummaryView(summary: shown, now: now, icon: { MenuSummaryPicture.image(for: $0, dataDirectory: FileManager.default.temporaryDirectory) }, onOpen: { _ in }, onQuit: {})
+                    .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
+                    .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.cgImage)
+                XCTAssertEqual(image.width, 744)
+                // Fits a 13-inch screen without scrolling, with the most it can show
+                XCTAssertLessThan(image.height, 2 * 560, name)
+                if let previews {
+                    try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
+                    let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                    try png.write(to: previews.appendingPathComponent("menu-summary-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+                }
             }
         }
     }

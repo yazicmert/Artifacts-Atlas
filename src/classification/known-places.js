@@ -221,7 +221,8 @@ const HOME = HOME_PLACES.map((g) => ({ root: g.root, rules: ready(g.rules) }));
 const APP_DATA = APP_DATA_PLACES.map((g) => ({ root: g.root, rules: ready(g.rules) }));
 const EDITOR = ready(EDITOR_PLACES);
 const GENERIC = ready(ANYWHERE);
-const APP_DATA_ROOT = /^\/(?:library\/application support|appdata\/(?:roaming|local)|\.config|\.local\/share)\//;
+// A Microsoft Store app's data folders are inside its package's own folder
+const APP_DATA_ROOT = /^\/(?:library\/application support|appdata\/local\/packages\/[^/]+\/localcache\/(?:roaming|local)|appdata\/(?:roaming|local)|\.config|\.local\/share)\//;
 const EDITOR_DATA = /^(?:code|code - insiders|vscodium|vscodium - insiders|cursor|windsurf|devin|trae|kiro|antigravity|antigravity ide)\//;
 
 function* candidates(lowerPath) {

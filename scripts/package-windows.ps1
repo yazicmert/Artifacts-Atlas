@@ -6,7 +6,7 @@
 #   dist\SHA256SUMS-Windows.txt         SHA-256 of the ZIP (and of the installer, once built)
 #
 # The folder holds ArtifactAtlas.exe (a small launcher compiled here from
-# packaging\windows\Launcher.cs), the official Node.js runtime, and the app's source.
+# packaging\windows\*.cs), the official Node.js runtime, and the app's source.
 # The installer is built from the same folder by package-windows-installer.ps1.
 #
 # -ZipOnly makes the ZIP and its SHA-256 again from the folder already in dist\, without
@@ -80,12 +80,19 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$NumericVersion")]
 [assembly: AssemblyInformationalVersion("$AppVersion")]
 "@ | Set-Content -Path $AssemblyInfo -Encoding UTF8
-& $Csc /nologo /target:winexe /optimize+ /platform:anycpu `
+$CscOutput = & $Csc /nologo /target:winexe /optimize+ /platform:anycpu `
   "/win32icon:$(Join-Path $Root 'packaging\windows\ArtifactAtlas.ico')" `
   /reference:System.Windows.Forms.dll `
+  /reference:System.Drawing.dll `
+  /reference:System.Web.Extensions.dll `
   "/out:$(Join-Path $AppDir 'ArtifactAtlas.exe')" `
-  (Join-Path $Root 'packaging\windows\Launcher.cs') $AssemblyInfo
-if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
+  (Join-Path $Root 'packaging\windows\Launcher.cs') `
+  (Join-Path $Root 'packaging\windows\Backend.cs') `
+  (Join-Path $Root 'packaging\windows\Taskbar.cs') `
+  (Join-Path $Root 'packaging\windows\Tray.cs') $AssemblyInfo
+$CscFailed = $LASTEXITCODE -ne 0
+foreach ($Line in $CscOutput) { if ($Line -match ': error ') { Write-Host "::error::$Line" } else { Write-Host $Line } }
+if ($CscFailed) { throw "csc.exe failed with exit code $LASTEXITCODE" }
 Remove-Item $AssemblyInfo
 
 Write-Host "==> [5/6] Checking the packaged app end to end (sample data)"

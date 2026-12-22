@@ -181,27 +181,31 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 0 12px 0 16px;
+  /* Its text buttons have 8px of their own: both ends of the text stand 16px from the edge */
+  padding: 0 8px 0 16px;
   border-bottom: 1px solid var(--line);
+  /* One size and one line height in the row: baselines of different sizes round apart */
+  line-height: 20px;
   user-select: none;
 }
 
-/* Inside the macOS app the real window controls sit over the top-left corner */
-.native-shell .window-titlebar {
-  padding-left: 84px;
+/* The Mac app's window has its buttons in a row of its own above, in the same color */
+.native-shell {
+  --titlebar-height: 40px;
 }
 
 .window-title-group {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .window-app-title {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: 13px;
   font-weight: 600;
 }
@@ -209,12 +213,10 @@ button {
   width: 16px;
   height: 16px;
   flex: none;
-  /* Drawn on the baseline's line with the badge beside it */
-  transform: translateY(2px);
 }
 
 .env-pill {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 
@@ -419,10 +421,18 @@ button {
   flex-direction: column;
 }
 
+/* The Quarantine opened from the Dock menu or the taskbar before any scan: nothing else to show */
+.explorer-view.quarantine-only .active-app-summary,
+.explorer-view.quarantine-only .view-tab:not(#tab-quarantine-btn),
+.explorer-view.quarantine-only .graph-filter-bar,
+.explorer-view.quarantine-only .provenance-inspector { display: none; }
+.explorer-view.quarantine-only .explorer-split-pane { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+
 .explorer-toolbar {
   min-height: 48px;
-  padding: 8px 12px 8px 16px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--line);
+  line-height: 20px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -431,7 +441,7 @@ button {
 
 .active-app-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   margin-right: auto;
   min-width: 0;
@@ -440,7 +450,7 @@ button {
   font-weight: 600;
 }
 .active-app-meta {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 
@@ -458,7 +468,7 @@ button {
   border-radius: 6px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .view-tab.active {
   background: var(--surface-raised);
@@ -475,6 +485,8 @@ button {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  /* Its last button ends with 8px of its own */
+  margin-right: -8px;
 }
 
 .scan-notices-banner {
@@ -1467,12 +1479,6 @@ button {
   margin-left: auto;
 }
 
-.active-app-summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .inspector-kicker .icon,
 .size-row-name .icon {
   margin-right: 6px;
@@ -1553,13 +1559,15 @@ button {
 
 .update-pill {
   font: inherit;
-  font-size: 12px;
   font-weight: 500;
   color: var(--ink-inverse);
   background: var(--ink);
   border: 1px solid var(--ink);
   border-radius: 999px;
-  padding: 3px 11px;
+  height: 26px;
+  margin-right: 6px;
+  padding: 0 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .update-pill:hover {
@@ -1640,6 +1648,9 @@ button {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 12px;
+  /* One size and line height across the row, as in the header */
+  font-size: 12.5px;
+  line-height: 20px;
   pointer-events: none;
 }
 .map-breadcrumb > * {
@@ -1650,7 +1661,7 @@ button {
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 4px;
-  padding: 3px 8px;
+  padding: 1px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--surface) 88%, transparent);
@@ -1700,7 +1711,7 @@ button.crumb:hover {
   background: var(--hover);
 }
 .crumb-note {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink-3);
 }
 
@@ -1758,7 +1769,7 @@ button.crumb:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink-3);
 }
 .map-group-by .filter-select {

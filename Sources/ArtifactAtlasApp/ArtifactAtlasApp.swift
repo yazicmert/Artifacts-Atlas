@@ -16,11 +16,18 @@ struct ArtifactAtlasMain {
     }
 }
 
+@MainActor
 final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     let backendManager = BackendProcessManager()
     /// Starting and stopping the backend never overlap: a window opened from the menu bar right
     /// after the last one closed waits for the old backend to be gone.
     let backendQueue = DispatchQueue(label: "ArtifactAtlas.backend", qos: .userInitiated)
+    let dockMenu = DockMenuController()
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        // Without a window there is nothing to take an action; clicking the icon opens one
+        AtlasWindows.open.isEmpty ? nil : dockMenu.makeMenu()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         // The windows go first, so quitting looks instant while the backend stops behind them
@@ -88,7 +95,7 @@ struct ArtifactAtlasDesktopApp: App {
         }
 
         MenuBarExtra(isInserted: $showMenuBarSummary) {
-            MenuBarSummaryContent(dataDirectory: appDelegate.backendManager.dataDirectoryURL)
+            MenuBarSummaryContent(dataDirectory: appDelegate.backendManager.dataDirectoryURL, dockMenu: appDelegate.dockMenu)
         } label: {
             Image(nsImage: MenuBarIcon.image)
         }
@@ -103,6 +110,18 @@ extension Notification.Name {
 
 final class WebViewCoordinator: NSObject, WKNavigationDelegate {
     weak var webView: WKWebView?
+
+    /// An item of the Dock menu: its window comes to the front and does it.
+    func sendShellAction(_ action: String, name: String) {
+        guard let encoded = try? JSONEncoder().encode(["action": action, "name": name]),
+              let jsonString = String(data: encoded, encoding: .utf8) else { return }
+        if let window = webView?.window {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        webView?.evaluateJavaScript("window.handleNativeShellAction && window.handleNativeShellAction(\(jsonString)); null;", completionHandler: nil)
+    }
 
     func sendDroppedAppPath(_ path: String) {
         guard let encoded = try? JSONEncoder().encode(path),
@@ -166,6 +185,7 @@ final class DropAwareWebView: WKWebView {
 struct AtlasWebViewContainer: NSViewRepresentable {
     let url: URL
     let coordinator: WebViewCoordinator
+    let dockMenu: DockMenuController
 
     func makeCoordinator() -> WebViewCoordinator {
         coordinator
@@ -175,6 +195,8 @@ struct AtlasWebViewContainer: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         config.userContentController.addScriptMessageHandler(MenuBarBridge(), contentWorld: .page, name: MenuBarBridge.name)
+        let dockMenu = self.dockMenu
+        config.userContentController.add(DockMenuBridge { dockMenu.heard($0) }, contentWorld: .page, name: DockMenuBridge.name)
         let webView = DropAwareWebView(frame: .zero, configuration: config)
         webView.registerForDraggedTypes([.fileURL])
         let coordinator = context.coordinator
@@ -188,11 +210,23 @@ struct AtlasWebViewContainer: NSViewRepresentable {
         }
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
+        // The newest window takes the Dock menu's items
+        dockMenu.pageIsLoading()
+        dockMenu.perform = { [weak coordinator] action, name in coordinator?.sendShellAction(action, name: name) }
         webView.load(URLRequest(url: url))
         return webView
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
+}
+
+/// The page's surface (`--surface` in src/ui/public/styles.css), light or dark as the system is.
+enum WindowSurface {
+    static let color = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 26 / 255, green: 26 / 255, blue: 25 / 255, alpha: 1)
+            : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 251 / 255, alpha: 1)
+    }
 }
 
 struct ArtifactAtlasRootView: View {
@@ -207,7 +241,7 @@ struct ArtifactAtlasRootView: View {
     var body: some View {
         ZStack {
             if let url = webURL {
-                AtlasWebViewContainer(url: url, coordinator: coordinator)
+                AtlasWebViewContainer(url: url, coordinator: coordinator, dockMenu: appDelegate.dockMenu)
                     .id(url)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
@@ -249,6 +283,9 @@ struct ArtifactAtlasRootView: View {
                 .padding(32)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The row of the window's own buttons has the page's color, so the two read as one header
+        .background(Color(nsColor: WindowSurface.color), ignoresSafeAreaEdges: .all)
         .onAppear {
             // Back in the Dock when it was only in the menu bar
             NSApp.setActivationPolicy(.regular)

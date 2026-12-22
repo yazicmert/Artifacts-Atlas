@@ -2,29 +2,43 @@
 //
 // It starts the bundled Node.js backend on a loopback port, shows the interface in a
 // window of its own (Microsoft Edge or Chrome in app mode, with a separate profile kept in
-// the app's data folder), and stops the backend when that window is closed.
-// It never starts any program other than the bundled runtime and the browser.
+// the app's data folder), and stops the backend when that window is closed. With the
+// notification area summary on (Settings), it stays there after the window is closed, with
+// the backend stopped. It never starts any program other than the bundled runtime and the
+// browser.
 //
 // Written for the C# compiler that ships with Windows (.NET Framework 4), so it avoids
 // newer language features.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
-using System.Net;
-using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
 internal static class Launcher
 {
-    private const string AppName = "Artifact Atlas";
-    private static readonly ManualResetEvent Ready = new ManualResetEvent(false);
-    private static string serverUrl;
+    internal const string AppName = "Artifact Atlas";
+    private const string SignalName = "Local\\ArtifactAtlasShell";
 
     [STAThread]
     private static int Main(string[] args)
     {
         bool smokeTest = Array.IndexOf(args, "--smoke-test") >= 0;
+        if (Array.IndexOf(args, "--forget-menus") >= 0)
+        {
+            // Run by the uninstaller: the taskbar's list names the apps scanned last
+            try { Taskbar.RemoveJumpList(); } catch (Exception) { }
+            return 0;
+        }
+        try { SetProcessDPIAware(); } catch (Exception) { }
+        try { SetCurrentProcessExplicitAppUserModelID(Taskbar.AppId); } catch (Exception) { }
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;
         string node = Path.Combine(baseDir, "runtime", "node.exe");
         string cli = Path.Combine(baseDir, "app", "src", "cli.js");
@@ -33,65 +47,27 @@ internal static class Launcher
             return Fail("Some files are missing. Extract the whole ZIP file, then start ArtifactAtlas.exe from the extracted folder.", smokeTest, 2);
         }
 
-        string dataDir = smokeTest
-            ? Path.Combine(Path.GetTempPath(), "ArtifactAtlasSmoke-" + Process.GetCurrentProcess().Id)
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ArtifactAtlas");
+        if (smokeTest) { return SmokeTest(node, cli); }
+
+        string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ArtifactAtlas");
         Directory.CreateDirectory(dataDir);
-        string urlFile = Path.Combine(dataDir, "window-url.txt");
+        ShellAction action = ShellAction.FromArguments(args);
 
         bool isFirstInstance;
-        Mutex mutex = new Mutex(true, "Local\\ArtifactAtlasDesktop" + (smokeTest ? "Smoke" : ""), out isFirstInstance);
+        Mutex mutex = new Mutex(true, "Local\\ArtifactAtlasDesktop", out isFirstInstance);
         try
         {
             if (!isFirstInstance)
             {
-                // Already running: show its window again instead of starting a second backend
-                string runningUrl = File.Exists(urlFile) ? File.ReadAllText(urlFile).Trim() : "";
-                if (IsHealthy(runningUrl))
-                {
-                    OpenWindow(runningUrl, dataDir);
-                    return 0;
-                }
-                return Fail(AppName + " is already running.", smokeTest, 0);
+                // Already running: that copy shows its window and does what was asked
+                return Hand(action, dataDir) ? 0 : Fail(AppName + " is already running.", false, 0);
             }
-
-            Process backend = StartBackend(node, cli, dataDir);
-            try
+            using (EventWaitHandle signal = new EventWaitHandle(false, EventResetMode.AutoReset, SignalName))
+            using (DesktopApp app = new DesktopApp(node, cli, dataDir, signal))
             {
-                if (!Ready.WaitOne(TimeSpan.FromSeconds(45)) || serverUrl == null)
-                {
-                    return Fail(AppName + " could not start its local service.", smokeTest, 3);
-                }
-                if (smokeTest)
-                {
-                    return IsHealthy(serverUrl) ? 0 : 4;
-                }
-                File.WriteAllText(urlFile, serverUrl);
-
-                DateTime openedAt = DateTime.UtcNow;
-                Process window = OpenWindow(serverUrl, dataDir);
-                if (window != null)
-                {
-                    window.WaitForExit();
-                }
-                // No app-mode browser, or it handed the page to a browser that was already
-                // open: keep the service running until the user says they are done.
-                if (window == null || (DateTime.UtcNow - openedAt).TotalSeconds < 4)
-                {
-                    MessageBox.Show(
-                        AppName + " is open in your browser.\n\nClose this message when you are done to quit " + AppName + ".",
-                        AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                return 0;
-            }
-            finally
-            {
-                try { File.Delete(urlFile); } catch (Exception) { }
-                try { if (!backend.HasExited) { backend.Kill(); } } catch (Exception) { }
-                if (smokeTest)
-                {
-                    try { backend.WaitForExit(5000); Directory.Delete(dataDir, true); } catch (Exception) { }
-                }
+                app.Start(action);
+                Application.Run(app);
+                return app.ExitCode;
             }
         }
         finally
@@ -101,60 +77,321 @@ internal static class Launcher
         }
     }
 
-    private static Process StartBackend(string node, string cli, string dataDir)
+    private static bool Hand(ShellAction action, string dataDir)
     {
-        ProcessStartInfo info = new ProcessStartInfo();
-        info.FileName = node;
-        // The backend stops by itself when this program is gone (--parent-pid)
-        // Scans have no file limit: room for a few million listed files
-        info.Arguments = "--max-old-space-size=8192 " + Quote(cli) + " serve --port 0 --data-dir " + Quote(dataDir)
-            + " --parent-pid " + Process.GetCurrentProcess().Id;
-        info.WorkingDirectory = Path.GetDirectoryName(node);
-        info.UseShellExecute = false;
-        info.CreateNoWindow = true;
-        info.RedirectStandardOutput = true;
-        info.RedirectStandardError = true;
-
-        Process backend = new Process();
-        backend.StartInfo = info;
-        backend.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+        // The copy that has just been started may take a moment to listen
+        for (int i = 0; i < 50; i++)
         {
-            if (e.Data == null || !e.Data.StartsWith("ATLAS_SERVER_READY:")) { return; }
-            Match match = Regex.Match(e.Data, "\"url\":\"(http://127\\.0\\.0\\.1:\\d+)\"");
-            if (match.Success)
+            try
             {
-                serverUrl = match.Groups[1].Value;
-                Ready.Set();
+                using (EventWaitHandle signal = EventWaitHandle.OpenExisting(SignalName))
+                {
+                    if (action != null) { action.Leave(dataDir); }
+                    // This start came from the user, so the other copy may come to the front
+                    AllowSetForegroundWindow(-1);
+                    signal.Set();
+                    return true;
+                }
             }
-        };
-        backend.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { };
-        backend.Start();
-        // Both streams are read for as long as the backend runs so it never blocks on output
-        backend.BeginOutputReadLine();
-        backend.BeginErrorReadLine();
-        return backend;
+            catch (WaitHandleCannotBeOpenedException) { Thread.Sleep(100); }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+        return false;
     }
 
-    private static bool IsHealthy(string url)
+    private static int SmokeTest(string node, string cli)
     {
-        if (string.IsNullOrEmpty(url) || !url.StartsWith("http://127.0.0.1:")) { return false; }
+        string dataDir = Path.Combine(Path.GetTempPath(), "ArtifactAtlasSmoke-" + Process.GetCurrentProcess().Id);
+        Directory.CreateDirectory(dataDir);
+        Backend backend = new Backend(node, cli, dataDir, null);
         try
         {
-            using (WebClient client = new WebClient())
-            {
-                client.Proxy = null;
-                return client.DownloadString(url + "/api/health").Contains("\"ready\"");
-            }
+            if (!backend.WaitUntilReady()) { return 3; }
+            return backend.IsHealthy() ? 0 : 4;
         }
-        catch (Exception)
+        finally
         {
-            return false;
+            backend.Stop();
+            try { Directory.Delete(dataDir, true); } catch (Exception) { }
         }
     }
 
-    // Opens the interface in a window of its own. Returns the browser process to wait for,
-    // or null when the page was given to the default browser.
-    private static Process OpenWindow(string url, string dataDir)
+    private static int Fail(string message, bool quiet, int code)
+    {
+        if (!quiet)
+        {
+            MessageBox.Show(message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        return code;
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SetCurrentProcessExplicitAppUserModelID(string appId);
+}
+
+/// <summary>The running app: its backend, its window, the taskbar and the notification area.</summary>
+internal sealed class DesktopApp : ApplicationContext, ITrayOwner
+{
+    private readonly string node;
+    private readonly string cli;
+    private readonly string dataDir;
+    private readonly string urlFile;
+    private readonly Control ui = new Control();
+    private readonly System.Windows.Forms.Timer taskbarTimer = new System.Windows.Forms.Timer();
+    private readonly RegisteredWaitHandle signalWait;
+    private readonly Icon smallIcon;
+    private readonly Icon bigIcon;
+    private readonly string exePath = Application.ExecutablePath;
+
+    private Backend backend;
+    private Process window;
+    private DateTime windowOpenedAt;
+    private DateTime taskbarFastUntil;
+    private ShellState state = new ShellState();
+    private string jumpListShown;
+    private Tray tray;
+    private bool starting;
+    private bool quitting;
+    internal int ExitCode;
+
+    internal DesktopApp(string node, string cli, string dataDir, EventWaitHandle signal)
+    {
+        this.node = node;
+        this.cli = cli;
+        this.dataDir = dataDir;
+        urlFile = Path.Combine(dataDir, "window-url.txt");
+        IntPtr handle = ui.Handle; // creates it on this thread, so other threads can post to it
+        try
+        {
+            Taskbar.IconsOf(exePath, out smallIcon, out bigIcon);
+        }
+        catch (Exception) { smallIcon = bigIcon = SystemIcons.Application; }
+        ShellAction.Take(dataDir); // one left by a start that never got through
+        signalWait = ThreadPool.RegisterWaitForSingleObject(signal, delegate { Post(OnSignal); }, null, Timeout.Infinite, false);
+        taskbarTimer.Tick += delegate { ClaimWindows(); };
+    }
+
+    private void Post(MethodInvoker work)
+    {
+        try { ui.BeginInvoke(work); } catch (InvalidOperationException) { }
+    }
+
+    /// <summary>Another start of the app: from the Start Menu, a pinned icon or the jump list.</summary>
+    private void OnSignal()
+    {
+        Start(ShellAction.Take(dataDir));
+    }
+
+    /// <summary>Shows the window, opening it if there is none, and does what was asked in it.</summary>
+    public void Start(ShellAction action)
+    {
+        if (quitting) { return; }
+        if (backend != null && !starting && !backend.HasExited)
+        {
+            if (action != null) { backend.Send(action); }
+            ShowWindow();
+            return;
+        }
+        if (starting)
+        {
+            if (action != null) { backend.Send(action); }
+            return;
+        }
+        starting = true;
+        Backend started;
+        try { started = new Backend(node, cli, dataDir, OnState); }
+        catch (Exception error)
+        {
+            Failed(error.Message);
+            return;
+        }
+        backend = started;
+        if (action != null) { backend.Send(action); }
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            bool ready = started.WaitUntilReady();
+            Post(delegate { OnBackendReady(started, ready); });
+        });
+    }
+
+    private void OnBackendReady(Backend started, bool ready)
+    {
+        starting = false;
+        if (quitting || started != backend) { return; }
+        if (!ready)
+        {
+            Failed(null);
+            return;
+        }
+        File.WriteAllText(urlFile, backend.Url);
+        OpenWindow();
+    }
+
+    private void Failed(string detail)
+    {
+        starting = false;
+        ExitCode = 3;
+        MessageBox.Show(Launcher.AppName + " could not start its local service." + (detail == null ? "" : "\n\n" + detail),
+            Launcher.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        Quit();
+    }
+
+    private void OpenWindow()
+    {
+        windowOpenedAt = DateTime.UtcNow;
+        window = Browser.Open(backend.Url, dataDir);
+        if (window == null)
+        {
+            OpenInBrowser();
+            return;
+        }
+        Process opened = window;
+        opened.EnableRaisingEvents = true;
+        opened.Exited += delegate { Post(delegate { OnWindowClosed(opened); }); };
+        taskbarFastUntil = DateTime.UtcNow.AddSeconds(20);
+        taskbarTimer.Interval = 400;
+        taskbarTimer.Start();
+    }
+
+    private void OnWindowClosed(Process closed)
+    {
+        if (closed != window) { return; }
+        window = null;
+        taskbarTimer.Stop();
+        if (quitting) { return; }
+        // It handed the page to a browser that was already open
+        if ((DateTime.UtcNow - windowOpenedAt).TotalSeconds < 4 && !state.Closing)
+        {
+            OpenInBrowser();
+            return;
+        }
+        WindowGone();
+    }
+
+    /// <summary>No window to wait for: the service runs until the user says they are done.</summary>
+    private void OpenInBrowser()
+    {
+        MessageBox.Show(
+            Launcher.AppName + " is open in your browser.\n\nClose this message when you are done to quit " + Launcher.AppName + ".",
+            Launcher.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!quitting) { WindowGone(); }
+    }
+
+    private void WindowGone()
+    {
+        // An update replaces this program next, so it always quits
+        if (tray == null || state.Closing)
+        {
+            Quit();
+            return;
+        }
+        // Only the summary stays: nothing is scanned, checked or deleted meanwhile
+        StopBackend();
+    }
+
+    private void ShowWindow()
+    {
+        if (window == null || window.HasExited)
+        {
+            // Shown in the default browser: a page there again
+            try { Process.Start(backend.Url + "/"); } catch (Exception) { }
+            return;
+        }
+        foreach (IntPtr hwnd in Taskbar.WindowsOf(window.Id))
+        {
+            Taskbar.BringToFront(hwnd);
+            return;
+        }
+    }
+
+    /// <summary>The browser's window becomes the app's own in the taskbar, and stays it.</summary>
+    private void ClaimWindows()
+    {
+        if (window == null || window.HasExited) { return; }
+        try
+        {
+            foreach (IntPtr hwnd in Taskbar.WindowsOf(window.Id))
+            {
+                Taskbar.Claim(hwnd, exePath, Launcher.AppName, smallIcon.Handle, bigIcon.Handle);
+            }
+        }
+        catch (Exception) { } // the window works without it; tried again at the next tick
+        // Quick while the browser is still setting its window up, then only now and then
+        if (taskbarTimer.Interval < 3000 && DateTime.UtcNow > taskbarFastUntil) { taskbarTimer.Interval = 3000; }
+    }
+
+    private void OnState(Backend from, ShellState next)
+    {
+        Post(delegate
+        {
+            if (quitting || from != backend) { return; }
+            state = next;
+            UpdateJumpList();
+            if (state.MenuBar && tray == null) { tray = new Tray(this, dataDir, Path.Combine(Path.GetDirectoryName(cli), "ui", "public", "logos"), smallIcon); }
+            if (!state.MenuBar && tray != null)
+            {
+                tray.Dispose();
+                tray = null;
+            }
+            if (tray != null) { tray.Show(state); }
+        });
+    }
+
+    private void UpdateJumpList()
+    {
+        string key = string.Join("\n", state.Recent.ToArray());
+        if (key == jumpListShown) { return; }
+        try
+        {
+            Taskbar.SetJumpList(exePath, ShellAction.JumpList(state));
+            jumpListShown = key;
+        }
+        catch (Exception) { } // the taskbar keeps the list it had
+    }
+
+    private void StopBackend()
+    {
+        Backend old = backend;
+        backend = null;
+        try { File.Delete(urlFile); } catch (Exception) { }
+        if (old != null) { old.Stop(); }
+    }
+
+    public void Quit()
+    {
+        if (quitting) { return; }
+        quitting = true;
+        if (tray != null) { tray.Dispose(); tray = null; }
+        // Closing the window from here, when the user quits from the notification area
+        if (window != null && !window.HasExited)
+        {
+            try { window.CloseMainWindow(); } catch (Exception) { }
+        }
+        StopBackend();
+        ExitThread();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            signalWait.Unregister(null);
+            taskbarTimer.Dispose();
+            if (tray != null) { tray.Dispose(); }
+            StopBackend();
+            ui.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>Opens the interface in a window of its own.</summary>
+internal static class Browser
+{
+    /// <summary>The browser process to wait for, or null when the default browser got the page.</summary>
+    internal static Process Open(string url, string dataDir)
     {
         string browser = FindAppModeBrowser();
         if (browser != null)
@@ -164,7 +401,7 @@ internal static class Launcher
                 ProcessStartInfo info = new ProcessStartInfo();
                 info.FileName = browser;
                 info.Arguments = "--app=" + url + "/"
-                    + " --user-data-dir=" + Quote(Path.Combine(dataDir, "window"))
+                    + " --user-data-dir=" + Backend.Quote(Path.Combine(dataDir, "window"))
                     + " --no-first-run --no-default-browser-check --disable-background-mode"
                     + " --window-size=1360,880";
                 info.UseShellExecute = false;
@@ -199,19 +436,5 @@ internal static class Launcher
             }
         }
         return null;
-    }
-
-    private static string Quote(string value)
-    {
-        return "\"" + value.TrimEnd('\\') + "\"";
-    }
-
-    private static int Fail(string message, bool quiet, int code)
-    {
-        if (!quiet)
-        {
-            MessageBox.Show(message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-        return code;
     }
 }

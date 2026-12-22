@@ -97,6 +97,9 @@
     [/gemini/, 'googlegemini'],
     [/copilot/, 'githubcopilot'],
     [/perplexity/, 'perplexity'],
+    [/\bcline\b/, 'cline'],
+    [/\bopencode\b/, 'opencode'],
+    [/\bqwen\b/, 'qwen'],
     [/\btrae\b/, 'trae']
   ];
 
