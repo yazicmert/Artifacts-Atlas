@@ -41,6 +41,9 @@ public struct MenuSummary: Codable, Sendable, Equatable {
 
     public let version: Int
     public let updatedAt: String
+    /// The newer version of Artifact Atlas the backend's last check found; compare it with this
+    /// copy's own (`AppVersion.newer`) before showing it
+    public let update: String?
     public let apps: [ScannedApp]
     public let moreApps: Int
     /// Missing in files written before 0.36
@@ -78,6 +81,22 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         let precise = ISO8601DateFormatter()
         precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return precise.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+}
+
+/// Versions as the app's releases have them: "1.2.3", with or without a "v".
+public enum AppVersion {
+    /// `found` when it is newer than the running copy, else nil: a file written before an update
+    /// still names the version that is running now. Nil too when either is not a version.
+    public static func newer(_ found: String?, than running: String?) -> String? {
+        guard let there = parts(found), let here = parts(running), here.lexicographicallyPrecedes(there) else { return nil }
+        return there.map { String($0) }.joined(separator: ".")
+    }
+
+    private static func parts(_ text: String?) -> [Int]? {
+        guard let text, text.range(of: "^v?[0-9]+\\.[0-9]+\\.[0-9]+$", options: .regularExpression) != nil else { return nil }
+        let numbers = text.drop(while: { $0 == "v" }).split(separator: ".").compactMap { Int($0) }
+        return numbers.count == 3 ? numbers : nil
     }
 }
 
@@ -188,6 +207,11 @@ public enum MenuSummaryText {
         if quarantine.readyBytes > 0 { lines.append("\(size(quarantine.readyBytes)) can be emptied now") }
         if lines.isEmpty { lines.append("Files can be put back") }
         return lines
+    }
+
+    /// The row for a newer version of Artifact Atlas.
+    public static func updateAvailable(_ version: String) -> String {
+        "Version \(version) is available"
     }
 
     private static func day(_ date: Date, template: String) -> String {

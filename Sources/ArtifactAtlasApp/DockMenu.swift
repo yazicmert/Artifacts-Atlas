@@ -41,6 +41,7 @@ final class DockMenuBridge: NSObject, WKScriptMessageHandler {
 @MainActor
 final class DockMenuController: NSObject {
     private(set) var state = DockMenuState()
+    let updateMark = UpdateMark()
     /// Hands an action to the newest window.
     var perform: ((_ action: String, _ name: String) -> Void)?
     private var isPageReady = false
@@ -54,6 +55,7 @@ final class DockMenuController: NSObject {
     /// The page tells its state once it can take an action, and at every change.
     func heard(_ next: DockMenuState) {
         state = next
+        updateMark.show(next.update)
         isPageReady = true
         guard let asked = waiting else { return }
         waiting = nil

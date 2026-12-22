@@ -74,6 +74,22 @@ public static class Taskbar
         SendMessageTimeout(hwnd, 0x0080, new IntPtr(which), icon, 0x0002, 200, out now);
     }
 
+    /// <summary>
+    /// Lays a small icon over the window's button, or takes it away when there is none. The taskbar
+    /// copies the icon. It forgets it when it makes the button again and the browser may put its
+    /// own there, so the caller says it again now and then.
+    /// </summary>
+    public static void SetOverlay(IntPtr hwnd, IntPtr icon, string spoken)
+    {
+        ITaskbarList3 list = (ITaskbarList3)new TaskbarList();
+        try
+        {
+            list.HrInit();
+            list.SetOverlayIcon(hwnd, icon, spoken);
+        }
+        finally { Marshal.ReleaseComObject(list); }
+    }
+
     /// <summary>A program's own icon in the two sizes this screen uses.</summary>
     public static void IconsOf(string exePath, out System.Drawing.Icon small, out System.Drawing.Icon big)
     {
@@ -272,6 +288,31 @@ public static class Taskbar
         void Resolve(IntPtr hwnd, uint flags);
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
     }
+
+    // The methods before SetOverlayIcon only keep its place in the interface; they are not called
+    [ComImport, Guid("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList3
+    {
+        void HrInit();
+        void AddTab(IntPtr hwnd);
+        void DeleteTab(IntPtr hwnd);
+        void ActivateTab(IntPtr hwnd);
+        void SetActiveAlt(IntPtr hwnd);
+        void MarkFullscreenWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
+        void SetProgressValue(IntPtr hwnd, ulong completed, ulong total);
+        void SetProgressState(IntPtr hwnd, int state);
+        void RegisterTab(IntPtr tab, IntPtr window);
+        void UnregisterTab(IntPtr tab);
+        void SetTabOrder(IntPtr tab, IntPtr before);
+        void SetTabActive(IntPtr tab, IntPtr window, uint reserved);
+        void ThumbBarAddButtons(IntPtr hwnd, uint count, IntPtr buttons);
+        void ThumbBarUpdateButtons(IntPtr hwnd, uint count, IntPtr buttons);
+        void ThumbBarSetImageList(IntPtr hwnd, IntPtr images);
+        void SetOverlayIcon(IntPtr hwnd, IntPtr icon, [MarshalAs(UnmanagedType.LPWStr)] string description);
+    }
+
+    [ComImport, Guid("56FDF344-FD6D-11D0-958A-006097C9A090")]
+    private class TaskbarList { }
 
     [ComImport, Guid("77F10CF0-3DB5-4966-B520-B7C54FD35ED6")]
     private class DestinationList { }

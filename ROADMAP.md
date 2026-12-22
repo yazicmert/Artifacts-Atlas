@@ -51,6 +51,8 @@
 ### Milestone 7 — Expanded AI Ecosystem Adapters
 - [x] Definitions written from each app's source, read as likely (not verified) sessions: Gemini CLI, Antigravity (its transcripts; the encoded conversations are never opened), Jan, Windsurf Cascade, LM Studio and ChatGPT Classic (never opened), GitHub Copilot CLI, Qwen Code, Cline, Roo Code and Kilo Code inside the editors they run in, Continue, OpenCode, Kilo Code 7, Goose, and Copilot Chat in VS Code (the last four through readers in code: databases read-only, only the fields named).
 - [x] VS Code, VS Code Insiders and VSCodium split by AI extension: on the map and in Insights, with earlier versions the editor replaced and data of extensions no longer installed. Not yet checked against a real VS Code folder.
+- [x] Wrapped's results: how the work was asked and done against what became of it, from traces only, with only the differences that hold up.
+- [ ] Results that also see files changed by commands (today only recorded writes count).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.
@@ -70,6 +72,7 @@
 - [x] Windows: in-place update; application icons read from program files; per-user installer (`ArtifactAtlas-Windows-Setup.exe`, no administrator rights, same folder as the updater) installed, updated and uninstalled on CI.
 - [x] Windows: known-app locations checked against the apps' own documentation and source (Claude Desktop's MSIX and third-party folders, Ollama, Zed, GitHub Copilot CLI).
 - [x] Windows: the app's own taskbar icon with a jump list (scan again, Wrapped, Quarantine, Settings), one window, and the summary beside the clock; the same actions in the Mac's Dock menu.
+- [x] A mark on the app's icon when a new version is out: the Mac's menu bar and Dock, the Windows taskbar and the icon beside the clock.
 - [ ] Windows: code signing (prepared with Azure Artifact Signing in the manual workflows; needs the owner's signing account, see `packaging/windows/README.md`).
 - [ ] Windows: validate known-app locations against real installs (a winget install on CI would not create the apps' data folders without running them, and GitHub's Windows runners do not include winget).
 - Add Linux (`$XDG_CONFIG_HOME` / `$XDG_CACHE_HOME`) platform path adapters on top of the existing `PlatformServices` abstraction.

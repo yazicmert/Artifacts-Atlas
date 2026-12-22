@@ -108,3 +108,25 @@ test('SB5. ArtifactAtlas.exe, the installer and the backend agree on names', () 
     assert.ok(build.includes(`packaging\\windows\\${file}`), file);
   }
 });
+
+test('SB6. A new version is only shown outside the window: compared with this copy, never fetched or installed there', () => {
+  const swift = ['MenuBarSummary.swift', 'DockMenu.swift', 'ArtifactAtlasApp.swift'].map((f) => repoFile('Sources', 'ArtifactAtlasApp', f)).join('\n');
+  const tray = repoFile('packaging', 'windows', 'Tray.cs');
+  const launcher = repoFile('packaging', 'windows', 'Launcher.cs');
+  assert.match(swift, /AppVersion\.newer\(found, than: running\)/);
+  // The badge and both marks take the version only after that comparison
+  assert.equal(swift.match(/badgeLabel/g).length, 1);
+  for (const text of [tray, launcher]) assert.match(text, /UpdateMark\.Newer\([a-z]+\.Update, UpdateMark\.Running\(\)\)/);
+  // Choosing it asks the window, like the Dock menu's item
+  assert.match(swift, /target == \.update \{ dockMenu\.ask\("update"\) \}/);
+  assert.match(tray, /Ask\(new ShellAction\("update", null\)\)/);
+  assert.ok(SHELL_ACTIONS.includes('update'));
+  for (const text of [swift, tray, launcher]) {
+    assert.doesNotMatch(text, /api\.github|releases\/latest|\/api\/update|UNUserNotification|requestUserAttention|ShowBalloonTip|FlashWindow/);
+  }
+  // The same words on both
+  const label = 'Artifact Atlas, update available';
+  assert.ok(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'MenuBarIcon.swift').includes(`"${label}"`) && tray.includes(`"${label}"`));
+  assert.ok(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'MenuSummary.swift').includes('"Version \\(version) is available"'));
+  assert.ok(tray.includes('"Version " + version + " is available"'));
+});

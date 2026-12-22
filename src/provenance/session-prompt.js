@@ -45,6 +45,19 @@ export function textOfContent(content) {
     .join('\n');
 }
 
+/** A message Claude Code puts in by itself, whole, in records without an origin. */
+const APP_MESSAGE = /^\s*<(task-notification|system-reminder)>[\s\S]*<\/\1>\s*$/;
+
+/**
+ * Whether the app added this user message by itself: the end of a background task, a message
+ * from another agent. Claude Code records where a message came from; "human" is the person.
+ */
+function isAddedByApp(record) {
+  const kind = record.origin && typeof record.origin === 'object' ? record.origin.kind : null;
+  if (typeof kind === 'string') return kind !== 'human';
+  return record.promptSource === 'system';
+}
+
 /** The user's text in one transcript record, or '' when the record is not a user prompt. */
 export function userTextOfRecord(record) {
   // Meta records, subagent records and the summary a resumed or compacted session starts
@@ -54,7 +67,9 @@ export function userTextOfRecord(record) {
   }
   // Claude Code: { type: 'user', message: { role: 'user', content } }
   if (record.message && record.message.role === 'user' && record.type !== 'assistant') {
-    return cleanPromptText(textOfContent(record.message.content));
+    if (isAddedByApp(record)) return '';
+    const text = textOfContent(record.message.content);
+    return APP_MESSAGE.test(text) ? '' : cleanPromptText(text);
   }
   // Codex rollout: { type: 'response_item', payload: { type: 'message', role: 'user', content } },
   // without what Codex adds as a user message (AGENTS.md, the environment, a skill's body)

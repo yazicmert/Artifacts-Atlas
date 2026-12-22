@@ -56,12 +56,13 @@ foreach ($Logo in Get-ChildItem $Logos -Filter *.svg) {
 foreach ($Dark in $true, $false) {
   $Colors = $Program.GetType('SummaryColors').GetMethod('Of', $Any).Invoke($null, @($Dark))
   # Reflection takes the plain objects only, not the wrapped ones a cmdlet returns
-  $Given = New-Object object[] 5
+  $Given = New-Object object[] 6
   $Given[0] = $Summary.PSObject.BaseObject
   $Given[1] = $DataDir.PSObject.BaseObject
   $Given[2] = $Logos.PSObject.BaseObject
   $Given[3] = [DateTime]::UtcNow
   $Given[4] = $Colors.PSObject.BaseObject
+  $Given[5] = '99.0.0'
   $Panel = $Program.GetType('SummaryPanel').GetConstructors($Any)[0].Invoke($Given)
   $Picture = New-Object System.Drawing.Bitmap $Panel.Width, $Panel.Height
   $Panel.DrawToBitmap($Picture, (New-Object System.Drawing.Rectangle 0, 0, $Panel.Width, $Panel.Height))
@@ -69,8 +70,19 @@ foreach ($Dark in $true, $false) {
   for ($x = 0; $x -lt $Picture.Width; $x += 2) { for ($y = 0; $y -lt $Picture.Height; $y += 2) { $Inks[$Picture.GetPixel($x, $y).ToArgb()] = $true } }
   Write-Host "  dark=${Dark}: $($Panel.Width) x $($Panel.Height), $($Inks.Count) colors; $($Panel.AccessibleDescription)"
   if ($Inks.Count -lt 20 -or $Panel.Height -lt 200) { throw 'the summary was drawn empty' }
+  if (-not $Panel.AccessibleDescription.Contains('Version 99.0.0 is available')) { throw 'the summary does not name the new version' }
   $Panel.Dispose()
 }
+
+# The mark for a new version: compared with the version the build wrote into this program
+$Mark = $Program.GetType('UpdateMark')
+[string]$Running = $Mark.GetMethod('Running', $Any).Invoke($null, @())
+$Newer = $Mark.GetMethod('Newer', $Any)
+if ($Newer.Invoke($null, @('99.0.0', $Running)) -ne '99.0.0') { throw "no mark for a newer version (running: '$Running')" }
+if ($Newer.Invoke($null, @($Running, $Running))) { throw 'a mark for the version that is running' }
+$Dot = $Mark.GetMethod('Alone', $Any).Invoke($null, @(16))
+if ($Dot.GetPixel(8, 8).R -lt 200 -or $Dot.GetPixel(0, 0).A -ne 0) { throw 'the dot is not drawn' }
+$DotIcon = $Mark.GetMethod('IconOf', $Any).Invoke($null, @($Dot.PSObject.BaseObject))
 
 Write-Host '==> [Launch 4/7] Starting ArtifactAtlas.exe as a user would'
 Remove-Item -LiteralPath $UrlFile -Force -ErrorAction SilentlyContinue
@@ -117,6 +129,14 @@ if (-not $JumpList) {
   throw 'the taskbar list was not written'
 }
 Write-Host "  identity $Id, list $(Split-Path -Leaf $JumpList)"
+# Only told: a runner may have no taskbar to lay it over
+try {
+  foreach ($Handle in [Taskbar]::WindowsOf($WindowId)) {
+    [Taskbar]::SetOverlay($Handle, $DotIcon.Handle, 'test')
+    [Taskbar]::SetOverlay($Handle, [IntPtr]::Zero, $null)
+  }
+  Write-Host '  the taskbar took the dot for a new version'
+} catch { Write-Host "  the taskbar did not take the dot for a new version: $($_.Exception.Message)" }
 
 Write-Host '==> [Launch 6/7] A second start hands its action to the open window'
 $Page = (Invoke-WebRequest -Uri "$Url/" -UseBasicParsing).Content

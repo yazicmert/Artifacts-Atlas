@@ -43,6 +43,7 @@ final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if MenuBarSetting.isOn { dockMenu.updateMark.start(from: backendManager.dataDirectoryURL) }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowClosed), name: NSWindow.willCloseNotification, object: nil)
         center.addObserver(self, selector: #selector(settingChanged), name: UserDefaults.didChangeNotification, object: nil)
@@ -95,9 +96,13 @@ struct ArtifactAtlasDesktopApp: App {
         }
 
         MenuBarExtra(isInserted: $showMenuBarSummary) {
-            MenuBarSummaryContent(dataDirectory: appDelegate.backendManager.dataDirectoryURL, dockMenu: appDelegate.dockMenu)
+            MenuBarSummaryContent(
+                dataDirectory: appDelegate.backendManager.dataDirectoryURL,
+                dockMenu: appDelegate.dockMenu,
+                updateMark: appDelegate.dockMenu.updateMark
+            )
         } label: {
-            Image(nsImage: MenuBarIcon.image)
+            MenuBarLabel(updateMark: appDelegate.dockMenu.updateMark)
         }
         .menuBarExtraStyle(.window)
     }

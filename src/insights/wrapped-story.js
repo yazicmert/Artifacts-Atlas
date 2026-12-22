@@ -173,8 +173,32 @@ export function wrappedStory(w) {
   return out;
 }
 
+const FINDING_WORDS = {
+  rewritten: { less: 'files written again less often', more: 'files written again more often', figure: pct, what: 'of the files were written again within a week' },
+  failed: { less: 'fewer failed tool calls', more: 'more failed tool calls', figure: pct, what: 'of the tool calls failed' },
+  time: { less: 'done sooner', more: 'took longer', figure: duration, what: 'was the typical working time' },
+  tokens: { less: 'the model wrote less', more: 'the model wrote more', figure: shortCount, what: 'tokens was what the model typically wrote' }
+};
+
+/**
+ * A finding of work-results.js in words. It says what went together, not why.
+ * @returns {{title: string, text: string, figures: {with: string, without: string}}}
+ */
+export function findingText(f) {
+  const words = FINDING_WORDS[f.outcome];
+  const round = f.outcome === 'tokens' ? Math.round : (v) => v;
+  const figures = { with: words.figure(round(f.with.value)), without: words.figure(round(f.without.value)) };
+  return {
+    title: `${f.with.label}: ${f.with.value < f.without.value ? words.less : words.more}`,
+    text: `${figures.with} ${words.what}, against ${figures.without} otherwise.`,
+    figures
+  };
+}
+
 /** What the words in Wrapped mean, for the window. */
 export const WRAPPED_GLOSSARY = Object.freeze([
+  { term: 'Change', text: 'A reply that wrote files, with the prompts before it that led to it. Only writes the app recorded count: a file changed by a command it ran is not seen.' },
+  { term: 'Written again', text: 'A later prompt wrote the file again within seven days, in any session. It can mean something was not right, or that the work went on. A change younger than seven days is not counted yet.' },
   { term: 'Request', text: 'A prompt and the prompts after it that carry on with the same work: a correction, a prompt after you stopped a reply, or, within half an hour, a "go on" or work on the files the last reply worked on. A file nearly every request touches does not join requests. Called a step in the details.' },
   { term: 'Correction', text: 'An estimate from wording: a later prompt that says the reply was not right ("doesn\'t work", "wrong", "olmadı"), or uses "still", "again" or "yine" next to a failure ("still crashes", "yine hata veriyor").' },
   { term: 'Stop', text: 'You stopped a reply before it finished.' },

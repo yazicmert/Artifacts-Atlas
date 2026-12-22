@@ -7,6 +7,7 @@ public enum MenuSummaryTarget: Equatable, Sendable {
     case window
     case app(String)
     case quarantine
+    case update
 }
 
 /// What the menu bar item opens: what can go, the last scan of each app, and the Quarantine.
@@ -15,6 +16,7 @@ public enum MenuSummaryTarget: Equatable, Sendable {
 public struct MenuSummaryView: View {
     private let summary: MenuSummary?
     private let now: Date
+    private let update: String?
     private let icon: (MenuSummary.ScannedApp) -> NSImage?
     private let onOpen: (MenuSummaryTarget) -> Void
     private let onQuit: () -> Void
@@ -26,12 +28,14 @@ public struct MenuSummaryView: View {
     public init(
         summary: MenuSummary?,
         now: Date = Date(),
+        update: String? = nil,
         icon: @escaping (MenuSummary.ScannedApp) -> NSImage? = { _ in nil },
         onOpen: @escaping (MenuSummaryTarget) -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.summary = summary
         self.now = now
+        self.update = update
         self.icon = icon
         self.onOpen = onOpen
         self.onQuit = onQuit
@@ -53,6 +57,11 @@ public struct MenuSummaryView: View {
             if let quarantine = summary?.quarantine, quarantine.heldBytes > 0 {
                 rule
                 quarantineRow(quarantine)
+                    .padding(6)
+            }
+            if let update {
+                rule
+                updateRow(MenuSummaryText.updateAvailable(update))
                     .padding(6)
             }
             rule
@@ -199,6 +208,22 @@ public struct MenuSummaryView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .monospacedDigit()
                     .foregroundColor(colors.ink)
+            }
+        }
+    }
+
+    /// One quiet line. The window asks before anything is downloaded, as its own button does.
+    private func updateRow(_ title: String) -> some View {
+        PanelRow(colors: colors, label: title, action: { onOpen(.update) }) {
+            HStack(spacing: 0) {
+                RowIcon(image: nil, symbol: "arrow.down.circle", colors: colors)
+                    .padding(.trailing, 10)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundColor(colors.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
         }
     }

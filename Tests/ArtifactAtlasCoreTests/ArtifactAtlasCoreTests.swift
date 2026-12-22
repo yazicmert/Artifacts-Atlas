@@ -60,6 +60,7 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         MenuSummary(
             version: 1,
             updatedAt: "2026-01-10T12:00:00.000Z",
+            update: nil,
             apps: apps,
             moreApps: more,
             removable: nil,
@@ -110,6 +111,67 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         XCTAssertEqual(MenuSummaryLine.heights([Self.gb]), [])
     }
 
+    func testANewerVersionIsMarkedOnlyWhileItIsNewer() throws {
+        XCTAssertEqual(AppVersion.newer("0.37.0", than: "0.36.0"), "0.37.0")
+        XCTAssertEqual(AppVersion.newer("0.10.0", than: "v0.9.9"), "0.10.0")
+        // After the update the file still names the version that is running now
+        XCTAssertNil(AppVersion.newer("0.37.0", than: "0.37.0"))
+        XCTAssertNil(AppVersion.newer("0.37.0", than: "1.0.0"))
+        for text in ["", "0.37", "0.37.0.1", "0.37.0-beta", "0.37.0\n", "newest", "99999999999999999999.0.0"] {
+            XCTAssertNil(AppVersion.newer(text, than: "0.36.0"), text)
+        }
+        XCTAssertNil(AppVersion.newer(nil, than: "0.36.0"))
+        XCTAssertNil(AppVersion.newer("0.37.0", than: nil))
+
+        // A file written before the version was kept there has none
+        XCTAssertNil(try XCTUnwrap(MenuSummary.decode(Data(Self.menuSummaryJSON.utf8))).update)
+        let written = Self.menuSummaryJSON.replacingOccurrences(of: "\"moreApps\":0,", with: "\"moreApps\":0,\"update\":\"0.37.0\",")
+        XCTAssertEqual(try XCTUnwrap(MenuSummary.decode(Data(written.utf8))).update, "0.37.0")
+        XCTAssertEqual(MenuSummaryText.updateAvailable("0.37.0"), "Version 0.37.0 is available")
+    }
+
+    /// The menu bar tints a template by its shape alone, so the dot has to be part of the shape.
+    @MainActor func testMenuBarIconHasADotForANewVersion() throws {
+        func drawn(marked: Bool, scale: Int) throws -> NSBitmapImageRep {
+            let image = MenuBarIcon.image(marked: marked)
+            XCTAssertTrue(image.isTemplate)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(image.size.width) * scale, pixelsHigh: Int(image.size.height) * scale,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            bitmap.size = image.size
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            image.draw(in: NSRect(origin: .zero, size: image.size))
+            return bitmap
+        }
+        func alpha(_ bitmap: NSBitmapImageRep, _ x: Int, _ y: Int) -> CGFloat {
+            bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0
+        }
+        for scale in [1, 2] {
+            let plain = try drawn(marked: false, scale: scale)
+            let marked = try drawn(marked: true, scale: scale)
+            XCTAssertGreaterThan(alpha(marked, 17 * scale, 2 * scale), 0.9, "the dot, at the top right")
+            XCTAssertLessThan(alpha(marked, 13 * scale, 2 * scale), 0.1, "apart from the mark")
+            // The mark itself stays as it is
+            for x in stride(from: 0, to: 15 * scale, by: scale) {
+                for y in stride(from: 0, to: 16 * scale, by: scale) {
+                    XCTAssertEqual(alpha(marked, x, y), alpha(plain, x, y), accuracy: 0.05)
+                }
+            }
+            if let folder = ProcessInfo.processInfo.environment["ATLAS_PREVIEW_DIR"].map({ URL(fileURLWithPath: $0) }) {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(marked.representation(using: .png, properties: [:]))
+                try png.write(to: folder.appendingPathComponent("menu-bar-icon-update-\(scale)x.png"))
+            }
+        }
+        XCTAssertEqual(MenuBarIcon.label(marked: true), "Artifact Atlas, update available")
+        XCTAssertEqual(MenuBarIcon.image(marked: true).accessibilityDescription, "Artifact Atlas, update available")
+        XCTAssertEqual(MenuBarIcon.image(marked: false).accessibilityDescription, "Artifact Atlas")
+    }
+
     @MainActor func testMenuSummaryShowsRealPictures() throws {
         let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: data) }
@@ -133,17 +195,19 @@ final class ArtifactAtlasCoreTests: XCTestCase {
             Self.app("Claude", [72 * Self.gb, 73 * Self.gb, 66 * Self.gb, 64 * Self.gb]),
             Self.app("Visual Studio Code Insiders", [2 * Self.gb, 1023 * Self.mb], removable: 953 * Self.mb)
         ]
-        let states: [(String, MenuSummary?)] = [
-            ("two", MenuSummary.decode(Data(Self.menuSummaryJSON.utf8))),
-            ("six", Self.summary(six, more: 3, held: Self.gb)),
-            ("one", Self.summary([Self.app("Cline", [284 * Self.mb], removable: 0)])),
-            ("unknown", Self.summary([Self.app("Cline", [284 * Self.mb])])),
-            ("empty", nil)
+        let states: [(name: String, summary: MenuSummary?, update: String?)] = [
+            ("two", MenuSummary.decode(Data(Self.menuSummaryJSON.utf8)), nil),
+            ("six", Self.summary(six, more: 3, held: Self.gb), nil),
+            ("six-update", Self.summary(six, more: 3, held: Self.gb), "0.37.0"),
+            ("one", Self.summary([Self.app("Cline", [284 * Self.mb], removable: 0)]), nil),
+            ("unknown", Self.summary([Self.app("Cline", [284 * Self.mb])]), nil),
+            ("empty", nil, nil),
+            ("empty-update", nil, "0.37.0")
         ]
         let previews = ProcessInfo.processInfo.environment["ATLAS_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
-        for (name, shown) in states {
+        for (name, shown, update) in states {
             for scheme in [ColorScheme.dark, .light] {
-                let view = MenuSummaryView(summary: shown, now: now, icon: { MenuSummaryPicture.image(for: $0, dataDirectory: FileManager.default.temporaryDirectory) }, onOpen: { _ in }, onQuit: {})
+                let view = MenuSummaryView(summary: shown, now: now, update: update, icon: { MenuSummaryPicture.image(for: $0, dataDirectory: FileManager.default.temporaryDirectory) }, onOpen: { _ in }, onQuit: {})
                     .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
                     .environment(\.colorScheme, scheme)
                 let renderer = ImageRenderer(content: view)
@@ -151,7 +215,7 @@ final class ArtifactAtlasCoreTests: XCTestCase {
                 let image = try XCTUnwrap(renderer.cgImage)
                 XCTAssertEqual(image.width, 744)
                 // Fits a 13-inch screen without scrolling, with the most it can show
-                XCTAssertLessThan(image.height, 2 * 560, name)
+                XCTAssertLessThan(image.height, 2 * (update == nil ? 560 : 620), name)
                 if let previews {
                     try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
                     let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))

@@ -2655,6 +2655,45 @@ button.crumb:hover {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+.result-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.result-grid,
+.result-more {
+  margin-top: 12px;
+}
+.result-side {
+  margin-top: 8px;
+}
+.result-side-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.result-side ul {
+  list-style: none;
+  padding-left: 0;
+}
+.result-side li {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.result-side li:last-child {
+  border-bottom: 0;
+}
+.result-example-prompt,
+.result-example-about {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.result-example-prompt {
+  color: var(--ink);
+}
+.result-example-about {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
 .wrapped-story-card > .link-btn {
   align-self: flex-start;
 }

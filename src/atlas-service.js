@@ -45,6 +45,7 @@ import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
+import { workResults } from './insights/work-results.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
 import { promptHistorySessions, recordProjectKey } from './insights/prompt-history.js';
 import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-records.js';
@@ -1008,7 +1009,7 @@ export class ArtifactAtlasService {
    * The numbers of the Mac app's menu bar summary. What the app now scanned has to remove is
    * worked out here and kept with its scan's summary, for when another app is scanned.
    */
-  menuSummary({ choices = {}, now = Date.now(), picture = null } = {}) {
+  menuSummary({ choices = {}, now = Date.now(), picture = null, update = null } = {}) {
     const state = this.activeState;
     if (state?.scan?.id && state.application?.id) {
       const kept = this.sqliteStore.listScanSummaries(state.application.id, 1)[0];
@@ -1021,7 +1022,7 @@ export class ArtifactAtlasService {
       .listScannedApplications()
       .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id) }));
     const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
-    return buildMenuSummary(apps, quarantine, { now, picture });
+    return buildMenuSummary(apps, quarantine, { now, picture, update });
   }
 
   /** What a file is, why it has its label and whether it is suggested, for the details pane; null for anything but a file. */
@@ -1251,6 +1252,7 @@ export class ArtifactAtlasService {
       const ws = workspaces.get(s.workspaceId);
       return { dbPath, transcriptPath, cwd: ws ? ws.canonicalPath : null };
     };
+    const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES });
     const wrapped = await buildWrapped(
       sessions.map((s) => ({
         ...s,
@@ -1269,7 +1271,7 @@ export class ArtifactAtlasService {
         // changed while no session ran, is told apart (dates and paths only)
         // Project folders that are no longer where the sessions ran
         missingFolders: [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p)),
-        history: writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES })
+        history
       }
     );
     // Projects: the sessions' folders, with their totals. AI extensions: the same, by extension
@@ -1305,6 +1307,8 @@ export class ArtifactAtlasService {
       byProject.set(key, p);
     }
     wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
+    // How the work was asked and done, set against what became of it (work-results.js)
+    wrapped.results = workResults(wrapped.sessions, { history, from, to });
     wrapped.extensions = {
       picked: extension ? { key: extension.key, name: extension.name } : null,
       choices: extensions,
