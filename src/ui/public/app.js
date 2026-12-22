@@ -317,12 +317,15 @@ async function loadBootstrap() {
     uiState.bootstrap = boot;
     // What the scheduled deletion did while the app was closed or in the background, told once
     const sd = boot.lastScheduledDeletion;
-    if (sd && (sd.deleted || sd.neededAgain)) {
+    if (sd && (sd.deleted || sd.neededAgain || sd.unscheduled)) {
       setTimeout(() => showToast(
-        `${sd.deleted ? `Deleted ${pluralize(sd.deleted, 'file')} (${formatBytes(sd.freedBytes)}) that waited 7 days in Quarantine.` : ''}${
+        `${sd.deleted ? `Deleted ${pluralize(sd.deleted, 'file')} (${formatBytes(sd.freedBytes)}) that had waited in Quarantine.` : ''}${
           sd.neededAgain ? ` ${pluralize(sd.neededAgain, 'file')} ${sd.neededAgain === 1 ? 'was' : 'were'} made again by ${sd.neededAgain === 1 ? 'its app and is' : 'their apps and are'} kept.` : ''
-        }`.trim(), 8000), 800);
+        }${
+          sd.unscheduled ? ` ${pluralize(sd.unscheduled, 'file')} in Quarantine will not be deleted by schedule any more: ${sd.unscheduled === 1 ? 'it may be something its app does' : 'they may be something their apps do'} not make again. See the Quarantine tab.` : ''
+        }`.trim(), sd.unscheduled ? 14000 : 8000), 800);
     }
+    syncMenuBar().catch(() => {});
     uiState.quarantine = boot.quarantine || null;
     uiState.pendingWorkspacePath = boot.defaultWorkspacePath || '';
     uiState.pendingBundlePath = null;
@@ -4303,7 +4306,7 @@ function spaceCardHtml(space) {
        </div>
      </div>
      ${bar}
-     <p class="insight-quiet">Safe files, and the folders suggested below. Moving a file to the Quarantine frees nothing yet: its space comes back when it is deleted there, after 7 days for a suggested cleanup, or when you empty old files after 30.</p>`,
+     <p class="insight-quiet">Safe files, and the folders suggested below. Moving a file to the Quarantine frees nothing yet: its space comes back when it is deleted there, after ${quarantineWaits().scheduledDays} days for a suggested cleanup, or when you empty old files after ${quarantineWaits().manualDays}.</p>`,
     { wide: true }
   );
 }
@@ -4436,7 +4439,7 @@ function reviewGroupsCardHtml(review) {
          <div class="insight-figure">${pluralize(review.groups.length, 'group')}</div>
          <div class="insight-meta">${review.count.toLocaleString('en-US')} review-first files, ${formatBytes(review.bytes)}: decide a folder at a time</div>
        </div>
-       <div><p class="insight-quiet">Moving a group shows the usual review, then puts the files in the Quarantine: you can put them back, and they free their space when you empty old files after 30 days. Keep hides a group until you show it again.</p></div>
+       <div><p class="insight-quiet">Moving a group shows the usual review, then puts the files in the Quarantine: you can put them back, and they free their space when you empty old files after ${quarantineWaits().manualDays} days. Keep hides a group until you show it again.</p></div>
      </div>
      ${rows ? `<div class="suggestion-list">${rows}</div>` : '<p class="insight-quiet">Every group is decided.</p>'}
      ${review.otherGroups ? `<p class="insight-quiet">${pluralize(review.otherGroups, 'smaller group')} not listed.</p>` : ''}
@@ -4542,7 +4545,7 @@ function updateSuggestionPick() {
   document.getElementById('suggestion-clean-btn').disabled = picked.length === 0;
 }
 
-/* Safe files nobody has used for a while: moved to the Quarantine together, deleted after 7 days
+/* Safe files nobody has used for a while: moved to the Quarantine together, deleted after a wait
    unless their app makes them again. */
 function unusedCardHtml(plan) {
   if (!plan) return '';
@@ -5296,6 +5299,8 @@ function renderQuarantineSummary() {
   const box = document.getElementById('quarantine-summary');
   if (!box) return;
   const v = uiState.quarantine || { heldCount: 0, heldBytes: 0, purgedCount: 0, purgedBytes: 0 };
+  const waitEl = document.getElementById('quarantine-wait-days');
+  if (waitEl) waitEl.textContent = quarantineWaits().manualDays;
   const item = (value, text) => `<span><strong>${value}</strong> ${escapeHtml(text)}</span>`;
   box.innerHTML = [
     v.heldCount ? item(formatBytes(v.heldBytes), `still on this disk, in ${pluralize(v.heldCount, 'file')}`) : '',
@@ -5309,7 +5314,7 @@ function renderQuarantineSummary() {
   ].join('');
 }
 
-/* Emptying the Quarantine: the server lists what has waited 30 days and binds the
+/* Emptying the Quarantine: the server lists what has waited long enough and binds the
    confirmation to exactly that list. */
 async function openPurgeModal() {
   const modal = document.getElementById('purge-modal');
@@ -5885,6 +5890,32 @@ async function loadCleanupSettings() {
   }
 }
 
+/** How long files wait in the Quarantine, as chosen in Settings. */
+function quarantineWaits() {
+  return { manualDays: uiState.quarantine?.minAgeDays || 30, scheduledDays: uiState.quarantine?.scheduledDays || 7 };
+}
+
+function waitSelect(key, choices, value) {
+  return `<select class="filter-select" data-quarantine-wait="${key}">${choices.map((d) => `<option value="${d}"${d === value ? ' selected' : ''}>${d} days</option>`).join('')}</select>`;
+}
+
+async function onQuarantineWaitChange(e) {
+  const select = e.target.closest('[data-quarantine-wait]');
+  if (!select) return;
+  select.disabled = true;
+  try {
+    const res = await apiRequest('/api/settings/quarantine-waits', 'POST', { [select.dataset.quarantineWait]: Number(select.value) });
+    uiState.quarantine = res.quarantine;
+    renderCleanupSettings(res.cleanup);
+    renderQuarantineVaultView();
+    if (uiState.activeTab === 'insights') renderInsightsView();
+    showToast('Saved.');
+  } catch (err) {
+    showToast(`Could not save that: ${err.message}`);
+    loadCleanupSettings();
+  }
+}
+
 function renderCleanupSettings(c) {
   const box = document.getElementById('settings-cleanup');
   if (!box || !c) return;
@@ -5905,7 +5936,11 @@ function renderCleanupSettings(c) {
         <div class="kv-item"><span class="kv-key">Due for deletion</span><span class="kv-val">${sched.count ? `${pluralize(sched.count, 'file')}${sched.nextDueAt ? `, first on ${escapeHtml(day(sched.nextDueAt))}` : ''}` : 'Nothing scheduled'}</span></div>
         <div class="kv-item"><span class="kv-key">Freed by emptying</span><span class="kv-val">${q.purgedCount ? `${formatBytes(q.purgedBytes)} in ${pluralize(q.purgedCount, 'file')}` : 'Nothing yet'}</span></div>
       </div>
-      <p class="inspector-note">Files you move stay in the Quarantine until you empty it; only those that waited 30 days can be emptied. Leftovers you scheduled are deleted 7 days later, unless their app makes them again. These waits cannot be shortened.</p>
+      <div class="settings-waits">
+        <label class="settings-wait"><span>Files you move can be emptied after</span>${waitSelect('manualDays', c.waits.manualChoices, c.waits.manualDays)}</label>
+        <label class="settings-wait"><span>Cleanups you confirm are deleted after</span>${waitSelect('scheduledDays', c.waits.scheduledChoices, c.waits.scheduledDays)}</label>
+      </div>
+      <p class="inspector-note">Files you move stay in the Quarantine until you empty it, from a list you confirm. A cleanup is deleted on its date unless its app makes the files again; one already waiting keeps the date you confirmed. The shortest wait is a week, so an app has time to miss a file.</p>
       <div class="settings-actions">
         <button id="settings-open-quarantine" class="secondary-btn" type="button">Open Quarantine Tab</button>
       </div>
@@ -5943,6 +5978,7 @@ function renderCleanupSettings(c) {
   });
   // One handler, replaced on each render rather than added again
   box.onclick = onForgetKeptGroup;
+  box.onchange = onQuarantineWaitChange;
 }
 
 async function onForgetKeptGroup(e) {
@@ -5959,6 +5995,37 @@ async function onForgetKeptGroup(e) {
     btn.disabled = false;
     showToast(`Could not forget it: ${err.message}`);
   }
+}
+
+/* The Mac app's menu bar summary: only the Mac app has it, and it keeps the setting itself.
+   Asked with null it answers whether the summary is on; with true or false it changes it. */
+function menuBarBridge() {
+  return window.webkit?.messageHandlers?.atlasMenuBar || null;
+}
+
+/* The backend writes the summary's numbers only while it is on, so it is told each time: also at
+   the start, since the item can be dragged out of the menu bar while no window is open. */
+async function syncMenuBar(value = null) {
+  const bridge = menuBarBridge();
+  if (!bridge) return false;
+  const on = (await bridge.postMessage(value)) === true;
+  await apiRequest('/api/settings/menu-bar', 'POST', { on });
+  return on;
+}
+
+async function bindMenuBarSetting() {
+  const box = document.getElementById('settings-menu-bar');
+  if (!box) return;
+  const ask = async (value) => {
+    try {
+      box.checked = await syncMenuBar(value);
+      box.disabled = false;
+    } catch (err) {
+      showToast(`Could not change the menu bar: ${err?.message || err}`);
+    }
+  };
+  box.addEventListener('change', () => ask(box.checked));
+  await ask(null);
 }
 
 function openSettingsModal() {
@@ -5979,7 +6046,7 @@ function openSettingsModal() {
       <div class="kv-item"><span class="kv-key">Home folder</span><span class="kv-val mono">${escapeHtml(boot.homeDir || '')}</span></div>
       <div class="kv-item"><span class="kv-key">Quarantine folder</span><span class="kv-val mono">${escapeHtml(boot.quarantineVaultLocation || '')}</span></div>
     </div>
-    <p class="inspector-note">Nothing about you or your files leaves ${deviceName()}. Apps you choose are read, never opened. Removed files go to Quarantine and can be put back. Unused leftovers you cleaned up are deleted after 7 days unless their app makes them again; anything else can be emptied after 30 days.</p>
+    <p class="inspector-note">Nothing about you or your files leaves ${deviceName()}. Apps you choose are read, never opened. Removed files go to Quarantine and can be put back. Unused leftovers you cleaned up are deleted after ${quarantineWaits().scheduledDays} days unless their app makes them again; anything else can be emptied after ${quarantineWaits().manualDays} days.</p>
     <div class="inspector-section">
       <div class="inspector-section-title">Updates</div>
       <div class="kv-list">
@@ -5996,6 +6063,14 @@ function openSettingsModal() {
       </div>
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
+    ${menuBarBridge() ? `<div class="inspector-section">
+      <div class="inspector-section-title">Menu bar</div>
+      <label class="settings-check">
+        <input type="checkbox" id="settings-menu-bar" disabled />
+        <span>Show a summary in the menu bar</span>
+      </label>
+      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It scans and deletes nothing. While it is on, Artifact Atlas stays in the menu bar after you close its window.</p>
+    </div>` : ''}
     </div>
     <div class="settings-panel" id="settings-panel-cleanup" role="tabpanel" aria-labelledby="settings-tab-cleanup"${tab === 'cleanup' ? '' : ' hidden'}>
       <div id="settings-cleanup" aria-live="polite"><p class="inspector-note">Loading…</p></div>
@@ -6104,6 +6179,7 @@ function openSettingsModal() {
     }
   });
 
+  bindMenuBarSetting();
   const checkbox = document.getElementById('settings-update-check');
   const showUpdate = (update) => {
     uiState.update = update;

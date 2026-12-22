@@ -8,6 +8,7 @@ import { createAtlasServer } from '../src/ui/server.js';
 import { createDeterministicDemoEnvironment } from '../src/fixtures/demo-environment.js';
 import { buildCleanupHistory, groupLeftOut } from '../src/graph/cleanup-history.js';
 import { explainDecision } from '../src/graph/decision-factors.js';
+import { normalizeQuarantineWaits } from '../src/cleanup/cleanup-engine.js';
 import { reclaimableNow, spaceOutlook } from '../src/graph/reclaimable-space.js';
 import { suggestionContext, whyNotSuggested } from '../src/graph/cleanup-suggestions.js';
 
@@ -129,6 +130,15 @@ test('CH7. The server explains a file, shows space and suggests a folder again o
     assert.ok(space.removable.bytes > 0);
     assert.equal(space.disk, null, "the sample's files are never compared with the real disk");
     assert.equal((await post('/api/cleanup/suggest-again', { id: '/etc' })).status, 404);
+    // The Quarantine's waits: only the offered ones, none under a week, kept for the next start
+    const wait = (body) => post('/api/settings/quarantine-waits', body);
+    for (const bad of [{ manualDays: 1 }, { manualDays: '7' }, { scheduledDays: 0 }, { scheduledDays: 90 }]) assert.equal((await wait(bad)).status, 400);
+    const set = await (await wait({ manualDays: 60, scheduledDays: 14 })).json();
+    assert.deepEqual([set.cleanup.waits.manualDays, set.cleanup.waits.scheduledDays], [60, 14]);
+    assert.deepEqual([set.quarantine.minAgeDays, set.quarantine.scheduledDays], [60, 14]);
+    const plan = (await (await post('/api/cleanup/unused/prepare', { preview: true })).json()).cleanup;
+    assert.equal(plan.deleteAfterDays, 14);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(box.dir, 'settings.json'), 'utf8')).quarantineWaits, { manualDays: 60, scheduledDays: 14 });
   } finally {
     await shutdown();
     box.remove();
@@ -180,6 +190,37 @@ test('CH5. A folder files were put back from is left out of both cleanups, until
       service.prepareUnusedCleanup({ now, choices });
       assert.ok(service.pendingUnusedCleanup.ids.includes(target.id));
       assert.equal(service.explainFile('nothing', { now }), null);
+    } finally {
+      service.sqliteStore.close();
+    }
+  } finally {
+    box.remove();
+  }
+});
+
+test('CH8. The chosen wait decides what may be emptied; a confirmed list is held to a wait made longer meanwhile', async () => {
+  assert.deepEqual(normalizeQuarantineWaits({ manualDays: 1, scheduledDays: 3 }), { manualDays: 30, scheduledDays: 7 });
+  const box = sandbox();
+  try {
+    const demo = createDeterministicDemoEnvironment(box.dir);
+    const service = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin', dbPath: path.join(box.dir, 'a.sqlite'), quarantineRoot: path.join(box.dir, 'v') });
+    try {
+      const state = await service.scanAndAnalyze({ bundlePath: demo.appBundles.claude.bundlePath });
+      const ids = state.artifacts.filter((a) => a.cleanupClassification === 'LOW').slice(0, 1).map((a) => a.id);
+      const review = service.prepareCleanupReview(ids);
+      const [entry] = service.executeQuarantine({ artifactIds: ids, confirmationToken: review.confirmationToken }).quarantinedEntries;
+      const at = (days) => Date.parse(entry.quarantinedAt) + days * DAY + 1000;
+      assert.equal(service.preparePurge({ now: at(8) }).count, 0, '30 days unless chosen otherwise');
+      service.setQuarantineWaits({ manualDays: 7 });
+      assert.equal(service.preparePurge({ now: at(6) }).count, 0);
+      const list = service.preparePurge({ now: at(8) });
+      assert.equal(list.count, 1);
+      service.setQuarantineWaits({ manualDays: 60 });
+      assert.equal((await service.purgeQuarantine({ token: list.token, now: at(8) })).purgedCount, 0);
+      assert.equal(service.quarantineView({ now: at(61) }).readyCount, 1);
+      service.setQuarantineWaits({ manualDays: 7 });
+      const again = service.preparePurge({ now: at(8) });
+      assert.equal((await service.purgeQuarantine({ token: again.token, now: at(8) })).purgedCount, 1);
     } finally {
       service.sqliteStore.close();
     }

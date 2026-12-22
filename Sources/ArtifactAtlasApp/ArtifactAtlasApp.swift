@@ -18,6 +18,9 @@ struct ArtifactAtlasMain {
 
 final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     let backendManager = BackendProcessManager()
+    /// Starting and stopping the backend never overlap: a window opened from the menu bar right
+    /// after the last one closed waits for the old backend to be gone.
+    let backendQueue = DispatchQueue(label: "ArtifactAtlas.backend", qos: .userInitiated)
 
     func applicationWillTerminate(_ notification: Notification) {
         // The windows go first, so quitting looks instant while the backend stops behind them
@@ -28,16 +31,45 @@ final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        return true
+        // With the menu bar summary on, the app stays there
+        return !MenuBarSetting.isOn
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowClosed), name: NSWindow.willCloseNotification, object: nil)
+        center.addObserver(self, selector: #selector(settingChanged), name: UserDefaults.didChangeNotification, object: nil)
+    }
+
+    /// With the menu bar summary on, closing the last window leaves only the menu bar item: no
+    /// Dock icon and no backend, so nothing is scanned, checked or deleted meanwhile.
+    @objc private func windowClosed() {
+        // The window that is closing still counts as open until the next turn
+        DispatchQueue.main.async {
+            guard MenuBarSetting.isOn, AtlasWindows.open.isEmpty else { return }
+            NSApp.setActivationPolicy(.accessory)
+            let manager = self.backendManager
+            self.backendQueue.async { manager.stop() }
+        }
+    }
+
+    /// The item can also be dragged out of the menu bar, which turns it off: with no window left
+    /// the app would keep running unseen.
+    @objc private func settingChanged() {
+        DispatchQueue.main.async {
+            guard !MenuBarSetting.isOn, NSApp.activationPolicy() == .accessory, AtlasWindows.open.isEmpty else { return }
+            NSApp.terminate(nil)
+        }
     }
 }
 
 struct ArtifactAtlasDesktopApp: App {
     @NSApplicationDelegateAdaptor(AtlasAppDelegate.self) private var appDelegate
+    @AppStorage(MenuBarSetting.key) private var showMenuBarSummary = false
 
     var body: some Scene {
-        WindowGroup("Artifact Atlas") {
-            ArtifactAtlasRootView(backendManager: appDelegate.backendManager)
+        WindowGroup("Artifact Atlas", id: AtlasWindows.mainID) {
+            ArtifactAtlasRootView(appDelegate: appDelegate)
                 .frame(minWidth: 1120, minHeight: 740)
         }
         .windowStyle(.hiddenTitleBar)
@@ -54,6 +86,13 @@ struct ArtifactAtlasDesktopApp: App {
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             }
         }
+
+        MenuBarExtra(isInserted: $showMenuBarSummary) {
+            MenuBarSummaryContent(dataDirectory: appDelegate.backendManager.dataDirectoryURL)
+        } label: {
+            Image(nsImage: MenuBarIcon.image)
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -135,6 +174,7 @@ struct AtlasWebViewContainer: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        config.userContentController.addScriptMessageHandler(MenuBarBridge(), contentWorld: .page, name: MenuBarBridge.name)
         let webView = DropAwareWebView(frame: .zero, configuration: config)
         webView.registerForDraggedTypes([.fileURL])
         let coordinator = context.coordinator
@@ -156,7 +196,8 @@ struct AtlasWebViewContainer: NSViewRepresentable {
 }
 
 struct ArtifactAtlasRootView: View {
-    let backendManager: BackendProcessManager
+    let appDelegate: AtlasAppDelegate
+    private var backendManager: BackendProcessManager { appDelegate.backendManager }
 
     @State private var webURL: URL?
     @State private var startupError: String?
@@ -167,6 +208,7 @@ struct ArtifactAtlasRootView: View {
         ZStack {
             if let url = webURL {
                 AtlasWebViewContainer(url: url, coordinator: coordinator)
+                    .id(url)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
                             .stroke(isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 3)
@@ -208,6 +250,8 @@ struct ArtifactAtlasRootView: View {
             }
         }
         .onAppear {
+            // Back in the Dock when it was only in the menu bar
+            NSApp.setActivationPolicy(.regular)
             launchBackend()
         }
         .onReceive(NotificationCenter.default.publisher(for: .atlasChooseApplication)) { _ in
@@ -219,7 +263,8 @@ struct ArtifactAtlasRootView: View {
     }
 
     private func launchBackend() {
-        DispatchQueue.global(qos: .userInitiated).async {
+        let backendManager = self.backendManager
+        appDelegate.backendQueue.async {
             do {
                 _ = try backendManager.start()
                 let authURL = backendManager.authenticatedWebURL

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { scheduleCheck } from './schedule-check.js';
 import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
 import {
   RiskCategory,
@@ -907,7 +908,7 @@ export class CleanupEngine {
   }
 
   /**
-   * Entries that may be emptied from the Quarantine: held there at least PURGE_MIN_AGE_DAYS,
+   * Entries that may be emptied from the Quarantine: held there at least minAgeDays,
    * with the same date in SQLite and in the manifest, and a payload that is a regular file
    * inside the vault at the place the vault layout gives it. Stored paths are never used.
    */
@@ -948,8 +949,9 @@ export class CleanupEngine {
    * every scheduled entry is checked for that, so the window can say so early.
    */
   async runScheduledDeletions({ now = Date.now() } = {}) {
-    const summary = { deleted: 0, freedBytes: 0, neededAgain: 0, skipped: 0 };
+    const summary = { deleted: 0, freedBytes: 0, neededAgain: 0, unscheduled: 0, skipped: 0 };
     if (!this.sqliteStore) return summary;
+    const stillAllowed = scheduleCheck(this.platformServices);
     let vaultReal;
     try {
       vaultReal = fs.realpathSync(this.quarantineRoot);
@@ -971,18 +973,27 @@ export class CleanupEngine {
         flush();
         await new Promise((resolve) => setImmediate(resolve));
       }
-      // Made again by its app: keep it, and stop the schedule
-      if (entry.originalPath && fs.lstatSync(entry.originalPath, { throwIfNoEntry: false })) {
-        const updated = { ...entry, neededAgainAt: nowIso, autoPurgeAt: null };
+      const cancel = (change) => {
         try {
           const manifestPath = path.join(this.quarantineRoot, 'batches', entry.batchId, entry.id, 'manifest.json');
           const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-          fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, neededAgainAt: nowIso, autoPurgeAt: null }, null, 2));
+          fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, ...change }, null, 2));
         } catch {
           // The row below records it
         }
-        changed.push(updated);
+        changed.push({ ...entry, ...change });
+      };
+      // Made again by its app: keep it, and stop the schedule
+      if (entry.originalPath && fs.lstatSync(entry.originalPath, { throwIfNoEntry: false })) {
+        cancel({ neededAgainAt: nowIso, autoPurgeAt: null });
         summary.neededAgain += 1;
+        continue;
+      }
+      // Today's rules would not suggest it any more: it stays in the Quarantine like a file the
+      // user moved one by one, listed there to be looked at and put back
+      if (!stillAllowed(entry)) {
+        cancel({ scheduledBy: null, autoPurgeAt: null });
+        summary.unscheduled += 1;
         continue;
       }
       const due = Date.parse(entry.autoPurgeAt);
@@ -1012,9 +1023,9 @@ export class CleanupEngine {
     return summary;
   }
 
-  listPurgeableEntries({ now = Date.now() } = {}) {
+  listPurgeableEntries({ now = Date.now(), minAgeDays = PURGE_MIN_AGE_DAYS } = {}) {
     if (!this.sqliteStore) return [];
-    const minAge = PURGE_MIN_AGE_DAYS * 24 * 60 * 60 * 1000;
+    const minAge = waitDaysOf(minAgeDays, PURGE_WAIT_CHOICES, PURGE_MIN_AGE_DAYS) * 24 * 60 * 60 * 1000;
     let vaultReal;
     try {
       vaultReal = fs.realpathSync(this.quarantineRoot);
@@ -1054,12 +1065,12 @@ export class CleanupEngine {
    * manifest and the SQLite row stay, marked PURGED, so the Quarantine still shows what was
    * there. This is the only place in the app that deletes a file permanently.
    */
-  async purgeEntries(entryIds, { now = Date.now() } = {}) {
+  async purgeEntries(entryIds, { now = Date.now(), minAgeDays = PURGE_MIN_AGE_DAYS } = {}) {
     const wanted = new Set(entryIds);
     const purged = [];
     const purgedAt = new Date(now).toISOString();
     // In batches: one transaction each, and a pause between them so the app stays responsive
-    const eligible = this.listPurgeableEntries({ now }).filter((e) => wanted.has(e.id));
+    const eligible = this.listPurgeableEntries({ now, minAgeDays }).filter((e) => wanted.has(e.id));
     for (let i = 0; i < eligible.length; i += 500) {
       const batch = [];
       for (const entry of eligible.slice(i, i + 500)) {
@@ -1085,11 +1096,29 @@ export class CleanupEngine {
   }
 }
 
-/** How long a file waits in the Quarantine before it may be emptied (with the user's confirmation). */
+/**
+ * How long a file waits in the Quarantine before it may be emptied (with the user's confirmation),
+ * unless the user chose another wait in Settings. Never less than a week.
+ */
 export const PURGE_MIN_AGE_DAYS = 30;
+export const PURGE_WAIT_CHOICES = [7, 14, 30, 60, 90];
 
-/** Unused safe files moved by the cleanup the user confirmed are deleted after this many days. */
+/** Files moved by a cleanup the user confirmed are deleted after this many days, unless they chose a longer wait. */
 export const SCHEDULED_DELETION_DAYS = 7;
+export const SCHEDULED_WAIT_CHOICES = [7, 14, 30];
+
+/** One of the offered waits, or the default: anything else never shortens a wait. */
+export function waitDaysOf(value, choices, fallback) {
+  return choices.includes(value) ? value : fallback;
+}
+
+/** The waits kept in the settings: { manualDays, scheduledDays }. */
+export function normalizeQuarantineWaits(raw) {
+  return {
+    manualDays: waitDaysOf(raw?.manualDays, PURGE_WAIT_CHOICES, PURGE_MIN_AGE_DAYS),
+    scheduledDays: waitDaysOf(raw?.scheduledDays, SCHEDULED_WAIT_CHOICES, SCHEDULED_DELETION_DAYS)
+  };
+}
 /** How many files move between two forced writes of the vault's journal. */
 export const VAULT_GROUP_SIZE = 64;
 

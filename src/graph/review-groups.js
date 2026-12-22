@@ -10,7 +10,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { computePromptCosts } from './prompt-costs.js';
-import { REMADE_FOLDERS } from '../classification/app-folders.js';
+import { isRemadeFolder } from '../classification/app-folders.js';
 
 export const MAX_REVIEW_GROUPS = 40;
 const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,}|(?=[a-f]*\d)[0-9a-f]{8,11}|\d{6,}|[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*[0-9a-f]{8,}[A-Za-z0-9_-]*)$/i;
@@ -39,7 +39,7 @@ const REMADE_ROLES = new Set(['CACHES', 'LOGS', 'CLI_CACHE', 'TEMP_LOG']);
 
 function describe(parts, rootRole) {
   const lower = parts.map((p) => p.toLowerCase());
-  if (REMADE_ROLES.has(rootRole) || lower.some((p) => REMADE_FOLDERS.has(p))) {
+  if (REMADE_ROLES.has(rootRole) || lower.some(isRemadeFolder)) {
     return { kind: 'remade', what: 'Temporary, cache or log files: the app makes these again when it needs them.' };
   }
   if (rootRole === 'TEMP') {

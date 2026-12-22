@@ -51,6 +51,8 @@ import { extensionHomesFor } from '../discovery/extension-homes.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
+import { removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
+import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
@@ -197,6 +199,10 @@ export function createAtlasServer(options = {}) {
         // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
         keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
         suggestAgain: raw.suggestAgain && typeof raw.suggestAgain === 'object' ? raw.suggestAgain : {},
+        // How long files wait in the Quarantine, chosen in Settings
+        quarantineWaits: normalizeQuarantineWaits(raw.quarantineWaits),
+        // The Mac app's menu bar summary is on: its numbers are written (see menu-summary.js)
+        menuBar: raw.menuBar === true,
         // The app name each of those keys belongs to, for Settings
         keptReviewGroupNames:
           raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
@@ -221,6 +227,8 @@ export function createAtlasServer(options = {}) {
         extensionHomes: normalizeExtensionHomes(null),
         keptReviewGroups: {},
         suggestAgain: {},
+        quarantineWaits: normalizeQuarantineWaits(null),
+        menuBar: false,
         keptReviewGroupNames: {},
         lastScheduledDeletion: null,
         scheduledDeletionTotals: null,
@@ -476,6 +484,7 @@ export function createAtlasServer(options = {}) {
       // the manifests on disk, so every file in the vault is listed and can be put back
       // After the first answers, so opening the window does not wait for it
       const created = services.get(mode);
+      created.setQuarantineWaits(settings.quarantineWaits);
       setTimeout(() => {
         try {
           created.cleanupEngine.reconcileManifests();
@@ -769,8 +778,27 @@ export function createAtlasServer(options = {}) {
     '/api/quarantine/run-scheduled',
     '/api/scan/start'
   ]);
+  // The numbers of the Mac app's menu bar summary, written after anything that changes them
+  // while the user has it on.
+  // Soon after rather than at once, so the answer to the window does not wait for it
+  let menuSummaryTimer = null;
+  const refreshMenuSummary = () => {
+    clearTimeout(menuSummaryTimer);
+    if (!settings.menuBar) return;
+    menuSummaryTimer = setTimeout(() => {
+      // The sample data is never shown there
+      if (currentMode() !== 'live') return;
+      try {
+        const service = activeService();
+        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock() }));
+      } catch {
+        // The menu keeps the numbers it has; the next change writes them again
+      }
+    }, options.menuSummaryDelayMs ?? 400);
+    menuSummaryTimer.unref?.();
+  };
   const runScheduledDeletions = async () => {
-    const total = { deleted: 0, freedBytes: 0, neededAgain: 0 };
+    const total = { deleted: 0, freedBytes: 0, neededAgain: 0, unscheduled: 0 };
     // Never while files are moving; the next hourly check picks it up
     if (moveJob) return total;
     for (const service of services.values()) {
@@ -779,18 +807,20 @@ export function createAtlasServer(options = {}) {
         total.deleted += r.deleted;
         total.freedBytes += r.freedBytes;
         total.neededAgain += r.neededAgain;
+        total.unscheduled += r.unscheduled;
         if (r.deleted > 0) service.rebuildActiveGraph();
       } catch {
         // Tried again in an hour
       }
     }
-    if (total.deleted > 0 || total.neededAgain > 0) {
+    if (total.deleted > 0 || total.neededAgain > 0 || total.unscheduled > 0) {
       const prev = settings.lastScheduledDeletion || { deleted: 0, freedBytes: 0, neededAgain: 0 };
       settings.lastScheduledDeletion = {
         at: new Date(clock()).toISOString(),
         deleted: prev.deleted + total.deleted,
         freedBytes: prev.freedBytes + total.freedBytes,
-        neededAgain: prev.neededAgain + total.neededAgain
+        neededAgain: prev.neededAgain + total.neededAgain,
+        unscheduled: (prev.unscheduled || 0) + total.unscheduled
       };
       const all = settings.scheduledDeletionTotals || { deleted: 0, freedBytes: 0, neededAgain: 0 };
       settings.scheduledDeletionTotals = {
@@ -800,6 +830,7 @@ export function createAtlasServer(options = {}) {
         neededAgain: all.neededAgain + total.neededAgain
       };
       saveSettings();
+      refreshMenuSummary();
     }
     return total;
   };
@@ -877,8 +908,8 @@ export function createAtlasServer(options = {}) {
     const q = activeService().quarantineView();
     const waiting = (q.batches || []).reduce(
       (acc, b) => {
-        // Files still due for deletion; those the app made again stay and are not counted
-        acc.count += Math.max(0, (b.waitingCount || 0) - (b.keptCount || 0));
+        // Files still due for deletion; one the app made again has lost its date, so it is not among them
+        acc.count += b.waitingCount || 0;
         acc.batches += 1;
         if (b.dueAt && (!acc.nextDueAt || b.dueAt < acc.nextDueAt)) acc.nextDueAt = b.dueAt;
         return acc;
@@ -895,6 +926,7 @@ export function createAtlasServer(options = {}) {
         scheduled: waiting
       },
       scheduledDeletions: settings.scheduledDeletionTotals || null,
+      waits: { ...settings.quarantineWaits, manualChoices: PURGE_WAIT_CHOICES, scheduledChoices: SCHEDULED_WAIT_CHOICES },
       kept: keptGroupApps().map((a, index) => ({ index, name: a.name, groups: a.keys.map((label, i) => ({ index: i, label })) }))
     };
   };
@@ -1231,6 +1263,7 @@ export function createAtlasServer(options = {}) {
             .scanAndAnalyze({ ...scanArgs, onPermissionNeeded: askScanPermission })
             .then((state) => {
               job.outcome = { status: 200, body: { ok: true, state: stateForClient(state), quarantine: service.quarantineView() } };
+              refreshMenuSummary();
             })
             .catch((err) => {
               job.outcome = err.message === 'SCAN_CANCELLED'
@@ -1250,6 +1283,7 @@ export function createAtlasServer(options = {}) {
           if (err.message === 'SCAN_CANCELLED') return sendJson(res, 409, { ok: false, error: 'SCAN_CANCELLED' });
           throw err;
         }
+        refreshMenuSummary();
         return sendJson(res, 200, {
           ok: true,
           state: stateForClient(state),
@@ -1342,6 +1376,9 @@ export function createAtlasServer(options = {}) {
         } else {
           settings.homeScanConsentAt = null;
           settings.mode = 'demo';
+          // Without the permission its numbers are not shown in the menu bar either
+          clearTimeout(menuSummaryTimer);
+          removeMenuSummary(defaultBaseDir);
         }
         saveSettings();
         return sendJson(res, 200, { ok: true, ...permissionsPayload() });
@@ -1619,6 +1656,33 @@ export function createAtlasServer(options = {}) {
       if (url.pathname === '/api/settings/cleanup' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, cleanup: cleanupSettingsView() });
       }
+      // How long files wait in the Quarantine: one of the offered waits, never less than a week
+      if (url.pathname === '/api/settings/quarantine-waits' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const wanted = { ...settings.quarantineWaits };
+        if (body.manualDays !== undefined) wanted.manualDays = body.manualDays;
+        if (body.scheduledDays !== undefined) wanted.scheduledDays = body.scheduledDays;
+        const waits = normalizeQuarantineWaits(wanted);
+        if (waits.manualDays !== wanted.manualDays || waits.scheduledDays !== wanted.scheduledDays) {
+          return sendJson(res, 400, { ok: false, error: 'UNKNOWN_WAIT' });
+        }
+        settings.quarantineWaits = waits;
+        saveSettings();
+        for (const service of services.values()) service.setQuarantineWaits(waits);
+        refreshMenuSummary();
+        return sendJson(res, 200, { ok: true, cleanup: cleanupSettingsView(), quarantine: activeService().quarantineView() });
+      }
+      // The Mac app keeps this setting; its window tells the backend, so the numbers are written
+      // only while someone looks at them
+      if (url.pathname === '/api/settings/menu-bar' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        if (typeof body.on !== 'boolean') return sendJson(res, 400, { ok: false, error: 'MISSING_CHOICE' });
+        settings.menuBar = body.on;
+        saveSettings();
+        refreshMenuSummary();
+        if (!body.on) removeMenuSummary(defaultBaseDir);
+        return sendJson(res, 200, { ok: true, on: settings.menuBar });
+      }
       if (url.pathname === '/api/settings/kept-groups/forget' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const apps = keptGroupApps();
@@ -1821,6 +1885,7 @@ export function createAtlasServer(options = {}) {
           .finally(() => {
             moveJob = null;
             moveStop = null;
+            refreshMenuSummary();
           });
         moveRun = run;
         // The window asks for the result when the move is done, so a long move never runs into
@@ -1900,6 +1965,7 @@ export function createAtlasServer(options = {}) {
           moveJob = null;
           moveStop = null;
           moveRun = null;
+          refreshMenuSummary();
         }
       }
       if (url.pathname === '/api/cleanup/unused/progress' && req.method === 'GET') {
@@ -1908,6 +1974,7 @@ export function createAtlasServer(options = {}) {
       if (url.pathname === '/api/quarantine/restore-batch' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const result = activeService().restoreQuarantineBatch({ batchId: String(body.batchId || '') });
+        refreshMenuSummary();
         return sendJson(res, 200, { ok: true, ...result, activeState: stateForClient(activeService().activeState) });
       }
       if (url.pathname === '/api/quarantine/run-scheduled' && req.method === 'POST' && options.allowManualScheduledRun) {
@@ -1929,6 +1996,7 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 409, { ok: false, error: err.message });
         } finally {
           moveJob = null;
+          refreshMenuSummary();
         }
       }
 
@@ -1938,6 +2006,7 @@ export function createAtlasServer(options = {}) {
           entryId: body.entryId,
           conflictStrategy: body.conflictStrategy || RestoreConflictStrategy.FAIL_IF_EXISTS
         });
+        refreshMenuSummary();
         return sendJson(res, 200, {
           ok: true,
           ...result,
@@ -2010,6 +2079,7 @@ export function createAtlasServer(options = {}) {
   const shutdown = async () => {
     clearTimeout(scheduledDeletionTimer);
     clearInterval(scheduledDeletionInterval);
+    clearTimeout(menuSummaryTimer);
     // A move in progress stops after the file in hand and saves its records before the
     // databases close; the files not reached stay where they were
     clearPermissionRequest('skip');
