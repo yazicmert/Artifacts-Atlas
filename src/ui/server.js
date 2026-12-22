@@ -45,7 +45,7 @@ import { readWindowsAppIconPng } from '../discovery/windows-icon.js';
 import { buildMapLevel, levelArtifactIds, searchFiles } from '../graph/map-levels.js';
 import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
-import { hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
+import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
 import { aiExtensionsIn } from '../discovery/editor-extensions.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
@@ -400,6 +400,19 @@ export function createAtlasServer(options = {}) {
     }
     return settings.mode === 'live' && settings.homeScanConsentAt ? 'live' : 'demo';
   };
+  /** The scanned editor's AI extensions, with the app whose folder holds the sessions kept elsewhere. */
+  function editorExtensionsNow() {
+    const live = currentMode() === 'live';
+    const bundles = live ? installedBundles() : [];
+    const withData = live ? listKnownApplicationsWithData({ platformServices: activeService().platformServices }) : [];
+    const elsewhereOf = (profileId) => {
+      const data = withData.find((k) => k.profileId === profileId);
+      const app = bundles.find((b) => b.profileId === profileId);
+      return data && app ? { name: data.name, folder: data.location, bundlePath: app.bundlePath } : null;
+    };
+    return summarizeEditorExtensions(activeService().activeState, { elsewhereOf });
+  }
+
   let wrappedAbort = null;
   const activeService = () => {
     const mode = currentMode();
@@ -1500,15 +1513,7 @@ export function createAtlasServer(options = {}) {
 
       // What each AI extension of the scanned editor left, and where its sessions are kept
       if (url.pathname === '/api/insights/extensions' && req.method === 'GET') {
-        const live = currentMode() === 'live';
-        const bundles = live ? installedBundles() : [];
-        const withData = live ? listKnownApplicationsWithData({ platformServices: activeService().platformServices }) : [];
-        const elsewhereOf = (profileId) => {
-          const data = withData.find((k) => k.profileId === profileId);
-          const app = bundles.find((b) => b.profileId === profileId);
-          return data && app ? { name: data.name, folder: data.location, bundlePath: app.bundlePath } : null;
-        };
-        return sendJson(res, 200, { ok: true, extensions: summarizeEditorExtensions(activeService().activeState, { elsewhereOf }) });
+        return sendJson(res, 200, { ok: true, extensions: editorExtensionsNow() });
       }
 
       // Review-first files by folder: one decision per group (move to the Quarantine, or keep)
@@ -1604,6 +1609,9 @@ export function createAtlasServer(options = {}) {
         const historyKey = projectId && HISTORY_PROJECT_KEY.test(projectId) ? projectId : null;
         const project = projectId && !historyKey ? (service.activeState.workspaces || []).find((w) => w.id === projectId) : null;
         if (projectId && !project && !historyKey) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_PROJECT' });
+        // One AI extension of a scanned editor
+        const extensionKey = url.searchParams.get('extension') || null;
+        if (extensionKey && !extensionsWithSessions(service.activeState.sessions).some((e) => e.key === extensionKey)) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_EXTENSION' });
         if (wrappedAbort) wrappedAbort.abort();
         const abort = (wrappedAbort = new AbortController());
         try {
@@ -1612,9 +1620,19 @@ export function createAtlasServer(options = {}) {
             to: range ? range.to : null,
             projectPath: project ? project.canonicalPath : null,
             projectKey: historyKey,
+            extensionKey,
             signal: abort.signal
           });
-          return sendJson(res, 200, { ok: true, wrapped: { ...wrappedForWindow(wrapped), days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });
+          const view = wrappedForWindow(wrapped);
+          // The editor's other AI extensions: their sessions are in a folder of their own, which
+          // this scan does not read, or are not in a record Atlas can read
+          const inEditor = extensionKey || !hasAiExtensions(service.activeState) ? null : editorExtensionsNow();
+          if (inEditor && view.extensions) {
+            const shown = new Set(view.extensions.choices.map((e) => e.key));
+            view.extensions.elsewhere = inEditor.extensions.filter((e) => e.elsewhere).map((e) => ({ key: e.key, name: e.name, app: e.elsewhere.name, folder: e.elsewhere.folder, bundlePath: e.elsewhere.bundlePath, here: shown.has(e.key) }));
+            view.extensions.unreadable = inEditor.extensions.filter((e) => !e.elsewhere && !shown.has(e.key)).map((e) => e.name);
+          }
+          return sendJson(res, 200, { ok: true, wrapped: { ...view, days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });
         } catch (err) {
           if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
           throw err;

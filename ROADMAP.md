@@ -50,6 +50,7 @@
 ### Milestone 7 — Expanded AI Ecosystem Adapters
 - [x] Definitions written from each app's source, read as likely (not verified) sessions: Gemini CLI, Antigravity (its transcripts; the encoded conversations are never opened), Jan, Windsurf Cascade, LM Studio and ChatGPT Classic (never opened), GitHub Copilot CLI, Qwen Code, Cline, Roo Code and Kilo Code inside the editors they run in, Continue, OpenCode, Kilo Code 7, Goose, and Copilot Chat in VS Code (the last four through readers in code: databases read-only, only the fields named).
 - [x] VS Code, VS Code Insiders and VSCodium split by AI extension: on the map and in Insights, with earlier versions the editor replaced and data of extensions no longer installed. Not yet checked against a real VS Code folder.
+- [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.
 - [ ] Check each definition against real files (`checked: true`).
 - [ ] Not read yet: Zed's threads (zstd-compressed, which the bundled Node cannot open), Kiro and Trae (formats not confirmed), Amp, Crush (inside projects), Copilot Chat before VS Code 1.99 (in `state.vscdb`), OpenCode's JSON files before 1.2, and the tool calls Cline and Roo Code wrote into the AI's text before they recorded them natively.

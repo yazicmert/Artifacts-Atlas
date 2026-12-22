@@ -46,6 +46,7 @@ import { recordsOfSession } from './adapters/record-formats.js';
 import { combinedDefinitions, definitionsForApplication, findDefinition } from './adapters/app-definitions.js';
 import { findKnownAppProfile } from './discovery/app-footprint.js';
 import { readInstalledExtensions } from './discovery/editor-extensions.js';
+import { extensionOfSession, extensionsWithSessions } from './graph/editor-extensions.js';
 import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -1017,9 +1018,10 @@ export class ArtifactAtlasService {
    * Wrapped for the active scan: how the work in its sessions went (see prompt-flow.js). The
    * transcripts are read now, only from inside the folders this scan covered; prompt excerpts
    * and words are on the result for the window and kept nowhere (AGENTS.md rule 6).
-   * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project.
+   * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project, and
+   * `extensionKey` those of one AI extension of a scanned editor (VS Code).
    */
-  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, signal = null } = {}) {
+  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, extensionKey = null, signal = null } = {}) {
     const roots = this.activeState.authorizedRoots || [];
     const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
     const scanned = (this.activeState.sessions || []).filter((s) => s.sourcePath && this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots));
@@ -1054,7 +1056,12 @@ export class ArtifactAtlasService {
     // Two folders of one name are told apart by the folder they are in
     const shownNames = distinctNames([...workspaces.values()]);
     for (const [id, name] of shownNames) if (name !== workspaces.get(id).name) workspaces.set(id, { ...workspaces.get(id), name });
-    const readable = placed.concat(fromHistory.sessions);
+    const all = placed.concat(fromHistory.sessions);
+    // In an editor each AI extension keeps its own sessions: one can be shown on its own, with
+    // its own timeline and projects
+    const extensions = extensionsWithSessions(all);
+    const extension = extensionKey ? extensions.find((e) => e.key === extensionKey) || null : null;
+    const readable = extensionKey ? all.filter((s) => extensionOfSession(s)?.key === extensionKey) : all;
     const sessions = readable.filter((s) => {
       if (projectKey) return s.workspaceId === projectKey;
       if (!projectPath) return true;
@@ -1101,9 +1108,24 @@ export class ArtifactAtlasService {
         history: writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES })
       }
     );
-    // Projects: the sessions' folders, with their totals
+    // Projects: the sessions' folders, with their totals. AI extensions: the same, by extension
     const byProject = new Map();
+    const byExtension = new Map();
+    const extensionBySession = new Map(extensions.length ? sessions.map((s) => [s.id, extensionOfSession(s)]) : []);
     for (const flow of wrapped.sessions) {
+      const ext = extensionBySession.get(flow.sessionId);
+      if (ext) {
+        flow.extension = ext.name;
+        const e = byExtension.get(ext.key) || { key: ext.key, name: ext.name, sessions: 0, prompts: 0, steps: 0, corrections: 0, filesWritten: 0, filesKept: 0, activeMs: 0 };
+        e.sessions += 1;
+        e.prompts += flow.numbers.promptCount;
+        e.steps += flow.numbers.stepCount;
+        e.corrections += flow.numbers.corrections;
+        e.filesWritten += flow.numbers.filesWritten;
+        e.filesKept += flow.numbers.filesKept;
+        e.activeMs += flow.numbers.activeMs;
+        byExtension.set(ext.key, e);
+      }
       const ws = workspaces.get(flow.workspaceId);
       flow.project = ws ? { name: ws.name, path: ws.canonicalPath } : null;
       const key = ws ? ws.canonicalPath : '';
@@ -1119,7 +1141,12 @@ export class ArtifactAtlasService {
       byProject.set(key, p);
     }
     wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
-    wrapped.application = this.activeState.application ? { name: this.activeState.application.name } : null;
+    wrapped.extensions = {
+      picked: extension ? { key: extension.key, name: extension.name } : null,
+      choices: extensions,
+      rows: [...byExtension.values()].sort((a, b) => b.prompts - a.prompts)
+    };
+    wrapped.application = extension ? { name: extension.name } : this.activeState.application ? { name: this.activeState.application.name } : null;
     wrapped.period = { from, to };
     // Every session of the scan by week or month and project, from the dates the scan has: the
     // way into an earlier period, whatever period and project are picked now

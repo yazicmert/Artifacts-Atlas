@@ -29,6 +29,27 @@ export function extensionKeyOf(art) {
   return placeOf(art).key;
 }
 
+const NOT_AI = new Set([OTHER_EXTENSIONS, EDITOR_ITSELF, OUTSIDE]);
+
+/** The AI extension a session was held in, by where its record is, or null. */
+export function extensionOfSession(session) {
+  if (!session?.sourcePath) return null;
+  const key = extensionKeyOf({ canonicalPath: session.sourcePath });
+  return NOT_AI.has(key) ? null : AI_EXTENSIONS.find((e) => e.key === key);
+}
+
+/** The AI extensions with sessions in this list, those with the most first: what Wrapped can show apart. */
+export function extensionsWithSessions(sessions) {
+  const found = new Map();
+  for (const s of sessions || []) {
+    const e = extensionOfSession(s);
+    if (!e) continue;
+    if (!found.has(e.key)) found.set(e.key, { key: e.key, name: e.name, sessions: 0 });
+    found.get(e.key).sessions += 1;
+  }
+  return [...found.values()].sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
+}
+
 /** The map's buckets for these files, AI extensions first. */
 export function extensionBuckets(files) {
   const present = new Set(files.map(extensionKeyOf));
@@ -45,7 +66,7 @@ const holdsAi = new WeakMap();
 export function hasAiExtensions(state) {
   const files = state?.artifacts;
   if (!files) return false;
-  if (!holdsAi.has(files)) holdsAi.set(files, files.some((a) => ![OTHER_EXTENSIONS, EDITOR_ITSELF, OUTSIDE].includes(extensionKeyOf(a))));
+  if (!holdsAi.has(files)) holdsAi.set(files, files.some((a) => !NOT_AI.has(extensionKeyOf(a))));
   return holdsAi.get(files);
 }
 

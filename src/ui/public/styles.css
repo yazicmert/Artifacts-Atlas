@@ -2944,3 +2944,9 @@ button.viz-ranked-row {
   min-width: 0;
 }
 .settings-wsl-home { display: inline-flex; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; overflow-wrap: anywhere; }
+
+/* Wrapped of an editor: an AI extension whose sessions are kept in a folder of their own */
+.wrapped-elsewhere {
+  align-items: center;
+  padding: 4px 0;
+}
