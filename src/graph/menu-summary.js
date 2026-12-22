@@ -1,8 +1,12 @@
 /**
  * The numbers the Mac app's menu bar summary shows (AGENTS.md: `src/graph/menu-summary.js`):
  * per scanned app its size at the last scans, what it had to remove, and what waits in the
- * Quarantine. Only app names, dates and numbers: anyone may see the menu bar, so never a prompt,
- * a session title, a project or a path. The Mac app only reads the file; it scans nothing.
+ * Quarantine. Only app names, their bundle identifiers (to show the icon of the user's own copy),
+ * dates and numbers: anyone may see the menu bar, so never a prompt, a session title, a project
+ * or a path. The Mac app only reads the file; it scans nothing.
+ *
+ * There is no total of the apps' sizes: a scan may count project files, and two scans may count
+ * the same ones (an editor and an extension in it). What can be removed is added up, as "up to".
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,14 +14,15 @@ import path from 'node:path';
 export const MENU_SUMMARY_FILE = 'menu-summary.json';
 const MAX_APPS = 6;
 const MAX_POINTS = 12;
+const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+$/;
 
 /**
- * @param {{name: string, summaries: object[]}[]} apps the kept scan summaries of each app, newest first
+ * @param {{name: string, bundleId?: string|null, summaries: object[]}[]} apps the kept scan summaries of each app, newest first
  * @param {object} quarantine the Quarantine's totals (quarantineOverview)
  */
 export function buildMenuSummary(apps, quarantine, { now = Date.now() } = {}) {
   const rows = apps
-    .map(({ name, summaries }) => {
+    .map(({ name, bundleId, summaries }) => {
       const finished = summaries.filter((s) => !s.cancelled && Number.isFinite(Date.parse(s.scannedAt || '')));
       if (!finished.length) return null;
       const last = finished[0];
@@ -28,6 +33,7 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now() } = {}) {
         .map((s) => ({ at: s.scannedAt, bytes: (s.listedBytes || 0) + (s.measuredBytes || 0) }));
       return {
         name: String(name || 'App').slice(0, 80),
+        bundleId: typeof bundleId === 'string' && bundleId.length <= 100 && BUNDLE_ID.test(bundleId) ? bundleId : null,
         scannedAt: last.scannedAt,
         bytes: points[0].bytes,
         deltaBytes: points.length > 1 ? points[0].bytes - points[1].bytes : null,
@@ -37,11 +43,20 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now() } = {}) {
     })
     .filter(Boolean)
     .sort((a, b) => b.scannedAt.localeCompare(a.scannedAt));
+  // Over all apps, also those past the listed ones; what an app has to remove is known only once
+  // a scan of it was looked at with the summary on
+  const removable = rows.filter((r) => r.removableBytes > 0);
   return {
     version: 1,
     updatedAt: new Date(now).toISOString(),
     apps: rows.slice(0, MAX_APPS),
     moreApps: Math.max(0, rows.length - MAX_APPS),
+    removable: {
+      bytes: removable.reduce((sum, r) => sum + r.removableBytes, 0),
+      apps: removable.length,
+      onlyApp: removable.length === 1 ? removable[0].name : null,
+      unknownApps: rows.filter((r) => r.removableBytes === null).length
+    },
     quarantine: {
       heldBytes: quarantine.heldBytes || 0,
       heldCount: quarantine.heldCount || 0,

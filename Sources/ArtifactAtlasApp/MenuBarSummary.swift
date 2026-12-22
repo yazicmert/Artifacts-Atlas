@@ -42,7 +42,9 @@ struct MenuBarSummaryContent: View {
         MenuSummaryView(
             summary: summary,
             now: readAt,
-            onOpen: open,
+            icon: { InstalledAppIcon.image(for: $0) },
+            // Every row opens the window for now; the target says what was clicked
+            onOpen: { _ in open() },
             onQuit: { NSApp.terminate(nil) }
         )
         .onAppear(perform: read)
