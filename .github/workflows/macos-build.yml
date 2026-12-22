@@ -96,7 +96,14 @@ jobs:
           node-version: "24"
 
       - name: Run Portable Core & Loopback Security Tests
-        run: npm test
+        shell: bash
+        # Failed tests also stand on the run's page, not only in its log
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/npm-test.log" || {
+            sed -n '/failing tests:/,$p' "$RUNNER_TEMP/npm-test.log" | grep -E "✖|Error|expected|actual" | head -15 | sed 's/^ */::error::/'
+            exit 1
+          }
 
       - name: Build ArtifactAtlas.exe, Bundle the Runtime, ZIP & SHA-256
         shell: pwsh

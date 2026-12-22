@@ -4,6 +4,8 @@
 # Windows-only readers work on this machine's real Start Menu and Store folders, and that
 # the file-dialog and update scripts are valid Windows PowerShell.
 $ErrorActionPreference = 'Stop'
+# What went wrong also stands on the run's page, not only in its log
+trap { Write-Host "::error::$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"; break }
 $Root = Split-Path -Parent $PSScriptRoot
 $App = Join-Path $Root 'dist\ArtifactAtlas'
 $Exe = Join-Path $App 'ArtifactAtlas.exe'

@@ -80,7 +80,7 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$NumericVersion")]
 [assembly: AssemblyInformationalVersion("$AppVersion")]
 "@ | Set-Content -Path $AssemblyInfo -Encoding UTF8
-& $Csc /nologo /target:winexe /optimize+ /platform:anycpu `
+$CscOutput = & $Csc /nologo /target:winexe /optimize+ /platform:anycpu `
   "/win32icon:$(Join-Path $Root 'packaging\windows\ArtifactAtlas.ico')" `
   /reference:System.Windows.Forms.dll `
   /reference:System.Drawing.dll `
@@ -90,7 +90,9 @@ using System.Reflection;
   (Join-Path $Root 'packaging\windows\Backend.cs') `
   (Join-Path $Root 'packaging\windows\Taskbar.cs') `
   (Join-Path $Root 'packaging\windows\Tray.cs') $AssemblyInfo
-if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
+$CscFailed = $LASTEXITCODE -ne 0
+foreach ($Line in $CscOutput) { if ($Line -match ': error ') { Write-Host "::error::$Line" } else { Write-Host $Line } }
+if ($CscFailed) { throw "csc.exe failed with exit code $LASTEXITCODE" }
 Remove-Item $AssemblyInfo
 
 Write-Host "==> [5/6] Checking the packaged app end to end (sample data)"

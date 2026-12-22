@@ -76,16 +76,16 @@ test('SB4. The menus offer the apps really scanned, never the sample, and the se
     assert.equal(last().menuBar, true);
     await running.shutdown();
 
-    running = await start({ dataDir: path.join(dir, 'b'), homeDir: demo.homeDir, applicationDirs: [path.dirname(demo.appBundles.claude.bundlePath)] });
+    running = await start({ dataDir: path.join(dir, 'b'), homeDir: demo.homeDir, applicationDirs: [path.join(dir, 'none')], storePackagesDir: path.join(dir, 'none') });
     assert.equal((await fetch(running.base + '/api/shell/actions', { headers: running.headers })).status, 404, 'no launcher, no stream');
-    await running.call('/api/scan/start', { bundlePath: demo.appBundles.claude.bundlePath });
-    // An app that left data and is not installed can be scanned again too
+    await running.call('/api/scan/start', { bundlePath: 'atlas-known:claude' });
+    // Neither is installed: an app that only left data can be scanned again too
     fs.mkdirSync(path.join(demo.homeDir, '.gemini'), { recursive: true });
     fs.writeFileSync(path.join(demo.homeDir, '.gemini', 'settings.json'), '{}');
     await running.call('/api/scan/start', { bundlePath: 'atlas-known:gemini' });
     const { recent } = await running.call('/api/shell', {});
     assert.equal(recent.length, 2, JSON.stringify(recent));
-    assert.equal(recent[1].bundlePath, demo.appBundles.claude.bundlePath);
+    assert.equal(recent[1].bundlePath, 'atlas-known:claude');
   } finally {
     await running?.shutdown();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
