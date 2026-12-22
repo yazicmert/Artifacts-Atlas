@@ -103,7 +103,8 @@ These names are shown as text, with a neutral glyph where the place has one. No 
 drawn, traced, approximated or fetched for them.
 
 - **ChatGPT, Codex, OpenAI and OpenAI's models** (`gpt-…`, `o3`, …): Simple Icons removed
-  OpenAI's marks at the owner's request. Do not add an OpenAI logo from anywhere.
+  OpenAI's marks at the owner's request. Do not add an OpenAI logo from anywhere. (The project
+  site's animation shows Codex's, by the project owner's decision; see `site/logos/README.md`.)
 - **Devin Desktop** (formerly Windsurf): no mark in Simple Icons.
 - **Java**, **C#**, **PowerShell**, **Playwright**: no mark in Simple Icons 16.37.0.
 - **C/C++**: one entry for two languages; neither mark would be exact.

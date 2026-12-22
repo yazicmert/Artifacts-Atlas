@@ -88,7 +88,7 @@
     BUILD_OUTPUT: 'Build outputs', SESSION_HISTORY: 'Session histories',
     USER_CONTENT: 'Source and user content', UNKNOWN: 'Unclassified'
   };
-  var SAMPLE_APPS = [['Claude Code', 'logo:claudecode'], ['Cursor', 'logo:cursor'], ['Codex CLI', 'braces'], ['VS Code', 'app']];
+  var SAMPLE_APPS = [['Claude Code', 'logo:claudecode'], ['Cursor', 'logo:cursor'], ['Codex CLI', 'logo:codex'], ['VS Code', 'logo:visualstudiocode']];
   // The Claude Code mark as path data, for the app's node inside the SVG map.
   var APP_LOGO_PATH = 'M21 10.5h3v3h-3v3h-1.5v3H18v-3h-1.5v3H15v-3H9v3H7.5v-3H6v3H4.5v-3H3v-3H0v-3h3v-6h18Zm-15 0h1.5v-3H6Zm10.5 0H18v-3h-1.5z';
 
@@ -368,7 +368,7 @@
 
     var dock = document.getElementById('mac-dock');
     if (dock) {
-      [['folder', ''], ['logo:claudecode', ''], ['logo:cursor', ''], ['braces', ''], ['atlas', 'running']].forEach(function (d) {
+      [['folder', ''], ['logo:claudecode', ''], ['logo:cursor', ''], ['logo:codex', ''], ['atlas', 'running']].forEach(function (d) {
         var slot = html('span', 'dock-item ' + d[1]);
         slot.appendChild(appTileEl(d[0], 20));
         dock.appendChild(slot);
