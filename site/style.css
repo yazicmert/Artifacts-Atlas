@@ -738,7 +738,10 @@ footer {
   color: var(--ink);
 }
 
+.perm-list h2,
 .perm-list h3 {
+  margin: 0;
+  letter-spacing: normal;
   color: var(--ink);
   font-size: 17px;
   font-weight: 600;
