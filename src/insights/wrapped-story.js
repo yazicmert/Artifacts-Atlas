@@ -12,6 +12,8 @@
 const pct = (x) => `${Math.round(x * 100)}%`;
 const plural = (n, word, many = `${word}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? word : many}`;
 
+const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n.toLocaleString('en-US')} times`);
+
 function duration(ms) {
   const minutes = Math.round(Number(ms || 0) / 60000);
   if (minutes < 1) return 'under a minute';
@@ -162,14 +164,32 @@ export function wrappedStory(w) {
 
   // Tokens, with what reading from the cache means
   const t = n.tokens || {};
+  const helpers = Object.values(n.subagentTokens || {}).reduce((a, b) => a + b, 0);
   const total = (t.input || 0) + (t.output || 0) + (t.cacheRead || 0) + (t.cacheWrite || 0);
   if (total > 0) {
     const cached = (t.cacheRead || 0) / total;
     out.push({
       id: 'tokens',
       title: 'Tokens',
-      text: `The model read and wrote about ${shortCount(total)} tokens (pieces of text).${cached >= 0.5 ? ` ${pct(cached)} of them were read again from its cache, which costs less than reading them anew.` : ''}`
+      text: `The model read and wrote about ${shortCount(total)} tokens (pieces of text).${cached >= 0.5 ? ` ${pct(cached)} of them were read again from its cache, which costs less than reading them anew.` : ''}${
+        helpers ? ` The agents it started for parts of the work used ${shortCount(helpers)} more, counted apart.` : ''
+      }${n.agentSessions ? ` ${plural(n.agentSessions, 'session')} its agents worked in ${n.agentSessions === 1 ? 'is' : 'are'} not in this count.` : ''}`
     });
+  }
+
+  // How full the context was, and how often the app put a summary in the place of older messages
+  const c = n.context;
+  if (c && (c.prompts || c.compactions)) {
+    const parts = [];
+    if (c.prompts) {
+      const share = c.typicalShare !== null ? ` (${pct(c.typicalShare)} of its limit)` : '';
+      parts.push(`${c.atEnd ? 'At the end of a reply' : 'When it began to answer a prompt'}, the model typically had ${shortCount(c.typical)} tokens in front of it${share}${c.peak > c.typical ? `, and ${shortCount(c.peak)} at most` : ''}.`);
+    }
+    if (c.compactions) {
+      const asked = c.asked === c.compactions ? ' because you asked' : c.asked ? `, ${times(c.asked)} because you asked` : '';
+      parts.push(`Older messages were replaced by a summary (compacted) ${times(c.compactions)}${c.sessionsCompacted > 1 ? ` in ${c.sessionsCompacted} sessions` : ''}${asked}${c.compactedAt ? `, typically at ${shortCount(c.compactedAt)}` : ''}.`);
+    }
+    out.push({ id: 'context', title: 'Context', text: parts.join(' ') });
   }
   return out;
 }
@@ -208,5 +228,7 @@ export const WRAPPED_GLOSSARY = Object.freeze([
   { term: 'Rewritten by another app', text: 'Another coding app, whose session records you added to the scan, recorded a write to the file after this one.' },
   { term: 'Changed while a session ran', text: 'The file was saved again, with no write recorded, while a session was running: usually a command it ran (a formatter, a build), or you at the same time.' },
   { term: 'Changed when no session ran', text: 'The file was saved again while no session was running: by you or another program. Only the last save is known, so earlier changes are not seen.' },
+  { term: 'Context', text: 'What the model has in front of it when it answers: your messages, its replies, the files it read, and the instructions and tools the app adds. As the app recorded it, in tokens; a share of the limit only where the app records the limit.' },
+  { term: 'Compacted', text: 'The app replaced older messages with a summary to make room. What was only in those messages may be missing afterwards.' },
   { term: 'Active time', text: 'Time between records, not counting gaps of more than five minutes.' }
 ]);

@@ -1705,6 +1705,12 @@ function renderScanNoticesBanner(state) {
       `${pluralize(n, 'folder')} did not answer in time and ${n === 1 ? 'was' : 'were'} skipped, with what is inside (first: ${shortPath(state.scan.slowFolders[0])}). A disk or sync app may be busy or not connected. The total is smaller than what is on disk.`
     );
   }
+  if (state.scan.unreadableRecords?.length > 0) {
+    const n = state.scan.unreadableRecords.length;
+    notices.push(
+      `${pluralize(n, 'session record')} could not be read (first: ${shortPath(state.scan.unreadableRecords[0])}). ${n === 1 ? 'Its session is' : 'Their sessions are'} missing here, and files ${n === 1 ? 'it' : 'they'} made may show an unknown origin.`
+    );
+  }
   // A definition whose files are there but give no session: the app may keep them another way now
   const staleDefinitions = [...new Set((state.scan.definitionHealth || []).filter((h) => h.stale).map((h) => h.name))];
   if (staleDefinitions.length) {
@@ -3821,6 +3827,25 @@ function wrappedStoryVizHtml(item, w) {
         ].filter((p) => p.value > 0),
         { label: 'Tokens by kind', unit: 'tokens' }
       );
+    case 'context': {
+      const c = n.context;
+      if (!c?.columns.length) return '';
+      const size = (x) => (x >= 1e6 ? `${x / 1e6}M` : `${x / 1000}K`);
+      const name = (b) => (b.to === null ? `${size(b.from)}+` : b.from ? `${b.from / 1000}–${size(b.to)}` : `< ${size(b.to)}`);
+      const max = Math.max(...c.columns.map((b) => b.prompts), 1);
+      const cols = c.columns
+        .map((b, i) => {
+          const tip = `${name(b)} tokens: ${pluralize(b.prompts, 'prompt')}`;
+          return `<div class="viz-col viz-col-static" style="--i:${i}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+            <span class="viz-col-value">${b.prompts || ''}</span>
+            <span class="viz-col-track"><span class="viz-col-stack" style="height:${b.prompts ? Math.max(4, Math.round((b.prompts / max) * 100)) : 0}%">${b.prompts ? `<span class="viz-col-seg viz-s-1" style="flex-grow:1"></span>` : ''}</span></span>
+            <span class="viz-col-label">${escapeHtml(name(b))}</span>
+          </div>`;
+        })
+        .join('');
+      return `<div class="viz-columns viz-columns-small" role="img" aria-label="Prompts by the size of the context">${cols}</div>
+        <div class="viz-axis-note">prompts by tokens in the context</div>`;
+    }
     case 'languages': {
       const parts = foldParts(w.languages || [], (l) => l.lines, (l) => l.language);
       for (const p of parts) p.logo = p.other ? null : logoFor('forLanguage', p.name);
@@ -4190,7 +4215,7 @@ function wrappedProjectsHtml(w) {
 function wrappedSessionsHtml(w) {
   if (!w.sessions.length) return '';
   const rows = w.sessions
-    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.extension && !w.extensions?.picked ? ` <span class="insight-tag">${escapeHtml(s.extension)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${[pluralize(s.prompts, 'prompt'), pluralize(s.steps, 'step'), pluralize(s.corrections, 'correction'), s.fromPromptHistory ? '' : s.filesFolderGone && s.filesFolderGone === s.filesWritten ? 'folder moved or deleted' : `${s.filesKept}/${s.filesWritten} kept`, s.tokens ? `${formatCount(s.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>`)
+    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.extension && !w.extensions?.picked ? ` <span class="insight-tag">${escapeHtml(s.extension)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${[pluralize(s.prompts, 'prompt'), pluralize(s.steps, 'step'), pluralize(s.corrections, 'correction'), s.fromPromptHistory ? '' : s.filesFolderGone && s.filesFolderGone === s.filesWritten ? 'folder moved or deleted' : `${s.filesKept}/${s.filesWritten} kept`, s.tokens ? `${formatCount(s.tokens)} tokens${s.helperTokens ? ` + ${formatCount(s.helperTokens)} by its agents` : ''}` : '', s.compactions ? `compacted ${s.compactions === 1 ? 'once' : s.compactions === 2 ? 'twice' : `${s.compactions} times`}` : ''].filter(Boolean).join(' · ')}</span></div>`)
     .join('');
   const more = w.sessionCount > w.sessions.length ? `<p class="insight-quiet">The ${w.sessions.length} sessions with the most prompts of ${w.sessionCount}.</p>` : '';
   return insightCard('Sessions', rows + more, { wide: true });

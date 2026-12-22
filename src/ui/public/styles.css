@@ -3353,6 +3353,7 @@ button.viz-ranked-row {
 .net-all { margin-top: 10px; }
 .net-asked { max-width: 640px; }
 .net-asked .net-meta { margin: 0; }
+.net-asked .net-context { margin-top: 6px; white-space: normal; }
 .net-files-title { margin-top: 26px; }
 /* What a prompt did, in order: a line of steps, with curves back to a file it changed again */
 .net-path-section { margin-top: 22px; }

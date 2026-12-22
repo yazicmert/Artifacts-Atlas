@@ -22,7 +22,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 export function networkPage(net, page = 0, only = null) {
   // Newest on top; a prompt that only touched hubs has no link to draw. With `only`, the files
   // some apps meet in: those and the prompts that changed them
-  const draws = (f) => (only ? only.has(f.file) && f.changed : !net.files[f.file].hub);
+  // (in a small project every file can be one: then they are what there is to draw)
+  const hubsDrawn = !only && !net.prompts.some((p) => p.files.some((f) => !net.files[f.file].hub));
+  const draws = (f) => hubsDrawn || (only ? only.has(f.file) && f.changed : !net.files[f.file].hub);
   const drawn = net.prompts.map((p, i) => i).filter((i) => net.prompts[i].files.some(draws)).reverse();
   const prompts = drawn.slice(page * PROMPTS_PER_PAGE, (page + 1) * PROMPTS_PER_PAGE);
   const row = new Map(prompts.map((p, r) => [p, r]));
@@ -39,7 +41,7 @@ export function networkPage(net, page = 0, only = null) {
   // Those that join prompts first, then those that were changed
   const ranked = [...touched].sort((a, b) => b[1].links - a[1].links || b[1].changed - a[1].changed || a[0] - b[0]);
   const files = ranked.slice(0, FILES_PER_PAGE).sort((a, b) => a[1].rows / a[1].links - b[1].rows / b[1].links || a[0] - b[0]).map(([f]) => f);
-  return { prompts, files, moreFiles: ranked.length - files.length, onlyHubs: only ? 0 : net.prompts.filter((p) => p.files.length).length - drawn.length, pages: Math.max(1, Math.ceil(drawn.length / PROMPTS_PER_PAGE)) };
+  return { prompts, files, moreFiles: ranked.length - files.length, hubsDrawn, onlyHubs: only ? 0 : net.prompts.filter((p) => p.files.length).length - drawn.length, pages: Math.max(1, Math.ceil(drawn.length / PROMPTS_PER_PAGE)) };
 }
 
 /** What a prompt built on, and which later ones came back to what it left. */
@@ -148,6 +150,23 @@ const curve = (a, b) => {
 };
 const arc = (x, y1, y2, reach) => `M${x} ${y1}C${x - reach} ${y1} ${x - reach} ${y2} ${x} ${y2}`;
 
+const shortTokens = (n) => (n >= 999500 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(Math.round(n)));
+
+/** What is recorded of the model's context at one prompt, in words; empty when nothing is. */
+export function contextText(p) {
+  const out = [];
+  const c = p.context;
+  if (c) {
+    const size = c.first ?? c.last;
+    const share = c.limit ? ` (${Math.round((size / c.limit) * 100)}% of its limit)` : '';
+    const more = c.first !== null && c.peak >= size * 1.1 ? `, ${shortTokens(c.peak)} at most while it worked` : '';
+    out.push(`The model had ${shortTokens(size)} tokens in front of it${share} ${c.first === null ? 'at the end of its answer' : 'when it began to answer'}${more}.`);
+  }
+  if (p.compactions) out.push(`Older messages were replaced by a summary ${p.compactions === 1 ? 'once' : p.compactions === 2 ? 'twice' : `${p.compactions} times`} while it worked.`);
+  if (p.afterCompaction) out.push('This was the first prompt after older messages were replaced by a summary.');
+  return out.join(' ');
+}
+
 export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark = () => '' }) {
   let net = null;
   let page = 0;
@@ -210,7 +229,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
         ${column('Files', p.files.map((i) => fileRow(i)), p.moreFiles, 'No file that is not a hub.')}
       </div>
       ${legendHtml(true, crossed)}${pager}
-      ${hubs.length && !picked ? `<section class="net-hubs"><h3 class="net-column-title">Files most work passes through</h3><p class="insight-quiet">Changed by a fifth of the prompts or more. They would join everything with everything, so they are not drawn above.${p.onlyHubs ? ` ${plural(p.onlyHubs, 'prompt')} touched only these.` : ''}</p><div class="word-chips">${hubs.map(([f, i]) => `<button type="button" class="word-chip net-hub" data-file="${i}">${escapeHtml(f.name)} <span class="insight-num">${f.changedBy}</span></button>`).join('')}</div></section>` : ''}
+      ${hubs.length && !picked && !p.hubsDrawn ? `<section class="net-hubs"><h3 class="net-column-title">Files most work passes through</h3><p class="insight-quiet">Changed by a fifth of the prompts or more. They would join everything with everything, so they are not drawn above.${p.onlyHubs ? ` ${plural(p.onlyHubs, 'prompt')} touched only these.` : ''}</p><div class="word-chips">${hubs.map(([f, i]) => `<button type="button" class="word-chip net-hub" data-file="${i}">${escapeHtml(f.name)} <span class="insight-num">${f.changedBy}</span></button>`).join('')}</div></section>` : ''}
       ${likelyHtml()}${n.notShown ? `<p class="insight-quiet">The latest ${n.shown.toLocaleString('en-US')} prompts with files; ${n.notShown.toLocaleString('en-US')} earlier ones are only in the numbers.</p>` : ''}`;
   }
 
@@ -306,7 +325,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     const way = pathHtml(p);
     const work = workHtml(i);
     const about = [severalApps() ? net.apps[p.app].name : '', p.unread && !p.timed ? '' : day(p.time), p.project].filter(Boolean).join(' · ');
-    const head = `<div class="net-asked"><p class="net-cell-text">${p.unread ? `${escapeHtml(net.apps[p.app].name)} worked here. What you asked it is not shown.` : escapeHtml(p.text)}</p><p class="net-meta">${escapeHtml(about)}</p></div>`;
+    const head = `<div class="net-asked"><p class="net-cell-text">${p.unread ? `${escapeHtml(net.apps[p.app].name)} worked here. What you asked it is not shown.` : escapeHtml(p.text)}</p><p class="net-meta">${escapeHtml(about)}</p>${contextText(p) ? `<p class="net-meta net-context">${escapeHtml(contextText(p))}</p>` : ''}</div>`;
     if (!n.read.length && !n.changed.length) return `${head}${way.html}${showAll(way.hidden + work.hidden)}${work.html}`;
     return `${head}${way.html}${work.html}
       <h3 class="net-column-title net-files-title">All its files</h3>

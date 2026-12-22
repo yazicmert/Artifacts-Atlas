@@ -327,6 +327,7 @@ export class ArtifactAtlasService {
         sessions: [...parsedRecords.sessions, ...kept],
         operations: [...parsedRecords.operations, ...more.operations.filter((op) => keptIds.has(op.sessionId))],
         malformedRecords: [...parsedRecords.malformedRecords, ...(more.malformedRecords || [])],
+        unreadableRecords: [...(parsedRecords.unreadableRecords || []), ...(more.unreadableRecords || [])],
         definitionHealth: [...(parsedRecords.definitionHealth || []), ...(more.definitionHealth || [])]
       };
     }
@@ -445,6 +446,8 @@ export class ArtifactAtlasService {
 
     // Definitions whose files were found but gave no session: the application may have changed
     // how it keeps them (names and counts only)
+    // Session records that are there and could not be read: their sessions are missing from the scan
+    scan.unreadableRecords = [...new Set(parsedRecords.unreadableRecords || [])].filter((p) => fs.lstatSync(p, { throwIfNoEntry: false }));
     scan.definitionHealth = (parsedRecords.definitionHealth || []).map((h) => ({ ...h, stale: h.files > 0 && h.sessions === 0 }));
     // Sessions recognised from records an app without an adapter keeps (likely, not verified)
     scan.recognisedSessionCount = (parsedRecords.sessions || []).filter((s) => s.recordSource).length;

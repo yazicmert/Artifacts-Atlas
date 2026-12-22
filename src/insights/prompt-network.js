@@ -133,7 +133,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
       apps[app][flow.unread ? 'unread' : 'prompts'] += 1;
-      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, sessionId: flow.sessionId, project: flow.project?.name || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted) });
+      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, sessionId: flow.sessionId, project: flow.project?.name || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
     });
   }
   // Oldest first; without times, in the order of their session
@@ -244,6 +244,10 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         work: works.get(p.work).length > 1 ? workIds.get(p.work) : null,
         correction: p.correction,
         interrupted: p.interrupted,
+        // How full the model's context was, as the app recorded it (numbers only)
+        context: p.context,
+        compactions: p.compactions,
+        afterCompaction: p.afterCompaction,
         path: { ...way, parts: parts.map((x) => ({ ...x, files: x.files.map(indexOf) })), cutAt: cut ? half : null, cut }
       };
     }),

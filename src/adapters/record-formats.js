@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cursorTranscriptRecord } from '../insights/cursor-records.js';
+import { recordLines } from '../provenance/record-lines.js';
 import { findDefinition } from './app-definitions.js';
 import { RECORD_READERS } from './record-readers.js';
 
@@ -27,7 +28,6 @@ const SNIFF_BYTES = 64 * 1024;
 const SNIFF_LINES = 60;
 const MAX_JSON_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_LINE_BYTES = 4 * 1024 * 1024;
-const CHUNK_BYTES = 256 * 1024;
 
 /* ---------- tool calls ---------- */
 
@@ -244,46 +244,15 @@ const firstPath = (obj, paths = []) => {
 };
 
 function* jsonLines(filePath) {
-  let fd;
-  try {
-    const st = fs.lstatSync(filePath);
-    if (!st.isFile()) return;
-    fd = fs.openSync(filePath, 'r');
-  } catch {
-    return;
-  }
-  try {
-    const chunk = Buffer.alloc(CHUNK_BYTES);
-    let pending = Buffer.alloc(0);
-    let position = 0;
-    const parse = (buf) => {
-      if (buf.length === 0 || buf.length > MAX_LINE_BYTES) return undefined;
-      try {
-        return JSON.parse(buf.toString('utf8'));
-      } catch {
-        return undefined;
-      }
-    };
-    for (;;) {
-      const read = fs.readSync(fd, chunk, 0, CHUNK_BYTES, position);
-      position += read;
-      if (read > 0) pending = pending.length ? Buffer.concat([pending, chunk.subarray(0, read)]) : Buffer.from(chunk.subarray(0, read));
-      let start = 0;
-      let nl;
-      while ((nl = pending.indexOf(10, start)) >= 0) {
-        const v = parse(pending.subarray(start, nl));
-        if (v !== undefined) yield v;
-        start = nl + 1;
-      }
-      pending = pending.subarray(start);
-      if (read === 0) {
-        const v = parse(pending);
-        if (v !== undefined) yield v;
-        return;
-      }
+  for (const buf of recordLines(filePath, { maxLine: MAX_LINE_BYTES })) {
+    if (buf.length === 0 || buf.length > MAX_LINE_BYTES) continue;
+    let v;
+    try {
+      v = JSON.parse(buf.toString('utf8'));
+    } catch {
+      continue;
     }
-  } finally {
-    fs.closeSync(fd);
+    yield v;
   }
 }
 

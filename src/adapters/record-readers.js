@@ -428,6 +428,9 @@ function pruneRequest(req, withText) {
     modelId: typeof req.modelId === 'string' ? req.modelId : undefined,
     promptTokens: req.promptTokens,
     completionTokens: req.completionTokens,
+    // How full the context was, and what the whole reply used by model: numbers only
+    contextUsage: req.contextUsage && typeof req.contextUsage === 'object' ? { currentTokens: num(req.contextUsage.currentTokens), tokenLimit: num(req.contextUsage.tokenLimit) } : undefined,
+    modelTotals: Array.isArray(req.modelTotals) ? req.modelTotals.map((t) => ({ inputTokens: num(t?.inputTokens), cachedTokens: num(t?.cachedTokens), outputTokens: num(t?.outputTokens) })) : undefined,
     message: { text: withText ? text : text.trim() ? '-' : '' },
     result: Array.isArray(rounds)
       ? { metadata: { toolCallRounds: rounds.map((r) => ({ toolCalls: (Array.isArray(r?.toolCalls) ? r.toolCalls : []).map((c) => ({ name: c?.name, arguments: c?.arguments, id: c?.id })) })) } }
@@ -548,15 +551,32 @@ function readVscodeChat(file, { withText, toolCall }) {
     if (!calls.length) calls = parts.map((p) => ({ name: p.toolId, args: p.command ? { command: p.command } : null, callId: p.toolCallId }));
     const a = assistantRecord(sid, time, null, {
       calls,
-      usage: { input: num(q.promptTokens), output: num(q.completionTokens) },
+      usage: chatUsage(q),
       model: q.modelId,
       toolCall,
       tools: VSCODE_CHAT_TOOLS,
       failed
     });
-    if (a) out.push(a);
+    if (a) {
+      // Its prompt count is the latest model call's: what the context held at the end
+      const held = num(q.contextUsage?.currentTokens) || num(q.promptTokens);
+      if (held) a.message.context = { tokens: held, limit: num(q.contextUsage?.tokenLimit) || null };
+      out.push(a);
+    }
   }
   return out;
+}
+
+/**
+ * What a reply used. `modelTotals` covers every model call of it (chatService.ts), where recorded;
+ * `promptTokens` only the latest one. The input holds what came from the cache.
+ */
+function chatUsage(q) {
+  const totals = q.modelTotals || [];
+  const sum = (k) => totals.reduce((n, t) => n + t[k], 0);
+  if (!sum('inputTokens') && !sum('outputTokens')) return { input: num(q.promptTokens), output: num(q.completionTokens) };
+  const cached = Math.min(sum('cachedTokens'), sum('inputTokens'));
+  return { input: sum('inputTokens') - cached, output: sum('outputTokens'), cacheRead: cached };
 }
 
 /**
