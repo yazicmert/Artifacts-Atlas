@@ -75,7 +75,7 @@
 - [x] Windows: known-app locations checked against the apps' own documentation and source (Claude Desktop's MSIX and third-party folders, Ollama, Zed, GitHub Copilot CLI).
 - [x] Windows: the app's own taskbar icon with a jump list (scan again, Wrapped, Quarantine, Settings), one window, and the summary beside the clock; the same actions in the Mac's Dock menu.
 - [x] The summary in the menu bar and beside the clock says why a number is missing, and shows the change over up to 30 days.
-- [ ] Open a row of that summary in place: what the app's space consists of, what grew most, and Scan Again.
+- [x] A row of that summary opens in place: what the app's space consists of, what grew most, and Scan Again.
 - [x] A mark on the app's icon when a new version is out: the Mac's menu bar and Dock, the Windows taskbar and the icon beside the clock.
 - [ ] Windows: code signing (prepared with Azure Artifact Signing in the manual workflows; needs the owner's signing account, see `packaging/windows/README.md`).
 - [ ] Windows: validate known-app locations against real installs (a winget install on CI would not create the apps' data folders without running them, and GitHub's Windows runners do not include winget).

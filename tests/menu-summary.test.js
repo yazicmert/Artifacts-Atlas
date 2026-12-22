@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAtlasServer } from '../src/ui/server.js';
 import { createDeterministicDemoEnvironment } from '../src/fixtures/demo-environment.js';
+import { summarizeScanForHistory } from '../src/graph/scan-history.js';
 import { buildMenuSummary, keepMenuUpdate, MENU_SUMMARY_FILE, readMenuUpdate, writeMenuSummary } from '../src/graph/menu-summary.js';
 
 const scan = (day, bytes, extra = {}) => ({
@@ -63,6 +64,34 @@ test('MS6. The change is the one over the last month, so scanning twice does not
   assert.deepEqual([many.history.length, many.history[0].bytes, many.history.at(-1).bytes, many.deltaBytes], [12, 76, 100, 24]);
 });
 
+test('MS7. A row says what the size consists of, and what grew most', () => {
+  const MB = 1024 * 1024;
+  const parts = (sessions, projects, temp, models = 0, other = 0) => ({ parts: { sessions: sessions * MB, projects: projects * MB, temp: temp * MB, models, other: other * MB } });
+  const row = (...summaries) => buildMenuSummary([{ name: 'A', summaries }], EMPTY).apps[0];
+  const a = row(scan(9, 100 * MB, parts(60, 30, 10)), scan(5, 70 * MB, parts(50, 5, 15)), scan(2, 60 * MB));
+  assert.deepEqual(a.parts, [{ id: 'sessions', bytes: 60 * MB }, { id: 'projects', bytes: 30 * MB }, { id: 'temp', bytes: 10 * MB }], 'only what is there, in one order');
+  assert.deepEqual(a.grew, { id: 'projects', bytes: 25 * MB, since: scan(5).scannedAt }, 'from the first scan that says it');
+  assert.equal(row(scan(9, 50 * MB, parts(50, 0, 0)), scan(5, 70 * MB, parts(50, 5, 15))).grew, null, 'nothing grew');
+  const old = row(scan(9, 5));
+  assert.deepEqual([old.parts, old.grew], [null, null], 'a scan from before this was kept');
+});
+
+test('MS8. The parts of a scan add up to its size, each physical file once', () => {
+  const file = (name, sizeBytes, artifactType, extra = {}) => ({ canonicalPath: `/${name}`, name, physicalInodeKey: name, sizeBytes, artifactType, ...extra });
+  const state = {
+    scan: { id: 's', completedAt: scan(1).scannedAt, totalPhysicalBytes: 63, measuredPhysicalBytes: 100 },
+    application: { id: 'a' },
+    artifacts: [
+      file('t', 1, 'SESSION_HISTORY'), file('l', 2, 'LOG'), file('c', 4, 'REGENERABLE_CACHE'), file('m', 8, 'MODEL_DATA'), file('u', 16, 'UNKNOWN'),
+      file('p', 32, 'SESSION_HISTORY', { workspaceId: 'w' }), { ...file('p', 32, 'UNKNOWN'), canonicalPath: '/linked' }
+    ]
+  };
+  const { parts, listedBytes, measuredBytes } = summarizeScanForHistory(state);
+  assert.deepEqual(parts, { sessions: 1, projects: 132, temp: 6, models: 8, other: 16 });
+  assert.equal(Object.values(parts).reduce((x, y) => x + y), listedBytes + measuredBytes);
+  assert.equal(summarizeScanForHistory({ ...state, scan: { ...state.scan, truncated: true } }).parts, null);
+});
+
 test('MS3. The numbers are written only while the summary is on, never for the sample, and hold no path', async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-menu-')));
   const home = path.join(dir, 'home');
@@ -113,6 +142,7 @@ test('MS3. The numbers are written only while the summary is on, never for the s
     const first = await written((s) => s.apps.length === 1);
     assert.ok(first.apps[0].bytes > 0 && first.apps[0].removableBytes > 0);
     assert.equal(first.apps[0].uncompared, 'FIRST_SCAN');
+    assert.equal(first.apps[0].parts.reduce((sum, p) => sum + p.bytes, 0), first.apps[0].bytes, 'the parts are the whole size');
     assert.equal(first.quarantine.heldCount, 0);
     assert.doesNotMatch(JSON.stringify(first), /[\\/]/, 'no path');
 

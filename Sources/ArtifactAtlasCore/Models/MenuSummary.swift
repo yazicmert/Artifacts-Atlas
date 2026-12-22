@@ -8,6 +8,19 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let bytes: Int64
     }
 
+    /// One part of an app's size: `sessions`, `projects`, `temp`, `models` or `other`.
+    public struct Part: Codable, Sendable, Equatable {
+        public let id: String
+        public let bytes: Int64
+    }
+
+    /// The part that grew most since the scan at `since`.
+    public struct Growth: Codable, Sendable, Equatable {
+        public let id: String
+        public let bytes: Int64
+        public let since: String
+    }
+
     public struct ScannedApp: Codable, Sendable, Equatable {
         public let name: String
         /// To show the icon of the user's own copy; missing in files written before 0.36
@@ -28,6 +41,9 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let uncompared: String?
         /// Missing when it was never worked out, 0 when nothing is suggested
         public let removableBytes: Int64?
+        /// What the size consists of; missing for a scan made before 0.39
+        public let parts: [Part]?
+        public let grew: Growth?
         public let history: [Point]
     }
 
@@ -135,15 +151,15 @@ public enum MenuSummaryText {
             default: return nil
             }
         }
-        let over = period(app).map { " in \($0)" } ?? ""
+        let over = period(from: app.since, to: app.scannedAt).map { " in \($0)" } ?? ""
         if isLittle(delta, of: app.bytes) { return "little change\(over)" }
         if delta > 0 { return "+\(size(delta))\(over)" }
         return "\u{2212}\(size(-delta))\(app.cleanedUp == true ? " after cleanup" : over)"
     }
 
     /// The time the change is counted over: "12 days".
-    static func period(_ app: MenuSummary.ScannedApp) -> String? {
-        guard let from = MenuSummary.date(app.since), let to = MenuSummary.date(app.scannedAt), to >= from else { return nil }
+    static func period(from start: String?, to end: String) -> String? {
+        guard let from = MenuSummary.date(start), let to = MenuSummary.date(end), to >= from else { return nil }
         let minutes = Int(to.timeIntervalSince(from) / 60)
         if minutes < 60 { return "\(max(1, minutes)) min" }
         if minutes < 24 * 60 { return "\(minutes / 60) hr" }
@@ -151,9 +167,31 @@ public enum MenuSummaryText {
         return days == 1 ? "1 day" : "\(days) days"
     }
 
-    /// The line under an app's name. Under the pointer it says what a click does.
-    public static func detail(_ app: MenuSummary.ScannedApp, now: Date, pointed: Bool = false) -> String {
-        [ago(app, now: now), pointed ? "click to scan again" : change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    /// What a part is called; nil for one this version does not know.
+    public static func partName(_ id: String) -> String? {
+        switch id {
+        case "sessions": return "Session records"
+        case "projects": return "Project folders"
+        case "temp": return "Caches, logs, temp"
+        case "models": return "AI models"
+        case "other": return "Other files"
+        default: return nil
+        }
+    }
+
+    /// "Grew most in 12 days: session records, +2 GB".
+    public static func grewMost(_ app: MenuSummary.ScannedApp) -> String? {
+        guard let grew = app.grew, let name = partName(grew.id) else { return nil }
+        let over = period(from: grew.since, to: app.scannedAt).map { " in \($0)" } ?? ""
+        return "Grew most\(over): \(grew.id == "models" ? name : name.lowercased()), +\(size(grew.bytes))"
+    }
+
+    /// Instead of the parts, for a scan that did not keep them.
+    public static let noParts = "Scan it again to see what takes the space."
+
+    /// The line under an app's name.
+    public static func detail(_ app: MenuSummary.ScannedApp, now: Date) -> String {
+        [ago(app, now: now), change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     /// The line under an app's size: what it has to remove, or that this is not known.
@@ -179,9 +217,9 @@ public enum MenuSummaryText {
         var parts = ["\(app.name), \(size(app.bytes))", scanned(app, now: now)]
         if let delta = app.deltaBytes {
             if isLittle(delta, of: app.bytes) {
-                parts.append("Little change" + (period(app).map { " in \($0)" } ?? ""))
+                parts.append("Little change" + (period(from: app.since, to: app.scannedAt).map { " in \($0)" } ?? ""))
             } else {
-                let before = period(app).map { "\($0) before" } ?? "the scan before"
+                let before = period(from: app.since, to: app.scannedAt).map { "\($0) before" } ?? "the scan before"
                 parts.append("\(size(abs(delta))) \(delta > 0 ? "more" : "less") than \(before)\(app.cleanedUp == true ? ", after a cleanup" : "")")
             }
         } else if let why = change(app) {
@@ -285,5 +323,18 @@ public enum MenuSummaryLine {
         let span = max(Double(high - low), Double(high) * 0.1, 32 * 1024 * 1024)
         let middle = (Double(low) + Double(high)) / 2
         return values.map { 0.5 + (Double($0) - middle) / span }
+    }
+}
+
+/// The bar of an opened row: how wide each part is. A small part stays visible; the largest gives
+/// up what that takes.
+public enum MenuSummaryBar {
+    public static func widths(_ values: [Int64], total: Double, gap: Double, least: Double) -> [Double] {
+        let sum = values.reduce(0) { $0 + Double($1) }
+        guard sum > 0, let largest = values.indices.max(by: { values[$0] < values[$1] }) else { return [] }
+        let room = total - gap * Double(values.count - 1)
+        var widths = values.map { max(least, room * Double($0) / sum) }
+        widths[largest] -= widths.reduce(0, +) - room
+        return widths
     }
 }

@@ -59,6 +59,9 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
         cleanedUp: deltaBytes < 0 && moved * 2 >= -deltaBytes,
         uncompared: deltaBytes !== null ? null : finished.length > 1 ? 'DIFFERENT_SCOPE' : 'FIRST_SCAN',
         removableBytes: Number.isFinite(last.removableBytes) ? last.removableBytes : null,
+        // What the size consists of, and which of it grew most
+        parts: partsOf(last),
+        grew: grewMost(period),
         history: thinned(period).reverse().map((s) => ({ at: s.scannedAt, bytes: sizeOf(s) }))
       };
     })
@@ -104,6 +107,24 @@ function scansOfPeriod(finished) {
   const same = finished.filter((s) => s.scope === finished[0].scope);
   const recent = same.filter((s) => timeOf(same[0]) - timeOf(s) <= PERIOD_MS);
   return recent.length > 1 ? recent : same.slice(0, 2);
+}
+
+const PARTS = ['sessions', 'projects', 'temp', 'models', 'other'];
+
+/** The parts of a scan's size that are there, always in the same order; null when it was not kept. */
+function partsOf(scan) {
+  if (!scan.parts) return null;
+  return PARTS.filter((id) => scan.parts[id] > 0).map((id) => ({ id, bytes: scan.parts[id] }));
+}
+
+/** The part that grew most since the oldest scan of the period that says what it consists of. */
+function grewMost(period) {
+  const last = period[0];
+  const base = period.findLast((s) => s.parts);
+  if (!last.parts || !base || base === last) return null;
+  const [top] = PARTS.map((id) => ({ id, bytes: (last.parts[id] || 0) - (base.parts[id] || 0) })).sort((a, b) => b.bytes - a.bytes);
+  // As little as the row itself calls little change is not named
+  return top.bytes >= Math.max(1024 * 1024, sizeOf(last) / 1000) ? { ...top, since: base.scannedAt } : null;
 }
 
 /** At most as many as the line has room for, always with the first and the last. */

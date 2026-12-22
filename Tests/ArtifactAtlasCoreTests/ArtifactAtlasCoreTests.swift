@@ -41,7 +41,7 @@ final class ArtifactAtlasCoreTests: XCTestCase {
     private static let mb: Int64 = 1024 * 1024
     private static let gb: Int64 = 1024 * 1024 * 1024
 
-    private static func app(_ name: String, _ history: [Int64], removable: Int64? = nil, bundleId: String? = nil, logo: String? = nil, since: String? = "2026-01-01T10:00:00.000Z", cleanedUp: Bool = false, uncompared: String? = nil) -> MenuSummary.ScannedApp {
+    private static func app(_ name: String, _ history: [Int64], removable: Int64? = nil, bundleId: String? = nil, logo: String? = nil, since: String? = "2026-01-01T10:00:00.000Z", cleanedUp: Bool = false, uncompared: String? = nil, parts: [MenuSummary.Part]? = nil, grew: MenuSummary.Growth? = nil) -> MenuSummary.ScannedApp {
         let last = history[history.count - 1]
         return MenuSummary.ScannedApp(
             name: name,
@@ -55,6 +55,8 @@ final class ArtifactAtlasCoreTests: XCTestCase {
             cleanedUp: cleanedUp,
             uncompared: history.count > 1 ? nil : uncompared,
             removableBytes: removable,
+            parts: parts,
+            grew: grew,
             history: history.map { MenuSummary.Point(at: "2026-01-10T10:00:00.000Z", bytes: $0) }
         )
     }
@@ -111,7 +113,6 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         XCTAssertNil(MenuSummaryText.change(Self.app("A", [1])), "a file from before does not say")
         let grown = Self.app("A", [Self.gb, 3 * Self.gb])
         XCTAssertEqual(MenuSummaryText.detail(grown, now: now), "2 hr ago \u{00B7} +2 GB in 9 days")
-        XCTAssertEqual(MenuSummaryText.detail(grown, now: now, pointed: true), "2 hr ago \u{00B7} click to scan again")
         XCTAssertEqual(MenuSummaryText.change(Self.app("A", [Self.gb, 3 * Self.gb], since: "2026-01-10T06:30:00.000Z")), "+2 GB in 3 hr")
         XCTAssertEqual(MenuSummaryText.change(Self.app("A", [3 * Self.gb, Self.gb], cleanedUp: true)), "\u{2212}2 GB after cleanup")
         XCTAssertTrue(MenuSummaryText.spoken(grown, now: now).contains("2 GB more than 9 days before. Not checked yet"))
@@ -120,6 +121,20 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         XCTAssertEqual(MenuSummaryText.quarantineDetails(held, now: now), ["1 GB scheduled, next Jan 15", "2 GB can be emptied now", "1 GB can be emptied, from Feb 2 on"])
         let later = try XCTUnwrap(MenuSummary.date("2026-02-03T12:00:00.000Z"))
         XCTAssertEqual(MenuSummaryText.quarantineDetails(held, now: later).count, 2, "a date that has passed is not promised")
+    }
+
+    func testMenuSummaryRowSaysWhatItConsistsOf() {
+        let grew = Self.app("A", [Self.gb], grew: MenuSummary.Growth(id: "temp", bytes: 2 * Self.gb, since: "2025-12-29T10:00:00.000Z"))
+        XCTAssertEqual(MenuSummaryText.grewMost(grew), "Grew most in 12 days: caches, logs, temp, +2 GB")
+        XCTAssertNil(MenuSummaryText.grewMost(Self.app("A", [Self.gb])))
+        XCTAssertNil(MenuSummaryText.partName("something new"))
+        // The bar is as wide as it is meant to be, and a small part can still be seen
+        let widths = MenuSummaryBar.widths([600, 399, 1], total: 304, gap: 2, least: 3)
+        XCTAssertEqual(widths.reduce(0, +), 300, accuracy: 0.001)
+        XCTAssertEqual(widths[2], 3)
+        XCTAssertGreaterThan(widths[0], widths[1])
+        XCTAssertEqual(MenuSummaryBar.widths([], total: 304, gap: 2, least: 3), [])
+        XCTAssertEqual(MenuSummaryBar.widths([0], total: 304, gap: 2, least: 3), [])
     }
 
     func testMenuSummaryLineAndTextNeverDisagree() {
@@ -255,31 +270,37 @@ final class ArtifactAtlasCoreTests: XCTestCase {
             Self.app("Antigravity", [7 * Self.gb, 7 * Self.gb + Self.mb / 2], removable: 2 * Self.gb),
             Self.app("Finder", [56 * Self.gb], bundleId: "com.apple.finder", uncompared: "DIFFERENT_SCOPE"),
             Self.app("Cline", [284 * Self.mb], removable: 0, logo: "cline", uncompared: "FIRST_SCAN"),
-            Self.app("ChatGPT", [74 * Self.gb, 62 * Self.gb, 50 * Self.gb, 50 * Self.gb + 512 * Self.mb]),
+            Self.app("ChatGPT", [74 * Self.gb, 62 * Self.gb, 50 * Self.gb, 50 * Self.gb + 512 * Self.mb], parts: [
+                MenuSummary.Part(id: "sessions", bytes: 21 * Self.gb), MenuSummary.Part(id: "projects", bytes: 15 * Self.gb),
+                MenuSummary.Part(id: "temp", bytes: 9 * Self.gb), MenuSummary.Part(id: "models", bytes: 5 * Self.gb),
+                MenuSummary.Part(id: "other", bytes: 512 * Self.mb)
+            ], grew: MenuSummary.Growth(id: "temp", bytes: 1023 * Self.mb, since: "2025-12-15T10:00:00.000Z")),
             Self.app("Claude", [72 * Self.gb, 73 * Self.gb, 66 * Self.gb, 64 * Self.gb], cleanedUp: true),
             Self.app("Visual Studio Code Insiders", [2 * Self.gb, 1023 * Self.mb], removable: 953 * Self.mb)
         ]
-        let states: [(name: String, summary: MenuSummary?, update: String?)] = [
-            ("two", MenuSummary.decode(Data(Self.menuSummaryJSON.utf8)), nil),
-            ("six", Self.summary(six, more: 3, held: Self.gb), nil),
-            ("six-update", Self.summary(six, more: 3, held: Self.gb), "0.37.0"),
-            ("one", Self.summary([Self.app("Cline", [284 * Self.mb], removable: 0)]), nil),
-            ("unknown", Self.summary([Self.app("Cline", [284 * Self.mb])]), nil),
-            ("empty", nil, nil),
-            ("empty-update", nil, "0.37.0")
+        let states: [(name: String, summary: MenuSummary?, update: String?, opened: String?)] = [
+            ("two", MenuSummary.decode(Data(Self.menuSummaryJSON.utf8)), nil, nil),
+            ("six", Self.summary(six, more: 3, held: Self.gb), nil, nil),
+            ("six-update", Self.summary(six, more: 3, held: Self.gb), "0.37.0", nil),
+            ("six-open", Self.summary(six, more: 3, held: Self.gb), "0.37.0", "ChatGPT|"),
+            ("six-open-old", Self.summary(six, more: 3, held: Self.gb), nil, "Cline|"),
+            ("one", Self.summary([Self.app("Cline", [284 * Self.mb], removable: 0)]), nil, nil),
+            ("unknown", Self.summary([Self.app("Cline", [284 * Self.mb])]), nil, nil),
+            ("empty", nil, nil, nil),
+            ("empty-update", nil, "0.37.0", nil)
         ]
         let previews = ProcessInfo.processInfo.environment["ATLAS_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
-        for (name, shown, update) in states {
+        for (name, shown, update, opened) in states {
             for scheme in [ColorScheme.dark, .light] {
-                let view = MenuSummaryView(summary: shown, now: now, update: update, icon: { MenuSummaryPicture.image(for: $0, dataDirectory: FileManager.default.temporaryDirectory) }, onOpen: { _ in }, onQuit: {})
+                let view = MenuSummaryView(summary: shown, now: now, update: update, opened: opened, icon: { MenuSummaryPicture.image(for: $0, dataDirectory: FileManager.default.temporaryDirectory) }, onOpen: { _ in }, onQuit: {})
                     .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
                     .environment(\.colorScheme, scheme)
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 2
                 let image = try XCTUnwrap(renderer.cgImage)
-                XCTAssertEqual(image.width, 744)
+                XCTAssertEqual(image.width, 784)
                 // Fits a 13-inch screen without scrolling, with the most it can show
-                XCTAssertLessThan(image.height, 2 * (update == nil ? 560 : 620), name)
+                XCTAssertLessThan(image.height, 2 * (560 + (update == nil ? 0 : 60) + (opened == nil ? 0 : 170)), name)
                 if let previews {
                     try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
                     let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))

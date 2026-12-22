@@ -12,6 +12,8 @@ public struct MenuSummaryView: View {
     private let icon: (MenuSummary.ScannedApp) -> NSImage?
     private let onOpen: (MenuSummaryTarget) -> Void
     private let onQuit: () -> Void
+    /// The app whose row is open, one at a time
+    @State private var opened: String?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -21,6 +23,7 @@ public struct MenuSummaryView: View {
         summary: MenuSummary?,
         now: Date = Date(),
         update: String? = nil,
+        opened: String? = nil,
         icon: @escaping (MenuSummary.ScannedApp) -> NSImage? = { _ in nil },
         onOpen: @escaping (MenuSummaryTarget) -> Void,
         onQuit: @escaping () -> Void
@@ -31,7 +34,10 @@ public struct MenuSummaryView: View {
         self.icon = icon
         self.onOpen = onOpen
         self.onQuit = onQuit
+        _opened = State(initialValue: opened)
     }
+
+    static let width: CGFloat = 392
 
     private var colors: MenuSummaryColors {
         MenuSummaryColors(dark: colorScheme == .dark, highContrast: contrast == .increased)
@@ -59,7 +65,7 @@ public struct MenuSummaryView: View {
             rule
             footer
         }
-        .frame(width: 372)
+        .frame(width: MenuSummaryView.width)
         // Nearly solid, so the text is as readable over a bright desktop picture as over a dark one
         .background(colors.surface.opacity(reduceTransparency || contrast == .increased ? 1 : 0.94))
     }
@@ -115,8 +121,17 @@ public struct MenuSummaryView: View {
     private func appList(_ summary: MenuSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(summary.apps.enumerated()), id: \.offset) { _, app in
-                PanelRow(colors: colors, label: MenuSummaryText.spoken(app, now: now), hint: "Scans it again in Artifact Atlas", action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) }) { isPointed in
-                    appRow(app, isPointed: isPointed)
+                let isOpen = opened == app.key
+                PanelRow(
+                    colors: colors,
+                    label: MenuSummaryText.spoken(app, now: now),
+                    hint: isOpen ? "Hides what takes the space" : "Shows what takes the space",
+                    action: { opened = isOpen ? nil : app.key }
+                ) {
+                    appRow(app, isOpen: isOpen)
+                }
+                if isOpen {
+                    appParts(app)
                 }
             }
             if summary.moreApps > 0 {
@@ -130,7 +145,7 @@ public struct MenuSummaryView: View {
         .padding(6)
     }
 
-    private func appRow(_ app: MenuSummary.ScannedApp, isPointed: Bool) -> some View {
+    private func appRow(_ app: MenuSummary.ScannedApp, isOpen: Bool) -> some View {
         HStack(spacing: 10) {
             RowIcon(image: icon(app), symbol: "macwindow", colors: colors)
             VStack(spacing: 0) {
@@ -150,7 +165,7 @@ public struct MenuSummaryView: View {
                         .frame(width: 76, alignment: .trailing)
                 }
                 HStack(spacing: 8) {
-                    Text(MenuSummaryText.detail(app, now: now, pointed: isPointed))
+                    Text(MenuSummaryText.detail(app, now: now))
                         .foregroundColor(colors.ink2)
                         .minimumScaleFactor(0.85)
                     Spacer(minLength: 0)
@@ -162,7 +177,58 @@ public struct MenuSummaryView: View {
             }
             .monospacedDigit()
             .lineLimit(1)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(colors.ink2)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                .frame(width: 10)
+                .accessibilityHidden(true)
         }
+    }
+
+    /// Below an opened row: what the app's space consists of, what grew most, and Scan Again.
+    private func appParts(_ app: MenuSummary.ScannedApp) -> some View {
+        let parts = (app.parts ?? []).filter { MenuSummaryText.partName($0.id) != nil }
+        return VStack(alignment: .leading, spacing: 0) {
+            if parts.isEmpty {
+                Text(MenuSummaryText.noParts)
+                    .foregroundColor(colors.ink2)
+            } else {
+                PartsBar(parts: parts, colors: colors)
+                    .padding(.bottom, 6)
+                ForEach(parts, id: \.id) { part in
+                    HStack(spacing: 7) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(colors.part(part.id))
+                            .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+                        Text(MenuSummaryText.partName(part.id) ?? "")
+                            .foregroundColor(colors.ink2)
+                        Spacer(minLength: 8)
+                        Text(MenuSummaryText.size(part.bytes))
+                            .foregroundColor(colors.ink)
+                    }
+                    .frame(height: 16)
+                    .accessibilityElement(children: .combine)
+                }
+                if let grew = MenuSummaryText.grewMost(app) {
+                    Text(grew)
+                        .foregroundColor(colors.ink2)
+                        .minimumScaleFactor(0.85)
+                        .padding(.top, 4)
+                }
+            }
+            PanelButton(title: "Scan Again", isPrimary: false, isSmall: true, colors: colors, action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) })
+                .accessibilityLabel("Scan \(app.name) again")
+                .padding(.top, 8)
+        }
+        .font(.system(size: 11))
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.leading, 50)
+        .padding(.trailing, 30)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
     }
 
     private func quarantineRow(_ quarantine: MenuSummary.Quarantine) -> some View {
@@ -172,7 +238,7 @@ public struct MenuSummaryView: View {
             colors: colors,
             label: (["Quarantine, \(size)"] + details).joined(separator: ". "),
             action: { onOpen(.quarantine) }
-        ) { _ in
+        ) {
             HStack(spacing: 0) {
                 RowIcon(image: nil, symbol: "checkmark.shield", colors: colors)
                     .padding(.trailing, 10)
@@ -199,7 +265,7 @@ public struct MenuSummaryView: View {
 
     /// One quiet line. The window asks before anything is downloaded, as its own button does.
     private func updateRow(_ title: String) -> some View {
-        PanelRow(colors: colors, label: title, action: { onOpen(.update) }) { _ in
+        PanelRow(colors: colors, label: title, action: { onOpen(.update) }) {
             HStack(spacing: 0) {
                 RowIcon(image: nil, symbol: "arrow.down.circle", colors: colors)
                     .padding(.trailing, 10)
@@ -246,6 +312,18 @@ struct MenuSummaryColors {
     var ink2: Color { highContrast ? ink : Self.hex(dark ? 0xB4B4AF : 0x5C5C58) }
     var line: Color { highContrast ? ink2.opacity(0.6) : Self.hex(dark ? 0x3A3A37 : 0xDCDCD7) }
     var fill: Color { ink.opacity(dark ? 0.09 : 0.06) }
+
+    /// A part of an app's size, always in the same shade of the ink. No risk color: a part says
+    /// what the files are, not what may be removed.
+    func part(_ id: String) -> Color {
+        switch id {
+        case "sessions": return ink
+        case "projects": return ink.opacity(0.68)
+        case "temp": return ink.opacity(0.46)
+        case "models": return ink.opacity(0.31)
+        default: return ink.opacity(0.2)
+        }
+    }
 }
 
 /// The icon of the user's own copy of the app, or a plain symbol.
@@ -290,19 +368,18 @@ private struct RowIcon: View {
     }
 }
 
-/// A row that answers the pointer and opens the window.
+/// A row that answers the pointer.
 private struct PanelRow<Content: View>: View {
     let colors: MenuSummaryColors
     let label: String
     var hint = "Opens Artifact Atlas"
     let action: () -> Void
-    /// Given whether the pointer is on the row
-    @ViewBuilder let content: (Bool) -> Content
+    @ViewBuilder let content: () -> Content
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            content(isHovered)
+            content()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -322,19 +399,20 @@ private struct PanelRow<Content: View>: View {
 private struct PanelButton: View {
     let title: String
     let isPrimary: Bool
+    var isSmall = false
     let colors: MenuSummaryColors
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: isSmall ? 6 : 8, style: .continuous)
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: isSmall ? 12 : 13, weight: .medium))
                 .foregroundColor(isPrimary ? colors.surface : colors.ink)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, isSmall ? 11 : 14)
                 .frame(maxWidth: isPrimary ? .infinity : nil)
-                .frame(height: 30)
+                .frame(height: isSmall ? 24 : 30)
                 .background(shape.fill(fillColor))
                 .overlay(shape.strokeBorder(isPrimary ? Color.clear : colors.line, lineWidth: 1))
                 .contentShape(Rectangle())
@@ -347,6 +425,32 @@ private struct PanelButton: View {
         if isPrimary { return colors.ink.opacity(isHovered ? 0.86 : 1) }
         return isHovered ? colors.fill : Color.clear
     }
+}
+
+/// One bar, a segment for each part, in the order of the list below it.
+private struct PartsBar: View {
+    let parts: [MenuSummary.Part]
+    let colors: MenuSummaryColors
+
+    var body: some View {
+        GeometryReader { geometry in
+            let widths = MenuSummaryBar.widths(parts.map { $0.bytes }, total: Double(geometry.size.width), gap: 2, least: 3)
+            HStack(spacing: 2) {
+                ForEach(Array(zip(parts, widths)), id: \.0.id) { part, width in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(colors.part(part.id))
+                        .frame(width: CGFloat(width))
+                }
+            }
+        }
+        .frame(height: 8)
+        .accessibilityHidden(true)
+    }
+}
+
+extension MenuSummary.ScannedApp {
+    /// Tells its row apart from another app's of the same name.
+    var key: String { "\(name)|\(bundleId ?? "")" }
 }
 
 /// The sizes of the last scans, oldest first, with the newest marked. Empty for a single scan.

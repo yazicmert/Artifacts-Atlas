@@ -209,6 +209,11 @@ internal sealed class MenuSummary
         internal string Uncompared;
         internal long? Removable;
         internal List<long> History = new List<long>();
+        /// <summary>What the size consists of; empty for a scan made before 0.39.</summary>
+        internal List<KeyValuePair<string, long>> Parts = new List<KeyValuePair<string, long>>();
+        internal string Grew;
+        internal long GrewBytes;
+        internal DateTime? GrewSince;
     }
 
     internal List<App> Apps = new List<App>();
@@ -257,6 +262,17 @@ internal sealed class MenuSummary
                 long? bytes = Json.Number(point as Dictionary<string, object>, "bytes");
                 if (bytes.HasValue) { app.History.Add(bytes.Value); }
             }
+            foreach (object entryOf in Json.List(from, "parts"))
+            {
+                Dictionary<string, object> part = entryOf as Dictionary<string, object>;
+                string id = Json.Text(part, "id");
+                long? bytes = Json.Number(part, "bytes");
+                if (SummaryText.PartName(id) != null && bytes.HasValue) { app.Parts.Add(new KeyValuePair<string, long>(id, bytes.Value)); }
+            }
+            Dictionary<string, object> grew = Json.Object(from, "grew");
+            app.Grew = Json.Text(grew, "id");
+            app.GrewBytes = Json.Number(grew, "bytes") ?? 0;
+            app.GrewSince = Date(Json.Text(grew, "since"));
             summary.Apps.Add(app);
         }
         summary.MoreApps = (int)(Json.Number(raw, "moreApps") ?? 0);
@@ -308,7 +324,7 @@ internal static class SummaryText
             return app.Uncompared == "FIRST_SCAN" ? "first scan" : app.Uncompared == "DIFFERENT_SCOPE" ? "counted differently now" : null;
         }
         long delta = app.Delta.Value;
-        string period = Period(app);
+        string period = Period(app.Since, app.ScannedAt);
         string over = period == null ? "" : " in " + period;
         if (Math.Abs(delta) < Math.Max(1024 * 1024, app.Bytes / 1000)) { return "little change" + over; }
         if (delta > 0) { return "+" + Size(delta) + over; }
@@ -316,10 +332,10 @@ internal static class SummaryText
     }
 
     /// <summary>The time the change is counted over: "12 days".</summary>
-    private static string Period(MenuSummary.App app)
+    private static string Period(DateTime? from, DateTime? to)
     {
-        if (!app.Since.HasValue || !app.ScannedAt.HasValue || app.ScannedAt.Value < app.Since.Value) { return null; }
-        long minutes = (long)(app.ScannedAt.Value - app.Since.Value).TotalMinutes;
+        if (!from.HasValue || !to.HasValue || to.Value < from.Value) { return null; }
+        long minutes = (long)(to.Value - from.Value).TotalMinutes;
         if (minutes < 60) { return Math.Max(1, minutes) + " min"; }
         if (minutes < 24 * 60) { return minutes / 60 + " hr"; }
         long days = (long)Math.Round(minutes / (24.0 * 60), MidpointRounding.AwayFromZero);
@@ -333,10 +349,52 @@ internal static class SummaryText
         return app.Removable.Value > 0 ? Size(app.Removable.Value) + " removable" : "nothing suggested";
     }
 
-    /// <summary>The line under an app's name. Under the pointer it says what a click does.</summary>
-    internal static string Detail(MenuSummary.App app, DateTime now, bool pointed)
+    internal const string NoParts = "Scan it again to see what takes the space.";
+
+    /// <summary>What a part is called; null for one this version does not know.</summary>
+    internal static string PartName(string id)
     {
-        string change = pointed ? "click to scan again" : Change(app);
+        switch (id)
+        {
+            case "sessions": return "Session records";
+            case "projects": return "Project folders";
+            case "temp": return "Caches, logs, temp";
+            case "models": return "AI models";
+            case "other": return "Other files";
+            default: return null;
+        }
+    }
+
+    /// <summary>"Grew most in 12 days: session records, +2 GB", or null.</summary>
+    internal static string GrewMost(MenuSummary.App app)
+    {
+        string name = PartName(app.Grew);
+        if (name == null) { return null; }
+        string period = Period(app.GrewSince, app.ScannedAt);
+        return "Grew most" + (period == null ? "" : " in " + period) + ": " + (app.Grew == "models" ? name : name.ToLowerInvariant()) + ", +" + Size(app.GrewBytes);
+    }
+
+    /// <summary>How wide each part of the bar is (MenuSummaryBar): a small one stays visible, the largest gives up what that takes.</summary>
+    internal static float[] Widths(List<KeyValuePair<string, long>> parts, float total, float gap, float least)
+    {
+        double sum = 0;
+        int largest = 0;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            sum += parts[i].Value;
+            if (parts[i].Value > parts[largest].Value) { largest = i; }
+        }
+        float[] widths = new float[sum > 0 ? parts.Count : 0];
+        float room = total - gap * (parts.Count - 1), used = 0;
+        for (int i = 0; i < widths.Length; i++) { widths[i] = Math.Max(least, (float)(room * parts[i].Value / sum)); used += widths[i]; }
+        if (widths.Length > 0) { widths[largest] -= used - room; }
+        return widths;
+    }
+
+    /// <summary>The line under an app's name.</summary>
+    internal static string Detail(MenuSummary.App app, DateTime now)
+    {
+        string change = Change(app);
         return Ago(app.ScannedAt, now) + (change == null ? "" : " \u00B7 " + change);
     }
 
@@ -452,6 +510,13 @@ internal sealed class SummaryColors
         return Of(dark);
     }
 
+    /// <summary>A part of an app's size, always in the same shade of the ink: it says what the files are, not what may be removed.</summary>
+    internal Color Part(string id)
+    {
+        double share = id == "sessions" ? 1 : id == "projects" ? 0.68 : id == "temp" ? 0.46 : id == "models" ? 0.31 : 0.2;
+        return Color.FromArgb((int)(255 * share), Ink);
+    }
+
     private static Color Hex(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 }
 
@@ -462,7 +527,7 @@ internal sealed class SummaryPanel : Form
     internal event ActionHandler Opened;
     internal event EventHandler QuitAsked;
 
-    private const int PanelWidth = 372;
+    private const int PanelWidth = 392;
     private const int RowHeight = 46;
 
     private sealed class Target
@@ -470,6 +535,7 @@ internal sealed class SummaryPanel : Form
         internal RectangleF Area;
         internal string Label;
         internal MethodInvoker Do;
+        internal MenuSummary.App App;
     }
 
     private readonly MenuSummary summary;
@@ -480,6 +546,9 @@ internal sealed class SummaryPanel : Form
     private readonly List<Target> targets = new List<Target>();
     private readonly Dictionary<MenuSummary.App, Image> icons = new Dictionary<MenuSummary.App, Image>();
     private readonly Dictionary<MenuSummary.App, GraphicsPath> logos = new Dictionary<MenuSummary.App, GraphicsPath>();
+    /// <summary>The app whose row is open, one at a time.</summary>
+    private MenuSummary.App opened;
+    private Point? click;
     private int hovered = -1;
     private int focused = -1;
 
@@ -500,14 +569,45 @@ internal sealed class SummaryPanel : Form
         BackColor = colors.Surface;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         if (summary != null) { LoadPictures(dataDir, logosDir); }
+        Measure();
+        AccessibleName = Text;
+        AccessibleDescription = Spoken();
+    }
+
+    /// <summary>As tall as what it shows; also finds the places that can be chosen.</summary>
+    private void Measure()
+    {
         using (Bitmap probe = new Bitmap(1, 1))
         using (Graphics g = Graphics.FromImage(probe))
         {
             g.ScaleTransform(scale, scale);
             ClientSize = new Size((int)Math.Ceiling(PanelWidth * scale), (int)Math.Ceiling(Draw(g) * scale));
         }
-        AccessibleName = Text;
-        AccessibleDescription = Spoken();
+    }
+
+    /// <summary>Opens or closes an app's row in place.</summary>
+    internal void Toggle(MenuSummary.App app)
+    {
+        opened = opened == app ? null : app;
+        bool byKeyboard = focused >= 0;
+        Measure();
+        if (click.HasValue) { PlaceNear(click.Value); }
+        // The rows moved: the keyboard stays on this one, the pointer is on whatever is now there
+        focused = byKeyboard ? targets.FindIndex(delegate(Target t) { return t.App == app; }) : -1;
+        hovered = Visible ? At(PointToClient(Cursor.Position)) : -1;
+        AccessibleDescription = opened == null ? app.Name + ", closed" : SpokenParts(app);
+        Invalidate();
+    }
+
+    private static string SpokenParts(MenuSummary.App app)
+    {
+        if (app.Parts.Count == 0) { return app.Name + ". " + SummaryText.NoParts; }
+        List<string> said = new List<string>();
+        said.Add(app.Name);
+        foreach (KeyValuePair<string, long> part in app.Parts) { said.Add(SummaryText.PartName(part.Key) + " " + SummaryText.Size(part.Value)); }
+        string grew = SummaryText.GrewMost(app);
+        if (grew != null) { said.Add(grew); }
+        return string.Join(". ", said.ToArray());
     }
 
     private void LoadPictures(string dataDir, string logosDir)
@@ -539,13 +639,15 @@ internal sealed class SummaryPanel : Form
     /// <summary>Beside the taskbar, near the icon that was clicked, wherever the taskbar is.</summary>
     internal void PlaceNear(Point click)
     {
+        this.click = click;
         Rectangle area = Screen.FromPoint(click).WorkingArea;
         int gap = (int)(12 * scale);
         int x = Math.Max(area.Left + gap, Math.Min(click.X - Width / 2, area.Right - Width - gap));
         int y = Math.Max(area.Top + gap, Math.Min(click.Y - Height / 2, area.Bottom - Height - gap));
         if (click.Y >= area.Bottom) { y = area.Bottom - Height - gap; }
         else if (click.Y <= area.Top) { y = area.Top + gap; }
-        Location = new Point(x, y);
+        // An opened row makes it taller: its top never leaves the screen
+        Location = new Point(x, Math.Max(area.Top, y));
     }
 
     protected override CreateParams CreateParams
@@ -661,7 +763,11 @@ internal sealed class SummaryPanel : Form
         {
             y = Header(g);
             y = Rule(g, y) + 6;
-            foreach (MenuSummary.App app in summary.Apps) { y = AppRow(g, app, y); }
+            foreach (MenuSummary.App app in summary.Apps)
+            {
+                y = AppRow(g, app, y);
+                if (app == opened) { y = Parts(g, app, y); }
+            }
             if (summary.MoreApps > 0)
             {
                 Write(g, summary.MoreApps + " more in Artifact Atlas", 11, false, colors.Ink2, 56, y + 5, 280, false);
@@ -709,7 +815,8 @@ internal sealed class SummaryPanel : Form
     private float AppRow(Graphics g, MenuSummary.App app, float y)
     {
         string name = app.Name;
-        bool pointed = Row(g, y, RowHeight, "Scan " + name + " again", delegate { Ask(new ShellAction("scan-app", name)); });
+        Row(g, y, RowHeight, name + ", " + SummaryText.Size(app.Bytes) + (app == opened ? ", hide" : ", show") + " what takes the space", delegate { Toggle(app); });
+        targets[targets.Count - 1].App = app;
         Image icon;
         GraphicsPath logo;
         if (icons.TryGetValue(app, out icon)) { g.DrawImage(icon, new RectangleF(16, y + 8, 30, 30)); }
@@ -726,8 +833,60 @@ internal sealed class SummaryPanel : Form
         Write(g, SummaryText.Size(app.Bytes), 13, true, colors.Ink, 280, y + 6, 76, true);
         bool some = app.Removable.HasValue && app.Removable.Value > 0;
         float status = Write(g, SummaryText.Removable(app), 11, false, some ? colors.Ink : colors.Ink2, 206, y + 24, 150, true);
-        Write(g, SummaryText.Detail(app, now, pointed), 11, false, colors.Ink2, 56, y + 24, 300 - status - 8, false);
+        Write(g, SummaryText.Detail(app, now), 11, false, colors.Ink2, 56, y + 24, 300 - status - 8, false);
+        Chevron(g, 371, y + RowHeight / 2f, app == opened);
         return y + RowHeight;
+    }
+
+    /// <summary>Below an opened row: what the app's space consists of, what grew most, and Scan Again.</summary>
+    private float Parts(Graphics g, MenuSummary.App app, float y)
+    {
+        string name = app.Name;
+        y += 2;
+        if (app.Parts.Count == 0)
+        {
+            Write(g, SummaryText.NoParts, 11, false, colors.Ink2, 56, y, 300, false);
+            y += 15;
+        }
+        else
+        {
+            float[] widths = SummaryText.Widths(app.Parts, 300, 2, 3);
+            float x = 56;
+            for (int i = 0; i < widths.Length; i++)
+            {
+                FillRound(g, new RectangleF(x, y, widths[i], 8), Math.Min(2, widths[i] / 2), colors.Part(app.Parts[i].Key));
+                x += widths[i] + 2;
+            }
+            y += 14;
+            foreach (KeyValuePair<string, long> part in app.Parts)
+            {
+                FillRound(g, new RectangleF(56, y + 4, 8, 8), 2, colors.Part(part.Key));
+                Write(g, SummaryText.PartName(part.Key), 11, false, colors.Ink2, 71, y, 200, false);
+                Write(g, SummaryText.Size(part.Value), 11, false, colors.Ink, 256, y, 100, true);
+                y += 16;
+            }
+            string grew = SummaryText.GrewMost(app);
+            if (grew != null)
+            {
+                Write(g, grew, 11, false, colors.Ink2, 56, y + 4, 300, false);
+                y += 19;
+            }
+        }
+        Button(g, new RectangleF(56, y + 8, 88, 24), "Scan Again", false, delegate { Ask(new ShellAction("scan-app", name)); });
+        targets[targets.Count - 1].Label = "Scan " + name + " again";
+        return y + 8 + 24 + 10;
+    }
+
+    private void Chevron(Graphics g, float x, float y, bool down)
+    {
+        using (Pen pen = new Pen(colors.Ink2, 1.5f))
+        {
+            pen.LineJoin = LineJoin.Round;
+            pen.StartCap = pen.EndCap = LineCap.Round;
+            g.DrawLines(pen, down
+                ? new PointF[] { new PointF(x - 4, y - 2), new PointF(x, y + 2), new PointF(x + 4, y - 2) }
+                : new PointF[] { new PointF(x - 2, y - 4), new PointF(x + 2, y), new PointF(x - 2, y + 4) });
+        }
     }
 
     private float QuarantineRow(Graphics g, float y)
@@ -740,7 +899,7 @@ internal sealed class SummaryPanel : Form
         ShieldSign(g, 31, middle);
         Write(g, "Quarantine", 13, false, colors.Ink, 56, y + 6, 200, false, FontStyle.Regular, true);
         for (int i = 0; i < lines.Count; i++) { Write(g, lines[i], 11, false, colors.Ink2, 56, y + 24 + i * 15, 230, false); }
-        Write(g, SummaryText.Size(summary.HeldBytes), 13, true, colors.Ink, 280, middle - 9, 76, true);
+        Write(g, SummaryText.Size(summary.HeldBytes), 13, true, colors.Ink, 300, middle - 9, 76, true);
         return y + height;
     }
 
@@ -759,8 +918,8 @@ internal sealed class SummaryPanel : Form
     private float Footer(Graphics g, float y)
     {
         y += 12;
-        RectangleF open = new RectangleF(16, y, 276, 30);
-        RectangleF quit = new RectangleF(300, y, 56, 30);
+        RectangleF open = new RectangleF(16, y, 296, 30);
+        RectangleF quit = new RectangleF(320, y, 56, 30);
         Button(g, open, "Open Artifact Atlas", true, delegate { Ask(null); });
         Button(g, quit, "Quit", false, delegate { if (QuitAsked != null) { QuitAsked(this, EventArgs.Empty); } });
         return y + 30 + 14;
@@ -771,13 +930,10 @@ internal sealed class SummaryPanel : Form
         if (Opened != null) { Opened(action); }
     }
 
-    /// <summary>True when the pointer or the keyboard is on it.</summary>
-    private bool Row(Graphics g, float y, float height, string label, MethodInvoker action)
+    private void Row(Graphics g, float y, float height, string label, MethodInvoker action)
     {
         RectangleF area = new RectangleF(6, y, PanelWidth - 12, height);
-        bool lit = Add(area, label, action);
-        if (lit) { FillRound(g, area, 8, colors.Fill); }
-        return lit;
+        if (Add(area, label, action)) { FillRound(g, area, 8, colors.Fill); }
     }
 
     /// <summary>Remembers a place that can be chosen; true when the pointer or the keyboard is on it.</summary>
