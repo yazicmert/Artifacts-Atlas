@@ -14,7 +14,7 @@ import {
   normalizeScanScope,
   SCAN_SCOPE_PERMISSIONS
 } from '../platform/permissions.js';
-import { findKnownAppProfile, findStorePackageProfile, listKnownApplicationsWithData, profileDisplayName } from '../discovery/app-footprint.js';
+import { findKnownAppProfile, findStorePackageProfile, listKnownApplicationsWithData, profileDisplayName, profileLocations } from '../discovery/app-footprint.js';
 import { listStartMenuApplications, listStoreApplications } from '../discovery/windows-apps.js';
 import { PICK_KINDS, pickWithWindowsDialog } from '../platform/windows-picker.js';
 import { normalizeWslHome, normalizeWslHomes, wslDistroOf, MAX_WSL_HOMES } from '../platform/wsl.js';
@@ -45,6 +45,8 @@ import { readWindowsAppIconPng } from '../discovery/windows-icon.js';
 import { buildMapLevel, levelArtifactIds, searchFiles } from '../graph/map-levels.js';
 import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
+import { hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
+import { aiExtensionsIn } from '../discovery/editor-extensions.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
@@ -496,6 +498,10 @@ export function createAtlasServer(options = {}) {
   // Installed applications, listed by name only (nothing is opened or run). On macOS these
   // are the .app bundles in the Applications folders; on Windows, the Start Menu shortcuts.
   // Known applications that left data but have nothing to list (command-line tools) follow.
+  const editorAiExtensions = (profile) => {
+    const ps = activeService().platformServices;
+    return aiExtensionsIn(profileLocations(profile, ps.isWindowsLayout).map((rel) => path.join(ps.homeDir, rel))).map((e) => e.name);
+  };
   const installedBundles = () => {
     const bundles = [];
     const seen = new Set();
@@ -505,6 +511,8 @@ export function createAtlasServer(options = {}) {
       }
       seen.add(bundlePath);
       const profile = knownProfile || findKnownAppProfile({ name, bundleId });
+      // VS Code is an AI app by the extensions it holds (folder names only)
+      const extensions = profile?.editor ? editorAiExtensions(profile) : [];
       bundles.push({
         name,
         bundleId,
@@ -512,7 +520,8 @@ export function createAtlasServer(options = {}) {
         version: 'Installed',
         description,
         isDemoFixture: false,
-        isKnownAIApp: Boolean(profile && profile.ai),
+        isKnownAIApp: Boolean(profile && (profile.ai || extensions.length > 0)),
+        aiExtensions: extensions,
         profileId: profile ? profile.id : null,
         // Not an installed app: only a data folder of a known one was found (shown as evidence)
         dataOnly: Boolean(dataOnly),
@@ -622,7 +631,10 @@ export function createAtlasServer(options = {}) {
       graph,
       isDemoEnvironment: state.isDemoEnvironment,
       promptCosts: state.promptCosts || null,
-      growth: state.growth || null
+      growth: state.growth || null,
+      // Whether the map can be split by AI extension, and whether it opens that way (VS Code)
+      aiExtensions: hasAiExtensions(state),
+      isEditor: Boolean(state.application && findKnownAppProfile({ name: state.application.name, bundleId: state.application.bundleId })?.editor)
     };
   };
 
@@ -634,6 +646,10 @@ export function createAtlasServer(options = {}) {
       if (!group) return [];
       const ids = new Set(group.artifactIds);
       return (state.artifacts || []).filter((a) => ids.has(a.id) && !a.quarantined && a.cleanupClassification === 'REVIEW').map((a) => a.id);
+    }
+    // The versions of an AI extension its editor replaced (one extension's, or all with '*')
+    if (body.kind === 'replaced-extensions' && typeof body.extension === 'string') {
+      return replacedVersionIds(state, body.extension);
     }
     if (body.kind === 'safe') {
       return live.filter((a) => a.cleanupClassification === 'LOW').map((a) => a.id);
@@ -1480,6 +1496,19 @@ export function createAtlasServer(options = {}) {
         fs.writeFileSync(csvPath, reportCsv(data));
         const shown = await activeService().platformServices.revealInFinder(htmlPath, { simulate: Boolean(options.simulateSystemOpen) });
         return sendJson(res, 200, { ok: true, htmlPath, csvPath, shown: shown.ok });
+      }
+
+      // What each AI extension of the scanned editor left, and where its sessions are kept
+      if (url.pathname === '/api/insights/extensions' && req.method === 'GET') {
+        const live = currentMode() === 'live';
+        const bundles = live ? installedBundles() : [];
+        const withData = live ? listKnownApplicationsWithData({ platformServices: activeService().platformServices }) : [];
+        const elsewhereOf = (profileId) => {
+          const data = withData.find((k) => k.profileId === profileId);
+          const app = bundles.find((b) => b.profileId === profileId);
+          return data && app ? { name: data.name, folder: data.location, bundlePath: app.bundlePath } : null;
+        };
+        return sendJson(res, 200, { ok: true, extensions: summarizeEditorExtensions(activeService().activeState, { elsewhereOf }) });
       }
 
       // Review-first files by folder: one decision per group (move to the Quarantine, or keep)

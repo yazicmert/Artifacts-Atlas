@@ -127,7 +127,7 @@ test('the UI receives summaries, selects files by description, and app-container
     // Only summaries travel to the UI
     assert.deepEqual(
       Object.keys(state).sort(),
-      ['application', 'graph', 'growth', 'isDemoEnvironment', 'promptCosts', 'scan', 'workspaces']
+      ['aiExtensions', 'application', 'graph', 'growth', 'isDemoEnvironment', 'isEditor', 'promptCosts', 'scan', 'workspaces']
     );
     assert.equal(state.graph.stats.artifactCount, 2);
     for (const grouping of ['byGroup', 'byFolder']) {
@@ -380,7 +380,8 @@ test('map groupings: risk, origin, age and file type split the same files and op
     scan: { completedAt: new Date(now).toISOString() }
   };
 
-  for (const grouping of Object.keys(GROUPINGS)) {
+  // By AI extension is offered only for an editor's files (tests/editor-extensions.test.js)
+  for (const grouping of Object.keys(GROUPINGS).filter((g) => g !== 'extension')) {
     const top = buildMapLevel(state, `root:${grouping}`);
     assert.equal(top.grouping, grouping);
     const buckets = top.nodes.slice(1);

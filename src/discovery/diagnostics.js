@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { aiExtensionById } from './editor-extensions.js';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ArtifactType } from '../models/entities.js';
@@ -554,15 +555,20 @@ export function codexStoreLayout(homeDir) {
 
 const RECORD_ENDING = /\.(jsonl|ndjson|json|db|sqlite|sqlite3|vscdb)$/i;
 /** Never opened, whatever is in them: sign-ins, tokens, keys. */
-const SECRET_NAME = /auth|credential|token|secret|oauth|cookie|session_key|keychain|password|\.env|\.claude\.json/i;
+const SECRET_NAME = /auth|credential|token|secret|oauth|cookie|session_key|keychain|password|mcp_settings|\.env|\.claude\.json/i;
 const NOT_RECORD_FOLDERS = new Set(['node_modules', '.git', 'Cache', 'cache', 'Code Cache', 'GPUCache', 'CachedData', 'blob_storage', 'IndexedDB', 'Service Worker', 'extensions', 'models', 'Local Storage', 'Session Storage']);
+
+/** Folder names the editors built on VS Code use themselves, and the IDs of known AI extensions. */
+const EDITOR_FOLDERS = new Set(['User', 'globalStorage', 'workspaceStorage', 'chatSessions', 'chatEditingSessions', 'emptyWindowChatSessions', 'transferredChatSessions', 'extensions', 'tasks', 'checkpoints', 'logs', 'exthost']);
+const isEditorFolderName = (name) => EDITOR_FOLDERS.has(name) || Boolean(aiExtensionById(name));
 
 /**
  * How any application keeps its records, so support for it can be written: the JSON, JSONL and
  * SQLite files in its data folders, grouped by where they sit, with the field names, types and
  * kind values of the newest two of a group, or a database's tables and columns (no row is read).
  * A folder or file name is shown only when it is the application's own: the first level of a
- * data folder, or a name found below at least three different folders. Others, which may be a
+ * data folder, a name found below at least three different folders, or one VS Code or a known AI
+ * extension uses. Others, which may be a
  * project's or a person's, become `<dir>` and `*`.
  */
 export function appRecordLayout(dataDirs, homeDir, { limit = 14, maxEntries = 60000 } = {}) {
@@ -603,7 +609,7 @@ export function appRecordLayout(dataDirs, homeDir, { limit = 14, maxEntries = 60
   const own = (name) => (parents.get(name)?.size || 0) >= 3;
   const groups = new Map();
   for (const f of files) {
-    const shown = f.parts.map((d, i) => (named(d) !== d ? (/^(?:<id>|<n>)$/.test(named(d)) ? named(d) : '<dir>') : i === 0 || own(d) ? d : '<dir>'));
+    const shown = f.parts.map((d, i) => (named(d) !== d ? (/^(?:<id>|<n>)$/.test(named(d)) ? named(d) : '<dir>') : i === 0 || own(d) || isEditorFolderName(d) ? d : '<dir>'));
     const ext = path.extname(f.name).toLowerCase();
     const fileName = own(f.name) ? named(f.name) : /^(?:<id>|<n>)$/.test(named(f.name.slice(0, -ext.length))) ? named(f.name) : `*${ext}`;
     const rel = path.relative(homeDir, f.root);

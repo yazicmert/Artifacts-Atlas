@@ -2397,6 +2397,14 @@ button.crumb:hover {
 .review-group-actions .link-btn {
   font-size: 12px;
 }
+.extension-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--ink-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
 .review-in-use {
   color: var(--ink);
   font-weight: 500;

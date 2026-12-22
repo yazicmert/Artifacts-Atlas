@@ -4,6 +4,8 @@
   "name": "Kilo Code",
   "apps": [
     "vscode",
+    "vscode-insiders",
+    "vscodium",
     "cursor",
     "windsurf",
     "trae",

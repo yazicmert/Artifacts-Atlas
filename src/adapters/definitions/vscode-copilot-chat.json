@@ -3,7 +3,9 @@
   "id": "vscode-copilot-chat",
   "name": "GitHub Copilot Chat in VS Code",
   "apps": [
-    "vscode"
+    "vscode",
+    "vscode-insiders",
+    "vscodium"
   ],
   "checked": false,
   "note": "Written from VS Code's source (microsoft/vscode, chatSessionStore.ts): one file per chat in a workspace's chatSessions folder or the empty window's, .json up to 1.108 and a .jsonl change log from 1.109 (the .json beside it is skipped), read by Atlas's vscode-chat reader. Chats of 1.98 and earlier, kept in state.vscdb, are not read. Not yet checked against real files.",

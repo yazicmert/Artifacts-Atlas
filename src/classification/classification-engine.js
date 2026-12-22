@@ -9,6 +9,7 @@ import {
 } from '../models/entities.js';
 import { PlatformServices } from '../platform/platform-services.js';
 import { toPathKey } from '../platform/path-keys.js';
+import { editorFileKind } from './editor-paths.js';
 
 const CREDENTIAL_PATTERNS = [
   /^\.env(\..+)?$/i,
@@ -158,7 +159,9 @@ export class ClassificationEngine {
    * Classifies all artifacts using multi-factor contextual rules (never extension alone)
    * and builds ArtifactGroup aggregations + CleanupRecommendations.
    */
-  classifyArtifacts({ artifacts = [], application = null }) {
+  classifyArtifacts({ artifacts = [], application = null, replacedExtensionFolders = [] }) {
+    // Versions of an editor's extensions it replaced, by its own list (discovery/editor-extensions.js)
+    this.replacedExtensionFolders = replacedExtensionFolders;
     const recommendations = [];
     const groupsByKey = new Map();
     const seenInodesPerGroup = new Map();
@@ -298,6 +301,20 @@ export class ClassificationEngine {
     const isMultiSession = artifact.sessionIds.length > 1;
 
     const jobTemp = jobTempContext(lowerPath);
+    // VS Code and the editors built on it: what the file's place in their data folder says
+    const editorKind = editorFileKind(lowerPath);
+
+    // 0. The Git repositories Cline, Roo Code and Kilo Code keep to roll a task back. They are
+    // not the user's, but one file of a repository cannot go without breaking it.
+    if (editorKind === 'checkpoint' && lowerPath.includes('/.git')) {
+      return {
+        artifactType: ArtifactType.CHECKPOINT,
+        riskCategory: RiskCategory.PROTECTED,
+        explanation:
+          'Part of a Git repository an AI extension keeps in its own storage to roll your files back to an earlier point of a task. Delete the task in the extension to remove it as a whole.',
+        consequences: 'Removing single files breaks the checkpoints of every task that shares this repository.'
+      };
+    }
 
     // 1. Git repository & Git metadata -> PROTECTED (but a package a build fetched into a
     // background job's temp folder is fetched again: rule 2c below)
@@ -331,6 +348,18 @@ export class ClassificationEngine {
         explanation:
           'A copy Claude Code made of its settings file (.claude.json): it can hold MCP server keys and your account details.',
         consequences: 'Removing it loses that copy of your settings and of the keys in it.'
+      };
+    }
+
+    // 2d. An editor's data folder, where the place alone says what a file is
+    const inEditor = editorKind ? classifyEditorFile(editorKind, lowerPath) : null;
+    if (inEditor) return inEditor;
+    if (this.replacedExtensionFolders?.length && this.replacedExtensionFolders.some((f) => artifact.canonicalPath.startsWith(f) && /[\\/]/.test(artifact.canonicalPath[f.length] || ''))) {
+      return {
+        artifactType: ArtifactType.DERIVED_DATA,
+        riskCategory: RiskCategory.REVIEW,
+        explanation: 'An earlier version of an extension. The editor\'s own list names a newer folder for it, and no profile uses this one.',
+        consequences: 'The editor runs the version in its list. A window that has been open since before the update may need a reload.'
       };
     }
 
@@ -419,7 +448,7 @@ export class ClassificationEngine {
         consequences: 'Removing it loses what you set up; the app does not make it again.'
       };
     }
-    if (/\/\.(claude|codex|cursor|gemini|antigravity|antigravity-ide|windsurf|codeium|continue|kiro|trae)\/(plugins|extensions)\//.test(lowerPath)) {
+    if (/\/\.(claude|codex|cursor|gemini|antigravity|antigravity-ide|windsurf|codeium|continue|kiro|trae|vscode|vscode-insiders|vscode-oss|vscode-oss-insiders)\/(plugins|extensions)\//.test(lowerPath)) {
       return {
         artifactType: ArtifactType.USER_CONTENT,
         riskCategory: RiskCategory.HIGH,
@@ -528,7 +557,8 @@ export class ClassificationEngine {
       lowerPath.includes('/library/logs/') ||
       lowerPath.includes('/.claude/debug/') ||
       lowerPath.includes('/.codex/log/') ||
-      lowerPath.includes('/cursor/logs/');
+      lowerPath.includes('/cursor/logs/') ||
+      editorKind === 'log';
 
     if (isDedicatedLogDir || ext === '.log') {
       const isSafeLogContainer =
@@ -640,6 +670,35 @@ export class ClassificationEngine {
       consequences:
         'Unknown impact; inspect file contents and provenance before moving to quarantine.'
     };
+  }
+}
+
+/** A file whose place in an editor's data folder says what it is, or null (the other rules decide). */
+function classifyEditorFile(kind, lowerPath) {
+  const made = (artifactType, riskCategory, explanation, consequences) => ({ artifactType, riskCategory, explanation, consequences });
+  switch (kind) {
+    case 'unsaved':
+      return made(ArtifactType.USER_CONTENT, RiskCategory.PROTECTED, 'Where the editor keeps files you have not saved yet, so it can bring them back.', 'Removing it loses unsaved work that exists nowhere else.');
+    case 'history':
+      return made(ArtifactType.USER_CONTENT, RiskCategory.HIGH, 'The editor\'s local history: earlier versions of files you saved.', 'Removing it loses those earlier versions; Git may not have them.');
+    case 'settings':
+      return made(ArtifactType.USER_CONTENT, RiskCategory.PROTECTED, 'Your settings of the editor: preferences, keyboard shortcuts, snippets, prompts and profiles.', 'Removing it loses what you set up; the editor does not make it again.');
+    case 'extension-settings':
+      return made(ArtifactType.USER_CONTENT, RiskCategory.PROTECTED, 'Settings an AI extension keeps, such as its MCP servers. They can hold keys.', 'Removing it loses what you set up in the extension.');
+    case 'state':
+      // Cursor's hold its chats: the session rules below name them
+      return lowerPath.includes('/cursor/user/')
+        ? null
+        : made(ArtifactType.USER_CONTENT, RiskCategory.HIGH, 'The editor\'s state database: open files and layout, what extensions remember, sign-ins, and the list of chats.', 'Removing it resets the editor and its extensions, and can hide chats that are still on disk.');
+    case 'chat':
+    case 'task':
+      return made(ArtifactType.SESSION_HISTORY, RiskCategory.HIGH, 'A conversation with an AI extension, or what it keeps to list and resume one.', 'Removing it loses that conversation in the extension\'s history.');
+    case 'chat-edits':
+      return made(ArtifactType.CHECKPOINT, RiskCategory.HIGH, 'Copies of files from before and after a chat changed them, which the editor keeps to undo the chat\'s edits.', 'Removing it means the edits of that chat can no longer be undone from the editor.');
+    case 'package':
+      return made(ArtifactType.REGENERABLE_CACHE, RiskCategory.REVIEW, 'The package an extension was installed from. The editor downloads it again when it needs it.', 'Installing the same version again downloads it once more.');
+    default:
+      return null;
   }
 }
 

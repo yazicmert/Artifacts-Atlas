@@ -223,7 +223,7 @@ export function validateDefinition(raw, where = 'definition') {
   if (typeof raw.id !== 'string' || !ID.test(raw.id)) fail(`${where}.id`, 'must be lowercase letters, digits and -');
   if (typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > 80) fail(`${where}.name`, 'must be a short name');
   // Which applications it describes: Atlas's known profiles by id, or by name or bundle ID
-  const apps = strings(raw.apps, `${where}.apps`, { pattern: ID, max: 8 }) || [];
+  const apps = strings(raw.apps, `${where}.apps`, { pattern: ID, max: 16 }) || [];
   const names = (strings(raw.names, `${where}.names`, { max: 8 }) || []).map((n) => n.trim().toLowerCase());
   const bundleIds = (strings(raw.bundleIds, `${where}.bundleIds`, { pattern: BUNDLE_ID, max: 8, maxLen: 100 }) || []).map((b) => b.toLowerCase());
   if (!apps.length && !names.length && !bundleIds.length) fail(where, 'must name its application in apps, names or bundleIds');

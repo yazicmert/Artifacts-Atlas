@@ -6,6 +6,7 @@ import { SHARED_CACHES } from '../src/graph/shared-caches.js';
 import { PROJECT_BULK_DIRECTORIES } from '../src/scanner/scanner.js';
 import { languageOf } from '../src/insights/written-content.js';
 import '../src/ui/public/icons.js';
+import { AI_EXTENSIONS } from '../src/discovery/editor-extensions.js';
 import '../src/ui/public/brand-logos.js';
 
 const PUBLIC_DIR = path.resolve('src', 'ui', 'public');
@@ -27,6 +28,7 @@ function mappedSlugs() {
     ...Object.values(Logos.languages),
     ...Object.values(Logos.hosts),
     ...Object.values(Logos.sharedCaches),
+    ...Object.values(Logos.extensions),
     ...Object.values(Logos.folders),
     ...Object.values(Logos.buildFiles),
     ...Object.values(Logos.instructionFiles),
@@ -136,6 +138,9 @@ test('a logo is chosen only for an exact, known name', () => {
 
   const cacheIds = SHARED_CACHES.map((c) => c.id);
   for (const id of Object.keys(Logos.sharedCaches)) assert.ok(cacheIds.includes(id), `${id} is a shared cache`);
+  const extensionKeys = AI_EXTENSIONS.map((e) => e.key);
+  for (const key of Object.keys(Logos.extensions)) assert.ok(extensionKeys.includes(key), `${key} is an AI extension`);
+  assert.equal(Logos.forExtension('codex'), null);
   assert.equal(Logos.forSharedCache('npx'), 'npm');
   assert.equal(Logos.forSharedCache('playwright'), null);
 
