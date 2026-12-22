@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://artifactatlas.muzaffermertyazici.engineer/sitemap.xml
