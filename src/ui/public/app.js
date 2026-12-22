@@ -2837,6 +2837,34 @@ async function loadNodePrompts(node) {
     </div>`;
 }
 
+/* How well a place is known: the app's own documentation names it, or only its layout is known. */
+const BASIS_LABELS = { documented: 'Documented', known: 'Known layout' };
+const BASIS_TITLES = {
+  documented: "The app's own documentation says what this is.",
+  known: "Known from the app's folder layout. The app's documentation, as far as checked, does not describe it."
+};
+function basisTag(basis, source) {
+  const label = BASIS_LABELS[basis] || 'Not recognised';
+  const title = source ? `From ${source}` : BASIS_TITLES[basis] || 'Artifact Atlas does not know this place.';
+  return `<span class="extension-tag" title="${escapeHtml(title)}">${escapeHtml(label)}</span>`;
+}
+
+/* What a file is and what it still belongs to: facts only, they decide nothing. */
+function whatItIsHtml(decision, meta) {
+  if (!decision) return '';
+  const { place, facts = [] } = decision;
+  const unknown = !place && meta.artifactType === 'UNKNOWN';
+  if (!place && !unknown && !facts.length) return '';
+  const lead = place ? place.what : unknown ? 'Artifact Atlas does not know what this file is. Look at it before you decide.' : '';
+  return `
+    <div class="inspector-section" id="inspector-place">
+      <div class="inspector-section-title">What it is${place || unknown ? ` ${basisTag(place?.basis, place?.source)}` : ''}</div>
+      ${lead ? `<div class="inspector-note">${escapeHtml(lead)}</div>` : ''}
+      ${facts.map((f) => `<div class="inspector-note">${escapeHtml(f)}</div>`).join('')}
+      ${place?.source ? `<div class="inspector-note fact-source">Source: ${escapeHtml(place.source)}</div>` : ''}
+    </div>`;
+}
+
 /* Why a file has its label: what the rules went by, and whether the app proposes it by itself. */
 function decisionHtml(decision, risk) {
   if (!decision) return '';
@@ -2907,12 +2935,16 @@ function renderNodeInspector(node, trace, decision = null) {
     `
       : '';
 
+  // The place's own words, and the label's when they say more: why it asks for more care
+  const place = decision?.place;
+  const labelSaysMore = !place || (['HIGH', 'PROTECTED'].includes(meta.cleanupClassification) && meta.cleanupExplanation !== place.what);
   const cleanupSectionHtml = isArtifact
     ? `
       <div class="inspector-section">
         <div class="inspector-section-title">If you remove it</div>
-        <div class="inspector-note">${plain(meta.cleanupExplanation)}</div>
-        <div class="inspector-note">${plain(meta.deletionConsequences)}</div>
+        ${place ? `<div class="inspector-note">${escapeHtml(place.lose)}</div>` : ''}
+        ${labelSaysMore ? `<div class="inspector-note">${plain(meta.cleanupExplanation)}</div>` : ''}
+        ${labelSaysMore && meta.deletionConsequences !== place?.lose ? `<div class="inspector-note">${plain(meta.deletionConsequences)}</div>` : ''}
       </div>
     `
     : '';
@@ -2922,7 +2954,7 @@ function renderNodeInspector(node, trace, decision = null) {
       <div>
         <div class="inspector-kicker">${iconSvg(Icons ? Icons.forNode(node) : 'unknown', 14)}${escapeHtml(
           isArtifact
-            ? sentenceCase(meta.artifactType)
+            ? meta.artifactType === 'UNKNOWN' && decision?.place ? 'App file' : sentenceCase(meta.artifactType)
             : NODE_TYPE_LABELS[node.nodeType] || sentenceCase(node.nodeType)
         )}</div>
         <h3 class="inspector-title">${brandLogo(mapNodeLogo(node))}${escapeHtml(node.label)}</h3>
@@ -2990,6 +3022,7 @@ function renderNodeInspector(node, trace, decision = null) {
     <div id="inspector-prompt-section"></div>
 
     ${breakdownHtml(meta.breakdown)}
+    ${isArtifact ? whatItIsHtml(decision, meta) : ''}
     ${isArtifact ? decisionHtml(decision, meta.cleanupClassification) : ''}
     ${cleanupSectionHtml}
     ${sharedHtml}
@@ -4409,7 +4442,8 @@ function reviewGroupRowHtml(g, { kept = false } = {}) {
     <div class="suggestion-row review-group-row">
       <span class="suggestion-main">
         <span class="suggestion-folder mono" title="${escapeHtml(g.label)}">${escapeHtml(shortPath(g.label))}</span>
-        <span class="suggestion-meta">${g.kind === 'unrecognised' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || '')}</strong> · `}${escapeHtml(g.what)}</span>
+        <span class="suggestion-meta">${g.kind === 'unrecognised' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || BASIS_LABELS[g.basis] || '')}</strong> · `}${escapeHtml(g.what)}${g.lose ? ` If you remove it: ${escapeHtml(g.lose.replace(/^(?:You|Nothing|It|The|A|Removing) /, (w) => w.toLowerCase()))}` : ''}</span>
+        ${(g.facts || []).map((f) => `<span class="suggestion-meta">${escapeHtml(f)}</span>`).join('')}
         <span class="suggestion-meta">${escapeHtml(meta)}${g.inUse ? ' · <span class="review-in-use">a session may still be running; its files stay</span>' : ''}</span>
         ${pastCleanupHtml(g.history)}
         <span class="suggestion-meta">For example: <span class="mono">${g.examples.map(escapeHtml).join(', ')}</span></span>

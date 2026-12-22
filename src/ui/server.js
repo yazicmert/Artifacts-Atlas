@@ -50,6 +50,7 @@ import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js
 import { extensionHomesFor } from '../discovery/extension-homes.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
+import { groupFacts } from '../graph/file-facts.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
 import { removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
@@ -933,7 +934,8 @@ export function createAtlasServer(options = {}) {
   const reviewGroupsOf = (service) => service.reviewGroups({ kept: keptGroupsOf(service.activeState), now: clock() });
   const reviewViewOf = (service) => {
     const history = service.cleanupHistory(cleanupChoicesOf(service.activeState));
-    const withPast = (g) => ({ ...g, history: history.folder(g.key) });
+    const trends = service.folderTrends(history);
+    const withPast = (g) => ({ ...g, history: history.folder(g.key), facts: groupFacts(g, { trends }) });
     const r = reviewGroupsForClient(reviewGroupsOf(service));
     return { ...r, groups: r.groups.map(withPast), kept: r.kept.map(withPast) };
   };

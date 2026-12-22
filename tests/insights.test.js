@@ -32,8 +32,8 @@ test('G1. Growth is claimed only between scans that counted the same things', ()
   assert.deepEqual([capped.kinds, capped.sessions, capped.deltaFiles], [[], [], null]);
   assert.equal(compareScans({ ...before, applicationId: 'other' }, after).reason, 'OTHER_APPLICATION');
 
-  // Only numbers and IDs are kept
-  assert.deepEqual(Object.keys(after).sort(), ['applicationId', 'cancelled', 'fileCount', 'kinds', 'listedBytes', 'measuredBytes', 'scanId', 'scannedAt', 'scope', 'sessions', 'truncated']);
+  // Only numbers, IDs and the app's folder names are kept
+  assert.deepEqual(Object.keys(after).sort(), ['applicationId', 'cancelled', 'fileCount', 'folders', 'kinds', 'listedBytes', 'measuredBytes', 'scanId', 'scannedAt', 'scope', 'sessions', 'truncated']);
   assert.deepEqual(after.sessions, { s2: 500, s1: 40 });
 });
 

@@ -62,9 +62,11 @@ export function buildCleanupHistory(state, entries, { kept = new Set(), suggestA
   const there = new Set((state.artifacts || []).filter((a) => !a.quarantined).map((a) => a.canonicalPath));
   const scannedAt = Date.parse(state.scan?.completedAt || state.scan?.startedAt || '');
   const folders = new Map();
+  const touched = new Map();
   for (const e of entries || []) {
     const key = e.originalPath ? keyOf(e.originalPath) : null;
     if (!key) continue;
+    for (const at of [e.quarantinedAt, e.restoredAt]) if (at && (!touched.has(key) || at > touched.get(key))) touched.set(key, at);
     if (!folders.has(key)) folders.set(key, empty());
     const f = folders.get(key);
     f.moved += 1;
@@ -86,6 +88,8 @@ export function buildCleanupHistory(state, entries, { kept = new Set(), suggestA
   return {
     keyOf,
     folder: (key) => folders.get(key) || null,
+    /** When this app last moved a file out of a folder or back into it, or null. */
+    lastTouched: (key) => touched.get(key) || null,
     forPath: (filePath) => folders.get(keyOf(filePath)) || null,
     /** Why the app does not propose this file by itself: 'kept', 'put-back' or null. */
     leftOut: (filePath) => leftOutKey(keyOf(filePath))
