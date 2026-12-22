@@ -263,10 +263,12 @@
   tabs.setAttribute('role', 'tablist');
   var tabMap = html('button', null, 'Map');
   var tabInsights = html('button', null, 'Insights');
+  var tabWrapped = html('button', null, 'Wrapped');
   var tabQuarantine = html('button');
-  [tabMap, tabInsights, tabQuarantine].forEach(function (b) { b.type = 'button'; b.setAttribute('role', 'tab'); tabs.appendChild(b); });
+  [tabMap, tabInsights, tabWrapped, tabQuarantine].forEach(function (b) { b.type = 'button'; b.setAttribute('role', 'tab'); tabs.appendChild(b); });
   tabMap.id = 'demo-tab-map';
   tabInsights.id = 'demo-tab-insights';
+  tabWrapped.id = 'demo-tab-wrapped';
   tabQuarantine.id = 'demo-tab-quarantine';
   bar.appendChild(tabs);
   bar.appendChild(html('span', 'demo-badge', 'Sample data'));
@@ -302,6 +304,8 @@
   stage.appendChild(list);
   var insightsBox = html('div', 'demo-insights');
   stage.appendChild(insightsBox);
+  var wrappedBox = html('div', 'demo-insights');
+  stage.appendChild(wrappedBox);
   var action = html('div', 'demo-action');
   stage.appendChild(action);
   body.appendChild(stage);
@@ -825,10 +829,10 @@
 
   // ---------- Insights (from the sample files only) ----------
 
-  function insightCard(title) {
+  function insightCard(title, box) {
     var card = html('section', 'demo-icard');
     card.appendChild(html('h4', null, title));
-    insightsBox.appendChild(card);
+    (box || insightsBox).appendChild(card);
     return card;
   }
 
@@ -854,6 +858,24 @@
     q.appendChild(html('p', 'demo-muted', 'Held, and can be put back. Unused leftovers are deleted after 7 days unless their app makes them again; anything else can be emptied after 30 days.'));
   }
 
+  // ---------- Wrapped (the sample's two sessions) ----------
+
+  function renderWrapped() {
+    wrappedBox.textContent = '';
+    var sessions = nodes.filter(function (n) { return n.kind === 'session'; });
+    var top = insightCard('Claude Code in all recorded time', wrappedBox);
+    top.appendChild(html('div', 'demo-ifigure', sessions.length + ' sessions'));
+    top.appendChild(html('p', 'demo-muted', 'Named by the prompt that started them. Prompts are read when you open Wrapped and never stored.'));
+    sessions.forEach(function (n) {
+      var own = files.filter(function (f) { return f.sessions.some(function (s) { return s[0] === n.id; }); });
+      var card = insightCard('Session', wrappedBox);
+      card.appendChild(html('p', null, n.prompt));
+      card.appendChild(html('p', 'demo-muted', own.length + ' files · ' + formatBytes(own.reduce(function (s, f) { return s + f.size; }, 0))));
+    });
+    var more = insightCard('In the app', wrappedBox);
+    more.appendChild(html('p', 'demo-muted', 'Every week or month by project, requests and corrections, what became of the files written, languages, skills and tokens. In VS Code, each AI extension on its own.'));
+  }
+
   // ---------- Render ----------
 
   function render() {
@@ -863,11 +885,13 @@
     tabQuarantine.textContent = 'Quarantine ' + state.quarantined.length;
     tabMap.setAttribute('aria-selected', String(state.view === 'map'));
     tabInsights.setAttribute('aria-selected', String(state.view === 'insights'));
+    tabWrapped.setAttribute('aria-selected', String(state.view === 'wrapped'));
     tabQuarantine.setAttribute('aria-selected', String(state.view === 'quarantine'));
     scroller.hidden = state.view !== 'map';
     if (!scroller.hidden) centerScroller();
     list.hidden = state.view !== 'quarantine';
     insightsBox.hidden = state.view !== 'insights';
+    wrappedBox.hidden = state.view !== 'wrapped';
 
     crumbBar.hidden = state.view !== 'map';
     for (var nodeId in nodeEls) {
@@ -879,11 +903,13 @@
     renderAction();
     renderList();
     renderInsights();
+    renderWrapped();
 
   }
 
   tabMap.addEventListener('click', function () { state.view = 'map'; render(); });
   tabQuarantine.addEventListener('click', function () { state.view = 'quarantine'; state.armed = null; render(); });
+  tabWrapped.addEventListener('click', function () { state.view = 'wrapped'; state.armed = null; render(); });
   tabInsights.addEventListener('click', function () { state.view = 'insights'; state.armed = null; render(); });
   svg.addEventListener('click', function (ev) {
     if (ev.target === svg) select(null);
