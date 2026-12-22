@@ -215,3 +215,45 @@ test('the network endpoint: the project worked in last, names only, and the toke
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('the network opens on a project with files, not on a later chat without any', async () => {
+  const { root, home, file } = madeHome();
+  // A later chat in another project that names no file, and a later one only the history has
+  const chat = path.join(home, 'Projects', 'chat');
+  const old = path.join(home, 'Projects', 'old');
+  const CHAT_ID = '22222222-2222-4333-8444-666666666666';
+  const dir = path.join(path.dirname(path.dirname(file)), chat.replace(/[^A-Za-z0-9]/g, '-'));
+  for (const d of [chat, old, dir]) fs.mkdirSync(d, { recursive: true });
+  const line = { sessionId: CHAT_ID, cwd: chat, type: 'user', promptId: 'q1', timestamp: '2026-11-05T10:00:00.000Z', origin: { kind: 'human' }, message: { role: 'user', content: 'What is a closure?' } };
+  fs.writeFileSync(path.join(dir, `${CHAT_ID}.jsonl`), JSON.stringify(line) + '\n');
+  fs.writeFileSync(path.join(home, '.claude', 'history.jsonl'), JSON.stringify({ display: 'An older question', pastedContents: {}, timestamp: Date.parse('2026-11-06T10:00:00.000Z'), project: old, sessionId: '33333333-2222-4333-8444-666666666666' }) + '\n');
+  const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sb'), dataDir: path.join(root, 'd'), platform: 'darwin', liveHomeDir: home, applicationDirs: [path.join(root, 'none')] });
+  await new Promise((done) => atlas.server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${atlas.server.address().port}`;
+  const headers = { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' };
+  const network = async (q = '') => (await (await fetch(`${base}/api/prompt-network${q}`, { headers })).json()).network;
+  const post = (p, body) => fetch(base + p, { method: 'POST', headers, body: JSON.stringify(body) });
+  try {
+    await post('/api/permissions/home-folder-scan', { granted: true });
+    assert.equal((await (await post('/api/scan/start', { bundlePath: 'atlas-known:claude' })).json()).ok, true);
+    const first = await network();
+    assert.deepEqual(first.projects.map((p) => p.name), ['old', 'chat', 'shop'], 'the list stays in the order of work');
+    const idOf = (name) => first.projects.find((p) => p.name === name).id;
+    assert.equal(first.projectId, idOf('shop'));
+    assert.equal(first.prompts.length, 2);
+    assert.equal(first.filledProject, null);
+    // A project the user picks is shown as it is, with the way to one that has files
+    const picked = await network(`?project=${idOf('chat')}`);
+    assert.equal(picked.projectId, idOf('chat'));
+    assert.equal(picked.numbers.prompts, 1);
+    assert.equal(picked.prompts.length, 0);
+    assert.equal(picked.onlyFromHistory, false);
+    assert.deepEqual(picked.filledProject, { id: idOf('shop'), name: 'shop' });
+    const deleted = await network(`?project=${encodeURIComponent(idOf('old'))}`);
+    assert.equal(deleted.numbers.prompts, 1);
+    assert.equal(deleted.onlyFromHistory, true);
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

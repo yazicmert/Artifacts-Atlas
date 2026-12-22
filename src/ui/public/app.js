@@ -4471,11 +4471,24 @@ async function renderNetworkView() {
     .concat(net.projects.map((p) => `<option value="${escapeHtml(p.id)}"${net.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
     .join('');
   if (!net.prompts.length) {
-    body.innerHTML = `<p class="insight-quiet">${
-      net.numbers.prompts
-        ? `${pluralize(net.numbers.prompts, 'prompt')} in this period, and no record of a file one looked at or changed.`
-        : 'No prompts in this period. The network needs the session records of an app that keeps them.'
-    }</p>`;
+    const where = net.projectId ? 'in this project' : 'in this period';
+    const why = !net.numbers.prompts
+      ? `No prompts ${where}. The network needs the session records of an app that keeps them.`
+      : net.onlyFromHistory
+        ? `${pluralize(net.numbers.prompts, 'prompt')} ${where}, known only from Claude Code's prompt history. It deleted the records of these sessions, and with them which files they looked at or changed.`
+        : `${pluralize(net.numbers.prompts, 'prompt')} ${where}, and no record of a file one looked at or changed.`;
+    const go = [
+      net.filledProject ? `<button type="button" class="chip-btn" data-network-project="${escapeHtml(net.filledProject.id)}">Show ${escapeHtml(net.filledProject.name)}</button>` : '',
+      net.projectId && net.projects.length > 1 ? '<button type="button" class="chip-btn" data-network-project="all">Show All Projects</button>' : ''
+    ].join('');
+    body.innerHTML = `<p class="insight-quiet">${why}</p>${go ? `<div class="net-empty">${go}</div>` : ''}`;
+    for (const b of body.querySelectorAll('[data-network-project]')) {
+      b.addEventListener('click', () => {
+        uiState.networkProject = b.dataset.networkProject;
+        document.getElementById('network-project').focus();
+        renderNetworkView();
+      });
+    }
     return;
   }
   networkView.show(net);

@@ -67,16 +67,23 @@ export const DEFAULT_MAX_FILES = Infinity;
 /** Upper bound on files named by session tool calls that are read inside project folders. */
 export const MAX_RECORDED_FILES = 50000;
 
-/** The projects of these sessions, the one worked in last first: names and counts. */
-function projectsByLastSession(sessions, workspaces) {
+/** Tool calls that name one file they looked at or changed, as the scan recorded them. */
+const FILE_OPERATION_TYPES = new Set([...WRITE_OPERATION_TYPES, 'READ', 'LIKELY_WRITE', 'LIKELY_EDIT']);
+
+/**
+ * The projects of these sessions, the one worked in last first: names and counts. `lastFiles` is
+ * when a session with a recorded file (`withFiles`, session IDs) was last at work there, or null.
+ */
+function projectsByLastSession(sessions, workspaces, withFiles = new Set()) {
   const found = new Map();
   for (const s of sessions) {
     const ws = workspaces.get(s.workspaceId);
     if (!ws) continue;
     const last = Date.parse(s.endedAt || s.startedAt || '') || 0;
-    const p = found.get(ws.id) || found.set(ws.id, { id: ws.id, name: ws.name, sessions: 0, last: 0 }).get(ws.id);
+    const p = found.get(ws.id) || found.set(ws.id, { id: ws.id, name: ws.name, sessions: 0, last: 0, lastFiles: null }).get(ws.id);
     p.sessions += 1;
     p.last = Math.max(p.last, last);
+    if (withFiles.has(s.id)) p.lastFiles = Math.max(p.lastFiles || 0, last);
   }
   return [...found.values()].sort((a, b) => b.last - a.last);
 }
@@ -1249,9 +1256,13 @@ export class ArtifactAtlasService {
     const extension = extensionKey ? extensions.find((e) => e.key === extensionKey) || null : null;
     const readable = extensionKey ? all.filter((s) => extensionOfSession(s)?.key === extensionKey) : all;
     // The network opens on the project worked in last: another project's prompts say nothing
-    // about its files
-    const networkProjects = network ? projectsByLastSession(readable, workspaces) : [];
-    if (network && projectKey === 'latest') projectKey = networkProjects[0]?.id || null;
+    // about its files. One whose sessions name no file (a short chat, or prompts from the
+    // history only) has nothing to draw, so the last one with files in the period comes first
+    const withFiles = new Set();
+    if (network) for (const op of this.activeState.operations || []) if (op.targetPath && FILE_OPERATION_TYPES.has(op.operationType)) withFiles.add(op.sessionId);
+    const networkProjects = network ? projectsByLastSession(readable, workspaces, withFiles) : [];
+    const filled = networkProjects.filter((p) => p.lastFiles !== null && (from === null || p.lastFiles >= from)).sort((a, b) => b.lastFiles - a.lastFiles)[0] || null;
+    if (network && projectKey === 'latest') projectKey = (filled || networkProjects[0])?.id || null;
     const sessions = readable.filter((s) => {
       if (projectKey) return s.workspaceId === projectKey;
       if (!projectPath) return true;
@@ -1394,7 +1405,10 @@ export class ArtifactAtlasService {
           statusOf: (p) => fileStatus(p, null, this.platformServices, { missingFolders })
         }),
         projects: networkProjects,
-        projectId: projectKey
+        projectId: projectKey,
+        // For an empty project: where files are recorded, and whether only its prompts are left
+        filledProject: filled && filled.id !== projectKey ? { id: filled.id, name: filled.name } : null,
+        onlyFromHistory: wrapped.sessions.length > 0 && wrapped.sessions.every((s) => s.fromPromptHistory)
       };
     }
     // A project's own skills: only in project folders this scan walked (the project-folders
