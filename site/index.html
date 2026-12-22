@@ -46,7 +46,7 @@
     <p class="eyebrow">macOS 14+ · Windows 10 and 11 · runs offline</p>
     <h1>Know which AI session made a file before you delete it.</h1>
     <p class="lead">
-      See every file Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, traced to the prompt that made it, and remove the leftovers safely.
+      See the files Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made them when a record shows it, and remove the leftovers safely.
     </p>
     <div class="actions">
       <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg">Download for macOS</a>
@@ -170,7 +170,7 @@
         <div><h3>Asks before it scans</h3>
           <p>Nothing on your disk is read until you <a href="permissions/home-folder-scan/">allow it</a>, and you choose what is counted.</p></div>
         <div><h3>Never guesses a link</h3>
-          <p>A file is tied to a session only by the session’s own record or by its ID in the file’s path, never by a matching time.</p></div>
+          <p>A file is tied to a session only by the session’s own record, its ID in the file’s path or a command that names the file, never by a matching time.</p></div>
         <div><h3>Quarantine before deletion</h3>
           <p>Everything can be put back first. Nothing is deleted without a list you confirmed and a wait.</p></div>
       </div>
@@ -196,7 +196,7 @@
         <div><h3>Show in Finder or File Explorer</h3>
           <p>A spread selection lists its folders, and you open the one you want.</p></div>
         <div><h3>A summary at hand</h3>
-          <p>What can be removed, how big each app is and what takes its space, in the Mac's menu bar or beside the Windows clock. Off until you turn it on.</p></div>
+          <p>What can be removed, what takes each app's space and how its leftovers changed over about a week and up to a month, in the Mac's menu bar or beside the Windows clock. Off until you turn it on.</p></div>
         <div><h3>From the app's icon</h3>
           <p>The Dock icon's menu, or the taskbar's on Windows, scans an app again and opens Wrapped, the Quarantine or Settings. A mark on the icon says when a new version is out.</p></div>
         <div><h3>A report you can keep</h3>
@@ -248,7 +248,7 @@
         <div><h3>Where it got stuck</h3>
           <p>Failed tool calls, stops, the words you added after a first try, and the tokens it took.</p></div>
         <div><h3>Prompts and their files</h3>
-          <p>In the Network tab: which files each prompt looked at and changed, and which later prompt came back to it. Open a prompt to see what the AI did for it, step by step: what it looked at, what it changed, when it ran tests, and the files it returned to.</p></div>
+          <p>In the Network tab: which files each prompt looked at and changed, and which later prompt came back to it. Open a prompt to see what the AI did for it, step by step: what it looked at, what it changed, when it ran tests, a build or a check, and the files it returned to.</p></div>
       </div>
       <p class="note">For Claude Code, Codex, Cursor, Gemini CLI and the other apps whose session records it recognises. For conversations an app keeps encoded, it shows when they were and what files they left. Prompts are read in memory when you open Wrapped or Network and shown only in the window; none of their text is stored. Claude Code deletes session records after 30 days unless you change <code>cleanupPeriodDays</code>; for older sessions Wrapped shows what its prompt history (<code>history.jsonl</code>) still holds, the prompts you typed and when, without tool calls, files or tokens.</p>
     </div>
@@ -399,12 +399,13 @@ What have you left on my disk?</pre>
         </div>
       </div>
       <p class="install-foot">The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest">release page</a> and in <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>. Prefer to build it yourself? <a href="https://github.com/yazicmert/Artifacts-Atlas#run-from-source">Run from source</a>.</p>
+      <p class="install-foot">Something wrong, or an idea? <strong>Help</strong> in the app makes a report from what you write and shows its full text. You read it, change it, and submit it on GitHub yourself, or copy it; the app sends nothing. You can also <a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">open an issue on GitHub</a> directly.</p>
     </div>
   </section>
 
   <section class="closing">
     <h2>See what your AI apps left behind.</h2>
-    <p>One scan, every file traced to the prompt that made it. Nothing leaves your computer.</p>
+    <p>One scan shows the files, and the prompt that made them when a record says so. Nothing leaves your computer.</p>
     <div class="actions">
       <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg">Download for macOS</a>
       <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe">Download for Windows</a>
@@ -419,7 +420,7 @@ What have you left on my disk?</pre>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
     <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="#wrapped">Wrapped</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
-    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="legal/privacy/">Privacy</a><a href="legal/terms/">Terms</a><a href="legal/notices/">Notices</a></nav>
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
