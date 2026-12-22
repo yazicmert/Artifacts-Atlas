@@ -164,7 +164,13 @@ jobs:
       - name: Run Native macOS Swift XCTest Suite
         env:
           ATLAS_PREVIEW_DIR: ${{ runner.temp }}/previews
-        run: swift test
+        # Errors and failed checks also stand on the run's page, not only in its log
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log" || {
+            grep -E "error:" "$RUNNER_TEMP/swift-test.log" | sort -u | head -15 | sed 's/^/::error::/'
+            exit 1
+          }
 
       - name: Upload Pictures of the Menu Bar Summary
         uses: actions/upload-artifact@v4

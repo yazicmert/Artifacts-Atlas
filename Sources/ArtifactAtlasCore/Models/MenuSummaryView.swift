@@ -419,12 +419,19 @@ public enum MenuSummaryPicture {
     }
 
     private static func shipped(_ name: String?) -> NSImage? {
-        guard let name, name.range(of: "^[a-z0-9]+$", options: .regularExpression) != nil,
-              let runtime = try? BundledRuntimeResolver() else { return nil }
-        let logos = runtime.cliScriptURL.deletingLastPathComponent().appendingPathComponent("ui/public/logos")
-        guard let image = NSImage(contentsOf: logos.appendingPathComponent("\(name).svg")) else { return nil }
-        image.isTemplate = true
-        return image
+        guard let name, name.range(of: "^[a-z0-9]+$", options: .regularExpression) != nil else { return nil }
+        let folders = [
+            Bundle.main.resourceURL?.appendingPathComponent("app/src/ui/public/logos"),
+            // Development, from the repository
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("src/ui/public/logos")
+        ]
+        for folder in folders.compactMap({ $0 }) {
+            if let image = NSImage(contentsOf: folder.appendingPathComponent("\(name).svg")) {
+                image.isTemplate = true
+                return image
+            }
+        }
+        return nil
     }
 }
 #endif

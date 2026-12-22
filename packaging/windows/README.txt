@@ -24,6 +24,13 @@ What it does
 Window
   The interface opens in a window of its own using Microsoft Edge (or Chrome), with a
   separate profile kept in the app's data folder. Closing the window quits Artifact Atlas.
+  Right-click its taskbar icon to scan an app again or open Wrapped, the Quarantine or
+  Settings.
+
+Summary beside the clock
+  Off until you turn it on in Settings > General. Click the icon to see what can be removed
+  and each app's size at your last scans. With it on, the icon stays when you close the
+  window; choose Quit there to quit.
 
 Updates
   The update button in the app replaces this copy in place, wherever it is, after checking

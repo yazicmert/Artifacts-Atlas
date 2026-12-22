@@ -1449,7 +1449,8 @@ function transitionToExplorerView() {
   document.getElementById('scanning-view').classList.add('hidden');
   document.getElementById('explorer-view').classList.remove('hidden', 'quarantine-only');
   document.getElementById('back-to-dropzone-btn').classList.remove('hidden');
-  if (uiState.tabAfterScan) uiState.switchTab(uiState.tabAfterScan);
+  // A scan shows what it found, also when the Quarantine was open before it
+  if (uiState.tabAfterScan || uiState.activeTab === 'quarantine') uiState.switchTab(uiState.tabAfterScan || 'graph');
 
   const state = uiState.activeState;
   const app = state.application;

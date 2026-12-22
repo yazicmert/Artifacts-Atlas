@@ -6,6 +6,9 @@ installed with the app.
 | File | What it is |
 | --- | --- |
 | `Launcher.cs` | `ArtifactAtlas.exe`, compiled by `scripts/package-windows.ps1` with the C# compiler that ships with Windows (keep it to C# 5). |
+| `Backend.cs` | The Node.js backend it starts, and the lines the two exchange (`src/ui/shell-bridge.js`). |
+| `Taskbar.cs` | The window's own place in the taskbar and the jump list. Never change `AppId`. |
+| `Tray.cs` | The summary beside the clock, drawn like the Mac's menu bar summary. |
 | `ArtifactAtlas.ico` | The program's icon. |
 | `ArtifactAtlas.iss` | The installer, built with Inno Setup 6 by `scripts/package-windows-installer.ps1`. |
 | `README.txt` | The user's readme. |
