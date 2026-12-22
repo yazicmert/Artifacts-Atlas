@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "site/**"
+      - "scripts/sitemap-dates.js"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -28,6 +29,12 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          # The whole history, for the dates in the sitemap
+          fetch-depth: 0
+
+      - name: Date the Pages in the Sitemap
+        run: node scripts/sitemap-dates.js
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

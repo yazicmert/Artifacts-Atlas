@@ -173,6 +173,7 @@
 - `site/` — Project site published to GitHub Pages (landing page, one page per permission, and Wrapped).
   - `site/wrapped/` — What Wrapped and Network show, on an invented home folder. The numbers and sentences in `example.js` are the app's own output for it; when the app's words or rules change, the page changes too. Invented projects and prompts only.
   - `site/download-hold.js`, `download-hold.css` — Press and hold (or press twice) before a download starts from the landing page. The links stay plain links to the release files, so they work without the script. It guards the page's buttons only: never write that it keeps bots out or makes a download verified. No fingerprinting, nothing sent; a doubtful press gets the link to the release page. `sessionStorage` holds that it was passed, as the privacy page says.
+  - Search: every page names one address, the site's own (the GitHub address only redirects to it), in its canonical link, `og:url`, structured data and `sitemap.xml`; a test checks it, that descriptions are at most 160 characters, and the icons. `scripts/sitemap-dates.js` dates the sitemap from Git when the site is published; never write a date by hand. Google takes the icon and the site's name from the root of a host only, not from a folder of it. No ratings or reviews in the structured data: there are none.
 - `tests/` — Portable Core automated test suite executed via `node --test`.
 
 ## 3. Build, Run & Test Commands
