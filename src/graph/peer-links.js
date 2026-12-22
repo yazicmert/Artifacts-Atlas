@@ -224,6 +224,9 @@ export function sharedProjects(state) {
   const leftOut = new Set(state.scan?.scope?.projectFoldersLeftOut || []);
   const seen = new Set();
   const rows = new Map();
+  // A project inside another has its own sessions: they are not the outer one's
+  const places = [...(state.workspaces || [])].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
+  const placeOf = (dir) => (dir ? places.find((w) => inside(dir, w.canonicalPath))?.id : null);
   for (const w of state.workspaces || []) {
     rows.set(w.id, {
       id: w.id,
@@ -235,7 +238,7 @@ export function sharedProjects(state) {
       several: part(),
       none: part(),
       sessions: (state.sessions || []).filter((s) => s.workspaceId === w.id).length,
-      peerSessions: Object.fromEntries(peers.map((p) => [p.key, p.sessions.filter((s) => s.folder && inside(s.folder, w.canonicalPath)).length]))
+      peerSessions: Object.fromEntries(peers.map((p) => [p.key, p.sessions.filter((s) => placeOf(s.folder) === w.id).length]))
     });
   }
   const add = (row, own, keys, inode, bytes, count = 1) => {

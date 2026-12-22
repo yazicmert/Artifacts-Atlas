@@ -372,8 +372,11 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
         ${note ? `<p class="net-meta net-scene-note">${escapeHtml(note)}</p>` : ''}`, !scene.files.length);
     });
     const most = files[0];
+    const told = new Set([...scenes.map((s) => s.app), ...undated.map((e) => net.prompts[e.prompt].app)]);
+    const absent = net.apps.filter((a, i) => !told.has(i)).map((a) => escapeHtml(a.name));
     const lead = [
       `${plural(count, 'file')} here ${count === 1 ? 'was' : 'were'} changed by more than one app.`,
+      absent.length ? `${absent.length === 1 ? `${absent[0]} did not change` : `Neither ${absent.join(' nor ')} changed`} ${count === 1 ? 'it' : 'any of them'}.` : '',
       passes ? `The work passed between them ${passes === 1 ? 'once' : passes === 2 ? 'twice' : `${passes} times`}${most.passes > 2 && files.length > 1 ? `, and ${fileLink(most.file)} the most, ${most.passes} times` : ''}.` : ''
     ].filter(Boolean).join(' ');
     const rows = allFiles ? files : files.slice(0, STORY_FILES);

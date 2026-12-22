@@ -1463,7 +1463,8 @@ export class ArtifactAtlasService {
         flow.likely = recognised.has(flow.sessionId);
       }
       const folders = (projectKey ? [workspaces.get(projectKey)] : networkProjects.map((p) => workspaces.get(p.id))).filter((w) => w?.canonicalPath);
-      const others = await this.peerNetworkFlows({ folders, withPrompts: peerPrompts, from, to, signal });
+      const ownFiles = new Set(wrapped.sessions.flatMap((s) => (s.links || []).filter((l) => l.kind === 'changed').map((l) => l.path)));
+      const others = await this.peerNetworkFlows({ folders, places: [...workspaces.values()].filter((w) => w.canonicalPath).sort((a, b) => b.canonicalPath.length - a.canonicalPath.length), ownFiles, withPrompts: peerPrompts, from, to, signal });
       wrapped.network = {
         ...buildPromptNetwork([...wrapped.sessions, ...others], {
           from,
@@ -1513,21 +1514,44 @@ export class ArtifactAtlasService {
    * (their keys, allowed by the user apart) an app's sessions are read like the scan's own, now
    * and in memory; else, and for a session whose prompts cannot be read, only when it wrote which
    * files is told, as kept with the scan. Nothing of it is added to the scan.
+   *
+   * A project can hold others (a session started in the home folder makes one of it). Work in an
+   * inner one is that project's: told in the outer one it would miss what the scanned app did
+   * there. So a file counts for the innermost project it is in (`places`: all of them, deepest
+   * first), or where the scanned app's own sessions shown here changed it too (`ownFiles`). In a
+   * folder that holds everything, only what sessions started in that very folder did counts.
    */
-  async peerNetworkFlows({ folders, withPrompts = [], from = null, to = null, signal = null }) {
+  async peerNetworkFlows({ folders, places = folders, ownFiles = new Set(), withPrompts = [], from = null, to = null, signal = null }) {
     const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
     const byDepth = [...folders].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
-    const projectOf = (p) => (p ? byDepth.find((w) => inside(p, w.canonicalPath)) || null : null);
+    const chosen = new Set(byDepth.map((w) => w.canonicalPath));
+    const holdsAll = (dir) => !this.isWalkableProjectFolder(dir) || isBroadUserFolder(dir, this.platformServices.homeDir);
+    const innermost = (p) => {
+      const place = p ? places.find((w) => inside(p, w.canonicalPath)) : null;
+      return place && chosen.has(place.canonicalPath) ? byDepth.find((w) => w.canonicalPath === place.canonicalPath) : null;
+    };
+    const projectOf = (p) => {
+      const w = innermost(p);
+      if (w && !holdsAll(w.canonicalPath)) return w;
+      return ownFiles.has(p) ? byDepth.find((f) => inside(p, f.canonicalPath)) || null : null;
+    };
+    const projectOfFolder = (dir) => {
+      const w = innermost(dir);
+      return w && (dir === w.canonicalPath || !holdsAll(w.canonicalPath)) ? w : null;
+    };
+    // Of a session started in one of these projects: all but its work in a project not shown
+    const elsewhere = (p) => !projectOf(p) && !innermost(p) && places.some((w) => inside(p, w.canonicalPath));
     const shown = (w) => (w ? { name: w.name, path: w.canonicalPath } : null);
     const flows = [];
     for (const peer of byDepth.length ? this.activeState.peers || [] : []) {
       const app = { key: peer.key, name: peer.name };
       const stretches = new Map();
+      const startedHere = new Set(peer.sessions.filter((s) => projectOfFolder(s.folder)).map((s) => s.id));
       for (const s of peer.stretches || []) {
-        const files = s.files.filter((f) => projectOf(f.path));
+        const files = s.files.filter((f) => projectOf(f.path) || (startedHere.has(s.sessionId) && innermost(f.path)));
         if (files.length) (stretches.get(s.sessionId) || stretches.set(s.sessionId, []).get(s.sessionId)).push({ ...s, files });
       }
-      const here = peer.sessions.filter((s) => stretches.has(s.id) || projectOf(s.folder));
+      const here = peer.sessions.filter((s) => stretches.has(s.id) || startedHere.has(s.id));
       const read = new Set();
       if (withPrompts.includes(peer.key)) {
         const spec = PEER_APPS.find((p) => p.key === peer.key);
@@ -1553,12 +1577,13 @@ export class ArtifactAtlasService {
         const byId = new Map(here.map((s) => [s.id, s]));
         for (const flow of wrapped.sessions) {
           const s = byId.get(flow.sessionId);
-          const project = projectOf(s.folder) || projectOf(flow.links.find((l) => projectOf(l.path))?.path);
+          const home = projectOfFolder(s.folder);
+          const project = home || projectOf(flow.links.find((l) => projectOf(l.path))?.path);
           if (!project) continue;
           read.add(s.id);
           // A session of another folder: only its prompts that touched these projects
-          const kept = projectOf(s.folder) ? null : new Set(flow.links.filter((l) => projectOf(l.path)).map((l) => l.turn));
-          flows.push({ ...flow, app, sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });
+          const kept = home ? null : new Set(flow.links.filter((l) => projectOf(l.path)).map((l) => l.turn));
+          flows.push({ ...flow, links: flow.links.filter((l) => !elsewhere(l.path)), app, sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });
         }
       }
       for (const s of here) {
@@ -1568,7 +1593,7 @@ export class ArtifactAtlasService {
           flows.push({
             app,
             sessionId: `${peer.key}:${s.id}:${flows.length}`,
-            project: shown(projectOf(s.folder) || projectOf(stretch.files[0].path)),
+            project: shown(projectOfFolder(s.folder) || projectOf(stretch.files[0].path)),
             unread: true,
             numbers: { startedAt: Date.parse(s.startedAt || '') || null },
             prompts: [{ time: stretch.time, text: null }],

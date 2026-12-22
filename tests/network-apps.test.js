@@ -236,3 +236,41 @@ test('Antigravity among the other apps: its transcripts only, likely, and never 
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('a project that holds another: work in the inner one is told there, never without the scanned app', async () => {
+  const { root, home, project } = madeHome();
+  // Claude Code was started in the home folder last, and wrote a file of its own there
+  const b = { sessionId: 'bbbbbbbb-1111-4111-8111-111111111111', cwd: home };
+  const at = (m) => new Date(T0 + m * MIN).toISOString();
+  const lines = (name) => [
+    { ...b, type: 'user', timestamp: at(300), origin: { kind: 'human' }, message: { role: 'user', content: 'Note it down' } },
+    { ...b, type: 'assistant', timestamp: at(301), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'h1', name: 'Write', input: { file_path: name, content: 'x' } }] } }
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n';
+  const record = path.join(home, '.claude', 'projects', 'home', `${b.sessionId}.jsonl`);
+  fs.mkdirSync(path.dirname(record), { recursive: true });
+  fs.writeFileSync(path.join(home, 'notes.md'), 'x');
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+  const stops = async (state, folder, peerPrompts) => {
+    const net = await service.promptNetwork({ projectKey: state.workspaces.find((w) => w.canonicalPath === folder).id, peerPrompts });
+    return [...new Set(projectStory(net).scenes.map((s) => net.apps[s.app].name))];
+  };
+  try {
+    for (const [name, inHome] of [
+      [path.join(home, 'notes.md'), []],
+      // A file its session here changed too is a meeting here as well
+      [path.join(project, 'cart.js'), ['Codex', 'Antigravity', 'Claude Code']]
+    ]) {
+      fs.writeFileSync(record, lines(name));
+      const state = await service.scanAndAnalyze({ bundlePath: 'atlas-known:claude', peerApps: ['codex', 'antigravity'] });
+      for (const prompts of [[], ['antigravity'], ['codex', 'antigravity']]) {
+        assert.deepEqual(await stops(state, home, prompts), inHome, `${path.basename(name)}, prompts of ${prompts}`);
+        assert.deepEqual(await stops(state, project, prompts), ['Claude Code', 'Codex', 'Antigravity']);
+      }
+      const rows = sharedProjects(state).projects;
+      assert.deepEqual(rows.filter((r) => r.path === home).map((r) => r.peerSessions), [], 'their sessions are the inner project’s');
+    }
+  } finally {
+    service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
