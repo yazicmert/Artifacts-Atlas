@@ -1545,6 +1545,9 @@ button {
   font-size: 13px;
   cursor: pointer;
 }
+.settings-check + .secondary-btn {
+  margin-top: 10px;
+}
 
 /* ---------- Map levels ---------- */
 

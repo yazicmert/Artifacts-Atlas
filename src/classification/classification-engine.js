@@ -371,15 +371,17 @@ export class ClassificationEngine {
     // Codex's thread database and prompt history, Claude Code's prompt history, Cursor's chat
     // databases and agent transcripts
     // Gemini CLI keeps saved chats and logs per project under ~/.gemini/tmp/<hash>/; Antigravity
-    // (the app, its 2.x IDE and its CLI: antigravity/, antigravity-ide/, antigravity-cli/) keeps
+    // (the app, its 2.x IDE and its CLI: antigravity/, antigravity-ide/, antigravity-cli/, and the antigravity-backup/ it leaves) keeps
     // each conversation under conversations/, the plans and notes its agent wrote for it under
     // brain/<id>/, and the user's notes on them under annotations/. None of it is made again.
     const isGeminiRecord =
       (lowerPath.includes('/.gemini/tmp/') && (lowerPath.includes('/chats/') || lowerName === 'logs.json' || lowerPath.includes('/checkpoints/'))) ||
-      /\/\.gemini\/antigravity(-ide|-cli)?\/(conversations|brain|annotations)\//.test(lowerPath);
+      /\/\.gemini\/antigravity(-ide|-cli|-backup)?\/(conversations|brain|annotations)\//.test(lowerPath);
     const isSessionStore =
       isGeminiRecord ||
-      (lowerPath.includes('/.codex/') && (/^state(_\d+)?\.sqlite(-wal|-shm)?$/.test(lowerName) || lowerName === 'history.jsonl')) ||
+      // ChatGPT Classic's copies of conversations, and drafts that exist nowhere else
+      /\/com\.openai\.chat\/(conversations|drafts)[^/]*\//.test(lowerPath) ||
+      (lowerPath.includes('/.codex/') && (/^(state|thread_history|turn_metadata)(_\d+)?\.sqlite(-wal|-shm)?$/.test(lowerName) || lowerName === 'history.jsonl' || lowerName === 'session_index.jsonl')) ||
       // Claude Code's prompt history: what is left of a session after its record was deleted
       /\/\.claude(-[^/]+)?\/history\.jsonl$/.test(lowerPath) ||
       // A background job's record: its state and the transcript it started from
@@ -389,7 +391,7 @@ export class ClassificationEngine {
         /^state\.vscdb(\.backup)?(-wal|-shm)?$/.test(lowerName));
 
     if (
-      (isSessionDir && (ext === '.jsonl' || lowerName === 'composerdata.json')) ||
+      (isSessionDir && (ext === '.jsonl' || lowerName.endsWith('.jsonl.zst') || lowerName === 'composerdata.json')) ||
       isSessionStore ||
       // A session's record, verified or only recognised by its shape, is never easy to remove
       artifact.evidence.some((e) => e.ruleId === 'provenance.verified.session_transcript' || e.ruleId === 'provenance.inferred.session_record')
@@ -423,6 +425,15 @@ export class ClassificationEngine {
         riskCategory: RiskCategory.HIGH,
         explanation: 'A plug-in or extension you installed in the app.',
         consequences: 'Removing it uninstalls part of a plug-in; you would have to install it again.'
+      };
+    }
+    // Images made in a Codex or ChatGPT chat stay here until the person moves them
+    if (lowerPath.includes('/.codex/generated_images/')) {
+      return {
+        artifactType: ArtifactType.USER_CONTENT,
+        riskCategory: RiskCategory.HIGH,
+        explanation: 'An image made for you in a chat. This may be its only copy.',
+        consequences: 'Removing it loses the image; the app does not make it again.'
       };
     }
     if (isAppHomeTopLevelFile(lowerPath)) {

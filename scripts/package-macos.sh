@@ -22,7 +22,7 @@ cd "$ROOT_DIR"
 APP_NAME="ArtifactAtlas"
 APP_DISPLAY_NAME="Artifact Atlas"
 BUNDLE_ID="com.artifactatlas.desktop"
-APP_VERSION="${APP_VERSION:-0.28.1}"
+APP_VERSION="${APP_VERSION:-0.29.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-200}"
 MIN_MACOS_VERSION="14.0"
 TARGET_ARCH="${TARGET_ARCH:-$(uname -m)}"
@@ -81,7 +81,7 @@ resolve_standalone_node() {
   fi
 
   # Otherwise download official standalone Node.js darwin tarball from nodejs.org
-  local node_ver="${BUNDLED_NODE_VERSION:-v22.14.0}"
+  local node_ver="${BUNDLED_NODE_VERSION:-v22.23.5}"
   local tarball="node-${node_ver}-darwin-${NODE_ARCH}.tar.gz"
   local url="https://nodejs.org/dist/${node_ver}/${tarball}"
   local tmp_dl

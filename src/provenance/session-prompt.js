@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { cursorUserQuery } from '../insights/cursor-records.js';
+import { codexUserText, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE } from './codex-rollout.js';
 
 /**
  * Reads the first prompt of a session straight from its transcript, for display only.
@@ -55,13 +56,11 @@ export function userTextOfRecord(record) {
   if (record.message && record.message.role === 'user' && record.type !== 'assistant') {
     return cleanPromptText(textOfContent(record.message.content));
   }
-  // Codex rollout: { type: 'response_item', payload: { type: 'message', role: 'user', content } }
+  // Codex rollout: { type: 'response_item', payload: { type: 'message', role: 'user', content } },
+  // without what Codex adds as a user message (AGENTS.md, the environment, a skill's body)
   const payload = record.payload;
-  if (payload && payload.type === 'message' && payload.role === 'user') {
-    return cleanPromptText(textOfContent(payload.content));
-  }
-  if (payload && payload.type === 'user_message' && typeof payload.message === 'string') {
-    return cleanPromptText(payload.message);
+  if (payload && ((payload.type === 'message' && payload.role === 'user') || payload.type === 'user_message')) {
+    return cleanPromptText(codexUserText(payload));
   }
   // Cursor's agent transcripts: { role: 'user', message: { content } }, the typed text in <user_query>
   if (record.role === 'user' && record.message && !record.message.role && !record.type) {
@@ -92,8 +91,19 @@ export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS, r
     return { available: false, reason: 'NO_PROMPT_IN_TRANSCRIPT' };
   }
   const sourcePath = session && session.sourcePath;
-  if (!sourcePath || !/\.jsonl$/i.test(sourcePath)) {
+  if (!sourcePath || !ROLLOUT_FILE.test(sourcePath)) {
     return { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
+  }
+  if (isCompressedRollout(sourcePath)) {
+    // A rollout Codex compressed: its start is unpacked in memory
+    const bytes = readRolloutBytes(sourcePath, { head: MAX_BYTES });
+    if (!bytes) return { available: false, reason: 'TRANSCRIPT_NOT_READABLE' };
+    let at = 0;
+    return findFirstPrompt(null, String(session.externalSessionId || ''), maxChars, (chunk) => {
+      const n = bytes.copy(chunk, 0, at, Math.min(bytes.length, at + chunk.length));
+      at += n;
+      return n;
+    });
   }
   let fd;
   try {
@@ -119,12 +129,12 @@ export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS, r
  * Reads the transcript line by line in small pieces and stops at the first prompt, so a
  * level that shows many sessions reads only the start of each file.
  */
-function findFirstPrompt(fd, wantedId, maxChars) {
+function findFirstPrompt(fd, wantedId, maxChars, next = null) {
   const chunk = Buffer.alloc(CHUNK_BYTES);
   let position = 0;
   let pending = Buffer.alloc(0);
   while (position < MAX_BYTES) {
-    const read = fs.readSync(fd, chunk, 0, Math.min(CHUNK_BYTES, MAX_BYTES - position), position);
+    const read = next ? next(chunk) : fs.readSync(fd, chunk, 0, Math.min(CHUNK_BYTES, MAX_BYTES - position), position);
     const atEnd = read === 0;
     position += read;
     pending = atEnd ? pending : Buffer.concat([pending, chunk.subarray(0, read)]);

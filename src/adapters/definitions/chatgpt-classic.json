@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "chatgpt-classic",
+  "name": "ChatGPT Classic",
+  "apps": ["chatgpt"],
+  "checked": false,
+  "note": "ChatGPT Classic for Mac keeps a copy of each conversation, reportedly encrypted since 2024, in conversations-<version>-<account> folders of its data folder. Atlas never opens them: one file is one session, with the file's dates, which are when this Mac last saved it. The newer ChatGPT app is read like Codex. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": "Library/Application Support/com.openai.chat",
+      "dirName": "^conversations-(v[0-9]{1,3}-)?[0-9A-Fa-f-]{36}$",
+      "fileName": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}\\.(data|json)$",
+      "maxDepth": 1,
+      "container": "opaque",
+      "session": { "id": ["$fileStem"] }
+    }
+  ]
+}

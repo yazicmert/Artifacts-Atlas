@@ -85,7 +85,7 @@ jobs:
     name: Test, Build & Verify ArtifactAtlas for Windows (.zip & Setup.exe)
     runs-on: windows-latest
     env:
-      APP_VERSION: "0.28.1"
+      APP_VERSION: "0.29.0"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -140,7 +140,7 @@ jobs:
     runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     env:
       TARGET_ARCH: ${{ inputs.target_arch || 'arm64' }}
-      APP_VERSION: "0.28.1"
+      APP_VERSION: "0.29.0"
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Checkout Repository
@@ -149,7 +149,7 @@ jobs:
       - name: Setup Standalone Node.js Runtime (v22 LTS with node:sqlite)
         uses: actions/setup-node@v4
         with:
-          node-version: "22.14.0"
+          node-version: "22.23.5"
 
       - name: Inspect macOS Toolchain Versions
         run: |

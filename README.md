@@ -44,7 +44,7 @@ AI coding tools leave far more on disk than the code you asked for: installs, ca
 
 |  |  |
 |---|---|
-| **Every file, traced to its prompt** | Claude Code, Codex and Cursor files are linked to the session and the tool call that wrote them, including each Claude Code session's working files in the temp folder. Gemini CLI, Cline, OpenCode and other apps whose records it recognises show their sessions and prompts. Antigravity's conversations are counted without being opened. Any other app is found by its own data folders, and you can describe where it keeps its session records. |
+| **Every file, traced to its prompt** | Claude Code, Codex and Cursor files are linked to the session and the tool call that wrote them, including each Claude Code session's working files in the temp folder. Antigravity, Gemini CLI, Cline, OpenCode and other apps whose records it recognises show their sessions and prompts. Conversations an app keeps encoded, such as ChatGPT Classic's, are counted without being opened. Any other app is found by its own data folders, and you can describe where it keeps its session records. |
 | **What each prompt cost** | Each session shows what it left behind beyond the work it delivered, in files and bytes. |
 | **A risk for every file** | Safe to remove, review first, high risk or protected, judged by where a file lives and how it is used. Never by its extension alone. Review-first files are grouped by folder, so you decide a folder at a time. |
 | **Cleanup you can undo** | Files go to a Quarantine first and can be put back. The app suggests the folders it has left untouched, and you clear the ones you tick in one step: they are deleted after 7 days unless their app makes them again. |

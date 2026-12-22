@@ -14,6 +14,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const MAX_LOG_BYTES = 64 * 1024 * 1024;
@@ -371,6 +372,133 @@ function readGooseJsonl(file, { withText, toolCall }) {
   return out;
 }
 
+/* ---------- Antigravity's transcripts (brain/<id>/.system_generated/logs) ---------- */
+
+const ANTIGRAVITY_TOOLS = {
+  tools: {
+    write: ['write_to_file', 'write_file'],
+    edit: ['replace_file_content', 'multi_replace_file_content', 'edit_file'],
+    read: ['view_file', 'read_file', 'view_file_outline'],
+    shell: ['run_command']
+  },
+  args: { path: ['TargetFile', 'AbsolutePath', 'Path', 'FilePath', 'path'], content: ['CodeContent', 'ReplacementContent', 'Content', 'content'], command: ['CommandLine', 'command'], workdir: ['Cwd', 'cwd'] }
+};
+
+/** Steps that are neither a tool's result nor the person's: the app's own notes between them. */
+const ANTIGRAVITY_NOT_RESULTS = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHECKPOINT', 'SYSTEM_MESSAGE', 'ERROR_MESSAGE', 'EPHEMERAL_MESSAGE', 'CONVERSATION_HISTORY', 'KNOWLEDGE_ARTIFACTS']);
+
+/** A string argument some versions write as JSON inside the string (`"\"/a/b\""`), decoded once. */
+function unquoted(v) {
+  if (typeof v !== 'string' || v.length < 2 || v[0] !== '"' || v[v.length - 1] !== '"') return v;
+  const inner = parseJson(v);
+  return typeof inner === 'string' ? inner : v;
+}
+
+/** Only the arguments that are kept (a path, the text a write carries, a command, its folder). */
+function antigravityArgs(raw) {
+  const a = parseJson(raw);
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return {};
+  const out = {};
+  for (const names of Object.values(ANTIGRAVITY_TOOLS.args)) {
+    for (const k of names) if (Object.hasOwn(a, k) && typeof a[k] === 'string') out[k] = unquoted(a[k]);
+  }
+  for (const k of ANTIGRAVITY_TOOLS.args.path) {
+    if (typeof out[k] !== 'string' || !out[k].startsWith('file://')) continue;
+    try {
+      out[k] = fileURLToPath(out[k]);
+    } catch {
+      delete out[k];
+    }
+  }
+  // Several replacements in one call: the text they write, together
+  const chunks = parseJson(a.ReplacementChunks);
+  if (out.ReplacementContent === undefined && Array.isArray(chunks)) {
+    out.ReplacementContent = chunks.map((c) => (c && typeof c === 'object' ? unquoted(c.ReplacementContent) : null)).filter((t) => typeof t === 'string').join('\n');
+  }
+  return out;
+}
+
+/**
+ * What the person typed in a USER_INPUT step: only what `<USER_REQUEST>` holds. The details the
+ * app adds around it (open files, settings) are never taken: a step with tags of the app's but
+ * no request gives nothing. The short transcript may cut the closing tag off.
+ */
+function antigravityRequest(content) {
+  if (typeof content !== 'string') return '';
+  const found = [...content.matchAll(/<USER_REQUEST>([\s\S]*?)(?:<\/USER_REQUEST>|(?=<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>)|$)/g)].map((m) => m[1].trim()).filter(Boolean);
+  if (found.length) return found.join('\n');
+  return /<\/?[A-Z][A-Z_]{3,}>/.test(content) ? '' : content.trim();
+}
+
+/** The conversation's ID: the folder that holds `.system_generated/logs/`, when it is one. */
+function antigravityConversationId(file) {
+  const id = path.basename(path.dirname(path.dirname(path.dirname(file))));
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null;
+}
+
+/**
+ * Antigravity's own transcript of a conversation, `transcript_full.jsonl` or the shorter
+ * `transcript.jsonl`: a step a line, `{ step_index, source, type, status, created_at, content,
+ * tool_calls }`. Taken: the person's request of a USER_INPUT step, the names and kept arguments
+ * of a PLANNER_RESPONSE's tool calls, its model, times, and whether a result step says ERROR.
+ * Never the AI's text, its thinking or a result's content. Written from its documentation and
+ * public descriptions; a field that is not there gives nothing. Steps may be written out of order
+ * or again: the last line of a step counts.
+ */
+function readAntigravityTranscript(file, { withText, toolCall }) {
+  const sid = antigravityConversationId(file);
+  if (!sid) return [];
+  const steps = new Map();
+  const folders = new Map();
+  let at = 0;
+  for (const s of jsonLinesOf(file)) {
+    at += 1;
+    if (typeof s.type !== 'string') continue;
+    const index = Number.isInteger(s.step_index) ? s.step_index : null;
+    const step = { order: index ?? at, at, type: s.type, time: isoTime(s.created_at), error: s.status === 'ERROR' };
+    if (s.type === 'USER_INPUT') {
+      // The person's own input; anything another source put there is the app's
+      if (s.source !== undefined && !/^USER/.test(String(s.source))) continue;
+      const text = antigravityRequest(s.content);
+      step.text = withText ? text : text ? '-' : '';
+    } else if (s.type === 'PLANNER_RESPONSE') {
+      step.model = typeof s.model === 'string' ? s.model : null;
+      step.calls = (Array.isArray(s.tool_calls) ? s.tool_calls : [])
+        .filter((c) => c && typeof c === 'object' && typeof c.name === 'string')
+        .map((c) => ({ name: c.name, args: antigravityArgs(c.args) }));
+      for (const c of step.calls) {
+        const dir = c.args.Cwd || c.args.cwd;
+        if (dir && path.isAbsolute(dir)) folders.set(dir, (folders.get(dir) || 0) + 1);
+      }
+    }
+    steps.set(index === null ? `line:${at}` : index, step);
+  }
+  const ordered = [...steps.values()].sort((a, b) => a.order - b.order || a.at - b.at);
+  // The folder most of its commands ran in
+  const cwd = [...folders].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  const out = [];
+  ordered.forEach((step, i) => {
+    let r = null;
+    if (step.type === 'USER_INPUT') r = userRecord(sid, step.time, cwd, step.text);
+    else if (step.type === 'PLANNER_RESPONSE') {
+      const results = [];
+      for (let k = i + 1; k < ordered.length && !['USER_INPUT', 'PLANNER_RESPONSE'].includes(ordered[k].type); k += 1) {
+        if (!ANTIGRAVITY_NOT_RESULTS.has(ordered[k].type)) results.push(ordered[k]);
+      }
+      // Results name no call: they are matched in order, only when there is one for each
+      const matched = results.length === step.calls.length;
+      r = assistantRecord(sid, step.time, cwd, {
+        calls: step.calls.map((c, n) => ({ ...c, failed: matched && results[n].error })),
+        model: step.model,
+        toolCall,
+        tools: ANTIGRAVITY_TOOLS
+      });
+    }
+    if (r) out.push(r);
+  });
+  return out;
+}
+
 /* ---------- VS Code's chat (GitHub Copilot Chat), .json and the .jsonl change log ---------- */
 
 const VSCODE_CHAT_TOOLS = {
@@ -541,5 +669,7 @@ export const RECORD_READERS = Object.freeze({
   'opencode-db': Object.freeze({ many: true, read: readOpencode }),
   'goose-db': Object.freeze({ many: true, read: readGooseDb }),
   'goose-jsonl': Object.freeze({ many: false, read: readGooseJsonl }),
-  'vscode-chat': Object.freeze({ many: false, read: readVscodeChat })
+  'vscode-chat': Object.freeze({ many: false, read: readVscodeChat }),
+  // The app, its IDE and its CLI may each hold a copy: the one changed last is read
+  'antigravity-transcript': Object.freeze({ many: false, newestFirst: true, read: readAntigravityTranscript })
 });

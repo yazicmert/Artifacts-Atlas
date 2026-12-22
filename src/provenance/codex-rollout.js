@@ -1,0 +1,165 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as zlib from 'node:zlib';
+
+/**
+ * What Codex's session files (rollouts) hold beyond plain lines: Codex in the terminal, and the
+ * ChatGPT desktop app, which runs it. Checked against files Codex 0.179 wrote.
+ *
+ * - An older rollout may be compressed where it is (`rollout-….jsonl.zst`).
+ * - A `user` message is not always the person's: Codex adds AGENTS.md, the environment and the
+ *   body of a chosen skill as user messages. The person's text is told apart here, once, for
+ *   every reader (the first prompt and Wrapped).
+ * - Newer models call their tools from a script (one `exec` call). What the script really did is
+ *   recorded beside it, as `item_completed` events: a `CommandExecution`, or a `FileChange` with
+ *   the full path of every file. A command's output and the AI's text in these are never read.
+ */
+
+/** A rollout's name, plain or compressed. */
+export const ROLLOUT_FILE = /\.jsonl(\.zst)?$/i;
+const COMPRESSED = /\.zst$/i;
+/** A compressed rollout is unpacked in memory only, up to this size. */
+const MAX_UNPACKED_BYTES = 512 * 1024 * 1024;
+
+export const isCompressedRollout = (p) => COMPRESSED.test(String(p || ''));
+export const rolloutStem = (p) => path.basename(String(p)).replace(ROLLOUT_FILE, '');
+
+/**
+ * A rollout's bytes, or null when it cannot be read (not a regular file, damaged, too large, or
+ * a runtime without Zstandard). `head` reads only the start: that many bytes of the file.
+ */
+export function readRolloutBytes(file, { head = null } = {}) {
+  let fd;
+  try {
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!st || !st.isFile()) return null;
+    let bytes;
+    if (head !== null && head < st.size) {
+      fd = fs.openSync(file, 'r');
+      bytes = Buffer.alloc(head);
+      bytes = bytes.subarray(0, fs.readSync(fd, bytes, 0, head, 0));
+    } else bytes = fs.readFileSync(file);
+    if (!isCompressedRollout(file)) return bytes;
+    if (typeof zlib.zstdDecompressSync !== 'function') return null;
+    // A start of the file is unpacked as far as it goes
+    const options = head === null ? {} : { finishFlush: zlib.constants.ZSTD_e_flush };
+    return zlib.zstdDecompressSync(bytes, { ...options, maxOutputLength: MAX_UNPACKED_BYTES });
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/* ------------------------------------------------------------- the person's text */
+
+/** Blocks Codex writes as a user message of their own; none is the person's words. */
+const ADDED_TAGS = ['environment_context', 'user_instructions', 'skill', 'user_shell_command', 'turn_aborted', 'subagent_notification', 'content_filter_guidance'];
+const ADDED_PART = new RegExp(`^\\s*<(${ADDED_TAGS.join('|')})>[\\s\\S]*</\\1>\\s*$`);
+const AGENTS_PART = /^\s*# AGENTS\.md instructions\b[\s\S]*<\/INSTRUCTIONS>\s*$/;
+/** The app puts open files and tabs before the person's words, which follow this heading. */
+const REQUEST_HEADING = /^## My request for Codex:[ \t]*$/m;
+
+const isAddedPart = (text) => ADDED_PART.test(text) || AGENTS_PART.test(text);
+
+function partsOf(payload) {
+  const content = payload?.content;
+  if (typeof content === 'string') return [content];
+  if (!Array.isArray(content)) return [];
+  return content.map((p) => (p && (p.type === 'text' || p.type === 'input_text') && typeof p.text === 'string' ? p.text : ''));
+}
+
+/** The person's text in a Codex message (`response_item` or `user_message`), or ''. */
+export function codexUserText(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  let parts;
+  if (payload.type === 'user_message') parts = typeof payload.message === 'string' ? [payload.message] : [];
+  else if (payload.type === 'message' && payload.role === 'user') {
+    parts = partsOf(payload);
+    // Newer versions say where each part came from (`user.text`, `agents_md.instructions`, …)
+    const kinds = payload.internal_chat_message_metadata_passthrough?.content_item_kinds;
+    if (Array.isArray(kinds) && kinds.length === parts.length && kinds.some((k) => typeof k === 'string' && k !== 'unknown')) {
+      parts = parts.filter((_, i) => kinds[i] === 'unknown' || String(kinds[i]).startsWith('user.'));
+    }
+  } else return '';
+  const text = parts.filter((p) => p && !isAddedPart(p)).join('\n');
+  const heading = /^\s*# (Context from my IDE setup|Files mentioned by the user)/.test(text) ? REQUEST_HEADING.exec(text) : null;
+  return (heading ? text.slice(heading.index + heading[0].length) : text).trim();
+}
+
+/** The skill Codex put in the chat because the person chose it: its name and path, never its body. */
+export function codexChosenSkill(payload) {
+  if (payload?.type !== 'message' || payload.role !== 'user') return null;
+  for (const part of partsOf(payload)) {
+    const m = /^\s*<skill>\s*<name>([^<\n]{1,120})<\/name>\s*<path>([^<\n]{1,1000})<\/path>/.exec(part);
+    if (m) return { name: m[1].trim(), path: m[2].trim() };
+  }
+  return null;
+}
+
+/** Whether the person stopped the reply here. */
+export function isCodexInterruption(payload) {
+  if (payload?.type === 'turn_aborted') return payload.reason === undefined || payload.reason === 'interrupted';
+  return payload?.type === 'message' && payload.role === 'user' && partsOf(payload).some((p) => /^\s*<turn_aborted>/.test(p));
+}
+
+/** A rollout of an agent another session started: its "user" messages are that session's. */
+export function isCodexSubagentMeta(payload) {
+  return Boolean(payload && (payload.thread_source === 'subagent' || (payload.source && typeof payload.source === 'object' && payload.source.subagent)));
+}
+
+/* ------------------------------------------------------------- what a tool did */
+
+/** A `file://` address or a path, as a path; a Linux one stays a Linux one on Windows. */
+function pathOf(value) {
+  if (typeof value !== 'string' || !value) return null;
+  if (!value.startsWith('file://')) return value;
+  try {
+    const p = decodeURIComponent(new URL(value).pathname);
+    return /^\/[A-Za-z]:/.test(p) ? p.slice(1).replace(/\//g, '\\') : p;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What an `item_completed` event says a tool did, or null:
+ *   { kind: 'command', id, command, workdir, failed }
+ *   { kind: 'files', id, failed, changes: [{ path, type: 'add'|'update'|'delete', movedTo, text }] }
+ * `text` is the content or diff the change carries, for counting lines only.
+ */
+export function codexCompletedItem(payload) {
+  const item = payload?.type === 'item_completed' && payload.item && typeof payload.item === 'object' ? payload.item : null;
+  if (!item) return null;
+  const id = typeof item.id === 'string' ? item.id : null;
+  const failed = typeof item.status === 'string' && item.status !== 'completed' && item.status !== 'in_progress';
+  if (item.type === 'CommandExecution') {
+    return { kind: 'command', id, command: item.command, workdir: pathOf(item.cwd), failed };
+  }
+  if (item.type === 'FileChange' && item.changes && typeof item.changes === 'object') {
+    const changes = [];
+    for (const [key, change] of Object.entries(item.changes)) {
+      const p = pathOf(key);
+      if (!p || !change || !['add', 'update', 'delete'].includes(change.type)) continue;
+      changes.push({
+        path: p,
+        type: change.type,
+        movedTo: pathOf(change.move_path),
+        text: typeof change.content === 'string' ? change.content : typeof change.unified_diff === 'string' ? change.unified_diff : ''
+      });
+    }
+    return changes.length ? { kind: 'files', id, failed, changes } : null;
+  }
+  return null;
+}
+
+/** A completed change written as the patch it was, so its lines are counted like any other's. */
+export function patchOfChanges(changes) {
+  const out = ['*** Begin Patch'];
+  for (const c of changes) {
+    out.push(`*** ${c.type === 'add' ? 'Add' : c.type === 'delete' ? 'Delete' : 'Update'} File: ${c.movedTo || c.path}`);
+    if (c.type === 'add') for (const line of c.text.replace(/\n$/, '').split('\n')) out.push(`+${line}`);
+    else if (c.type === 'update') for (const line of c.text.split('\n')) if (line.startsWith('+') && !line.startsWith('+++ ')) out.push(line);
+  }
+  return [...out, '*** End Patch'].join('\n');
+}

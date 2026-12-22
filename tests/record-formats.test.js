@@ -288,7 +288,7 @@ test("The user's own definitions: read from Atlas's data folder, replace a shipp
     const byId = (id) => list.definitions.find((d) => d.id === id);
     // Every shipped definition is listed as shipped
     assert.ok(list.definitions.length >= 2 && list.definitions.every((d) => d.source === 'builtin'));
-    assert.deepEqual(byId('antigravity').records.map((r) => r.container), ['opaque', 'opaque', 'opaque']);
+    assert.deepEqual(byId('antigravity').records.map((r) => r.container), ['reader', 'reader', 'opaque', 'opaque', 'opaque', 'opaque']);
     assert.deepEqual(byId('gemini-cli').records, [{ folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'jsonl' }, { folder: '~/.gemini/tmp', folders: ['~/.gemini/tmp'], container: 'json' }]);
 
     // The folder is made on first use, with the format's description
@@ -428,9 +428,9 @@ test('Antigravity: each conversation file is a session, never opened; its folder
     const sessions = state.sessions.slice().sort((a, b) => a.startedAt.localeCompare(b.startedAt));
     assert.deepEqual(sessions.map((s) => s.externalSessionId), [A, B, C]);
     const [a, b, c] = sessions;
-    assert.deepEqual(a.recordSource, { kind: 'definition', definitionId: 'antigravity', record: 0, checked: false, user: false });
-    assert.equal(b.recordSource.record, 1);
-    assert.equal(c.recordSource.record, 2);
+    assert.deepEqual(a.recordSource, { kind: 'definition', definitionId: 'antigravity', record: 2, checked: false, user: false });
+    assert.equal(b.recordSource.record, 3);
+    assert.equal(c.recordSource.record, 4);
     // The copy of A in the IDE's folder is the same conversation: its dates widen A's
     assert.equal(a.sourcePath, fs.realpathSync(g('antigravity', 'conversations', `${A}.pb`)));
     assert.equal(a.endedAt, at(30));
@@ -460,6 +460,7 @@ test('Antigravity: each conversation file is a session, never opened; its folder
     assert.equal(w.sessions.length, 0);
     const act = w.activity;
     assert.equal(act.sessionCount, 3);
+    assert.equal(act.encodedOnly, 3);
     assert.equal(act.activeDays, 1);
     assert.equal(act.longestStreak.days, 1);
     assert.equal(act.weekdays.reduce((n, v) => n + v, 0), 3);
@@ -470,6 +471,108 @@ test('Antigravity: each conversation file is a session, never opened; its folder
     // A period without them has none; a project filter has none (they have no project)
     assert.equal((await service.wrappedView({ from: Date.parse(at(60)), to: Date.parse(at(90)) })).activity, null);
     assert.equal((await service.wrappedView({ projectPath: path.join(root, 'elsewhere') })).activity, null);
+  } finally {
+    service.close?.();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity: a conversation with a transcript gives its prompts, tools, skills and folder; the AI text is never taken', async () => {
+  const root = tmp('atlas-antigravity-transcript-');
+  const home = path.join(root, 'home');
+  const bundle = path.join(root, 'Applications', 'Antigravity.app');
+  fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(bundle, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>Antigravity</string><key>CFBundleIdentifier</key><string>com.google.antigravity</string></dict></plist>'
+  );
+  const A = '5f0c2a9e-1111-2222-3333-444455556666';
+  const B = '7a1d3c5e-aaaa-bbbb-cccc-ddddeeeeffff';
+  const g = (...p) => path.join(home, '.gemini', ...p);
+  const project = path.join(root, 'work', 'shop');
+  const write = (file, body, minutes = 0) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+    const t = new Date(Date.parse(at(minutes)));
+    fs.utimesSync(file, t, t);
+  };
+  const logs = (folder, id, name) => g(folder, 'brain', id, '.system_generated', 'logs', name);
+  const q = (v) => JSON.stringify(v);
+  const steps = [
+    { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at(1), content: '<USER_REQUEST>\nadd a cart page\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nSECRET_METADATA open files\n</ADDITIONAL_METADATA>' },
+    { step_index: 1, source: 'SYSTEM', type: 'CONVERSATION_HISTORY', status: 'DONE', created_at: at(1), content: 'SECRET_HISTORY' },
+    // Written out of order: the steps are read by their index
+    { step_index: 3, source: 'MODEL', type: 'RUN_COMMAND', status: 'ERROR', created_at: at(3), content: 'SECRET_OUTPUT' },
+    {
+      step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at(2), content: 'SECRET_REPLY', thinking: 'SECRET_THINKING', model: 'gemini-test',
+      // Some versions write each string argument as JSON inside the string
+      tool_calls: [{ name: 'run_command', args: { CommandLine: q('npm test --secret=SECRET_COMMAND'), Cwd: q(project) } }]
+    },
+    {
+      step_index: 4, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at(4), content: 'SECRET_REPLY',
+      tool_calls: [
+        { name: 'view_file', args: { AbsolutePath: g('config', 'skills', 'cart-style', 'SKILL.md') } },
+        { name: 'write_to_file', args: { TargetFile: path.join(project, 'cart.ts'), CodeContent: 'const a = 1;\nconst b = 2;\n', Description: 'SECRET_ARGUMENT' } },
+        { name: 'multi_replace_file_content', args: { TargetFile: path.join(project, 'cart.ts'), ReplacementChunks: [{ ReplacementContent: 'x' }, { ReplacementContent: 'y' }] } }
+      ]
+    },
+    { step_index: 5, source: 'SYSTEM', type: 'USER_INPUT', status: 'DONE', created_at: at(5), content: 'SECRET_NOT_TYPED' },
+    { step_index: 6, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at(6), content: '<USER_REQUEST>that is wrong, fix the total</USER_REQUEST>' }
+  ];
+  const body = steps.map((s) => JSON.stringify(s)).join('\n');
+  write(logs('antigravity', A, 'transcript_full.jsonl'), body, 7);
+  // The short one, and an older copy in the backup folder: the same conversation, read once
+  write(logs('antigravity', A, 'transcript.jsonl'), body, 7);
+  write(logs('antigravity-backup', A, 'transcript_full.jsonl'), JSON.stringify(steps[0]), 3);
+  write(g('antigravity', 'conversations', `${A}.pb`), 'SECRET_CONVERSATION_BYTES', 900);
+  write(g('antigravity-backup', 'conversations', `${A}.pb`), 'SECRET_CONVERSATION_BYTES', 900);
+  // One without a transcript, and a folder that is not a conversation's
+  write(g('antigravity', 'conversations', `${B}.pb`), 'SECRET_CONVERSATION_BYTES', 40);
+  write(logs('antigravity', 'not-an-id', 'transcript.jsonl'), body, 7);
+  write(g('config', 'skills', 'cart-style', 'SKILL.md'), '---\nname: cart-style\n---\n');
+  write(g('config', 'skills', 'never-used', 'SKILL.md'), '---\nname: never-used\n---\n');
+  write(path.join(project, 'cart.ts'), 'const a = 1;\n', 5);
+
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin' });
+  try {
+    const state = await service.scanAndAnalyze({ bundlePath: bundle });
+    assert.deepEqual(state.sessions.map((s) => s.externalSessionId).sort(), [A, B]);
+    const a = state.sessions.find((s) => s.externalSessionId === A);
+    assert.equal(a.sourcePath, fs.realpathSync(logs('antigravity', A, 'transcript_full.jsonl')));
+    // Its own times, not the dates of the encoded file beside it
+    assert.deepEqual([a.startedAt, a.endedAt], [at(1), at(6)]);
+    assert.equal(a.recordFolder, path.resolve(project));
+    // Likely, never verified; the folder it names is not a project folder and is not read
+    assert.deepEqual(state.workspaces, []);
+    assert.ok(state.operations.length > 0 && state.operations.every((o) => o.confidence === 'INFERRED' && !['WRITE', 'EDIT'].includes(o.operationType)));
+    assert.ok(!state.artifacts.some((x) => x.canonicalPath.includes('cart.ts')));
+    assert.ok(!JSON.stringify(state).includes('SECRET_') && !JSON.stringify(state).includes('add a cart page'));
+    for (const folder of ['antigravity', 'antigravity-backup']) {
+      for (const file of [g(folder, 'conversations', `${A}.pb`), logs(folder, A, 'transcript_full.jsonl')]) {
+        const x = state.artifacts.find((y) => y.canonicalPath === fs.realpathSync(file));
+        assert.deepEqual([x.artifactType, x.cleanupClassification, x.sessionIds], ['SESSION_HISTORY', 'HIGH', [a.id]], file);
+      }
+    }
+
+    assert.equal(service.readPromptOf(a).text, 'add a cart page');
+    const w = await service.wrappedView();
+    assert.ok(!JSON.stringify(w).includes('SECRET_'));
+    assert.equal(w.sessions.length, 1);
+    const n = w.sessions[0].numbers;
+    assert.equal(n.promptCount, 2);
+    assert.equal(n.corrections, 1);
+    assert.equal(n.toolErrors, 1);
+    assert.equal(n.filesWritten, 1);
+    assert.deepEqual(w.numbers.skills.map((s) => [s.name, s.calls]), [['cart-style', 1]]);
+    const own = w.skillSources.find((s) => s.id === 'own');
+    assert.deepEqual([own.skills, own.calls, own.unusedNames], [2, 1, ['never-used']]);
+    // Both conversations are in the activity; one has no prompt to read
+    assert.deepEqual([w.activity.sessionCount, w.activity.encodedOnly], [2, 1]);
+    // The folder its commands ran in is its project here, chosen by a key and not a path
+    assert.deepEqual(w.projects.map((p) => p.name), ['shop']);
+    assert.match(w.projects[0].id, /^record:[0-9a-f]{12}$/);
+    assert.equal((await service.wrappedView({ projectKey: w.projects[0].id })).sessions.length, 1);
+    assert.equal((await service.wrappedView({ projectKey: 'record:000000000000' })).sessions.length, 0);
   } finally {
     service.close?.();
     fs.rmSync(root, { recursive: true, force: true });
@@ -493,8 +596,8 @@ test('Antigravity is listed by its own name, and an opaque record is refused any
     return () => validateDefinition(copy);
   };
   assert.doesNotThrow(bad(() => {}));
-  assert.throws(bad((d) => (d.records[0].session.id = ['sessionId'])), /opaque/);
-  assert.throws(bad((d) => (d.records[0].session.time = ['startTime'])), /unknown key/);
-  assert.throws(bad((d) => (d.records[0].message = { role: ['type'], user: ['user'], assistant: ['model'] })), /opaque/);
-  assert.throws(bad((d) => (d.records[0].container = 'protobuf')), /container/);
+  assert.throws(bad((d) => (d.records[2].session.id = ['sessionId'])), /opaque/);
+  assert.throws(bad((d) => (d.records[2].session.time = ['startTime'])), /unknown key/);
+  assert.throws(bad((d) => (d.records[2].message = { role: ['type'], user: ['user'], assistant: ['model'] })), /opaque/);
+  assert.throws(bad((d) => (d.records[2].container = 'protobuf')), /container/);
 });
