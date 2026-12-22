@@ -4146,7 +4146,7 @@ function vizTableHtml(headers, rows, summary = 'Show as a table', { logos = null
   const body = rows
     .map((r, ri) => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${i === 0 && logos ? brandLogo(logos[ri]) : ''}${escapeHtml(String(c))}</td>`).join('')}</tr>`)
     .join('');
-  return `<details class="viz-table"><summary>${escapeHtml(summary)}</summary><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></details>`;
+  return `<details class="viz-table"><summary>${escapeHtml(summary)}</summary><div class="viz-table-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></details>`;
 }
 
 function wrappedLanguagesHtml(w) {
