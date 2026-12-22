@@ -1528,7 +1528,7 @@ export function createAtlasServer(options = {}) {
       }
 
       // Scan scope: what a scan may count beyond the application's own folders. Asked before
-      // the first real scan and changeable in the Permissions window at any time.
+      // the first real scan and changeable under Settings → Permissions at any time.
       if (url.pathname === '/api/permissions/scan-scope' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const key = SCAN_SCOPE_PERMISSIONS[body.id];

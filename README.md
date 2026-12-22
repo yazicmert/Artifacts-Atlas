@@ -60,7 +60,7 @@ Artifact Atlas runs on your computer and reads nothing until you allow it. It ne
 
 ## Report a problem
 
-**Help**, at the top right of the app, makes a report from what you write. It adds only the version, the system and whether the sample is shown, and you can change or remove any of it. **Open on GitHub** fills in a new issue in your own browser, where you read it once more and submit it; **Copy Report** gives you the text. The app sends nothing itself. Issues are public, so report a security problem [privately](SECURITY.md).
+**Settings → Help** makes a report from what you write. It adds only the version, the system and whether the sample is shown, and you can change or remove any of it. **Open on GitHub** fills in a new issue in your own browser, where you read it once more and submit it; **Copy Report** gives you the text. The app sends nothing itself. Issues are public, so report a security problem [privately](SECURITY.md).
 
 ## From inside your AI app
 
