@@ -24,6 +24,7 @@
 ## Milestone 4 — Safe Cleanup & Quarantine Vault (Completed)
 - [x] 10-step pre-removal verification (re-statting inode/mtime/size, symlink traversal rejection, protected location block, shared dependency warnings).
 - [x] Recoverable Quarantine Vault with durable SQLite + JSON manifest persistence (`manifest.json`).
+- [x] Cleanup decisions that use what became of earlier cleanups (put back, made again), the reasons for and against each file, and the free space a cleanup gives back.
 - [x] Conflict-aware restoration (`FAIL_IF_EXISTS`, `RENAME_RESTORED`, `OVERWRITE_IF_EXPLICIT`).
 
 ## Milestone 5 — Polish, Space Treemap & End-to-End Validation (Completed)

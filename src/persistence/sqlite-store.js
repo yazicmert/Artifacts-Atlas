@@ -642,10 +642,15 @@ export class SQLiteStore {
    * What the Quarantine screen shows, worked out in SQL so a vault of a hundred thousand files
    * is never sent whole: totals, one row per scheduled cleanup, and the newest other entries.
    */
-  quarantineOverview({ limit = 300 } = {}) {
+  quarantineOverview({ limit = 300, minAgeDays = 30, now = Date.now() } = {}) {
     const one = (sql, ...args) => this.db.prepare(sql).get(...args) || {};
     const held = one("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS b, MIN(quarantined_at) AS oldest FROM quarantine_entries WHERE status = 'QUARANTINED'");
     const purged = one("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS b FROM quarantine_entries WHERE status = 'PURGED'");
+    // What may be emptied now, and when the next file may: held for minAgeDays
+    const cutoff = new Date(now - minAgeDays * 86400000).toISOString();
+    const ready = one("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS b FROM quarantine_entries WHERE status = 'QUARANTINED' AND quarantined_at <= ?", cutoff);
+    const next = one("SELECT MIN(quarantined_at) AS at FROM quarantine_entries WHERE status = 'QUARANTINED' AND auto_purge_at IS NULL AND quarantined_at > ?", cutoff).at;
+    const scheduled = one("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS b, MIN(auto_purge_at) AS due FROM quarantine_entries WHERE status = 'QUARANTINED' AND auto_purge_at IS NOT NULL");
     const batches = this.db
       .prepare(
         `SELECT batch_id AS batchId, scheduled_by AS scheduledBy, COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes,
@@ -669,6 +674,13 @@ export class SQLiteStore {
       oldestHeldAt: held.oldest || null,
       purgedCount: purged.n || 0,
       purgedBytes: purged.b || 0,
+      minAgeDays,
+      readyCount: ready.n || 0,
+      readyBytes: ready.b || 0,
+      nextReadyAt: next ? new Date(Date.parse(next) + minAgeDays * 86400000).toISOString() : null,
+      scheduledCount: scheduled.n || 0,
+      scheduledBytes: scheduled.b || 0,
+      nextDueAt: scheduled.due || null,
       batches,
       entries,
       moreEntries: Math.max(0, otherCount - entries.length)

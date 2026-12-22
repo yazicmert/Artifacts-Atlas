@@ -50,6 +50,7 @@ import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js
 import { extensionHomesFor } from '../discovery/extension-homes.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
+import { groupLeftOut } from '../graph/cleanup-history.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
@@ -195,6 +196,7 @@ export function createAtlasServer(options = {}) {
           typeof raw.scanPermissionsReviewedAt === 'string' ? raw.scanPermissionsReviewedAt : null,
         // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
         keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
+        suggestAgain: raw.suggestAgain && typeof raw.suggestAgain === 'object' ? raw.suggestAgain : {},
         // The app name each of those keys belongs to, for Settings
         keptReviewGroupNames:
           raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
@@ -218,6 +220,7 @@ export function createAtlasServer(options = {}) {
         scanPermissionsReviewedAt: null,
         extensionHomes: normalizeExtensionHomes(null),
         keptReviewGroups: {},
+        suggestAgain: {},
         keptReviewGroupNames: {},
         lastScheduledDeletion: null,
         scheduledDeletionTotals: null,
@@ -858,6 +861,12 @@ export function createAtlasServer(options = {}) {
   // Review-first groups the user kept, for the app now scanned
   const appKeyOf = (state) => state?.application?.bundleId || state?.application?.name || 'none';
   const keptGroupsOf = (state) => new Set(Array.isArray(settings.keptReviewGroups?.[appKeyOf(state)]) ? settings.keptReviewGroups[appKeyOf(state)] : []);
+  // What the user decided about folders of the scanned app: kept ones, and those put back from
+  // that they want suggested again (graph/cleanup-history.js)
+  const cleanupChoicesOf = (state) => {
+    const again = settings.suggestAgain?.[appKeyOf(state)];
+    return { kept: keptGroupsOf(state), suggestAgain: again && typeof again === 'object' ? again : {} };
+  };
   // Apps with kept review groups, in a stable order: the list Settings shows and forgets by
   const keptGroupApps = () =>
     Object.entries(settings.keptReviewGroups || {})
@@ -890,6 +899,12 @@ export function createAtlasServer(options = {}) {
     };
   };
   const reviewGroupsOf = (service) => service.reviewGroups({ kept: keptGroupsOf(service.activeState), now: clock() });
+  const reviewViewOf = (service) => {
+    const history = service.cleanupHistory(cleanupChoicesOf(service.activeState));
+    const withPast = (g) => ({ ...g, history: history.folder(g.key) });
+    const r = reviewGroupsForClient(reviewGroupsOf(service));
+    return { ...r, groups: r.groups.map(withPast), kept: r.kept.map(withPast) };
+  };
   const findReviewGroup = (service, id) => {
     const r = reviewGroupsOf(service);
     return [...r.groups, ...r.kept].find((g) => g.id === id) || null;
@@ -1447,7 +1462,8 @@ export function createAtlasServer(options = {}) {
         if (!trace) {
           return sendJson(res, 404, { ok: false, error: 'Node not found in active graph' });
         }
-        return sendJson(res, 200, { ok: true, trace });
+        const decision = activeService().explainFile(body.nodeId, { choices: cleanupChoicesOf(activeService().activeState), now: clock() });
+        return sendJson(res, 200, { ok: true, trace, decision });
       }
 
       // First prompt of the session(s) behind a node, read from the transcript for display.
@@ -1565,6 +1581,13 @@ export function createAtlasServer(options = {}) {
         return sendJson(res, 200, { ok: true, htmlPath, csvPath, shown: shown.ok });
       }
 
+      // What a cleanup would give back, against the disk's free space (numbers only)
+      if (url.pathname === '/api/insights/space' && req.method === 'GET') {
+        const service = activeService();
+        const space = await service.spaceOutlook({ choices: cleanupChoicesOf(service.activeState), now: clock(), withDisk: currentMode() === 'live' });
+        return sendJson(res, 200, { ok: true, space });
+      }
+
       // What each AI extension of the scanned editor left, and where its sessions are kept
       if (url.pathname === '/api/insights/extensions' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, extensions: editorExtensionsNow() });
@@ -1572,8 +1595,7 @@ export function createAtlasServer(options = {}) {
 
       // Review-first files by folder: one decision per group (move to the Quarantine, or keep)
       if (url.pathname === '/api/review-groups' && req.method === 'GET') {
-        const r = reviewGroupsForClient(reviewGroupsOf(activeService()));
-        return sendJson(res, 200, { ok: true, review: { ...r, homeDir: activeService().platformServices.homeDir } });
+        return sendJson(res, 200, { ok: true, review: { ...reviewViewOf(activeService()), homeDir: activeService().platformServices.homeDir } });
       }
       if (url.pathname === '/api/review-groups/keep' && req.method === 'POST') {
         const body = await readJsonBody(req);
@@ -1588,7 +1610,7 @@ export function createAtlasServer(options = {}) {
         const appName = service.activeState?.application?.name;
         if (appName) settings.keptReviewGroupNames = { ...(settings.keptReviewGroupNames || {}), [app]: String(appName).slice(0, 120) };
         saveSettings();
-        return sendJson(res, 200, { ok: true, review: reviewGroupsForClient(reviewGroupsOf(service)) });
+        return sendJson(res, 200, { ok: true, review: reviewViewOf(service) });
       }
 
       // Settings → Cleanup: the Quarantine's totals, what scheduled deletions did, and the
@@ -1827,20 +1849,41 @@ export function createAtlasServer(options = {}) {
         const body = await readJsonBody(req);
         return sendJson(res, 200, {
           ok: true,
-          cleanup: activeService().prepareUnusedCleanup({ minDays: body.minDays, now: clock(), preview: Boolean(body.preview) })
+          cleanup: activeService().prepareUnusedCleanup({ minDays: body.minDays, now: clock(), preview: Boolean(body.preview), choices: cleanupChoicesOf(activeService().activeState) })
         });
       }
       // Suggested cleanups: folders of the app's own files left untouched, cleared in one step
       if (url.pathname === '/api/cleanup/suggestions' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        return sendJson(res, 200, { ok: true, suggestions: activeService().cleanupSuggestions({ minDays: body.minDays, now: clock() }) });
+        return sendJson(res, 200, { ok: true, suggestions: activeService().cleanupSuggestions({ minDays: body.minDays, now: clock(), choices: cleanupChoicesOf(activeService().activeState) }) });
+      }
+      // A folder left out because files were put back from it, or it was kept: suggest it again.
+      // Found by its id among the folders left out now, never by a path the window sends.
+      if (url.pathname === '/api/cleanup/suggest-again' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const service = activeService();
+        const state = service.activeState;
+        const choices = cleanupChoicesOf(state);
+        const history = service.cleanupHistory(choices);
+        const folder = groupLeftOut((state.artifacts || []).filter((a) => !a.quarantined), history).find((g) => g.id === body.id);
+        if (!folder) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_FOLDER' });
+        const app = appKeyOf(state);
+        if (choices.kept.has(folder.key)) {
+          settings.keptReviewGroups = { ...(settings.keptReviewGroups || {}), [app]: [...choices.kept].filter((k) => k !== folder.key) };
+        }
+        if (folder.putBackAt) {
+          const at = new Date(Math.max(clock(), Date.parse(folder.putBackAt))).toISOString();
+          settings.suggestAgain = { ...(settings.suggestAgain || {}), [app]: Object.fromEntries([...Object.entries(choices.suggestAgain).filter(([k]) => k !== folder.key), [folder.key, at]].slice(-500)) };
+        }
+        saveSettings();
+        return sendJson(res, 200, { ok: true });
       }
       if (url.pathname === '/api/cleanup/suggested/prepare' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const groupIds = Array.isArray(body.groupIds) ? body.groupIds.filter((id) => typeof id === 'string').slice(0, 100) : [];
         return sendJson(res, 200, {
           ok: true,
-          cleanup: activeService().prepareSuggestedCleanup({ groupIds, minDays: body.minDays, now: clock() })
+          cleanup: activeService().prepareSuggestedCleanup({ groupIds, minDays: body.minDays, now: clock(), choices: cleanupChoicesOf(activeService().activeState) })
         });
       }
       if (url.pathname === '/api/cleanup/unused' && req.method === 'POST') {

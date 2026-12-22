@@ -16,7 +16,8 @@ export const MAX_REVIEW_GROUPS = 40;
 const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,}|(?=[a-f]*\d)[0-9a-f]{8,11}|\d{6,}|[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*[0-9a-f]{8,}[A-Za-z0-9_-]*)$/i;
 const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
 
-function containingRoot(file, roots) {
+/** The innermost of `roots` a file is in, or null. */
+export function containingRoot(file, roots) {
   const f = norm(file);
   let best = null;
   for (const r of roots) {

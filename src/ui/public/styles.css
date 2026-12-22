@@ -2467,6 +2467,53 @@ button.crumb:hover {
   border-radius: 999px;
   padding: 1px 7px;
 }
+.space-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.space-bar span,
+.space-dot {
+  background: var(--ink-3);
+}
+.space-bar .space-free,
+.space-dot.space-free {
+  background: var(--line-strong, var(--line));
+}
+.space-bar .space-removable,
+.space-dot.space-removable {
+  background: var(--ink);
+}
+.space-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 8px;
+}
+.space-note {
+  color: var(--ink-3);
+}
+.suggestion-past {
+  color: var(--ink);
+}
+.decision-group + .decision-group {
+  margin-top: 4px;
+}
+.decision-head {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.decision-group ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .review-in-use {
   color: var(--ink);
   font-weight: 500;

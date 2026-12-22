@@ -8,6 +8,13 @@ the downloads are for.
 `codex.svg` comes from [Devicon](https://devicon.dev) 2.18.0 (`codex-plain.svg`, unchanged), under the
 MIT license in `LICENSE-devicon.txt`. It is shown on the project site only, by the project
 owner's decision; the license covers the file, not the trademark, which is OpenAI's.
+`cline.svg`, `opencode.svg` and `qwen.svg` come from Simple Icons 16.41.0 (CC0 1.0). `antigravity.svg`,
+`goose.svg`, `kilocode.svg`, `kiro.svg`, `openai.svg` (for ChatGPT) and `roocode.svg` come from
+[LobeHub's icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg` 1.107.0,
+unchanged), under the MIT license in `LICENSE-lobehub-icons.txt`; the same holds for them: the license
+covers the files, not the trademarks. `openai.svg`, like `codex.svg`, is on the project site only.
+
+Continue, Jan, GPT4All, Msty and Aider have no mark in these collections and are shown by name only.
 
 Every logo is a trademark of its owner. They are shown on the project site only to name the
 applications Artifact Atlas can scan. Artifact Atlas is not affiliated with, endorsed by or

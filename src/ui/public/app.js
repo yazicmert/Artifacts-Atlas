@@ -2461,7 +2461,7 @@ async function selectNodeInGraph(node, multiSelect = false) {
   try {
     const res = await apiRequest('/api/graph/trace', 'POST', { nodeId: node.id });
     uiState.activeTrace = res.trace;
-    renderNodeInspector(node, res.trace);
+    renderNodeInspector(node, res.trace, res.decision);
     updateContextualToolbar();
   } catch (err) {
     showToast(`Could not load details: ${err.message}`);
@@ -2834,7 +2834,21 @@ async function loadNodePrompts(node) {
     </div>`;
 }
 
-function renderNodeInspector(node, trace) {
+/* Why a file has its label: what the rules went by, and whether the app proposes it by itself. */
+function decisionHtml(decision, risk) {
+  if (!decision) return '';
+  const list = (title, items) =>
+    items.length ? `<div class="decision-group"><div class="decision-head">${title}</div><ul>${items.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul></div>` : '';
+  return `
+    <div class="inspector-section" id="inspector-decision">
+      <div class="inspector-section-title">Why “${escapeHtml(RISK_LABELS[risk] || risk)}”</div>
+      ${list('Speaks for removing it', decision.for)}
+      ${list('Speaks for keeping it', decision.against)}
+      <div class="inspector-note">${escapeHtml(decision.suggestion)}</div>
+    </div>`;
+}
+
+function renderNodeInspector(node, trace, decision = null) {
   uiState.inspectedNodeId = node.id;
   document.getElementById('inspector-empty-state').classList.add('hidden');
   const detail = document.getElementById('inspector-detail-content');
@@ -2973,6 +2987,7 @@ function renderNodeInspector(node, trace) {
     <div id="inspector-prompt-section"></div>
 
     ${breakdownHtml(meta.breakdown)}
+    ${isArtifact ? decisionHtml(decision, meta.cleanupClassification) : ''}
     ${cleanupSectionHtml}
     ${sharedHtml}
 
@@ -3318,7 +3333,7 @@ function pastLimitCardHtml(scan) {
 async function renderInsightsView() {
   const body = document.getElementById('insights-body');
   if (!body || !uiState.activeState?.scan) return;
-  const [leftovers, copies, unused, suggestions, shared, reviewGroups, extensions] = await Promise.all([
+  const [leftovers, copies, unused, suggestions, shared, reviewGroups, extensions, space] = await Promise.all([
     apiRequest('/api/project-leftovers', 'GET').then((r) => r.leftovers).catch(() => null),
     apiRequest('/api/insights/copies', 'GET').then((r) => r.copies).catch(() => null),
     // A preview: it never replaces a confirmation that is open
@@ -3326,11 +3341,13 @@ async function renderInsightsView() {
     apiRequest('/api/cleanup/suggestions', 'POST', { minDays: uiState.suggestionDays || 7 }).then((r) => r.suggestions).catch(() => null),
     apiRequest('/api/insights/shared-caches', 'GET').then((r) => r.shared).catch(() => null),
     apiRequest('/api/review-groups', 'GET').then((r) => r.review).catch(() => null),
-    apiRequest('/api/insights/extensions', 'GET').then((r) => r.extensions).catch(() => null)
+    apiRequest('/api/insights/extensions', 'GET').then((r) => r.extensions).catch(() => null),
+    apiRequest('/api/insights/space', 'GET').then((r) => r.space).catch(() => null)
   ]);
   uiState.suggestions = suggestions;
   uiState.reviewGroups = reviewGroups;
   const cards = [
+    spaceCardHtml(space),
     extensionsCardHtml(extensions),
     suggestionsCardHtml(suggestions),
     reviewGroupsCardHtml(reviewGroups),
@@ -4246,6 +4263,85 @@ async function renderWrappedView() {
   animateWrappedFigures(body);
 }
 
+/* How much space a cleanup gives back, and by how much the disk's free space grows. A file in the
+   Quarantine still takes its space, so the figures are for after it is deleted there. */
+function growthPercentText(percent) {
+  if (percent < 0.1) return 'less than 0.1%';
+  return `${percent < 10 ? percent.toFixed(1).replace(/\.0$/, '') : Math.round(percent).toLocaleString('en-US')}%`;
+}
+
+function spaceCardHtml(space) {
+  if (!space || space.gainBytes <= 0) return '';
+  const { removable, held, disk } = space;
+  const row = (cls, label, bytes, note = '') =>
+    `<div class="insight-row"><span><span class="space-dot ${cls}"></span>${label}${note ? ` <span class="space-note">${note}</span>` : ''}</span><span class="insight-num">${formatBytes(bytes)}</span></div>`;
+  let bar = '';
+  if (disk) {
+    // Free space after the cleanup is the whole bar, so what it adds stays visible
+    const width = (bytes) => (bytes > 0 ? Math.max(0.6, (bytes / space.freeAfterBytes) * 100) : 0);
+    bar = `<div class="space-bar" role="img" aria-label="Free space grows from ${formatBytes(disk.freeBytes)} to about ${formatBytes(space.freeAfterBytes)}">
+        <span class="space-free" style="flex:1 1 0"></span>${removable.bytes ? `<span class="space-removable" style="width:${width(removable.bytes)}%"></span>` : ''}${held.bytes ? `<span class="space-held" style="width:${width(held.bytes)}%"></span>` : ''}
+      </div>`;
+  }
+  return insightCard(
+    'Space you can get back',
+    `<div class="insight-split">
+       <div>
+         <div class="insight-figure">${formatBytes(space.gainBytes)}</div>
+         <div class="insight-meta">${
+           disk
+             ? space.growthPercent === null
+               ? `This disk is full: it would have about ${formatBytes(space.freeAfterBytes)} free`
+               : `Free space grows by ${growthPercentText(space.growthPercent)}, from ${formatBytes(disk.freeBytes)} to about ${formatBytes(space.freeAfterBytes)} of ${formatBytes(disk.totalBytes)}`
+             : 'once it is deleted from the Quarantine'
+         }</div>
+       </div>
+       <div>
+         ${disk ? row('space-free', 'Free now', disk.freeBytes) : ''}
+         ${removable.bytes ? row('space-removable', 'Can be removed', removable.bytes, pluralize(removable.count, 'file')) : ''}
+         ${held.bytes ? row('space-held', 'Already in Quarantine', held.bytes, pluralize(held.count, 'file')) : ''}
+       </div>
+     </div>
+     ${bar}
+     <p class="insight-quiet">Safe files, and the folders suggested below. Moving a file to the Quarantine frees nothing yet: its space comes back when it is deleted there, after 7 days for a suggested cleanup, or when you empty old files after 30.</p>`,
+    { wide: true }
+  );
+}
+
+/* What earlier cleanups of a folder showed, from the Quarantine's records. */
+function pastCleanupText(h) {
+  if (!h?.moved) return '';
+  return [
+    h.madeAgain ? `the app made ${pluralize(h.madeAgain, 'file')} here again after an earlier cleanup` : '',
+    h.quiet ? `${pluralize(h.quiet, 'file')} cleaned up here a week or more ago ${h.quiet === 1 ? 'was' : 'were'} not made again` : '',
+    h.putBack ? `you put ${pluralize(h.putBack, 'file')} back` : ''
+  ].filter(Boolean).join(' · ');
+}
+function pastCleanupHtml(h) {
+  const text = pastCleanupText(h);
+  return text ? `<span class="suggestion-meta suggestion-past">Earlier: ${escapeHtml(text)}</span>` : '';
+}
+
+/* Folders the cleanups leave out because the user keeps them or put files back from them. */
+function leftOutHtml(folders) {
+  if (!folders?.length) return '';
+  const bytes = folders.reduce((sum, f) => sum + f.bytes, 0);
+  const rows = folders
+    .map(
+      (f) => `
+      <div class="suggestion-row review-group-row">
+        <span class="suggestion-main">
+          <span class="suggestion-folder mono" title="${escapeHtml(f.key)}">${escapeHtml(shortPath(f.key))}</span>
+          <span class="suggestion-meta">${pluralize(f.count, 'file')} · ${f.reason === 'kept' ? 'you chose to keep it' : `you put ${pluralize(f.putBack, 'file')} back${f.putBackAt ? ` on ${escapeHtml(formatDate(f.putBackAt))}` : ''}`}</span>
+          <span class="review-group-actions"><button class="link-btn" type="button" data-suggest-again="${escapeHtml(f.id)}">Suggest Again</button></span>
+        </span>
+        <span class="insight-num">${formatBytes(f.bytes)}</span>
+      </div>`
+    )
+    .join('');
+  return `<details class="review-kept"><summary>${pluralize(folders.length, 'folder')} left out by your choices · ${formatBytes(bytes)}</summary>${rows}</details>`;
+}
+
 /* Suggested cleanups: the app's own folders it has left untouched, each ticked by default and
    cleared in one step. Unticking a folder leaves it out. */
 function suggestionsCardHtml(plan) {
@@ -4255,7 +4351,7 @@ function suggestionsCardHtml(plan) {
     .join('');
   const picker = `<label class="unused-picker">Untouched for at least <select id="suggestion-days" class="filter-select">${choices}</select></label>`;
   if (!plan.groups?.length) {
-    return insightCard('Suggested cleanup', `<div class="insight-split"><div><p class="insight-quiet">Nothing to suggest: the app has used all of its folders recently.</p></div><div>${picker}</div></div>`, { wide: true });
+    return insightCard('Suggested cleanup', `<div class="insight-split"><div><p class="insight-quiet">Nothing to suggest: ${plan.leftOut?.length ? 'what is left is in folders you keep.' : 'the app has used all of its folders recently.'}</p></div><div>${picker}</div></div>${leftOutHtml(plan.leftOut)}`, { wide: true });
   }
   uiState.suggestionPicks = uiState.suggestionPicks || {};
   const largest = Math.max(...plan.groups.map((g) => g.bytes), 1);
@@ -4269,6 +4365,7 @@ function suggestionsCardHtml(plan) {
           <span class="suggestion-main">
             <span class="suggestion-folder mono" title="${escapeHtml(g.folder)}">${escapeHtml(shortPath(g.folder))}${g.topLevel ? '<span class="suggestion-top"> · files directly in it</span>' : ''}</span>
             <span class="suggestion-meta">${pluralize(g.count, 'file')} · ${escapeHtml(mix)}${g.newestChange ? ` · last changed ${escapeHtml(formatDate(g.newestChange))}` : ''}</span>
+            ${pastCleanupHtml(g.history)}
             <span class="suggestion-bar"><span style="width:${Math.max(2, Math.round((g.bytes / largest) * 100))}%"></span></span>
           </span>
           <span class="insight-num">${formatBytes(g.bytes)}</span>
@@ -4289,6 +4386,7 @@ function suggestionsCardHtml(plan) {
      </div>
      <div class="suggestion-list">${rows}</div>
      ${plan.otherGroups ? `<p class="insight-quiet">${pluralize(plan.otherGroups, 'smaller folder')} not listed.</p>` : ''}
+     ${leftOutHtml(plan.leftOut)}
      <p class="insight-quiet">Only files the app keeps for itself and can make again, such as caches, temporary files and logs: never your projects, settings, skills, plug-ins, backups, session records, protected or high-risk files, or files of a session that may be running. They move to the Quarantine and are deleted after ${plan.deleteAfterDays} days; one the app makes again is kept.</p>`,
     { wide: true }
   );
@@ -4310,6 +4408,7 @@ function reviewGroupRowHtml(g, { kept = false } = {}) {
         <span class="suggestion-folder mono" title="${escapeHtml(g.label)}">${escapeHtml(shortPath(g.label))}</span>
         <span class="suggestion-meta">${g.kind === 'unrecognised' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || '')}</strong> · `}${escapeHtml(g.what)}</span>
         <span class="suggestion-meta">${escapeHtml(meta)}${g.inUse ? ' · <span class="review-in-use">a session may still be running; its files stay</span>' : ''}</span>
+        ${pastCleanupHtml(g.history)}
         <span class="suggestion-meta">For example: <span class="mono">${g.examples.map(escapeHtml).join(', ')}</span></span>
         <span class="review-group-actions">
           ${kept
@@ -4452,7 +4551,7 @@ function unusedCardHtml(plan) {
     .join('');
   const picker = `<label class="unused-picker">Unused for at least <select id="unused-days" class="filter-select">${choices}</select></label>`;
   if (plan.count === 0) {
-    return insightCard('Unused leftovers', `<div class="insight-split"><div><p class="insight-quiet">No file marked safe to remove has gone unused that long.</p></div><div>${picker}</div></div>`, { wide: true });
+    return insightCard('Unused leftovers', `<div class="insight-split"><div><p class="insight-quiet">No file marked safe to remove has gone unused that long${plan.leftOut?.length ? ', outside the folders you keep' : ''}.</p></div><div>${picker}</div></div>${leftOutHtml(plan.leftOut)}`, { wide: true });
   }
   const kinds = plan.kinds
     .slice(0, 4)
@@ -4468,6 +4567,7 @@ function unusedCardHtml(plan) {
        </div>
        <div>${picker}<div class="insight-subtitle">By kind</div>${kinds}</div>
      </div>
+     ${leftOutHtml(plan.leftOut)}
      <p class="insight-quiet">They move to the Quarantine and are deleted after ${plan.deleteAfterDays} days. If an app makes one of them again before then, that one is kept. You can put them back until the day they are deleted.</p>`,
     { wide: true }
   );
@@ -4624,6 +4724,16 @@ function bindInsightsActions(box) {
   };
   box.querySelectorAll('[data-review-keep]').forEach((btn) => btn.addEventListener('click', () => setKept(btn.dataset.reviewKeep, true)));
   box.querySelectorAll('[data-review-unkeep]').forEach((btn) => btn.addEventListener('click', () => setKept(btn.dataset.reviewUnkeep, false)));
+  box.querySelectorAll('[data-suggest-again]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        await apiRequest('/api/cleanup/suggest-again', 'POST', { id: btn.dataset.suggestAgain });
+        renderInsightsView();
+      } catch (err) {
+        showToast(`Could not save that: ${err.message}`);
+      }
+    })
+  );
   box.querySelector('#shared-measure-btn')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     e.target.textContent = 'Measuring…';
@@ -4766,7 +4876,7 @@ async function runScanSearch() {
     const what = description.query ? `“${description.query}”` : 'these filters';
     mapNote.textContent = res.total === 0
       ? `No files in this scan match ${what}. Files already moved to the Quarantine are not searched: look in the Quarantine tab.`
-      : `${pluralize(res.total, 'file')} match ${what}: they are listed on the right. The map shows only marks whose own name matches.`;
+      : `${pluralize(res.total, 'file')} ${res.total === 1 ? 'matches' : 'match'} ${what}: ${res.total === 1 ? 'it is' : 'they are'} listed on the right. The map shows only marks whose own name matches.`;
     mapNote.classList.remove('hidden');
   }
   const rows = res.results
@@ -4783,7 +4893,7 @@ async function runScanSearch() {
   box.innerHTML = `
     <div class="inspector-section">
       <div class="search-head">
-        <div class="inspector-section-title">${res.total === 0 ? 'No files match' : `${pluralize(res.total, 'file')} match · ${formatBytes(res.bytes)}`}</div>
+        <div class="inspector-section-title">${res.total === 0 ? 'No files match' : `${pluralize(res.total, 'file')} ${res.total === 1 ? 'matches' : 'match'} · ${formatBytes(res.bytes)}`}</div>
         <button type="button" class="link-btn" id="search-clear-btn">Clear</button>
       </div>
       ${res.total > res.results.length ? `<div class="inspector-note">Showing the ${res.results.length} largest. Narrow the search or the filters to see others.</div>` : ''}
@@ -5186,11 +5296,17 @@ function renderQuarantineSummary() {
   const box = document.getElementById('quarantine-summary');
   if (!box) return;
   const v = uiState.quarantine || { heldCount: 0, heldBytes: 0, purgedCount: 0, purgedBytes: 0 };
-  box.innerHTML = v.heldCount || v.purgedCount
-    ? `${v.heldCount ? `<span><strong>${formatBytes(v.heldBytes)}</strong> held in ${pluralize(v.heldCount, 'file')}</span>` : ''}${
-        v.purgedCount ? `<span>${formatBytes(v.purgedBytes)} freed by emptying</span>` : ''
-      }`
-    : '';
+  const item = (value, text) => `<span><strong>${value}</strong> ${escapeHtml(text)}</span>`;
+  box.innerHTML = [
+    v.heldCount ? item(formatBytes(v.heldBytes), `still on this disk, in ${pluralize(v.heldCount, 'file')}`) : '',
+    v.readyCount
+      ? item(formatBytes(v.readyBytes), `can be emptied now (${pluralize(v.readyCount, 'file')})`)
+      : v.nextReadyAt
+        ? `<span>The next file can be emptied on ${escapeHtml(formatDate(v.nextReadyAt))}</span>`
+        : '',
+    v.scheduledCount ? item(formatBytes(v.scheduledBytes), `will be deleted by your cleanups${v.nextDueAt ? `, next on ${formatDate(v.nextDueAt)}` : ''}`) : '',
+    v.purgedCount ? item(formatBytes(v.purgedBytes), 'freed so far') : ''
+  ].join('');
 }
 
 /* Emptying the Quarantine: the server lists what has waited 30 days and binds the
@@ -5626,7 +5742,7 @@ function bindModalEvents() {
       renderQuarantineVaultView();
       updateQuarantineCountPill();
 
-      showToast(`Moved ${pluralize(res.quarantinedEntries.length, 'file')} to Quarantine.`);
+      showToast(`Moved ${pluralize(res.quarantinedEntries.length, 'file')} to Quarantine. The space is freed when you empty old files there.`, 6000);
     } catch (err) {
       if (/BUSY_MOVING/.test(err.message || '')) {
         showToast(err.message.replace(/^BUSY_MOVING: /, ''));
