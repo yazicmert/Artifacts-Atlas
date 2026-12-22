@@ -884,6 +884,10 @@ function bindTopBarEvents() {
 // that was found for a known app that is not installed
 function bundleMeta(b) {
   if (b.isDemoFixture) return 'Sample';
+  if (b.aiExtensions?.length) {
+    const more = b.aiExtensions.length - 3;
+    return `${b.dataOnly ? 'Data only. ' : ''}AI extensions: ${b.aiExtensions.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  }
   if (b.dataOnly) return `Data only: ${shortPath(b.evidencePath)}`;
   return b.bundlePath;
 }
@@ -895,6 +899,7 @@ const TRACED_PROFILES = new Set(['claude', 'codex', 'cursor']);
 function dockTag(b) {
   if (b.isDemoFixture) return '<span class="bundle-pill-meta">Sample</span>';
   if (TRACED_PROFILES.has(b.profileId)) return '<span class="bundle-pill-tag">Sessions and prompts</span>';
+  if (b.aiExtensions?.length) return `<span class="bundle-pill-tag">${pluralize(b.aiExtensions.length, 'AI extension')}</span>`;
   return '';
 }
 
@@ -1435,7 +1440,8 @@ function transitionToExplorerView() {
   renderScanNoticesBanner(state);
   uiState.sessionLabels = null;
   runScanSearch();
-  loadMapLevel('root');
+  // VS Code's own kinds of files say little about its AI: its map opens by extension
+  loadMapLevel(state.isEditor && state.aiExtensions ? 'root:extension' : 'root');
   renderGlobalInspectorSummary();
   renderTreemapView();
   renderQuarantineVaultView();
@@ -1602,7 +1608,8 @@ const MAP_GROUPINGS = [
   ['risk', 'Cleanup risk'],
   ['origin', 'Origin'],
   ['age', 'Last change'],
-  ['type', 'File type']
+  ['type', 'File type'],
+  ['extension', 'AI extension']
 ];
 
 function renderMapBreadcrumb() {
@@ -1623,7 +1630,7 @@ function renderMapBreadcrumb() {
     <label class="map-group-by">
       <span>Group by</span>
       <select id="map-group-by" class="filter-select">
-        ${MAP_GROUPINGS.map(([value, label]) => `<option value="${value}"${level.grouping === value ? ' selected' : ''}>${label}</option>`).join('')}
+        ${MAP_GROUPINGS.filter(([value]) => value !== 'extension' || uiState.activeState?.aiExtensions).map(([value, label]) => `<option value="${value}"${level.grouping === value ? ' selected' : ''}>${label}</option>`).join('')}
       </select>
     </label>
   `;
@@ -1699,8 +1706,11 @@ function loadGraphAppIcon(app) {
 }
 
 // A dependency or Git folder measured as a whole, by its exact folder name (node_modules,
-// .git, .venv, …): the logo of its tool. Only those marks; nothing in them is listed.
+// .git, .venv, …): the logo of its tool. Nothing in them is listed. An AI extension's mark on the
+// map split by extension gets its logo too, when it has one.
 function mapNodeLogo(node) {
+  const bucket = node?.metadata?.bucket;
+  if (bucket?.grouping === 'extension') return logoFor('forExtension', bucket.key);
   if (!node || !node.metadata?.measuredOnly || !String(node.id || '').startsWith('measured-folder:')) return null;
   const folder = String(node.metadata.path || node.label || '').split(/[\\/]/).filter(Boolean).pop();
   return logoFor('forFolderName', folder);
@@ -3211,18 +3221,20 @@ function pastLimitCardHtml(scan) {
 async function renderInsightsView() {
   const body = document.getElementById('insights-body');
   if (!body || !uiState.activeState?.scan) return;
-  const [leftovers, copies, unused, suggestions, shared, reviewGroups] = await Promise.all([
+  const [leftovers, copies, unused, suggestions, shared, reviewGroups, extensions] = await Promise.all([
     apiRequest('/api/project-leftovers', 'GET').then((r) => r.leftovers).catch(() => null),
     apiRequest('/api/insights/copies', 'GET').then((r) => r.copies).catch(() => null),
     // A preview: it never replaces a confirmation that is open
     apiRequest('/api/cleanup/unused/prepare', 'POST', { minDays: uiState.unusedDays || 30, preview: true }).then((r) => r.cleanup).catch(() => null),
     apiRequest('/api/cleanup/suggestions', 'POST', { minDays: uiState.suggestionDays || 7 }).then((r) => r.suggestions).catch(() => null),
     apiRequest('/api/insights/shared-caches', 'GET').then((r) => r.shared).catch(() => null),
-    apiRequest('/api/review-groups', 'GET').then((r) => r.review).catch(() => null)
+    apiRequest('/api/review-groups', 'GET').then((r) => r.review).catch(() => null),
+    apiRequest('/api/insights/extensions', 'GET').then((r) => r.extensions).catch(() => null)
   ]);
   uiState.suggestions = suggestions;
   uiState.reviewGroups = reviewGroups;
   const cards = [
+    extensionsCardHtml(extensions),
     suggestionsCardHtml(suggestions),
     reviewGroupsCardHtml(reviewGroups),
     unusedCardHtml(unused),
@@ -4166,6 +4178,63 @@ function reviewGroupsCardHtml(review) {
   );
 }
 
+/* What each AI extension of VS Code (or an editor built on it) left: the extension itself, what
+   it stores, its chats and logs, versions the editor replaced, and where its sessions are when
+   they are kept outside the editor. */
+function extensionRowHtml(e, largest) {
+  const places = e.places.map((p) => `${p.label} ${formatBytes(p.bytes)}`).join(' · ');
+  const meta = [pluralize(e.count, 'file'), e.sessions ? pluralize(e.sessions, 'conversation') : '', e.newestChange ? `last changed ${formatDate(e.newestChange)}` : ''].filter(Boolean).join(' · ');
+  const old = e.old
+    ? `<span class="suggestion-meta">${pluralize(e.old.versions.length, 'earlier version')} the editor no longer uses: ${formatBytes(e.old.bytes)} (${e.old.versions.slice(0, 4).map((v) => escapeHtml(v)).join(', ')}${e.old.versions.length > 4 ? ', …' : ''})</span>`
+    : '';
+  const elsewhere = e.elsewhere
+    ? `<span class="suggestion-meta">Its sessions are kept in <span class="mono">${escapeHtml(shortPath(e.elsewhere.folder))}</span>, outside the editor, and are not counted here.</span>`
+    : '';
+  return `
+    <div class="suggestion-row review-group-row">
+      <span class="suggestion-main">
+        <span class="suggestion-folder"><strong>${brandLogo(logoFor('forExtension', e.key))}${escapeHtml(e.name)}</strong>${e.status === 'not-installed' ? ' <span class="extension-tag">No longer installed</span>' : ''}</span>
+        <span class="suggestion-meta">${escapeHtml(meta)}</span>
+        <span class="suggestion-meta">${escapeHtml(places)}</span>
+        ${old}
+        ${elsewhere}
+        <span class="suggestion-bar"><span style="width:${Math.max(2, Math.round((e.bytes / largest) * 100))}%"></span></span>
+        <span class="review-group-actions">
+          ${e.old?.movable ? `<button class="secondary-btn" type="button" data-extension-old="${escapeHtml(e.key)}">Move Earlier Versions to Quarantine…</button>` : ''}
+          ${e.elsewhere ? `<button class="secondary-btn" type="button" data-scan-app="${escapeHtml(e.elsewhere.bundlePath)}">Scan ${escapeHtml(e.elsewhere.name)}</button>` : ''}
+          <button class="link-btn" type="button" data-extension-map="${escapeHtml(e.key)}">Show on the Map</button>
+        </span>
+      </span>
+      <span class="insight-num">${formatBytes(e.bytes)}</span>
+    </div>`;
+}
+
+function extensionsCardHtml(x) {
+  if (!x) return '';
+  const rest = [
+    x.other.count ? `${pluralize(x.other.extensions, 'other extension')}: ${formatBytes(x.other.bytes)}` : '',
+    x.editor.count ? `the editor itself: ${formatBytes(x.editor.bytes)}` : ''
+  ].filter(Boolean).join(' · ');
+  if (!x.extensions.length) {
+    return uiState.activeState?.isEditor
+      ? insightCard('AI extensions', `<p class="insight-quiet">No AI extension Artifact Atlas knows left files in this editor.${rest ? ` Counted apart: ${escapeHtml(rest)}.` : ''}</p>`, { wide: true })
+      : '';
+  }
+  const largest = Math.max(...x.extensions.map((e) => e.bytes), 1);
+  return insightCard(
+    'AI extensions',
+    `<div class="insight-split">
+       <div>
+         <div class="insight-figure">${formatBytes(x.extensions.reduce((s, e) => s + e.bytes, 0))}</div>
+         <div class="insight-meta">${pluralize(x.extensions.length, 'AI extension')} left files in this editor</div>
+       </div>
+       <div><p class="insight-quiet">Told apart by the folder each file is in.${rest ? ` Counted apart: ${escapeHtml(rest)}.` : ''}</p></div>
+     </div>
+     <div class="suggestion-list">${x.extensions.map((e) => extensionRowHtml(e, largest)).join('')}</div>`,
+    { wide: true }
+  );
+}
+
 /* Caches AI tools share with other programs: measured on request, never anyone's leftovers,
    never cleaned up from here. Each row says which tool clears it. */
 function sharedCachesCardHtml(shared) {
@@ -4356,6 +4425,24 @@ function bindInsightsActions(box) {
       }
     })
   );
+  box.querySelectorAll('[data-extension-old]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        const count = await selectByDescription({ kind: 'replaced-extensions', extension: btn.dataset.extensionOld });
+        if (count === 0) return showToast('Nothing left to move.');
+        await openCleanupReviewModal(false);
+      } catch (err) {
+        showToast(`Could not select the files: ${err.message}`);
+      }
+    })
+  );
+  box.querySelectorAll('[data-extension-map]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      uiState.switchTab('graph');
+      await loadMapLevel(`bucket:extension:${btn.dataset.extensionMap}`);
+    })
+  );
+  box.querySelectorAll('[data-scan-app]').forEach((btn) => btn.addEventListener('click', () => requestScan({ bundlePath: btn.dataset.scanApp })));
   const setKept = async (groupId, keep) => {
     try {
       await apiRequest('/api/review-groups/keep', 'POST', { groupId, keep });

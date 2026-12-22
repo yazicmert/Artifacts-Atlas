@@ -4,6 +4,8 @@
   "name": "Cline",
   "apps": [
     "vscode",
+    "vscode-insiders",
+    "vscodium",
     "cursor",
     "windsurf",
     "trae",

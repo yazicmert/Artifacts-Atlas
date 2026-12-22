@@ -45,6 +45,7 @@ import { cursorGlobalDbFor, isCursorAgentTranscript } from './insights/cursor-re
 import { recordsOfSession } from './adapters/record-formats.js';
 import { combinedDefinitions, definitionsForApplication, findDefinition } from './adapters/app-definitions.js';
 import { findKnownAppProfile } from './discovery/app-footprint.js';
+import { readInstalledExtensions } from './discovery/editor-extensions.js';
 import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
 
 // No limit on the files of one scan: every file is listed. The map and the UI work from
@@ -367,10 +368,13 @@ export class ArtifactAtlasService {
     });
 
     await enterPhase('classifying');
+    // An editor's own list of its extensions says which versions it replaced
+    const editorExtensions = readInstalledExtensions((application?.knownDataDirectories || []).map((d) => d.path));
     // Classify artifact types and risk levels (LOW, REVIEW, HIGH, PROTECTED)
     const classificationResult = this.classificationEngine.classifyArtifacts({
       artifacts: provenanceResult.artifacts,
-      application
+      application,
+      replacedExtensionFolders: editorExtensions.flatMap((e) => [...e.replaced])
     });
 
     await enterPhase('mapping');
@@ -419,6 +423,7 @@ export class ArtifactAtlasService {
       unknownOriginNodeId: provenanceResult.unknownOriginNodeId,
       graph,
       authorizedRoots,
+      editorExtensions,
       isDemoEnvironment: this.activeState.isDemoEnvironment
     };
 
@@ -1188,7 +1193,8 @@ export class ArtifactAtlasService {
     const activeArtifacts = this.activeState.artifacts.filter((a) => !a.quarantined);
     const classificationResult = this.classificationEngine.classifyArtifacts({
       artifacts: activeArtifacts,
-      application: this.activeState.application
+      application: this.activeState.application,
+      replacedExtensionFolders: (this.activeState.editorExtensions || []).flatMap((e) => [...e.replaced])
     });
     this.activeState.artifactGroups = classificationResult.artifactGroups;
     this.activeState.graph = this.graphEngine.buildKnowledgeGraph({

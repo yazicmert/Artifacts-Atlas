@@ -144,9 +144,31 @@ export const KNOWN_APP_PROFILES = [
     names: ['windsurf', 'devin', 'devin desktop'],
     extraLocations: ['.codeium', '.windsurf', '.devin']
   },
+  // Insiders and VSCodium keep folders of their own (VSCodium's docs/index.md; its extensions are
+  // in ~/.vscode-oss). Insiders comes first: its identifier starts like VS Code's.
+  {
+    id: 'vscode-insiders',
+    ai: false,
+    editor: true,
+    bundleIdPrefixes: ['com.microsoft.vscodeinsiders'],
+    names: ['visual studio code - insiders', 'code - insiders'],
+    extraLocations: ['.vscode-insiders', 'Library/Application Support/Code - Insiders'],
+    windowsLocations: ['AppData/Roaming/Code - Insiders']
+  },
+  {
+    id: 'vscodium',
+    ai: false,
+    editor: true,
+    bundleIdPrefixes: ['com.vscodium'],
+    names: ['vscodium'],
+    extraLocations: ['.vscode-oss', 'Library/Application Support/VSCodium'],
+    windowsLocations: ['AppData/Roaming/VSCodium']
+  },
   {
     id: 'vscode',
     ai: false,
+    // Its AI is in its extensions: the app list and the map show those
+    editor: true,
     bundleIdPrefixes: ['com.microsoft.vscode'],
     names: ['visual studio code', 'code'],
     extraLocations: ['.vscode', 'Library/Application Support/Code'],
@@ -255,6 +277,8 @@ export function profileDisplayName(profile) {
     lmstudio: 'LM Studio',
     gpt4all: 'GPT4All',
     vscode: 'Visual Studio Code',
+    'vscode-insiders': 'Visual Studio Code - Insiders',
+    vscodium: 'VSCodium',
     copilot: 'GitHub Copilot',
     gemini: 'Antigravity',
     opencode: 'OpenCode'

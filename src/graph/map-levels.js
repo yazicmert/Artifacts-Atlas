@@ -7,6 +7,7 @@ import {
   RiskCategory
 } from '../models/entities.js';
 import { summarizeRisk } from './graph-engine.js';
+import { extensionBuckets, extensionKeyOf } from './editor-extensions.js';
 
 /**
  * The map is explored one level at a time. Each level is a small graph: the item being looked
@@ -14,7 +15,7 @@ import { summarizeRisk } from './graph-engine.js';
  * fast because no level holds more than a few dozen marks.
  *
  *   root                      the application, its kinds of files, and its sessions
- *   root:<grouping>           the same files grouped another way: risk, origin, age, type
+ *   root:<grouping>           the same files grouped another way: risk, origin, age, type, extension
  *   sessions                  every session
  *   group:<id>                one kind of file (caches, logs, ...), by folder
  *   session:<id>              the files one session wrote or is linked to, by folder
@@ -83,6 +84,12 @@ export const GROUPINGS = {
         .map(([key]) => ({ key, label: key === 'no extension' ? 'No extension' : `${key} files` }));
     },
     keyOf: (art) => fileTypeOf(art)
+  },
+  // An editor's files by the AI extension they belong to (offered when the scan has some)
+  extension: {
+    title: 'By AI extension',
+    buckets: (files) => extensionBuckets(files),
+    keyOf: (art) => extensionKeyOf(art)
   }
 };
 

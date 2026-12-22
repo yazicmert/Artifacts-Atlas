@@ -64,6 +64,15 @@
     huggingface: 'huggingface'
   };
 
+  // AI extensions of VS Code, by their key in src/discovery/editor-extensions.js. Codex has none.
+  var EXTENSIONS = {
+    'github-copilot': 'githubcopilot',
+    'claude-code': 'claudecode',
+    gemini: 'googlegemini',
+    'qwen-code': 'qwen',
+    huggingface: 'huggingface'
+  };
+
   // Dependency and version-control folders measured as a whole (PROJECT_BULK_DIRECTORIES in
   // src/scanner/scanner.js), by exact folder name. Left out: Pods (the CocoaPods mark is
   // licensed for non-commercial use only), .hg (the Mercurial mark is GPL) and .git (the Git
@@ -135,6 +144,10 @@
     return own(SHARED_CACHES, id);
   }
 
+  function forExtension(key) {
+    return own(EXTENSIONS, key);
+  }
+
   function forFolderName(name) {
     return own(FOLDERS, name);
   }
@@ -178,6 +191,7 @@
     hosts: HOSTS,
     sharedCaches: SHARED_CACHES,
     folders: FOLDERS,
+    extensions: EXTENSIONS,
     buildFiles: BUILD_FILES,
     instructionFiles: INSTRUCTION_FILES,
     models: MODELS,
@@ -186,6 +200,7 @@
     forSkillSource: forSkillSource,
     forSharedCache: forSharedCache,
     forFolderName: forFolderName,
+    forExtension: forExtension,
     forBuildFile: forBuildFile,
     forInstructionFile: forInstructionFile,
     forModel: forModel,
