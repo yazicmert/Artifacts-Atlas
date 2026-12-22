@@ -13,8 +13,7 @@ import { ClassificationEngine } from './classification/classification-engine.js'
 import { GraphEngine } from './graph/graph-engine.js';
 import {
   CleanupEngine,
-  PURGE_MIN_AGE_DAYS,
-  SCHEDULED_DELETION_DAYS,
+  normalizeQuarantineWaits,
   SCHEDULED_BY_UNUSED_CLEANUP,
   SCHEDULED_BY_SUGGESTED_CLEANUP
 } from './cleanup/cleanup-engine.js';
@@ -67,6 +66,7 @@ const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|
 
 export class ArtifactAtlasService {
   constructor(options = {}) {
+    this.setQuarantineWaits(options.quarantineWaits);
     this.platformServices = new PlatformServices({
       homeDir: options.homeDir,
       platform: options.platform,
@@ -546,7 +546,8 @@ export class ArtifactAtlasService {
    * per scheduled cleanup and the newest 300 other entries, each with only what a row shows.
    */
   quarantineView({ now = Date.now() } = {}) {
-    const view = this.sqliteStore.quarantineOverview({ limit: 300, minAgeDays: PURGE_MIN_AGE_DAYS, now });
+    const view = this.sqliteStore.quarantineOverview({ limit: 300, minAgeDays: this.quarantineWaits.manualDays, now });
+    view.scheduledDays = this.quarantineWaits.scheduledDays;
     const byId = new Map();
     for (const a of this.activeState.artifacts || []) byId.set(a.id, a);
     view.entries = view.entries.map((e) => ({
@@ -872,18 +873,18 @@ export class ArtifactAtlasService {
   }
 
   /**
-   * What "Empty Quarantine" would delete: entries held at least 30 days. The confirmation
+   * What "Empty Quarantine" would delete: entries held as long as the user chose (30 days by default). The confirmation
    * token is bound to exactly this list; anything that changes in between is not deleted.
    */
   preparePurge({ now = Date.now() } = {}) {
-    const entries = this.cleanupEngine.listPurgeableEntries({ now });
+    const entries = this.cleanupEngine.listPurgeableEntries({ now, minAgeDays: this.quarantineWaits.manualDays });
     const ids = entries.map((e) => e.id).sort();
     const token = ids.length > 0 ? `purge_${crypto.createHash('sha256').update(ids.join('\n')).digest('hex').slice(0, 24)}` : null;
     this.pendingPurge = token ? { token, ids, preparedAt: now } : null;
     // The largest are shown; the confirmation still covers exactly the whole list
     const shown = [...entries].sort((a, b) => (b.payloadBytes || 0) - (a.payloadBytes || 0)).slice(0, 200);
     return {
-      minAgeDays: PURGE_MIN_AGE_DAYS,
+      minAgeDays: this.quarantineWaits.manualDays,
       token,
       count: entries.length,
       totalBytes: entries.reduce((s, e) => s + (e.payloadBytes || 0), 0),
@@ -898,7 +899,7 @@ export class ArtifactAtlasService {
       throw new Error('PURGE_CONFIRMATION_EXPIRED: Open the list again and confirm.');
     }
     this.pendingPurge = null;
-    const purged = await this.cleanupEngine.purgeEntries(pending.ids, { now });
+    const purged = await this.cleanupEngine.purgeEntries(pending.ids, { now, minAgeDays: this.quarantineWaits.manualDays });
     return {
       purgedCount: purged.length,
       skippedCount: pending.ids.length - purged.length,
@@ -974,6 +975,15 @@ export class ArtifactAtlasService {
     return spaceOutlook(removable, { count: held.heldCount, bytes: held.heldBytes }, disk);
   }
 
+  /**
+   * How long files wait in the Quarantine, as chosen in Settings. A cleanup already confirmed
+   * keeps the date it was confirmed with; a list open for confirmation is checked again with
+   * the new wait before anything is deleted.
+   */
+  setQuarantineWaits(waits) {
+    this.quarantineWaits = normalizeQuarantineWaits(waits);
+  }
+
   /** Why a file has its label and whether it is suggested, for the details pane; null for anything but a file. */
   explainFile(artifactId, { choices = {}, now = Date.now() } = {}) {
     const artifact = (this.activeState.artifacts || []).find((a) => a.id === artifactId);
@@ -984,7 +994,7 @@ export class ArtifactAtlasService {
   /** Suggested cleanups for the Insights card: folders of the app's own files left untouched. */
   cleanupSuggestions({ minDays = SUGGESTION_DEFAULT_DAYS, now = Date.now(), choices = {} } = {}) {
     const days = SUGGESTION_DAY_CHOICES.includes(Number(minDays)) ? Number(minDays) : SUGGESTION_DEFAULT_DAYS;
-    return { ...summarizeSuggestions(this.activeState, { minDays: days, now, history: this.cleanupHistory(choices) }), deleteAfterDays: SCHEDULED_DELETION_DAYS };
+    return { ...summarizeSuggestions(this.activeState, { minDays: days, now, history: this.cleanupHistory(choices) }), deleteAfterDays: this.quarantineWaits.scheduledDays };
   }
 
   /**
@@ -1013,7 +1023,7 @@ export class ArtifactAtlasService {
    * A preview (the Insights card) never replaces a confirmation the user is looking at.
    */
   stageScheduledCleanup(candidates, { scheduledBy, now, preview = false }) {
-    const purgeAt = new Date(now + SCHEDULED_DELETION_DAYS * 86400000).toISOString();
+    const purgeAt = new Date(now + this.quarantineWaits.scheduledDays * 86400000).toISOString();
     const ids = candidates.map((a) => a.id).sort();
     const token = ids.length
       ? `${scheduledBy === SCHEDULED_BY_UNUSED_CLEANUP ? 'unused' : 'suggested'}_${crypto
@@ -1041,7 +1051,7 @@ export class ArtifactAtlasService {
     }
     return {
       scheduledBy,
-      deleteAfterDays: SCHEDULED_DELETION_DAYS,
+      deleteAfterDays: this.quarantineWaits.scheduledDays,
       purgeAt,
       token: preview ? null : token,
       count: candidates.length,

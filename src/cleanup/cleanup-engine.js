@@ -907,7 +907,7 @@ export class CleanupEngine {
   }
 
   /**
-   * Entries that may be emptied from the Quarantine: held there at least PURGE_MIN_AGE_DAYS,
+   * Entries that may be emptied from the Quarantine: held there at least minAgeDays,
    * with the same date in SQLite and in the manifest, and a payload that is a regular file
    * inside the vault at the place the vault layout gives it. Stored paths are never used.
    */
@@ -1012,9 +1012,9 @@ export class CleanupEngine {
     return summary;
   }
 
-  listPurgeableEntries({ now = Date.now() } = {}) {
+  listPurgeableEntries({ now = Date.now(), minAgeDays = PURGE_MIN_AGE_DAYS } = {}) {
     if (!this.sqliteStore) return [];
-    const minAge = PURGE_MIN_AGE_DAYS * 24 * 60 * 60 * 1000;
+    const minAge = waitDaysOf(minAgeDays, PURGE_WAIT_CHOICES, PURGE_MIN_AGE_DAYS) * 24 * 60 * 60 * 1000;
     let vaultReal;
     try {
       vaultReal = fs.realpathSync(this.quarantineRoot);
@@ -1054,12 +1054,12 @@ export class CleanupEngine {
    * manifest and the SQLite row stay, marked PURGED, so the Quarantine still shows what was
    * there. This is the only place in the app that deletes a file permanently.
    */
-  async purgeEntries(entryIds, { now = Date.now() } = {}) {
+  async purgeEntries(entryIds, { now = Date.now(), minAgeDays = PURGE_MIN_AGE_DAYS } = {}) {
     const wanted = new Set(entryIds);
     const purged = [];
     const purgedAt = new Date(now).toISOString();
     // In batches: one transaction each, and a pause between them so the app stays responsive
-    const eligible = this.listPurgeableEntries({ now }).filter((e) => wanted.has(e.id));
+    const eligible = this.listPurgeableEntries({ now, minAgeDays }).filter((e) => wanted.has(e.id));
     for (let i = 0; i < eligible.length; i += 500) {
       const batch = [];
       for (const entry of eligible.slice(i, i + 500)) {
@@ -1085,11 +1085,29 @@ export class CleanupEngine {
   }
 }
 
-/** How long a file waits in the Quarantine before it may be emptied (with the user's confirmation). */
+/**
+ * How long a file waits in the Quarantine before it may be emptied (with the user's confirmation),
+ * unless the user chose another wait in Settings. Never less than a week.
+ */
 export const PURGE_MIN_AGE_DAYS = 30;
+export const PURGE_WAIT_CHOICES = [7, 14, 30, 60, 90];
 
-/** Unused safe files moved by the cleanup the user confirmed are deleted after this many days. */
+/** Files moved by a cleanup the user confirmed are deleted after this many days, unless they chose a longer wait. */
 export const SCHEDULED_DELETION_DAYS = 7;
+export const SCHEDULED_WAIT_CHOICES = [7, 14, 30];
+
+/** One of the offered waits, or the default: anything else never shortens a wait. */
+export function waitDaysOf(value, choices, fallback) {
+  return choices.includes(value) ? value : fallback;
+}
+
+/** The waits kept in the settings: { manualDays, scheduledDays }. */
+export function normalizeQuarantineWaits(raw) {
+  return {
+    manualDays: waitDaysOf(raw?.manualDays, PURGE_WAIT_CHOICES, PURGE_MIN_AGE_DAYS),
+    scheduledDays: waitDaysOf(raw?.scheduledDays, SCHEDULED_WAIT_CHOICES, SCHEDULED_DELETION_DAYS)
+  };
+}
 /** How many files move between two forced writes of the vault's journal. */
 export const VAULT_GROUP_SIZE = 64;
 

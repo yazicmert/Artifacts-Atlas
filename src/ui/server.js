@@ -51,6 +51,7 @@ import { extensionHomesFor } from '../discovery/extension-homes.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
+import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
@@ -197,6 +198,8 @@ export function createAtlasServer(options = {}) {
         // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
         keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
         suggestAgain: raw.suggestAgain && typeof raw.suggestAgain === 'object' ? raw.suggestAgain : {},
+        // How long files wait in the Quarantine, chosen in Settings
+        quarantineWaits: normalizeQuarantineWaits(raw.quarantineWaits),
         // The app name each of those keys belongs to, for Settings
         keptReviewGroupNames:
           raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
@@ -221,6 +224,7 @@ export function createAtlasServer(options = {}) {
         extensionHomes: normalizeExtensionHomes(null),
         keptReviewGroups: {},
         suggestAgain: {},
+        quarantineWaits: normalizeQuarantineWaits(null),
         keptReviewGroupNames: {},
         lastScheduledDeletion: null,
         scheduledDeletionTotals: null,
@@ -476,6 +480,7 @@ export function createAtlasServer(options = {}) {
       // the manifests on disk, so every file in the vault is listed and can be put back
       // After the first answers, so opening the window does not wait for it
       const created = services.get(mode);
+      created.setQuarantineWaits(settings.quarantineWaits);
       setTimeout(() => {
         try {
           created.cleanupEngine.reconcileManifests();
@@ -877,8 +882,8 @@ export function createAtlasServer(options = {}) {
     const q = activeService().quarantineView();
     const waiting = (q.batches || []).reduce(
       (acc, b) => {
-        // Files still due for deletion; those the app made again stay and are not counted
-        acc.count += Math.max(0, (b.waitingCount || 0) - (b.keptCount || 0));
+        // Files still due for deletion; one the app made again has lost its date, so it is not among them
+        acc.count += b.waitingCount || 0;
         acc.batches += 1;
         if (b.dueAt && (!acc.nextDueAt || b.dueAt < acc.nextDueAt)) acc.nextDueAt = b.dueAt;
         return acc;
@@ -895,6 +900,7 @@ export function createAtlasServer(options = {}) {
         scheduled: waiting
       },
       scheduledDeletions: settings.scheduledDeletionTotals || null,
+      waits: { ...settings.quarantineWaits, manualChoices: PURGE_WAIT_CHOICES, scheduledChoices: SCHEDULED_WAIT_CHOICES },
       kept: keptGroupApps().map((a, index) => ({ index, name: a.name, groups: a.keys.map((label, i) => ({ index: i, label })) }))
     };
   };
@@ -1618,6 +1624,21 @@ export function createAtlasServer(options = {}) {
       // the window sends.
       if (url.pathname === '/api/settings/cleanup' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, cleanup: cleanupSettingsView() });
+      }
+      // How long files wait in the Quarantine: one of the offered waits, never less than a week
+      if (url.pathname === '/api/settings/quarantine-waits' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const wanted = { ...settings.quarantineWaits };
+        if (body.manualDays !== undefined) wanted.manualDays = body.manualDays;
+        if (body.scheduledDays !== undefined) wanted.scheduledDays = body.scheduledDays;
+        const waits = normalizeQuarantineWaits(wanted);
+        if (waits.manualDays !== wanted.manualDays || waits.scheduledDays !== wanted.scheduledDays) {
+          return sendJson(res, 400, { ok: false, error: 'UNKNOWN_WAIT' });
+        }
+        settings.quarantineWaits = waits;
+        saveSettings();
+        for (const service of services.values()) service.setQuarantineWaits(waits);
+        return sendJson(res, 200, { ok: true, cleanup: cleanupSettingsView(), quarantine: activeService().quarantineView() });
       }
       if (url.pathname === '/api/settings/kept-groups/forget' && req.method === 'POST') {
         const body = await readJsonBody(req);
