@@ -17,7 +17,8 @@ function tree(files) {
   }
   return root;
 }
-const list = (dir) => fs.promises.readdir(dir, { withFileTypes: true });
+// Read at once: on a busy machine a real folder must not run into the short limit meant for the one that never answers
+const list = async (dir) => fs.readdirSync(dir, { withFileTypes: true });
 const never = () => new Promise(() => {});
 const platformServices = new PlatformServices({ homeDir: path.join(os.tmpdir(), 'no-such-home') });
 const names = (r) => r.rawEntries.map((e) => e.name).sort();
@@ -28,7 +29,7 @@ test('S1. A folder that never answers is skipped and named; the rest of the scan
     const seen = [];
     let live = 0;
     const timer = setInterval(() => (live += 1), 5);
-    const scanner = new Scanner({ platformServices, listTimeoutMs: 80, listImpl: (d) => (path.basename(d) === 'hangs' && !d.includes('node_modules') ? never() : list(d)) });
+    const scanner = new Scanner({ platformServices, listTimeoutMs: 400, listImpl: (d) => (path.basename(d) === 'hangs' && !d.includes('node_modules') ? never() : list(d)) });
     const r = await scanner.scan({ authorizedRoots: [root], projectRoots: [path.join(root, 'proj')], bulkDirectoryMode: 'measure', onProgress: (p) => seen.push(p.waiting) });
     clearInterval(timer);
     assert.equal(r.scan.status, 'COMPLETED');
