@@ -375,14 +375,14 @@ test('shellMarkdownReads: only Markdown a reader names, never a guess', () => {
   assert.deepEqual(reads('sed -n 1,200p docs/a.md && head -50 README.md | grep foo'), ['w/docs/a.md', 'w/README.md']);
   assert.deepEqual(reads('grep -n readme.md notes.md'), ['w/notes.md'], 'the pattern is not a file');
   assert.deepEqual(reads('grep -e x -- a.md b.md'), ['w/a.md', 'w/b.md']);
-  assert.deepEqual(reads('cd sub && cat AGENTS.md; (cd /o && cat x.md); cat y.md'), ['w/sub/AGENTS.md', 'o/x.md', 'w/sub/y.md']);
+  assert.deepEqual(reads(`cd sub && cat AGENTS.md; (cd ${path.resolve('/other').split(path.sep).join('/')} && cat x.md); cat y.md`), ['w/sub/AGENTS.md', 'other/x.md', 'w/sub/y.md']);
   assert.deepEqual(reads('bash -lc "cat ~/.codex/AGENTS.md"'), ['home/u/.codex/AGENTS.md']);
   assert.deepEqual(reads('while read l; do echo; done < plan.mdc'), ['w/plan.mdc']);
   for (const cmd of ['cat $HOME/x.md *.md', 'rg -n TODO --glob "*.md" .', 'echo hi > out.md', 'rm notes.md', 'cat notes.txt', 'cat "$(ls)".md']) {
     assert.deepEqual(reads(cmd), [], cmd);
   }
   assert.deepEqual(reads('cat rel.md', null), [], 'a relative path needs the folder');
-  assert.deepEqual(codexShellCommand({}, { command: ['bash', '-lc', 'cat a.md'], workdir: W }), { script: 'cat a.md', workdir: W });
+  assert.deepEqual(codexShellCommand({}, { command: ['bash', '-lc', 'cat a.md'], workdir: W }), { script: 'cat a.md', workdir: W, powershell: false });
   assert.equal(skillOfSkillFile('/h/.claude/skills/x/SKILL.md'), 'x');
   assert.equal(skillOfSkillFile('/repo/SKILL.md'), null);
   assert.equal(isMarkdownPath('/r/.cursor/rules/a.mdc'), true);

@@ -802,7 +802,7 @@ footer {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 6px;
-  padding: 3px 12px;
+  padding: 3px 9px;
   cursor: pointer;
 }
 
@@ -2243,9 +2243,9 @@ h3.platform span {
   }
   .demo-tabs button {
     flex: 1 1 auto;
-    padding-left: 6px;
-    padding-right: 6px;
-    font-size: 12.5px;
+    padding-left: 2px;
+    padding-right: 2px;
+    font-size: 12px;
     white-space: nowrap;
   }
 }

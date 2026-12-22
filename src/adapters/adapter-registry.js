@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claudeTempLocations } from '../discovery/claude-temp.js';
 import { claudeConfigLocations } from '../discovery/claude-config.js';
-import { shellOutputs, codexShellCommand, CODEX_SHELL_TOOLS } from '../provenance/shell-outputs.js';
+import { shellOutputs, codexShellCommand, isPowerShellTool, CODEX_SHELL_TOOLS } from '../provenance/shell-outputs.js';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
@@ -291,7 +291,7 @@ export class ClaudeCodeAdapter {
               lowerTool === 'notebookedit'
             ) {
               operationType = 'EDIT';
-            } else if (lowerTool === 'bash' || lowerTool === 'run_command') {
+            } else if (lowerTool === 'bash' || lowerTool === 'powershell' || lowerTool === 'run_command') {
               operationType = 'SHELL';
             }
 
@@ -390,8 +390,8 @@ export class ClaudeCodeAdapter {
  */
 const transcriptCache = new Map();
 const PATH_KEYS = ['file_path', 'path', 'target_file', 'notebook_path', 'output_file', 'working_directory'];
-// Claude Code's Bash, and the Shell of Cursor's agent transcripts
-const SHELL_TOOLS = new Set(['bash', 'run_command', 'shell']);
+// Claude Code's Bash and PowerShell, and the Shell of Cursor's agent transcripts
+const SHELL_TOOLS = new Set(['bash', 'powershell', 'run_command', 'shell']);
 
 /**
  * A shell output is used only when it is an absolute path that is not the home folder, a
@@ -427,7 +427,7 @@ function toolUseStructure(block, cwd = null, homeDir = null) {
   // A shell command: only the paths it names as output are kept, never the command
   if (SHELL_TOOLS.has(String(block.name || '').toLowerCase()) && typeof input.command === 'string') {
     const workdir = typeof input.working_directory === 'string' && path.isAbsolute(input.working_directory) ? input.working_directory : cwd;
-    kept.shellOutputs = shellOutputs(input.command, workdir, { homeDir });
+    kept.shellOutputs = shellOutputs(input.command, workdir, { homeDir, powershell: isPowerShellTool(block.name) });
   }
   return { type: 'tool_use', name: block.name, input: kept };
 }
@@ -1148,7 +1148,7 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
     const shell = isShell && patches.length === 0 ? codexShellCommand(payload, args && typeof args === 'object' ? args : null) : null;
     if (shell) {
       const base = shell.workdir ? (path.isAbsolute(shell.workdir) ? shell.workdir : lastCwd ? path.resolve(lastCwd, shell.workdir) : null) : lastCwd;
-      rec.shellOutputs = shellOutputs(shell.script, base, { homeDir });
+      rec.shellOutputs = shellOutputs(shell.script, base, { homeDir, powershell: shell.powershell });
       rec.shellTool = String(payload.name || payload.type);
       rec.callId = payload.call_id || null;
     }
@@ -1165,7 +1165,7 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
     } else if (item.kind === 'command') {
       const shell = codexShellCommand(null, { command: item.command, workdir: item.workdir });
       if (shell) {
-        rec.shellOutputs = shellOutputs(shell.script, shell.workdir && path.isAbsolute(shell.workdir) ? shell.workdir : lastCwd, { homeDir });
+        rec.shellOutputs = shellOutputs(shell.script, shell.workdir && path.isAbsolute(shell.workdir) ? shell.workdir : lastCwd, { homeDir, powershell: shell.powershell });
         rec.shellTool = 'exec_command';
       }
     }
@@ -1475,7 +1475,7 @@ export class GenericMacOSAppAdapter {
  * A recognised record's tool calls, as operations that are not writes: what a session of an
  * application without an adapter did is shown, but never verified (AGENTS.md rule 3).
  */
-const RECOGNISED_OPERATION = Object.freeze({ Write: 'LIKELY_WRITE', Edit: 'LIKELY_EDIT', MultiEdit: 'LIKELY_EDIT', Read: 'READ', Bash: 'SHELL' });
+const RECOGNISED_OPERATION = Object.freeze({ Write: 'LIKELY_WRITE', Edit: 'LIKELY_EDIT', MultiEdit: 'LIKELY_EDIT', Read: 'READ', Bash: 'SHELL', PowerShell: 'SHELL' });
 const RECORD_FILE = /\.(jsonl|ndjson|json)$/i;
 const SHAPE_MAX_DEPTH = 6;
 const MAX_RECORD_FILES = 3000;

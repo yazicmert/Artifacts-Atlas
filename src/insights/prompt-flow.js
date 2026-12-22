@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -410,7 +410,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     // The command is read here, in memory, for the Markdown files it reads; only paths leave
     if (fromLinux || !shell || typeof shell.script !== 'string') return;
     const base = typeof shell.workdir === 'string' && path.isAbsolute(shell.workdir) ? shell.workdir : shell.workdir && cwd ? path.resolve(cwd, shell.workdir) : cwd;
-    for (const p of shellMarkdownReads(shell.script, base, { homeDir })) addReadPath(p, 'shell', time, subagent);
+    for (const p of shellMarkdownReads(shell.script, base, { homeDir, powershell: shell.powershell })) addReadPath(p, 'shell', time, subagent);
   };
 
   // The files each prompt looked at and changed, for the network (prompt-network.js), only when
@@ -454,6 +454,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       addLink(resolveTarget(local(p), cwd), 'changed', 'command', null, time, subagent, lines, callTurn.get(id) || at);
     });
   };
+  /** A call's command with the shell it is for; other apps' records carry the name `Bash` for any shell. */
+  const commandOf = (name, input) => (input && typeof input.command === 'string'
+    ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null, powershell: isPowerShellTool(keepsParts ? name : name === 'PowerShell' ? name : 'shell') }
+    : null);
   const linkTool = (kind, name, tool, input, id, time, subagent, shell) => {
     if (id) callTurn.set(id, at);
     if (kind === 'write' || kind === 'edit') {
@@ -462,12 +466,12 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     } else if (kind === 'read') {
       for (const t of tool.targets) addLink(t, 'read', 'tool', id, time, subagent);
     } else if (kind === 'shell' && !fromLinux) {
-      const sh = shell || (input && typeof input.command === 'string' ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null } : null);
+      const sh = shell || commandOf(name, input);
       if (!sh || typeof sh.script !== 'string') return;
       const base = typeof sh.workdir === 'string' && path.isAbsolute(sh.workdir) ? sh.workdir : sh.workdir && cwd ? path.resolve(cwd, sh.workdir) : cwd;
       // Any file a command reads in Claude Code's own records; Markdown only in other apps'
       const reads = shell || !keepsParts ? shellMarkdownReads : shellFileReads;
-      for (const p of reads(sh.script, base, { homeDir })) addLink(p, 'read', 'command', id, time, subagent);
+      for (const p of reads(sh.script, base, { homeDir, powershell: sh.powershell })) addLink(p, 'read', 'command', id, time, subagent);
     }
   };
 
@@ -481,7 +485,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       for (const w of writtenContentOf(name, input, tool.targets)) writes.push({ ...w, time, subagent });
     }
     if (kind === 'read') for (const t of tool.targets) addReadPath(t, 'read', time, subagent);
-    if (kind === 'shell') shellReads(shell || (input && typeof input.command === 'string' ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null } : null), time, subagent);
+    if (kind === 'shell') shellReads(shell || commandOf(name, input), time, subagent);
     const skill = skillOfToolCall(name, input);
     if (skill) {
       addSkill(skill, 'tool', time, subagent);

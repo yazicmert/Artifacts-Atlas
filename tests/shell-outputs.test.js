@@ -21,6 +21,9 @@ const T = (p) => ({ path: p, tree: true });
 const sorted = (list) => [...list].sort((a, b) => a.path.localeCompare(b.path));
 // A path as it is written in a shell command (forward slashes, also on Windows)
 const sh = (p) => p.split(path.sep).join('/');
+// The start of an absolute path in a command: `/`, or a drive (`D:/`) on Windows, where a bare
+// `/srv` is a folder of Git Bash's own and is left out (SH8)
+const ROOT = sh(path.resolve('/'));
 
 /* ------------------------------------------------------------------ parser */
 
@@ -43,7 +46,7 @@ const TABLE = [
   ['touch a.txt "b c.txt"', [F(at('a.txt')), F(at('b c.txt'))]],
   // cd is followed through the chain, also into ( ) and back out
   ['cd web && npm ci', [T(at('web', 'node_modules'))]],
-  ['cd /srv/app; mkdir logs', [T(path.resolve('/srv/app/logs'))]],
+  [`cd ${ROOT}srv/app; mkdir logs`, [T(path.resolve('/srv/app/logs'))]],
   ['(cd sub && make) > build.log', [F(at('build.log'))]],
   ['cd sub || exit 1; touch x', [F(at('sub', 'x'))]],
   // cp, mv, rsync: the destination, and each source under it when it is a folder
@@ -59,7 +62,7 @@ const TABLE = [
   ['git clone https://github.com/acme/widget.git', [T(at('widget'))]],
   ['git clone --depth 1 -b main git@github.com:acme/widget.git vendor/widget', [T(at('vendor', 'widget'))]],
   ['git clone --bare https://example.com/x/repo', [T(at('repo.git'))]],
-  ['git -C /srv clone https://example.com/x/tool', [T(path.resolve('/srv/tool'))]],
+  [`git -C ${ROOT}srv clone https://example.com/x/tool`, [T(path.resolve('/srv/tool'))]],
   ['git worktree add -b feature ../proj-feature', [T(path.resolve(CWD, '..', 'proj-feature'))]],
   // Package managers
   ['npm install', [T(at('node_modules'))]],
@@ -95,7 +98,7 @@ const TABLE = [
   ['swift build -c release', [T(at('.build'))]],
   ['swift test --package-path Pkg', [T(at('Pkg', '.build'))]],
   ['cargo build --release', [T(at('target'))]],
-  ['cargo test --target-dir /tmp/t', [T(path.resolve('/tmp/t'))]],
+  [`cargo test --target-dir ${ROOT}tmp/t`, [T(path.resolve('/tmp/t'))]],
   ['cargo fmt', []],
   ['go build -o bin/server ./cmd/server', [F(at('bin', 'server'))]],
   ['go test ./...', []],
@@ -114,7 +117,7 @@ const TABLE = [
   // Wrappers, assignments, nested shells, keywords
   ['CI=1 FOO=bar npm ci', [T(at('node_modules'))]],
   ['env NODE_ENV=test npm install', [T(at('node_modules'))]],
-  ['sudo mkdir /opt/acme', [T(path.resolve('/opt/acme'))]],
+  [`sudo mkdir ${ROOT}opt/acme`, [T(path.resolve('/opt/acme'))]],
   ['sudo -u other mkdir /opt/x', []],
   ['bash -lc "cd sub && cargo build"', [T(at('sub', 'target'))]],
   ['if [ ! -d out ]; then mkdir out; fi', [T(at('out'))]],
@@ -159,7 +162,7 @@ test('SH2. Shell outputs: variables, globs, substitutions and unknown folders ar
   // A glob in a source leaves only what is certain: the destination itself
   assert.deepEqual(shellOutputs('cp *.txt out/', CWD), [F(at('out'))]);
   // Without a known folder, only absolute paths are kept
-  assert.deepEqual(shellOutputs('mkdir rel /abs/dir && touch x', null), [T(path.resolve('/abs/dir'))]);
+  assert.deepEqual(shellOutputs(`mkdir rel ${ROOT}abs/dir && touch x`, null), [T(path.resolve('/abs/dir'))]);
   // ~ is read only when the home folder is known
   assert.deepEqual(shellOutputs('mkdir ~/scratch', CWD), []);
   assert.deepEqual(shellOutputs('mkdir ~/scratch', CWD, { homeDir: HOME }), [T(path.join(HOME, 'scratch'))]);
@@ -172,6 +175,7 @@ test('SH2. Shell outputs: variables, globs, substitutions and unknown folders ar
 test('SH3. Shell outputs: never a root, the home folder, the working folder or above it, or a protected path', () => {
   const NONE = [
     'mkdir -p /',
+    `mkdir -p ${ROOT}`,
     'mkdir -p .',
     'mkdir -p ..',
     'git clone https://example.com/a/b.git .',
@@ -184,7 +188,7 @@ test('SH3. Shell outputs: never a root, the home folder, the working folder or a
     assert.deepEqual(shellOutputs(command, CWD, { homeDir: HOME }), [], command);
   }
   const isProtected = (p) => p.startsWith(path.resolve('/etc'));
-  assert.deepEqual(shellOutputs('echo x > /etc/hosts; touch ok.txt', CWD, { isProtected }), [F(at('ok.txt'))]);
+  assert.deepEqual(shellOutputs(`echo x > ${ROOT}etc/hosts; touch ok.txt`, CWD, { isProtected }), [F(at('ok.txt'))]);
   // The same path named as a file and a folder is a folder
   assert.deepEqual(shellOutputs('touch out; mkdir -p out', CWD), [T(at('out'))]);
   // Long or odd input does not throw
@@ -491,6 +495,68 @@ test('SH7. Codex: shell calls in rollouts link the paths they name as output, IN
     assert.ok(!JSON.stringify(state).includes(MARKER));
   } finally {
     service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/* ----------------------------------------------------------------- Windows */
+
+/** The parser as it runs on Windows, whatever this system is: the same source with Windows' paths. */
+async function onWindows() {
+  const source = fs.readFileSync(path.resolve('src', 'provenance', 'shell-outputs.js'), 'utf8');
+  const swapped = source.replace("import path from 'node:path';", "import { win32 as path } from 'node:path';");
+  assert.notEqual(swapped, source);
+  return import(`data:text/javascript,${encodeURIComponent(swapped)}`);
+}
+
+test('SH8. On Windows: Git Bash names for drives, and PowerShell read only where it is read the same way', async () => {
+  const win = await onWindows();
+  const cwd = 'C:\\Users\\sam\\app';
+  const homeDir = 'C:\\Users\\sam';
+  const reads = (command, powershell = false) => win.shellFileReads(command, cwd, { homeDir, powershell });
+  const outputs = (command, powershell = false) => win.shellOutputPaths(command, cwd, { homeDir, powershell });
+  const at = (p) => `${cwd}\\${p}`;
+
+  // Git Bash: /c/ is the drive, and its own folders are not known
+  assert.deepEqual(reads('cat /c/Users/sam/app/src/a.js'), [at('src\\a.js')]);
+  assert.deepEqual(reads('cd /d/work && head -5 b.md'), ['D:\\work\\b.md']);
+  assert.deepEqual(reads('cat /tmp/x.log ~/notes.md "C:\\Users\\sam\\app\\c.js"'), ['C:\\Users\\sam\\notes.md', at('c.js')]);
+  assert.deepEqual(outputs('cd /c/Users/sam/app/web && npm ci; echo x > /tmp/y.txt'), [at('web\\node_modules')]);
+  assert.deepEqual(outputs('mkdir -p /c /c/Users /c/Users/sam/app'), [], 'never a drive, the home folder, the working folder or above');
+
+  // PowerShell: a backslash is only a backslash
+  assert.deepEqual(reads('Get-Content docs\\a.md -TotalCount 5; cat src\\b.js', true), [at('docs\\a.md'), at('src\\b.js')]);
+  assert.deepEqual(outputs('npm install; mkdir out\\gen; echo hi > out\\a.txt', true).sort(), [at('node_modules'), at('out\\a.txt'), at('out\\gen')]);
+  // What only PowerShell understands: the whole command is left out rather than read wrongly
+  for (const command of [
+    'Set-Location web; npm install', 'sl web; npm install', 'Push-Location web; npm install',
+    'cat a.js, b.js', 'if (Test-Path a.js) { cat a.js }', 'cat (Join-Path src a.js)', 'cat `\n  a.js',
+    "$t = @'\ncat a.js\n'@", 'cp -Destination b.txt a.txt'
+  ]) {
+    assert.deepEqual([reads(command, true), outputs(command, true)], [[], []], command);
+  }
+
+  // Which shell a tool's command is for
+  assert.deepEqual(['Bash', 'PowerShell', 'Shell', 'shell_command'].map((n) => win.isPowerShellTool(n)), [false, true, true, true]);
+  assert.deepEqual(['Bash', 'PowerShell', 'Shell'].map((n) => win.isPowerShellTool(n, '/')), [false, true, false]);
+  const codex = (command) => win.codexShellCommand({}, { command });
+  assert.deepEqual(codex(['powershell.exe', '-NoProfile', '-Command', 'cat docs\\a.md']), { script: 'cat docs\\a.md', workdir: null, powershell: true });
+  assert.equal(codex(['bash', '-lc', 'cat a.md']).powershell, false);
+  assert.equal(codex('cat docs\\a.md').powershell, true);
+  assert.equal(win.windowsPathOf('/c/x', '/'), '/c/x', 'a Mac folder of that name stays what it is');
+});
+
+test('SH9. A PowerShell tool call of Claude Code counts as a command, and keeps only its paths', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-pwsh-'));
+  try {
+    const file = path.join(root, 's.jsonl');
+    const block = { type: 'tool_use', name: 'PowerShell', input: { command: `npm install; Write-Output ${MARKER}` } };
+    fs.writeFileSync(file, `${JSON.stringify({ sessionId: 's', cwd: path.join(root, 'app'), type: 'assistant', message: { role: 'assistant', content: [block] } })}\n`);
+    const structure = readTranscriptStructure(file, { homeDir: root });
+    assert.ok(!JSON.stringify(structure).includes(MARKER));
+    const [call] = structure.records.flatMap((r) => (r.record || r).message?.content || []);
+    assert.deepEqual(call.input.shellOutputs, [{ path: path.join(root, 'app', 'node_modules'), tree: true }]);
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

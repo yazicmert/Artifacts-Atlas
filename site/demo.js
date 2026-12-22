@@ -275,11 +275,13 @@
   var tabMap = html('button', null, 'Map');
   var tabInsights = html('button', null, 'Insights');
   var tabWrapped = html('button', null, 'Wrapped');
+  var tabNetwork = html('button', null, 'Network');
   var tabQuarantine = html('button');
-  [tabMap, tabInsights, tabWrapped, tabQuarantine].forEach(function (b) { b.type = 'button'; b.setAttribute('role', 'tab'); tabs.appendChild(b); });
+  [tabMap, tabInsights, tabWrapped, tabNetwork, tabQuarantine].forEach(function (b) { b.type = 'button'; b.setAttribute('role', 'tab'); tabs.appendChild(b); });
   tabMap.id = 'demo-tab-map';
   tabInsights.id = 'demo-tab-insights';
   tabWrapped.id = 'demo-tab-wrapped';
+  tabNetwork.id = 'demo-tab-network';
   tabQuarantine.id = 'demo-tab-quarantine';
   bar.appendChild(tabs);
   bar.appendChild(html('span', 'demo-badge', 'Sample data'));
@@ -317,6 +319,8 @@
   stage.appendChild(insightsBox);
   var wrappedBox = html('div', 'demo-insights');
   stage.appendChild(wrappedBox);
+  var networkBox = html('div', 'demo-insights');
+  stage.appendChild(networkBox);
   var action = html('div', 'demo-action');
   stage.appendChild(action);
   body.appendChild(stage);
@@ -887,6 +891,27 @@
     more.appendChild(html('p', 'demo-muted', 'Every week or month by project, requests and corrections, what became of the files written, languages, skills and tokens. In VS Code, each AI extension on its own.'));
   }
 
+  // ---------- Network (the sample's prompts and the files their tool calls wrote) ----------
+
+  function renderNetwork() {
+    networkBox.textContent = '';
+    var written = function (sid) {
+      return files.filter(function (f) {
+        return f.part !== 'record' && f.sessions.some(function (s) { return s[0] === sid && s[1] === 'recorded'; });
+      });
+    };
+    var sessions = nodes.filter(function (n) { return n.kind === 'session'; });
+    sessions.forEach(function (n) {
+      var card = insightCard('Prompt', networkBox);
+      card.appendChild(html('p', null, n.prompt));
+      card.appendChild(html('p', 'demo-muted', 'Changed ' + written(n.id).map(function (f) { return f.label; }).join(', ')));
+    });
+    var shared = files.filter(function (f) { return sessions.every(function (n) { return written(n.id).indexOf(f) !== -1; }); });
+    var back = insightCard('Changed by both', networkBox);
+    back.appendChild(html('p', null, shared.map(function (f) { return f.label; }).join(', ')));
+    back.appendChild(html('p', 'demo-muted', 'In the app, lines join each prompt to the files it looked at and changed, and to the later prompt that came back to them. Click one to follow it.'));
+  }
+
   // ---------- Render ----------
 
   function render() {
@@ -897,12 +922,14 @@
     tabMap.setAttribute('aria-selected', String(state.view === 'map'));
     tabInsights.setAttribute('aria-selected', String(state.view === 'insights'));
     tabWrapped.setAttribute('aria-selected', String(state.view === 'wrapped'));
+    tabNetwork.setAttribute('aria-selected', String(state.view === 'network'));
     tabQuarantine.setAttribute('aria-selected', String(state.view === 'quarantine'));
     scroller.hidden = state.view !== 'map';
     if (!scroller.hidden) centerScroller();
     list.hidden = state.view !== 'quarantine';
     insightsBox.hidden = state.view !== 'insights';
     wrappedBox.hidden = state.view !== 'wrapped';
+    networkBox.hidden = state.view !== 'network';
 
     crumbBar.hidden = state.view !== 'map';
     for (var nodeId in nodeEls) {
@@ -915,12 +942,13 @@
     renderList();
     renderInsights();
     renderWrapped();
-
+    renderNetwork();
   }
 
   tabMap.addEventListener('click', function () { state.view = 'map'; render(); });
   tabQuarantine.addEventListener('click', function () { state.view = 'quarantine'; state.armed = null; render(); });
   tabWrapped.addEventListener('click', function () { state.view = 'wrapped'; state.armed = null; render(); });
+  tabNetwork.addEventListener('click', function () { state.view = 'network'; state.armed = null; render(); });
   tabInsights.addEventListener('click', function () { state.view = 'insights'; state.armed = null; render(); });
   svg.addEventListener('click', function (ev) {
     if (ev.target === svg) select(null);

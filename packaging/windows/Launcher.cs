@@ -363,7 +363,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
 
     private void UpdateJumpList()
     {
-        string key = string.Join("\n", state.Recent.ToArray());
+        string key = string.Join("\n", state.Recent.ToArray()) + "\n" + state.Update;
         if (key == jumpListShown) { return; }
         try
         {
@@ -377,6 +377,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
     {
         Backend old = backend;
         backend = null;
+        state.Scanning = null; // a scan ends with the service
         try { File.Delete(urlFile); } catch (Exception) { }
         if (old != null) { old.Stop(); }
     }

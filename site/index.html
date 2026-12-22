@@ -166,7 +166,7 @@
         <div><h3>Stays on your computer</h3>
           <p>No account, no upload. The network is used only to check for updates and to download one when you click. Files that iCloud Drive or OneDrive keeps online only are not downloaded.</p></div>
         <div><h3>Keeps conversations private</h3>
-          <p>Prompts are read when you open a session or Wrapped, shown in the window, and never stored.</p></div>
+          <p>Prompts are read when you open a session, Wrapped or Network, shown in the window, and never stored.</p></div>
         <div><h3>Asks before it scans</h3>
           <p>Nothing on your disk is read until you <a href="permissions/home-folder-scan/">allow it</a>, and you choose what is counted.</p></div>
         <div><h3>Never guesses a link</h3>
@@ -196,7 +196,9 @@
         <div><h3>Show in Finder or File Explorer</h3>
           <p>A spread selection lists its folders, and you open the one you want.</p></div>
         <div><h3>A summary at hand</h3>
-          <p>What can be removed and how big each app is, in the Mac's menu bar or beside the Windows clock. Off until you turn it on.</p></div>
+          <p>What can be removed, how big each app is and what takes its space, in the Mac's menu bar or beside the Windows clock. Off until you turn it on.</p></div>
+        <div><h3>From the app's icon</h3>
+          <p>The Dock icon's menu, or the taskbar's on Windows, scans an app again and opens Wrapped, the Quarantine or Settings. A mark on the icon says when a new version is out.</p></div>
         <div><h3>A report you can keep</h3>
           <p>A page and a spreadsheet of the scan, without your prompts.</p></div>
       </div>
@@ -246,9 +248,9 @@
         <div><h3>Where it got stuck</h3>
           <p>Failed tool calls, stops, the words you added after a first try, and the tokens it took.</p></div>
         <div><h3>Prompts and their files</h3>
-          <p>In the Network tab: which files each prompt looked at and changed, and which later prompt came back to them.</p></div>
+          <p>In the Network tab: which files each prompt looked at and changed, what it built on, and which later prompt came back to it. Click a prompt or a file to follow it.</p></div>
       </div>
-      <p class="note">For Claude Code, Codex, Cursor, Gemini CLI and the other apps whose session records it recognises. For conversations an app keeps encoded, it shows when they were and what files they left. Prompts are read in memory when you open Wrapped and shown only in the window; none of their text is stored. Claude Code deletes session records after 30 days unless you change <code>cleanupPeriodDays</code>; for older sessions Wrapped shows what its prompt history (<code>history.jsonl</code>) still holds, the prompts you typed and when, without tool calls, files or tokens.</p>
+      <p class="note">For Claude Code, Codex, Cursor, Gemini CLI and the other apps whose session records it recognises. For conversations an app keeps encoded, it shows when they were and what files they left. Prompts are read in memory when you open Wrapped or Network and shown only in the window; none of their text is stored. Claude Code deletes session records after 30 days unless you change <code>cleanupPeriodDays</code>; for older sessions Wrapped shows what its prompt history (<code>history.jsonl</code>) still holds, the prompts you typed and when, without tool calls, files or tokens.</p>
     </div>
   </section>
 
