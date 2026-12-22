@@ -486,6 +486,7 @@ export function createAtlasServer(options = {}) {
   }
 
   let wrappedAbort = null;
+  let networkAbort = null;
   const activeService = () => {
     const mode = currentMode();
     if (!services.has(mode)) {
@@ -852,7 +853,8 @@ export function createAtlasServer(options = {}) {
     '/api/scan/start'
   ]);
   // The numbers of the Mac app's menu bar summary, written after anything that changes them
-  // while the user has it on.
+  // while the user has it on. What a scan found to remove is kept with it either way, so the
+  // summary knows it once it is turned on.
   // The icon of the user's own copy, else of its editor extension, else a logo Atlas ships
   const menuPicture = (service) => (app) => ({
     icon: keepMenuIcon(defaultBaseDir, cachedAppIcon(app.bundlePath || '') || extensionIconOfApp(app, service.platformServices.homeDir)),
@@ -862,13 +864,14 @@ export function createAtlasServer(options = {}) {
   let menuSummaryTimer = null;
   const refreshMenuSummary = () => {
     clearTimeout(menuSummaryTimer);
-    if (!settings.menuBar) return;
     menuSummaryTimer = setTimeout(() => {
       // The sample data is never shown there
       if (currentMode() !== 'live') return;
       try {
         const service = activeService();
-        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock(), picture: menuPicture(service), update: newerVersion() }));
+        service.keepScanNumbers({ choices: cleanupChoicesOf(service.activeState), now: clock() });
+        if (!settings.menuBar) return;
+        writeMenuSummary(defaultBaseDir, service.menuSummary({ now: clock(), picture: menuPicture(service), update: newerVersion() }));
       } catch {
         // The menu keeps the numbers it has; the next change writes them again
       }
@@ -1888,6 +1891,31 @@ export function createAtlasServer(options = {}) {
           throw err;
         } finally {
           if (wrappedAbort === abort) wrappedAbort = null;
+        }
+      }
+
+      // The network of prompts and files, under Wrapped's rules: read now, for this window only
+      if (url.pathname === '/api/prompt-network' && req.method === 'GET') {
+        const service = activeService();
+        if (!service.activeState?.scan) return sendJson(res, 409, { ok: false, error: 'NO_SCAN' });
+        const days = Number(url.searchParams.get('days'));
+        const asked = url.searchParams.get('project');
+        const known = asked && ((service.activeState.workspaces || []).some((w) => w.id === asked) || HISTORY_PROJECT_KEY.test(asked));
+        if (asked && asked !== 'all' && !known) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_PROJECT' });
+        if (networkAbort) networkAbort.abort();
+        const abort = (networkAbort = new AbortController());
+        try {
+          const network = await service.promptNetwork({
+            from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
+            projectKey: asked === 'all' ? null : asked || 'latest',
+            signal: abort.signal
+          });
+          return sendJson(res, 200, { ok: true, network: { ...network, days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, dayChoices: WRAPPED_DAY_CHOICES } });
+        } catch (err) {
+          if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
+          throw err;
+        } finally {
+          if (networkAbort === abort) networkAbort = null;
         }
       }
 

@@ -8,6 +8,19 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let bytes: Int64
     }
 
+    /// One part of an app's size: `sessions`, `projects`, `temp`, `models` or `other`.
+    public struct Part: Codable, Sendable, Equatable {
+        public let id: String
+        public let bytes: Int64
+    }
+
+    /// The part that grew most since the scan at `since`.
+    public struct Growth: Codable, Sendable, Equatable {
+        public let id: String
+        public let bytes: Int64
+        public let since: String
+    }
+
     public struct ScannedApp: Codable, Sendable, Equatable {
         public let name: String
         /// To show the icon of the user's own copy; missing in files written before 0.36
@@ -18,8 +31,19 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let logo: String?
         public let scannedAt: String
         public let bytes: Int64
+        /// The change over the time since `since`; missing when there is no scan to compare with
         public let deltaBytes: Int64?
+        public let since: String?
+        /// The fall is mostly what the user moved to the Quarantine
+        public let cleanedUp: Bool?
+        /// Why there is no change to show: `FIRST_SCAN`, or `DIFFERENT_SCOPE` when the earlier
+        /// scans counted other things. This and the two above are missing in files before 0.39
+        public let uncompared: String?
+        /// Missing when it was never worked out, 0 when nothing is suggested
         public let removableBytes: Int64?
+        /// What the size consists of; missing for a scan made before 0.39
+        public let parts: [Part]?
+        public let grew: Growth?
         public let history: [Point]
     }
 
@@ -37,6 +61,9 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let readyBytes: Int64
         public let scheduledBytes: Int64
         public let nextDueAt: String?
+        /// Moved by hand and still waiting, and when the first of these may be emptied; missing before 0.39
+        public let waitingBytes: Int64?
+        public let nextReadyAt: String?
     }
 
     public let version: Int
@@ -115,16 +142,62 @@ public enum MenuSummaryText {
         abs(delta) < max(1024 * 1024, bytes / 1000)
     }
 
-    /// The change since the scan before, short: "+3 GB". Nil when there is no scan to compare with.
+    /// The change over the time shown, short: "+3 GB in 12 days"; or why there is none to show.
     public static func change(_ app: MenuSummary.ScannedApp) -> String? {
-        guard let delta = app.deltaBytes else { return nil }
-        if isLittle(delta, of: app.bytes) { return "little change" }
-        return delta > 0 ? "+\(size(delta))" : "\u{2212}\(size(-delta))"
+        guard let delta = app.deltaBytes else {
+            switch app.uncompared {
+            case "FIRST_SCAN": return "first scan"
+            case "DIFFERENT_SCOPE": return "counted differently now"
+            default: return nil
+            }
+        }
+        let over = period(from: app.since, to: app.scannedAt).map { " in \($0)" } ?? ""
+        if isLittle(delta, of: app.bytes) { return "little change\(over)" }
+        if delta > 0 { return "+\(size(delta))\(over)" }
+        return "\u{2212}\(size(-delta))\(app.cleanedUp == true ? " after cleanup" : over)"
     }
+
+    /// The time the change is counted over: "12 days".
+    static func period(from start: String?, to end: String) -> String? {
+        guard let from = MenuSummary.date(start), let to = MenuSummary.date(end), to >= from else { return nil }
+        let minutes = Int(to.timeIntervalSince(from) / 60)
+        if minutes < 60 { return "\(max(1, minutes)) min" }
+        if minutes < 24 * 60 { return "\(minutes / 60) hr" }
+        let days = Int((Double(minutes) / (24 * 60)).rounded())
+        return days == 1 ? "1 day" : "\(days) days"
+    }
+
+    /// What a part is called; nil for one this version does not know.
+    public static func partName(_ id: String) -> String? {
+        switch id {
+        case "sessions": return "Session records"
+        case "projects": return "Project folders"
+        case "temp": return "Caches, logs, temp"
+        case "models": return "AI models"
+        case "other": return "Other files"
+        default: return nil
+        }
+    }
+
+    /// "Grew most in 12 days: session records, +2 GB".
+    public static func grewMost(_ app: MenuSummary.ScannedApp) -> String? {
+        guard let grew = app.grew, let name = partName(grew.id) else { return nil }
+        let over = period(from: grew.since, to: app.scannedAt).map { " in \($0)" } ?? ""
+        return "Grew most\(over): \(grew.id == "models" ? name : name.lowercased()), +\(size(grew.bytes))"
+    }
+
+    /// Instead of the parts, for a scan that did not keep them.
+    public static let noParts = "Scan it again to see what takes the space."
 
     /// The line under an app's name.
     public static func detail(_ app: MenuSummary.ScannedApp, now: Date) -> String {
         [ago(app, now: now), change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+
+    /// The line under an app's size: what it has to remove, or that this is not known.
+    public static func removable(_ app: MenuSummary.ScannedApp) -> String {
+        guard let bytes = app.removableBytes else { return "not checked yet" }
+        return bytes > 0 ? "\(size(bytes)) removable" : "nothing suggested"
     }
 
     /// When the app was scanned, short: "7 min ago".
@@ -144,13 +217,18 @@ public enum MenuSummaryText {
         var parts = ["\(app.name), \(size(app.bytes))", scanned(app, now: now)]
         if let delta = app.deltaBytes {
             if isLittle(delta, of: app.bytes) {
-                parts.append("Little change since the scan before")
+                parts.append("Little change" + (period(from: app.since, to: app.scannedAt).map { " in \($0)" } ?? ""))
             } else {
-                parts.append("\(size(abs(delta))) \(delta > 0 ? "more" : "less") than the scan before")
+                let before = period(from: app.since, to: app.scannedAt).map { "\($0) before" } ?? "the scan before"
+                parts.append("\(size(abs(delta))) \(delta > 0 ? "more" : "less") than \(before)\(app.cleanedUp == true ? ", after a cleanup" : "")")
             }
+        } else if let why = change(app) {
+            parts.append(why.prefix(1).uppercased() + why.dropFirst())
         }
-        if let removable = app.removableBytes, removable > 0 {
-            parts.append("\(size(removable)) can be removed")
+        switch app.removableBytes {
+        case .none: parts.append("Not checked yet for what can be removed")
+        case .some(0): parts.append("Nothing suggested to remove")
+        case .some(let bytes): parts.append("\(size(bytes)) can be removed, after you review it")
         }
         return parts.joined(separator: ". ")
     }
@@ -167,16 +245,20 @@ public enum MenuSummaryText {
     public static func headline(_ summary: MenuSummary) -> Headline {
         let removable = summary.removableNow
         let count = summary.apps.count + summary.moreApps
+        let unknown = " \u{00B7} \(removable.unknownApps) not checked yet"
         if removable.bytes > 0 {
-            if removable.apps == 1 {
-                return Headline(isAmount: true, title: size(removable.bytes), detail: "From \(removable.onlyApp ?? "1 app"), at its last scan")
-            }
-            return Headline(isAmount: true, title: "Up to \(size(removable.bytes))", detail: "From \(removable.apps) apps, at their last scans")
+            let one = removable.apps == 1
+            let place = one ? "In \(removable.onlyApp ?? "1 app")" : "In \(removable.apps) of \(count) apps"
+            return Headline(
+                isAmount: true,
+                title: (one ? "" : "Up to ") + size(removable.bytes),
+                detail: place + (removable.unknownApps > 0 ? unknown : one ? ", at its last scan" : ", at their last scans")
+            )
         }
         if removable.unknownApps == 0 {
             return Headline(
                 isAmount: false,
-                title: "Nothing to remove",
+                title: "Nothing suggested to remove",
                 detail: count == 1 ? "At the last scan of \(summary.apps.first?.name ?? "1 app")" : "At the last scans of \(count) apps"
             )
         }
@@ -189,8 +271,8 @@ public enum MenuSummaryText {
         }
         return Headline(
             isAmount: false,
-            title: "Nothing to remove",
-            detail: "In \(count - removable.unknownApps) of \(count) apps; scan the others again to see"
+            title: "Nothing suggested to remove",
+            detail: "In \(count - removable.unknownApps) of \(count) apps\(unknown)"
         )
     }
 
@@ -205,6 +287,9 @@ public enum MenuSummaryText {
         var lines: [String] = []
         if let next = nextDeletion(quarantine, now: now) { lines.append(next) }
         if quarantine.readyBytes > 0 { lines.append("\(size(quarantine.readyBytes)) can be emptied now") }
+        if let waiting = quarantine.waitingBytes, waiting > 0, let from = MenuSummary.date(quarantine.nextReadyAt), from > now {
+            lines.append("\(size(waiting)) can be emptied, from \(day(from, template: "MMMd")) on")
+        }
         if lines.isEmpty { lines.append("Files can be put back") }
         return lines
     }
@@ -238,5 +323,18 @@ public enum MenuSummaryLine {
         let span = max(Double(high - low), Double(high) * 0.1, 32 * 1024 * 1024)
         let middle = (Double(low) + Double(high)) / 2
         return values.map { 0.5 + (Double($0) - middle) / span }
+    }
+}
+
+/// The bar of an opened row: how wide each part is. A small part stays visible; the largest gives
+/// up what that takes.
+public enum MenuSummaryBar {
+    public static func widths(_ values: [Int64], total: Double, gap: Double, least: Double) -> [Double] {
+        let sum = values.reduce(0) { $0 + Double($1) }
+        guard sum > 0, let largest = values.indices.max(by: { values[$0] < values[$1] }) else { return [] }
+        let room = total - gap * Double(values.count - 1)
+        var widths = values.map { max(least, room * Double($0) / sum) }
+        widths[largest] -= widths.reduce(0, +) - room
+        return widths
     }
 }

@@ -44,7 +44,7 @@ Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $Any = [System.Reflection.BindingFlags]'NonPublic,Public,Static,Instance'
 $Program = [System.Reflection.Assembly]::LoadFrom($Exe)
 $Logos = Join-Path $App 'app\src\ui\public\logos'
-$Json = '{"version":1,"apps":[{"name":"Cline","icon":null,"logo":"cline","scannedAt":"2026-01-10T10:00:00.000Z","bytes":2147483648,"deltaBytes":1073741824,"removableBytes":1048576,"history":[{"bytes":1073741824},{"bytes":2147483648}]}],"moreApps":0,"removable":{"bytes":1048576,"apps":1,"onlyApp":"Cline","unknownApps":0},"quarantine":{"heldBytes":5,"readyBytes":0,"scheduledBytes":0,"nextDueAt":null}}'
+$Json = '{"version":1,"apps":[{"name":"Cline","icon":null,"logo":"cline","scannedAt":"2026-01-10T10:00:00.000Z","bytes":2147483648,"deltaBytes":1073741824,"since":"2026-01-01T10:00:00.000Z","cleanedUp":false,"uncompared":null,"removableBytes":1048576,"parts":[{"id":"sessions","bytes":1610612736},{"id":"temp","bytes":536870912}],"grew":{"id":"temp","bytes":268435456,"since":"2026-01-01T10:00:00.000Z"},"history":[{"bytes":1073741824},{"bytes":2147483648}]}],"moreApps":0,"removable":{"bytes":1048576,"apps":1,"onlyApp":"Cline","unknownApps":0},"quarantine":{"heldBytes":5,"readyBytes":0,"scheduledBytes":0,"nextDueAt":null,"waitingBytes":5,"nextReadyAt":"2026-02-02T10:00:00.000Z"}}'
 $Summary = $Program.GetType('MenuSummary').GetMethod('Parse', $Any).Invoke($null, @($Json))
 if (-not $Summary) { throw 'the summary was not understood' }
 foreach ($Logo in Get-ChildItem $Logos -Filter *.svg) {
@@ -71,6 +71,15 @@ foreach ($Dark in $true, $false) {
   Write-Host "  dark=${Dark}: $($Panel.Width) x $($Panel.Height), $($Inks.Count) colors; $($Panel.AccessibleDescription)"
   if ($Inks.Count -lt 20 -or $Panel.Height -lt 200) { throw 'the summary was drawn empty' }
   if (-not $Panel.AccessibleDescription.Contains('Version 99.0.0 is available')) { throw 'the summary does not name the new version' }
+  # A row opens in place, and closes again
+  $Closed = $Panel.Height
+  $Toggle = $Program.GetType('SummaryPanel').GetMethod('Toggle', $Any)
+  $Row = @($Summary.GetType().GetField('Apps', $Any).GetValue($Summary.PSObject.BaseObject)[0].PSObject.BaseObject)
+  $null = $Toggle.Invoke($Panel, $Row)
+  Write-Host "  opened: $($Panel.Height) high; $($Panel.AccessibleDescription)"
+  if ($Panel.Height -lt $Closed + 80 -or -not $Panel.AccessibleDescription.Contains('Session records 1')) { throw 'the row did not open' }
+  $null = $Toggle.Invoke($Panel, $Row)
+  if ($Panel.Height -ne $Closed) { throw 'the row did not close' }
   $Panel.Dispose()
 }
 

@@ -912,6 +912,7 @@ export function codexShellCommand(payload, args) {
 /* ------------------------------------------------------ Markdown read by shell */
 
 const MARKDOWN_PATH = /\.(md|mdx|mdc|markdown)$/i;
+const FILE_WITH_ENDING = /^[^=:]*[^/\\=:]\.[A-Za-z][A-Za-z0-9]{0,9}$|^[A-Za-z]:[^=:]*\.[A-Za-z][A-Za-z0-9]{0,9}$/;
 const MARKDOWN_READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'batcat', 'nl', 'wc', 'view', 'sed', 'awk', 'gawk', 'grep', 'egrep', 'fgrep', 'rg']);
 // The first positional of these is a script or pattern, unless one was given by an option
 const PATTERN_FIRST = {
@@ -937,7 +938,21 @@ const PATTERN_FIRST = {
  * @param {{homeDir?: string|null}} options
  * @returns {string[]}
  */
-export function shellMarkdownReads(command, cwd, { homeDir = null } = {}) {
+export function shellMarkdownReads(command, cwd, options = {}) {
+  return shellReads(command, cwd, { ...options, wanted: MARKDOWN_PATH });
+}
+
+/**
+ * Every file a shell command clearly reads, by the same rules: only names with an ending that
+ * starts with a letter, so a number or a pattern is not taken for a file. For the network of
+ * prompts and files (prompt-network.js) only: paths leave, never the command, and what a
+ * command names is likely, not recorded.
+ */
+export function shellFileReads(command, cwd, options = {}) {
+  return shellReads(command, cwd, { ...options, wanted: FILE_WITH_ENDING });
+}
+
+function shellReads(command, cwd, { homeDir = null, wanted }) {
   if (typeof command !== 'string' || command.length === 0 || command.length > MAX_COMMAND_CHARS) return [];
   const startCwd = typeof cwd === 'string' && path.isAbsolute(cwd) ? path.resolve(cwd) : null;
   const home = typeof homeDir === 'string' && path.isAbsolute(homeDir) ? path.resolve(homeDir) : null;
@@ -960,7 +975,7 @@ export function shellMarkdownReads(command, cwd, { homeDir = null } = {}) {
       return cwdNow ? path.resolve(cwdNow, word.word) : null;
     };
     const add = (word) => {
-      if (!word || !word.safe || word.word.startsWith('-') || /[*?[\]{}]/.test(word.word) || !MARKDOWN_PATH.test(word.word)) return;
+      if (!word || !word.safe || word.word.startsWith('-') || /[*?[\]{}]/.test(word.word) || !wanted.test(word.word)) return;
       const p = resolve(word);
       if (p) found.add(p);
     };
@@ -999,12 +1014,21 @@ export function shellMarkdownReads(command, cwd, { homeDir = null } = {}) {
         return PATTERN_FIRST[name].some((o) => v === o || v.startsWith(`${o}=`) || (o.length === 2 && !o.startsWith('--') && v.startsWith(o) && !v.startsWith('--')));
       });
       let afterDashes = false;
+      let valueNext = false;
       for (const a of args) {
         if (!afterDashes && a.word === '--') {
           afterDashes = true;
           continue;
         }
-        if (!afterDashes && a.word.startsWith('-')) continue;
+        if (!afterDashes && a.word.startsWith('-')) {
+          // The pattern, script or number this option takes is no file
+          valueNext = Boolean(PATTERN_FIRST[name]) && (/^(?:-e|--expression|--regexp)$/.test(a.word) || (/grep$|^rg$/.test(name) && /^(?:-[A-Za-z]*[ABCm]|--(?:after-|before-)?context|--max-count)$/.test(a.word)));
+          continue;
+        }
+        if (valueNext) {
+          valueNext = false;
+          continue;
+        }
         if (skipFirst) {
           skipFirst = false;
           continue;

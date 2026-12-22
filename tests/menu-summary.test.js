@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAtlasServer } from '../src/ui/server.js';
 import { createDeterministicDemoEnvironment } from '../src/fixtures/demo-environment.js';
+import { summarizeScanForHistory } from '../src/graph/scan-history.js';
 import { buildMenuSummary, keepMenuUpdate, MENU_SUMMARY_FILE, readMenuUpdate, writeMenuSummary } from '../src/graph/menu-summary.js';
 
 const scan = (day, bytes, extra = {}) => ({
@@ -26,7 +27,8 @@ test('MS1. Only scans that counted the same things are compared, oldest first, a
   const [claude, codex] = s.apps;
   assert.deepEqual([claude.bytes, claude.deltaBytes, claude.removableBytes], [100, 40, 7]);
   assert.deepEqual(claude.history.map((p) => p.bytes), [60, 100]);
-  assert.deepEqual([codex.deltaBytes, codex.removableBytes], [null, null], 'nothing is said that is not known');
+  assert.deepEqual([claude.since, claude.cleanedUp, claude.uncompared], ['2026-01-05T12:00:00.000Z', false, null]);
+  assert.deepEqual([codex.deltaBytes, codex.since, codex.removableBytes, codex.uncompared], [null, null, null, 'FIRST_SCAN'], 'why there is nothing to say');
   assert.deepEqual([claude.bundleId, codex.bundleId], ['com.anthropic.claudefordesktop', null], 'a bundle identifier, never a path');
   assert.deepEqual(s.removable, { bytes: 7, apps: 1, onlyApp: 'Claude Code', unknownApps: 1 });
   assert.doesNotMatch(JSON.stringify(s), /secret/, 'no session and no file');
@@ -36,6 +38,58 @@ test('MS2. Many apps are counted, not listed, and what they have to remove is st
   const s = buildMenuSummary(Array.from({ length: 9 }, (_, i) => ({ name: `App ${i}`, summaries: [scan(i + 1, i, { removableBytes: 10 })] })), EMPTY);
   assert.deepEqual(s.removable, { bytes: 90, apps: 9, onlyApp: null, unknownApps: 0 });
   assert.deepEqual([s.apps.length, s.moreApps, s.apps[0].name], [6, 3, 'App 8']);
+  const sizes = buildMenuSummary([5, 90, 40].map((bytes, i) => ({ name: `App ${i}`, summaries: [scan(i + 1, bytes)] })), EMPTY);
+  assert.deepEqual(sizes.apps.map((a) => a.bytes), [90, 40, 5], 'the largest first, whichever was scanned last');
+});
+
+test('MS6. The change is the one over the last month, so scanning twice does not hide it', () => {
+  const row = (...summaries) => buildMenuSummary([{ name: 'A', summaries }], EMPTY).apps[0];
+  const at = (iso, bytes, extra) => scan(1, bytes, { scannedAt: iso, ...extra });
+  const twice = row(at('2026-02-10T13:00:00.000Z', 50), at('2026-02-10T12:00:00.000Z', 50), at('2026-01-20T12:00:00.000Z', 40), at('2025-11-01T12:00:00.000Z', 1));
+  assert.deepEqual([twice.deltaBytes, twice.since], [10, '2026-01-20T12:00:00.000Z']);
+  assert.deepEqual(twice.history.map((p) => p.bytes), [40, 50, 50], 'the line covers the time the text names');
+  // Nothing within a month: the scan before
+  const late = row(at('2026-02-10T12:00:00.000Z', 50), at('2025-11-01T12:00:00.000Z', 1), at('2025-10-01T12:00:00.000Z', 9));
+  assert.deepEqual([late.deltaBytes, late.since, late.history.length], [49, '2025-11-01T12:00:00.000Z', 2]);
+  // Earlier scans that counted other things are named as the reason
+  assert.equal(row(scan(3, 9, { scope: 'b' }), scan(2, 5)).uncompared, 'DIFFERENT_SCOPE');
+  assert.equal(row(scan(3, 9), scan(2, 5, { cancelled: true })).uncompared, 'FIRST_SCAN');
+  // A fall that is mostly the user's own cleanup is named; growth after one is growth
+  assert.equal(row(scan(5, 60), scan(4, 100, { movedBytes: 30 }), scan(2, 100)).cleanedUp, true);
+  assert.equal(row(scan(5, 60), scan(4, 100, { movedBytes: 5 })).cleanedUp, false);
+  assert.equal(row(scan(5, 60, { movedBytes: 40 }), scan(4, 100)).cleanedUp, false, 'moved after the last scan: not yet in its size');
+  assert.equal(row(scan(5, 160), scan(4, 100, { movedBytes: 30 })).cleanedUp, false);
+  // Many scans keep the first and the last on the line
+  const many = row(...Array.from({ length: 25 }, (_, i) => scan(28 - i, 100 - i)));
+  assert.deepEqual([many.history.length, many.history[0].bytes, many.history.at(-1).bytes, many.deltaBytes], [12, 76, 100, 24]);
+});
+
+test('MS7. A row says what the size consists of, and what grew most', () => {
+  const MB = 1024 * 1024;
+  const parts = (sessions, projects, temp, models = 0, other = 0) => ({ parts: { sessions: sessions * MB, projects: projects * MB, temp: temp * MB, models, other: other * MB } });
+  const row = (...summaries) => buildMenuSummary([{ name: 'A', summaries }], EMPTY).apps[0];
+  const a = row(scan(9, 100 * MB, parts(60, 30, 10)), scan(5, 70 * MB, parts(50, 5, 15)), scan(2, 60 * MB));
+  assert.deepEqual(a.parts, [{ id: 'sessions', bytes: 60 * MB }, { id: 'projects', bytes: 30 * MB }, { id: 'temp', bytes: 10 * MB }], 'only what is there, in one order');
+  assert.deepEqual(a.grew, { id: 'projects', bytes: 25 * MB, since: scan(5).scannedAt }, 'from the first scan that says it');
+  assert.equal(row(scan(9, 50 * MB, parts(50, 0, 0)), scan(5, 70 * MB, parts(50, 5, 15))).grew, null, 'nothing grew');
+  const old = row(scan(9, 5));
+  assert.deepEqual([old.parts, old.grew], [null, null], 'a scan from before this was kept');
+});
+
+test('MS8. The parts of a scan add up to its size, each physical file once', () => {
+  const file = (name, sizeBytes, artifactType, extra = {}) => ({ canonicalPath: `/${name}`, name, physicalInodeKey: name, sizeBytes, artifactType, ...extra });
+  const state = {
+    scan: { id: 's', completedAt: scan(1).scannedAt, totalPhysicalBytes: 63, measuredPhysicalBytes: 100 },
+    application: { id: 'a' },
+    artifacts: [
+      file('t', 1, 'SESSION_HISTORY'), file('l', 2, 'LOG'), file('c', 4, 'REGENERABLE_CACHE'), file('m', 8, 'MODEL_DATA'), file('u', 16, 'UNKNOWN'),
+      file('p', 32, 'SESSION_HISTORY', { workspaceId: 'w' }), { ...file('p', 32, 'UNKNOWN'), canonicalPath: '/linked' }
+    ]
+  };
+  const { parts, listedBytes, measuredBytes } = summarizeScanForHistory(state);
+  assert.deepEqual(parts, { sessions: 1, projects: 132, temp: 6, models: 8, other: 16 });
+  assert.equal(Object.values(parts).reduce((x, y) => x + y), listedBytes + measuredBytes);
+  assert.equal(summarizeScanForHistory({ ...state, scan: { ...state.scan, truncated: true } }).parts, null);
 });
 
 test('MS3. The numbers are written only while the summary is on, never for the sample, and hold no path', async () => {
@@ -87,6 +141,8 @@ test('MS3. The numbers are written only while the summary is on, never for the s
     await call('/api/settings/menu-bar', { on: true });
     const first = await written((s) => s.apps.length === 1);
     assert.ok(first.apps[0].bytes > 0 && first.apps[0].removableBytes > 0);
+    assert.equal(first.apps[0].uncompared, 'FIRST_SCAN');
+    assert.equal(first.apps[0].parts.reduce((sum, p) => sum + p.bytes, 0), first.apps[0].bytes, 'the parts are the whole size');
     assert.equal(first.quarantine.heldCount, 0);
     assert.doesNotMatch(JSON.stringify(first), /[\\/]/, 'no path');
 
@@ -96,10 +152,26 @@ test('MS3. The numbers are written only while the summary is on, never for the s
     assert.equal((await call('/api/cleanup/quarantine', { artifactIds, confirmationToken: review.confirmationToken })).status, 200);
     const second = await written((s) => s.quarantine.heldCount > 0);
     assert.ok(second.apps[0].removableBytes < first.apps[0].removableBytes);
+    assert.equal(second.quarantine.waitingBytes, second.quarantine.heldBytes);
+    assert.ok(Date.parse(second.quarantine.nextReadyAt) > Date.now(), 'when they may be emptied');
+    // The next scan is smaller because of that
+    await call('/api/scan/start', { bundlePath });
+    const third = await written((s) => s.apps[0].deltaBytes !== null);
+    assert.deepEqual([third.apps[0].cleanedUp, third.apps[0].deltaBytes < 0], [true, true]);
 
     await call('/api/settings/menu-bar', { on: false });
     await settled();
     assert.equal(fs.existsSync(file), false, 'turned off, the numbers go too');
+
+    // An app scanned while the summary is off is known once it is on again
+    assert.equal((await call('/api/scan/start', { bundlePath: demo.appBundles.cursor.bundlePath })).status, 200);
+    await settled();
+    assert.equal(fs.existsSync(file), false);
+    await call('/api/scan/start', { bundlePath });
+    await settled();
+    await call('/api/settings/menu-bar', { on: true });
+    const both = await written((s) => s.apps.length === 2);
+    assert.equal(both.removable.unknownApps, 0);
   } finally {
     await running?.shutdown();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

@@ -84,6 +84,7 @@
           <button id="tab-treemap-btn" class="view-tab" role="tab" aria-selected="false" type="button">Sizes</button>
           <button id="tab-insights-btn" class="view-tab" role="tab" aria-selected="false" type="button">Insights</button>
           <button id="tab-wrapped-btn" class="view-tab" role="tab" aria-selected="false" type="button">Wrapped</button>
+          <button id="tab-network-btn" class="view-tab" role="tab" aria-selected="false" type="button">Network</button>
           <button id="tab-quarantine-btn" class="view-tab" role="tab" aria-selected="false" type="button">
             Quarantine <span id="quarantine-count-pill" class="tab-pill">0</span>
           </button>
@@ -181,6 +182,22 @@
                 </div>
               </div>
               <div id="wrapped-body" class="insights-grid"></div>
+            </div>
+          </div>
+
+          <div id="panel-network" class="stage-panel hidden">
+            <div class="insights-wrap net-wrap">
+              <div class="insights-head">
+                <div>
+                  <h2 class="panel-heading">Network</h2>
+                  <p class="panel-subheading">Which files each prompt looked at and changed, and which later prompt came back to them. Read from this app's records now and shown only here; nothing of it is kept.</p>
+                </div>
+                <div class="wrapped-filters">
+                  <select id="network-days" class="filter-select" aria-label="Period"></select>
+                  <select id="network-project" class="filter-select" aria-label="Project"></select>
+                </div>
+              </div>
+              <div id="network-body"></div>
             </div>
           </div>
 

@@ -1,4 +1,5 @@
 import { placeMarks, shortLabel } from '/map-layout.js';
+import { createPromptNetworkView } from '/prompt-network.js';
 
 const uiState = {
   bootstrap: null,
@@ -1487,6 +1488,7 @@ function transitionToExplorerView() {
   uiState.wrappedProject = null;
   uiState.wrappedRange = null;
   if (uiState.activeTab === 'wrapped') renderWrappedView();
+  if (uiState.activeTab === 'network') renderNetworkView();
   if (uiState.activeTab === 'insights') renderInsightsView();
 }
 
@@ -4146,7 +4148,7 @@ function vizTableHtml(headers, rows, summary = 'Show as a table', { logos = null
   const body = rows
     .map((r, ri) => `<tr>${r.map((c, i) => `<td${i ? ' class="num"' : ''}>${i === 0 && logos ? brandLogo(logos[ri]) : ''}${escapeHtml(String(c))}</td>`).join('')}</tr>`)
     .join('');
-  return `<details class="viz-table"><summary>${escapeHtml(summary)}</summary><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></details>`;
+  return `<details class="viz-table"><summary>${escapeHtml(summary)}</summary><div class="viz-table-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></details>`;
 }
 
 function wrappedLanguagesHtml(w) {
@@ -4434,6 +4436,49 @@ async function renderWrappedView() {
     .filter(Boolean)
     .join('');
   animateWrappedFigures(body);
+}
+
+/* The network of prompts and files (prompt-network.js), read when the view opens */
+let networkView = null;
+async function renderNetworkView() {
+  const body = document.getElementById('network-body');
+  if (!body || !uiState.activeState?.scan) return;
+  const params = new URLSearchParams();
+  if (uiState.networkDays) params.set('days', uiState.networkDays);
+  if (uiState.networkProject) params.set('project', uiState.networkProject);
+  const ticket = (uiState.networkTicket = (uiState.networkTicket || 0) + 1);
+  networkView ||= createPromptNetworkView({ root: body, escapeHtml, pluralize });
+  networkView.clear();
+  body.innerHTML = '<p class="insight-quiet">Reading the session records…</p>';
+  let net;
+  try {
+    net = (await apiRequest(`/api/prompt-network?${params}`, 'GET')).network;
+  } catch (err) {
+    if (ticket !== uiState.networkTicket || err.message === 'WRAPPED_CANCELLED') return;
+    // The chosen project belongs to an earlier scan
+    if (err.message === 'UNKNOWN_PROJECT') {
+      uiState.networkProject = null;
+      return renderNetworkView();
+    }
+    body.innerHTML = '<p class="insight-quiet">The session records could not be read.</p>';
+    return;
+  }
+  if (ticket !== uiState.networkTicket) return;
+  document.getElementById('network-days').innerHTML = [`<option value="">All time</option>`]
+    .concat(net.dayChoices.map((d) => `<option value="${d}"${net.days === d ? ' selected' : ''}>Last ${d} days</option>`))
+    .join('');
+  document.getElementById('network-project').innerHTML = [`<option value="all"${net.projectId ? '' : ' selected'}>All projects</option>`]
+    .concat(net.projects.map((p) => `<option value="${escapeHtml(p.id)}"${net.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
+    .join('');
+  if (!net.prompts.length) {
+    body.innerHTML = `<p class="insight-quiet">${
+      net.numbers.prompts
+        ? `${pluralize(net.numbers.prompts, 'prompt')} in this period, and no record of a file one looked at or changed.`
+        : 'No prompts in this period. The network needs the session records of an app that keeps them.'
+    }</p>`;
+    return;
+  }
+  networkView.show(net);
 }
 
 /* How much space a cleanup gives back, and by how much the disk's free space grows. A file in the
@@ -5104,7 +5149,10 @@ function bindExplorerControls() {
     document.getElementById('tab-insights-btn').classList.toggle('active', tab === 'insights');
     document.getElementById('tab-wrapped-btn').classList.toggle('active', tab === 'wrapped');
 
+    document.getElementById('tab-network-btn').classList.toggle('active', tab === 'network');
+
     document.getElementById('panel-graph').classList.toggle('hidden', tab !== 'graph');
+    document.getElementById('panel-network').classList.toggle('hidden', tab !== 'network');
     document.getElementById('panel-insights').classList.toggle('hidden', tab !== 'insights');
     document.getElementById('panel-wrapped').classList.toggle('hidden', tab !== 'wrapped');
     document.getElementById('panel-treemap').classList.toggle('hidden', tab !== 'treemap');
@@ -5115,6 +5163,7 @@ function bindExplorerControls() {
     if (tab === 'quarantine') renderQuarantineVaultView();
     if (tab === 'insights') renderInsightsView();
     if (tab === 'wrapped') renderWrappedView();
+    if (tab === 'network') renderNetworkView();
   };
   uiState.switchTab = switchTab;
 
@@ -5123,6 +5172,13 @@ function bindExplorerControls() {
   document.getElementById('tab-quarantine-btn').addEventListener('click', () => switchTab('quarantine'));
   document.getElementById('tab-insights-btn').addEventListener('click', () => switchTab('insights'));
   document.getElementById('tab-wrapped-btn').addEventListener('click', () => switchTab('wrapped'));
+  document.getElementById('tab-network-btn').addEventListener('click', () => switchTab('network'));
+  for (const id of ['network-days', 'network-project']) {
+    document.getElementById(id).addEventListener('change', (e) => {
+      uiState[id === 'network-days' ? 'networkDays' : 'networkProject'] = e.target.value || null;
+      renderNetworkView();
+    });
+  }
   document.getElementById('wrapped-days').addEventListener('change', (e) => {
     if (e.target.value === 'range') return;
     uiState.wrappedRange = null;

@@ -23,6 +23,34 @@ export const MAX_SESSIONS_KEPT = 200;
 const LOCATIONS_VERSION = 5;
 const scopeKey = (scope = {}) => `${scope.projectFolders ? 'P' : '-'}${scope.dependencyFolders ? 'D' : '-'}@${LOCATIONS_VERSION}${scope.extensionHomes?.length ? `+${scope.extensionHomes.join(',')}` : ''}`;
 
+const TEMP_KINDS = new Set(['REGENERABLE_CACHE', 'TEMP_FILE', 'LOG']);
+
+/**
+ * What the size of a scan consists of, for the summary in the menu bar: every byte of the total
+ * is in one part, each physical file counted once. Null past the file limit, where the files that
+ * were only measured have no kind.
+ */
+function sizeParts(state) {
+  const scan = state.scan || {};
+  if (scan.truncated) return null;
+  const parts = { sessions: 0, projects: 0, temp: 0, models: 0, other: 0 };
+  const seen = new Set();
+  let listed = 0;
+  for (const a of state.artifacts || []) {
+    const inode = a.physicalInodeKey || a.canonicalPath;
+    if (a.quarantined || seen.has(inode)) continue;
+    seen.add(inode);
+    const part = a.workspaceId ? 'projects' : a.artifactType === 'SESSION_HISTORY' ? 'sessions' : TEMP_KINDS.has(a.artifactType) ? 'temp' : a.artifactType === 'MODEL_DATA' ? 'models' : 'other';
+    parts[part] += a.sizeBytes || 0;
+    listed += a.sizeBytes || 0;
+  }
+  // Without a file limit only dependency and Git folders in project folders are measured
+  parts.projects += scan.measuredPhysicalBytes || 0;
+  // A hard link met both in such a folder and in the listing is in the total once
+  parts.projects = Math.max(0, parts.projects - Math.max(0, listed - (scan.totalPhysicalBytes || 0)));
+  return parts;
+}
+
 export function summarizeScanForHistory(state) {
   const scan = state.scan || {};
   const live = (state.artifacts || []).filter((a) => !a.quarantined);
@@ -49,6 +77,7 @@ export function summarizeScanForHistory(state) {
     listedBytes: scan.totalPhysicalBytes || 0,
     measuredBytes: scan.measuredPhysicalBytes || 0,
     fileCount: live.length,
+    parts: sizeParts(state),
     kinds,
     sessions,
     folders: summarizeFolders(state)

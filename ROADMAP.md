@@ -53,7 +53,8 @@
 - [x] Sixteen more, written from the tools' published packages or published readers of their files: Zed, Warp, Kiro (command line and editor), Factory Droid, Amp, Auggie, Kimi, Mistral Vibe, Pi, OpenClaw, Grok, OpenHands, CodeBuddy, Hermes Agent, Ollama's own window, and GPT4All (never opened); iFlow and Qoder by the shape of their records. Their folders are explained and labelled, with Crush, Junie, Letta, Amazon Q, AnythingLLM and Cherry Studio. Not yet compared with real files.
 - [x] VS Code, VS Code Insiders and VSCodium split by AI extension: on the map and in Insights, with earlier versions the editor replaced and data of extensions no longer installed. Not yet checked against a real VS Code folder.
 - [x] Wrapped's results: how the work was asked and done against what became of it, from traces only, with only the differences that hold up.
-- [ ] Results that also see files changed by commands (today only recorded writes count).
+- [x] The Network view: which files each prompt looked at and changed, with the files commands changed as Claude Code lists them, and the later prompts that came back.
+- [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.
@@ -73,6 +74,8 @@
 - [x] Windows: in-place update; application icons read from program files; per-user installer (`ArtifactAtlas-Windows-Setup.exe`, no administrator rights, same folder as the updater) installed, updated and uninstalled on CI.
 - [x] Windows: known-app locations checked against the apps' own documentation and source (Claude Desktop's MSIX and third-party folders, Ollama, Zed, GitHub Copilot CLI).
 - [x] Windows: the app's own taskbar icon with a jump list (scan again, Wrapped, Quarantine, Settings), one window, and the summary beside the clock; the same actions in the Mac's Dock menu.
+- [x] The summary in the menu bar and beside the clock says why a number is missing, and shows the change over up to 30 days.
+- [x] A row of that summary opens in place: what the app's space consists of, what grew most, and Scan Again.
 - [x] A mark on the app's icon when a new version is out: the Mac's menu bar and Dock, the Windows taskbar and the icon beside the clock.
 - [ ] Windows: code signing (prepared with Azure Artifact Signing in the manual workflows; needs the owner's signing account, see `packaging/windows/README.md`).
 - [ ] Windows: validate known-app locations against real installs (a winget install on CI would not create the apps' data folders without running them, and GitHub's Windows runners do not include winget).
