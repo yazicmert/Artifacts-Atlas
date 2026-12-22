@@ -909,7 +909,8 @@ button {
   font-size: 12px;
   color: var(--ink-3);
 }
-.inspector-head {
+.inspector-head,
+#scan-permission-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1294,6 +1295,8 @@ button {
 .fda-step-title {
   font-weight: 600;
   font-size: 13px;
+  /* As tall as the number beside it */
+  line-height: 24px;
 }
 .fda-step-note {
   color: var(--ink-2);
@@ -1632,7 +1635,8 @@ button {
   font-size: 13px;
   cursor: pointer;
 }
-.settings-check + .secondary-btn {
+/* Only where the button stands under the checkbox: beside it the margin would push it off the middle */
+.inspector-section > .settings-check + .secondary-btn {
   margin-top: 10px;
 }
 
@@ -2094,9 +2098,6 @@ button.crumb:hover {
 .quarantine-summary strong {
   color: var(--ink);
   font-weight: 600;
-}
-.quarantine-conflict-selector #purge-open-btn {
-  margin-top: 10px;
 }
 .quarantine-row-card.is-purged {
   opacity: 0.55;
@@ -3082,6 +3083,9 @@ button.viz-ranked-row {
   color: var(--ink-2);
   cursor: pointer;
 }
+.viz-table-scroll {
+  overflow-x: auto;
+}
 .viz-table table {
   width: 100%;
   margin-top: 6px;
@@ -3120,6 +3124,7 @@ button.viz-ranked-row {
 .settings-wsl-add .text-input {
   flex: 1 1 220px;
   min-width: 0;
+  height: 30px;
 }
 .settings-wsl-home { display: inline-flex; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; overflow-wrap: anywhere; }
 
