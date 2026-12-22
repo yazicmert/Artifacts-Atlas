@@ -204,6 +204,9 @@ internal sealed class MenuSummary
         internal DateTime? ScannedAt;
         internal long Bytes;
         internal long? Delta;
+        internal DateTime? Since;
+        internal bool CleanedUp;
+        internal string Uncompared;
         internal long? Removable;
         internal List<long> History = new List<long>();
     }
@@ -218,6 +221,8 @@ internal sealed class MenuSummary
     internal long ReadyBytes;
     internal long ScheduledBytes;
     internal DateTime? NextDueAt;
+    internal long WaitingBytes;
+    internal DateTime? NextReadyAt;
 
     internal static MenuSummary Load(string dataDir)
     {
@@ -242,6 +247,10 @@ internal sealed class MenuSummary
             app.ScannedAt = Date(Json.Text(from, "scannedAt"));
             app.Bytes = Json.Number(from, "bytes") ?? 0;
             app.Delta = Json.Number(from, "deltaBytes");
+            app.Since = Date(Json.Text(from, "since"));
+            object cleaned;
+            app.CleanedUp = from.TryGetValue("cleanedUp", out cleaned) && cleaned is bool && (bool)cleaned;
+            app.Uncompared = Json.Text(from, "uncompared");
             app.Removable = Json.Number(from, "removableBytes");
             foreach (object point in Json.List(from, "history"))
             {
@@ -261,6 +270,8 @@ internal sealed class MenuSummary
         summary.ReadyBytes = Json.Number(quarantine, "readyBytes") ?? 0;
         summary.ScheduledBytes = Json.Number(quarantine, "scheduledBytes") ?? 0;
         summary.NextDueAt = Date(Json.Text(quarantine, "nextDueAt"));
+        summary.WaitingBytes = Json.Number(quarantine, "waitingBytes") ?? 0;
+        summary.NextReadyAt = Date(Json.Text(quarantine, "nextReadyAt"));
         return summary;
     }
 
@@ -292,15 +303,40 @@ internal static class SummaryText
 
     internal static string Change(MenuSummary.App app)
     {
-        if (!app.Delta.HasValue) { return null; }
+        if (!app.Delta.HasValue)
+        {
+            return app.Uncompared == "FIRST_SCAN" ? "first scan" : app.Uncompared == "DIFFERENT_SCOPE" ? "counted differently now" : null;
+        }
         long delta = app.Delta.Value;
-        if (Math.Abs(delta) < Math.Max(1024 * 1024, app.Bytes / 1000)) { return "little change"; }
-        return delta > 0 ? "+" + Size(delta) : Minus + Size(-delta);
+        string period = Period(app);
+        string over = period == null ? "" : " in " + period;
+        if (Math.Abs(delta) < Math.Max(1024 * 1024, app.Bytes / 1000)) { return "little change" + over; }
+        if (delta > 0) { return "+" + Size(delta) + over; }
+        return Minus + Size(-delta) + (app.CleanedUp ? " after cleanup" : over);
     }
 
-    internal static string Detail(MenuSummary.App app, DateTime now)
+    /// <summary>The time the change is counted over: "12 days".</summary>
+    private static string Period(MenuSummary.App app)
     {
-        string change = Change(app);
+        if (!app.Since.HasValue || !app.ScannedAt.HasValue || app.ScannedAt.Value < app.Since.Value) { return null; }
+        long minutes = (long)(app.ScannedAt.Value - app.Since.Value).TotalMinutes;
+        if (minutes < 60) { return Math.Max(1, minutes) + " min"; }
+        if (minutes < 24 * 60) { return minutes / 60 + " hr"; }
+        long days = (long)Math.Round(minutes / (24.0 * 60), MidpointRounding.AwayFromZero);
+        return days == 1 ? "1 day" : days + " days";
+    }
+
+    /// <summary>What an app has to remove, or that this is not known.</summary>
+    internal static string Removable(MenuSummary.App app)
+    {
+        if (!app.Removable.HasValue) { return "not checked yet"; }
+        return app.Removable.Value > 0 ? Size(app.Removable.Value) + " removable" : "nothing suggested";
+    }
+
+    /// <summary>The line under an app's name. Under the pointer it says what a click does.</summary>
+    internal static string Detail(MenuSummary.App app, DateTime now, bool pointed)
+    {
+        string change = pointed ? "click to scan again" : Change(app);
         return Ago(app.ScannedAt, now) + (change == null ? "" : " \u00B7 " + change);
     }
 
@@ -320,21 +356,23 @@ internal static class SummaryText
     internal static bool Headline(MenuSummary s, out string title, out string detail)
     {
         int count = s.Apps.Count + s.MoreApps;
+        string unknown = " \u00B7 " + s.UnknownApps + " not checked yet";
         if (s.RemovableBytes > 0)
         {
             bool one = s.RemovableApps == 1;
             title = (one ? "" : "Up to ") + Size(s.RemovableBytes);
-            detail = one ? "From " + (s.OnlyApp ?? "1 app") + ", at its last scan" : "From " + s.RemovableApps + " apps, at their last scans";
+            detail = (one ? "In " + (s.OnlyApp ?? "1 app") : "In " + s.RemovableApps + " of " + count + " apps")
+                + (s.UnknownApps > 0 ? unknown : one ? ", at its last scan" : ", at their last scans");
             return true;
         }
-        title = "Nothing to remove";
+        title = "Nothing suggested to remove";
         if (s.UnknownApps == 0) { detail = count == 1 ? "At the last scan of " + s.Apps[0].Name : "At the last scans of " + count + " apps"; }
         else if (s.UnknownApps >= count)
         {
             title = count == 1 ? "1 app scanned" : count + " apps scanned";
             detail = "Scan again to see what can be removed";
         }
-        else { detail = "In " + (count - s.UnknownApps) + " of " + count + " apps; scan the others again to see"; }
+        else { detail = "In " + (count - s.UnknownApps) + " of " + count + " apps" + unknown; }
         return false;
     }
 
@@ -348,6 +386,10 @@ internal static class SummaryText
                 : " scheduled, next " + s.NextDueAt.Value.ToLocalTime().ToString("MMM d", English)));
         }
         if (s.ReadyBytes > 0) { lines.Add(Size(s.ReadyBytes) + " can be emptied now"); }
+        if (s.WaitingBytes > 0 && s.NextReadyAt.HasValue && s.NextReadyAt.Value > now)
+        {
+            lines.Add(Size(s.WaitingBytes) + " can be emptied, from " + s.NextReadyAt.Value.ToLocalTime().ToString("MMM d", English) + " on");
+        }
         if (lines.Count == 0) { lines.Add("Files can be put back"); }
         return lines;
     }
@@ -374,7 +416,7 @@ internal static class SummaryText
 /// <summary>The window's own inks (src/ui/public/styles.css), light or dark as the taskbar is.</summary>
 internal sealed class SummaryColors
 {
-    internal Color Surface, Ink, Ink2, Line, Fill, Safe, PrimaryHover;
+    internal Color Surface, Ink, Ink2, Line, Fill, PrimaryHover;
 
     internal static SummaryColors Of(bool dark)
     {
@@ -383,7 +425,6 @@ internal sealed class SummaryColors
         c.Ink = dark ? Hex(0xEDEDEB) : Hex(0x1B1B1A);
         c.Ink2 = dark ? Hex(0xB4B4AF) : Hex(0x5C5C58);
         c.Line = dark ? Hex(0x3A3A37) : Hex(0xDCDCD7);
-        c.Safe = dark ? Hex(0x2FBF2F) : Hex(0x0CA30C);
         c.Fill = Color.FromArgb(dark ? 23 : 15, c.Ink);
         c.PrimaryHover = Color.FromArgb(219, c.Ink);
         return c;
@@ -395,7 +436,7 @@ internal sealed class SummaryColors
         {
             SummaryColors c = new SummaryColors();
             c.Surface = SystemColors.Window;
-            c.Ink = c.Ink2 = c.Line = c.Safe = c.PrimaryHover = SystemColors.WindowText;
+            c.Ink = c.Ink2 = c.Line = c.PrimaryHover = SystemColors.WindowText;
             c.Fill = Color.FromArgb(48, SystemColors.WindowText);
             return c;
         }
@@ -603,7 +644,7 @@ internal sealed class SummaryPanel : Form
         if (summary == null || summary.Apps.Count == 0) { return "No scan yet" + version; }
         string title, detail;
         bool amount = SummaryText.Headline(summary, out title, out detail);
-        return (amount ? "Can be removed: " : "") + title + ". " + detail + version;
+        return (amount ? "Can be removed, after you review it: " : "") + title + ". " + detail + version;
     }
 
     // ---- Drawing. Every measure is that of the Mac panel; returns the height it needs.
@@ -655,8 +696,8 @@ internal sealed class SummaryPanel : Form
         bool amount = SummaryText.Headline(summary, out title, out detail);
         if (amount)
         {
-            Dot(g, 16, y + 5);
-            Write(g, "Can be removed", 11, false, colors.Ink2, 27, y, 320, false);
+            // No risk color: files to review first are part of the amount
+            Write(g, "Can be removed, after you review it", 11, false, colors.Ink2, 16, y, 340, false);
             y += 16;
         }
         Write(g, title, amount ? 26 : 17, true, colors.Ink, amount ? 15 : 16, y, 340, false);
@@ -668,7 +709,7 @@ internal sealed class SummaryPanel : Form
     private float AppRow(Graphics g, MenuSummary.App app, float y)
     {
         string name = app.Name;
-        Row(g, y, RowHeight, "Scan " + name + " again", delegate { Ask(new ShellAction("scan-app", name)); });
+        bool pointed = Row(g, y, RowHeight, "Scan " + name + " again", delegate { Ask(new ShellAction("scan-app", name)); });
         Image icon;
         GraphicsPath logo;
         if (icons.TryGetValue(app, out icon)) { g.DrawImage(icon, new RectangleF(16, y + 8, 30, 30)); }
@@ -679,17 +720,13 @@ internal sealed class SummaryPanel : Form
             else { WindowSign(g, 24, y + 17); }
         }
         bool line = app.History.Count > 1;
-        float textWidth = line ? 128 : 176;
-        Write(g, app.Name, 13, false, colors.Ink, 56, y + 6, textWidth, false, FontStyle.Regular, true);
-        Write(g, SummaryText.Detail(app, now), 11, false, colors.Ink2, 56, y + 24, textWidth, false);
-        if (line) { Sparkline(g, app, 190, y + 14); }
-        bool removable = app.Removable.HasValue && app.Removable.Value > 0;
-        Write(g, SummaryText.Size(app.Bytes), 13, true, colors.Ink, 238, y + (removable ? 6 : 14), 118, true);
-        if (removable)
-        {
-            float width = Write(g, SummaryText.Size(app.Removable.Value) + " removable", 11, false, colors.Ink2, 238, y + 24, 118, true);
-            Dot(g, 356 - width - 11, y + 29);
-        }
+        // The lines stand under each other, beside the longest size
+        Write(g, app.Name, 13, false, colors.Ink, 56, y + 6, line ? 176 : 216, false, FontStyle.Regular, true);
+        if (line) { Sparkline(g, app, 240, y + 6); }
+        Write(g, SummaryText.Size(app.Bytes), 13, true, colors.Ink, 280, y + 6, 76, true);
+        bool some = app.Removable.HasValue && app.Removable.Value > 0;
+        float status = Write(g, SummaryText.Removable(app), 11, false, some ? colors.Ink : colors.Ink2, 206, y + 24, 150, true);
+        Write(g, SummaryText.Detail(app, now, pointed), 11, false, colors.Ink2, 56, y + 24, 300 - status - 8, false);
         return y + RowHeight;
     }
 
@@ -702,8 +739,8 @@ internal sealed class SummaryPanel : Form
         Badge(g, 18, middle - 13);
         ShieldSign(g, 31, middle);
         Write(g, "Quarantine", 13, false, colors.Ink, 56, y + 6, 200, false, FontStyle.Regular, true);
-        for (int i = 0; i < lines.Count; i++) { Write(g, lines[i], 11, false, colors.Ink2, 56, y + 24 + i * 15, 210, false); }
-        Write(g, SummaryText.Size(summary.HeldBytes), 13, true, colors.Ink, 238, middle - 9, 118, true);
+        for (int i = 0; i < lines.Count; i++) { Write(g, lines[i], 11, false, colors.Ink2, 56, y + 24 + i * 15, 230, false); }
+        Write(g, SummaryText.Size(summary.HeldBytes), 13, true, colors.Ink, 280, middle - 9, 76, true);
         return y + height;
     }
 
@@ -734,10 +771,13 @@ internal sealed class SummaryPanel : Form
         if (Opened != null) { Opened(action); }
     }
 
-    private void Row(Graphics g, float y, float height, string label, MethodInvoker action)
+    /// <summary>True when the pointer or the keyboard is on it.</summary>
+    private bool Row(Graphics g, float y, float height, string label, MethodInvoker action)
     {
         RectangleF area = new RectangleF(6, y, PanelWidth - 12, height);
-        if (Add(area, label, action)) { FillRound(g, area, 8, colors.Fill); }
+        bool lit = Add(area, label, action);
+        if (lit) { FillRound(g, area, 8, colors.Fill); }
+        return lit;
     }
 
     /// <summary>Remembers a place that can be chosen; true when the pointer or the keyboard is on it.</summary>
@@ -776,11 +816,6 @@ internal sealed class SummaryPanel : Form
     {
         using (Brush brush = new SolidBrush(colors.Line)) { g.FillRectangle(brush, 16, y, PanelWidth - 32, 1); }
         return y + 1;
-    }
-
-    private void Dot(Graphics g, float x, float y)
-    {
-        using (Brush brush = new SolidBrush(colors.Safe)) { g.FillEllipse(brush, x, y, 6, 6); }
     }
 
     private void Badge(Graphics g, float x, float y)

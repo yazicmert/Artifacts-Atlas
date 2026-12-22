@@ -18,7 +18,15 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let logo: String?
         public let scannedAt: String
         public let bytes: Int64
+        /// The change over the time since `since`; missing when there is no scan to compare with
         public let deltaBytes: Int64?
+        public let since: String?
+        /// The fall is mostly what the user moved to the Quarantine
+        public let cleanedUp: Bool?
+        /// Why there is no change to show: `FIRST_SCAN`, or `DIFFERENT_SCOPE` when the earlier
+        /// scans counted other things. This and the two above are missing in files before 0.39
+        public let uncompared: String?
+        /// Missing when it was never worked out, 0 when nothing is suggested
         public let removableBytes: Int64?
         public let history: [Point]
     }
@@ -37,6 +45,9 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let readyBytes: Int64
         public let scheduledBytes: Int64
         public let nextDueAt: String?
+        /// Moved by hand and still waiting, and when the first of these may be emptied; missing before 0.39
+        public let waitingBytes: Int64?
+        public let nextReadyAt: String?
     }
 
     public let version: Int
@@ -115,16 +126,40 @@ public enum MenuSummaryText {
         abs(delta) < max(1024 * 1024, bytes / 1000)
     }
 
-    /// The change since the scan before, short: "+3 GB". Nil when there is no scan to compare with.
+    /// The change over the time shown, short: "+3 GB in 12 days"; or why there is none to show.
     public static func change(_ app: MenuSummary.ScannedApp) -> String? {
-        guard let delta = app.deltaBytes else { return nil }
-        if isLittle(delta, of: app.bytes) { return "little change" }
-        return delta > 0 ? "+\(size(delta))" : "\u{2212}\(size(-delta))"
+        guard let delta = app.deltaBytes else {
+            switch app.uncompared {
+            case "FIRST_SCAN": return "first scan"
+            case "DIFFERENT_SCOPE": return "counted differently now"
+            default: return nil
+            }
+        }
+        let over = period(app).map { " in \($0)" } ?? ""
+        if isLittle(delta, of: app.bytes) { return "little change\(over)" }
+        if delta > 0 { return "+\(size(delta))\(over)" }
+        return "\u{2212}\(size(-delta))\(app.cleanedUp == true ? " after cleanup" : over)"
     }
 
-    /// The line under an app's name.
-    public static func detail(_ app: MenuSummary.ScannedApp, now: Date) -> String {
-        [ago(app, now: now), change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    /// The time the change is counted over: "12 days".
+    static func period(_ app: MenuSummary.ScannedApp) -> String? {
+        guard let from = MenuSummary.date(app.since), let to = MenuSummary.date(app.scannedAt), to >= from else { return nil }
+        let minutes = Int(to.timeIntervalSince(from) / 60)
+        if minutes < 60 { return "\(max(1, minutes)) min" }
+        if minutes < 24 * 60 { return "\(minutes / 60) hr" }
+        let days = Int((Double(minutes) / (24 * 60)).rounded())
+        return days == 1 ? "1 day" : "\(days) days"
+    }
+
+    /// The line under an app's name. Under the pointer it says what a click does.
+    public static func detail(_ app: MenuSummary.ScannedApp, now: Date, pointed: Bool = false) -> String {
+        [ago(app, now: now), pointed ? "click to scan again" : change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+
+    /// The line under an app's size: what it has to remove, or that this is not known.
+    public static func removable(_ app: MenuSummary.ScannedApp) -> String {
+        guard let bytes = app.removableBytes else { return "not checked yet" }
+        return bytes > 0 ? "\(size(bytes)) removable" : "nothing suggested"
     }
 
     /// When the app was scanned, short: "7 min ago".
@@ -144,13 +179,18 @@ public enum MenuSummaryText {
         var parts = ["\(app.name), \(size(app.bytes))", scanned(app, now: now)]
         if let delta = app.deltaBytes {
             if isLittle(delta, of: app.bytes) {
-                parts.append("Little change since the scan before")
+                parts.append("Little change" + (period(app).map { " in \($0)" } ?? ""))
             } else {
-                parts.append("\(size(abs(delta))) \(delta > 0 ? "more" : "less") than the scan before")
+                let before = period(app).map { "\($0) before" } ?? "the scan before"
+                parts.append("\(size(abs(delta))) \(delta > 0 ? "more" : "less") than \(before)\(app.cleanedUp == true ? ", after a cleanup" : "")")
             }
+        } else if let why = change(app) {
+            parts.append(why.prefix(1).uppercased() + why.dropFirst())
         }
-        if let removable = app.removableBytes, removable > 0 {
-            parts.append("\(size(removable)) can be removed")
+        switch app.removableBytes {
+        case .none: parts.append("Not checked yet for what can be removed")
+        case .some(0): parts.append("Nothing suggested to remove")
+        case .some(let bytes): parts.append("\(size(bytes)) can be removed, after you review it")
         }
         return parts.joined(separator: ". ")
     }
@@ -167,16 +207,20 @@ public enum MenuSummaryText {
     public static func headline(_ summary: MenuSummary) -> Headline {
         let removable = summary.removableNow
         let count = summary.apps.count + summary.moreApps
+        let unknown = " \u{00B7} \(removable.unknownApps) not checked yet"
         if removable.bytes > 0 {
-            if removable.apps == 1 {
-                return Headline(isAmount: true, title: size(removable.bytes), detail: "From \(removable.onlyApp ?? "1 app"), at its last scan")
-            }
-            return Headline(isAmount: true, title: "Up to \(size(removable.bytes))", detail: "From \(removable.apps) apps, at their last scans")
+            let one = removable.apps == 1
+            let place = one ? "In \(removable.onlyApp ?? "1 app")" : "In \(removable.apps) of \(count) apps"
+            return Headline(
+                isAmount: true,
+                title: (one ? "" : "Up to ") + size(removable.bytes),
+                detail: place + (removable.unknownApps > 0 ? unknown : one ? ", at its last scan" : ", at their last scans")
+            )
         }
         if removable.unknownApps == 0 {
             return Headline(
                 isAmount: false,
-                title: "Nothing to remove",
+                title: "Nothing suggested to remove",
                 detail: count == 1 ? "At the last scan of \(summary.apps.first?.name ?? "1 app")" : "At the last scans of \(count) apps"
             )
         }
@@ -189,8 +233,8 @@ public enum MenuSummaryText {
         }
         return Headline(
             isAmount: false,
-            title: "Nothing to remove",
-            detail: "In \(count - removable.unknownApps) of \(count) apps; scan the others again to see"
+            title: "Nothing suggested to remove",
+            detail: "In \(count - removable.unknownApps) of \(count) apps\(unknown)"
         )
     }
 
@@ -205,6 +249,9 @@ public enum MenuSummaryText {
         var lines: [String] = []
         if let next = nextDeletion(quarantine, now: now) { lines.append(next) }
         if quarantine.readyBytes > 0 { lines.append("\(size(quarantine.readyBytes)) can be emptied now") }
+        if let waiting = quarantine.waitingBytes, waiting > 0, let from = MenuSummary.date(quarantine.nextReadyAt), from > now {
+            lines.append("\(size(waiting)) can be emptied, from \(day(from, template: "MMMd")) on")
+        }
         if lines.isEmpty { lines.append("Files can be put back") }
         return lines
     }

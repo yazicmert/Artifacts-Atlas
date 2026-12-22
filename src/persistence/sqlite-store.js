@@ -660,7 +660,7 @@ export class SQLiteStore {
     // What may be emptied now, and when the next file may: held for minAgeDays
     const cutoff = new Date(now - minAgeDays * 86400000).toISOString();
     const ready = one("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS b FROM quarantine_entries WHERE status = 'QUARANTINED' AND quarantined_at <= ?", cutoff);
-    const next = one("SELECT MIN(quarantined_at) AS at FROM quarantine_entries WHERE status = 'QUARANTINED' AND auto_purge_at IS NULL AND quarantined_at > ?", cutoff).at;
+    const next = one("SELECT MIN(quarantined_at) AS at, COALESCE(SUM(size_bytes), 0) AS b FROM quarantine_entries WHERE status = 'QUARANTINED' AND auto_purge_at IS NULL AND quarantined_at > ?", cutoff);
     const scheduled = one("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS b, MIN(auto_purge_at) AS due FROM quarantine_entries WHERE status = 'QUARANTINED' AND auto_purge_at IS NOT NULL");
     const batches = this.db
       .prepare(
@@ -688,7 +688,8 @@ export class SQLiteStore {
       minAgeDays,
       readyCount: ready.n || 0,
       readyBytes: ready.b || 0,
-      nextReadyAt: next ? new Date(Date.parse(next) + minAgeDays * 86400000).toISOString() : null,
+      waitingBytes: next.b || 0,
+      nextReadyAt: next.at ? new Date(Date.parse(next.at) + minAgeDays * 86400000).toISOString() : null,
       scheduledCount: scheduled.n || 0,
       scheduledBytes: scheduled.b || 0,
       nextDueAt: scheduled.due || null,

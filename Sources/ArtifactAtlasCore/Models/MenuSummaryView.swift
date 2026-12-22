@@ -75,12 +75,10 @@ public struct MenuSummaryView: View {
     private func header(_ headline: MenuSummaryText.Headline) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             if headline.isAmount {
-                HStack(spacing: 5) {
-                    RemovableDot(colors: colors)
-                    Text("Can be removed")
-                        .font(.system(size: 11))
-                        .foregroundColor(colors.ink2)
-                }
+                // No risk color: files to review first are part of the amount
+                Text("Can be removed, after you review it")
+                    .font(.system(size: 11))
+                    .foregroundColor(colors.ink2)
             }
             Text(headline.title)
                 .font(.system(size: headline.isAmount ? 26 : 17, weight: .semibold))
@@ -117,8 +115,8 @@ public struct MenuSummaryView: View {
     private func appList(_ summary: MenuSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(summary.apps.enumerated()), id: \.offset) { _, app in
-                PanelRow(colors: colors, label: MenuSummaryText.spoken(app, now: now), hint: "Scans it again in Artifact Atlas", action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) }) {
-                    appRow(app)
+                PanelRow(colors: colors, label: MenuSummaryText.spoken(app, now: now), hint: "Scans it again in Artifact Atlas", action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) }) { isPointed in
+                    appRow(app, isPointed: isPointed)
                 }
             }
             if summary.moreApps > 0 {
@@ -132,43 +130,38 @@ public struct MenuSummaryView: View {
         .padding(6)
     }
 
-    private func appRow(_ app: MenuSummary.ScannedApp) -> some View {
-        HStack(spacing: 0) {
+    private func appRow(_ app: MenuSummary.ScannedApp, isPointed: Bool) -> some View {
+        HStack(spacing: 10) {
             RowIcon(image: icon(app), symbol: "macwindow", colors: colors)
-                .padding(.trailing, 10)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(app.name)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(colors.ink)
-                Text(MenuSummaryText.detail(app, now: now))
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundColor(colors.ink2)
-                    .minimumScaleFactor(0.85)
-            }
-            .lineLimit(1)
-            .truncationMode(.tail)
-            Spacer(minLength: 8)
-            Sparkline(heights: MenuSummaryLine.heights(app.history.map { $0.bytes }), colors: colors)
-                .frame(width: 40, height: 18)
-                .padding(.trailing, 8)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(MenuSummaryText.size(app.bytes))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(colors.ink)
-                if let removable = app.removableBytes, removable > 0 {
-                    HStack(spacing: 5) {
-                        RemovableDot(colors: colors)
-                        Text("\(MenuSummaryText.size(removable)) removable")
-                            .font(.system(size: 11))
-                            .foregroundColor(colors.ink2)
-                    }
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Text(app.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(colors.ink)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    Sparkline(heights: MenuSummaryLine.heights(app.history.map { $0.bytes }), colors: colors)
+                        .frame(width: 40, height: 16)
+                    // As wide as the longest size, so that the lines stand under each other
+                    Text(MenuSummaryText.size(app.bytes))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(colors.ink)
+                        .minimumScaleFactor(0.85)
+                        .frame(width: 76, alignment: .trailing)
                 }
+                HStack(spacing: 8) {
+                    Text(MenuSummaryText.detail(app, now: now, pointed: isPointed))
+                        .foregroundColor(colors.ink2)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                    Text(MenuSummaryText.removable(app))
+                        .foregroundColor((app.removableBytes ?? 0) > 0 ? colors.ink : colors.ink2)
+                        .layoutPriority(1)
+                }
+                .font(.system(size: 11))
             }
             .monospacedDigit()
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .frame(width: 118, alignment: .trailing)
         }
     }
 
@@ -179,7 +172,7 @@ public struct MenuSummaryView: View {
             colors: colors,
             label: (["Quarantine, \(size)"] + details).joined(separator: ". "),
             action: { onOpen(.quarantine) }
-        ) {
+        ) { _ in
             HStack(spacing: 0) {
                 RowIcon(image: nil, symbol: "checkmark.shield", colors: colors)
                     .padding(.trailing, 10)
@@ -206,7 +199,7 @@ public struct MenuSummaryView: View {
 
     /// One quiet line. The window asks before anything is downloaded, as its own button does.
     private func updateRow(_ title: String) -> some View {
-        PanelRow(colors: colors, label: title, action: { onOpen(.update) }) {
+        PanelRow(colors: colors, label: title, action: { onOpen(.update) }) { _ in
             HStack(spacing: 0) {
                 RowIcon(image: nil, symbol: "arrow.down.circle", colors: colors)
                     .padding(.trailing, 10)
@@ -253,19 +246,6 @@ struct MenuSummaryColors {
     var ink2: Color { highContrast ? ink : Self.hex(dark ? 0xB4B4AF : 0x5C5C58) }
     var line: Color { highContrast ? ink2.opacity(0.6) : Self.hex(dark ? 0x3A3A37 : 0xDCDCD7) }
     var fill: Color { ink.opacity(dark ? 0.09 : 0.06) }
-    /// The risk color of "Safe to remove", always beside words that say so
-    var safe: Color { Self.hex(dark ? 0x2FBF2F : 0x0CA30C) }
-}
-
-private struct RemovableDot: View {
-    let colors: MenuSummaryColors
-
-    var body: some View {
-        Circle()
-            .fill(colors.safe)
-            .frame(width: 6, height: 6)
-            .accessibilityHidden(true)
-    }
 }
 
 /// The icon of the user's own copy of the app, or a plain symbol.
@@ -316,12 +296,13 @@ private struct PanelRow<Content: View>: View {
     let label: String
     var hint = "Opens Artifact Atlas"
     let action: () -> Void
-    @ViewBuilder let content: () -> Content
+    /// Given whether the pointer is on the row
+    @ViewBuilder let content: (Bool) -> Content
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            content()
+            content(isHovered)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 44)

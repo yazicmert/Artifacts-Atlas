@@ -8,6 +8,9 @@
  *
  * There is no total of the apps' sizes: a scan may count project files, and two scans may count
  * the same ones (an editor and an extension in it). What can be removed is added up, as "up to".
+ *
+ * What is not known is said, not left blank: `removableBytes` is null when it was never worked
+ * out and 0 when nothing is suggested, `uncompared` says why there is no change to show.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +20,8 @@ import { parseVersion } from '../platform/update-check.js';
 export const MENU_SUMMARY_FILE = 'menu-summary.json';
 const MAX_APPS = 6;
 const MAX_POINTS = 12;
+// The change shown is the one over this time, so that scanning twice does not hide it
+const PERIOD_MS = 30 * 86400000;
 const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+$/;
 
 /**
@@ -33,32 +38,41 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
       const finished = summaries.filter((s) => !s.cancelled && Number.isFinite(Date.parse(s.scannedAt || '')));
       if (!finished.length) return null;
       const last = finished[0];
-      // Only scans that counted the same things make a line; others would look like growth
-      const points = finished
-        .filter((s) => s.scope === last.scope)
-        .slice(0, MAX_POINTS)
-        .map((s) => ({ at: s.scannedAt, bytes: (s.listedBytes || 0) + (s.measuredBytes || 0) }));
+      const period = scansOfPeriod(finished);
+      const base = period.at(-1);
+      const deltaBytes = period.length > 1 ? sizeOf(last) - sizeOf(base) : null;
+      // What the user moved to the Quarantine from the scans before this one
+      const moved = finished
+        .slice(1)
+        .filter((s) => timeOf(s) >= timeOf(base))
+        .reduce((sum, s) => sum + (s.movedBytes || 0), 0);
       return {
         app,
         name: String(name || 'App').slice(0, 80),
         bundleId: typeof bundleId === 'string' && bundleId.length <= 100 && BUNDLE_ID.test(bundleId) ? bundleId : null,
         scannedAt: last.scannedAt,
-        bytes: points[0].bytes,
-        deltaBytes: points.length > 1 ? points[0].bytes - points[1].bytes : null,
+        bytes: sizeOf(last),
+        deltaBytes,
+        // The scan the change is counted from
+        since: deltaBytes === null ? null : base.scannedAt,
+        // A fall that is mostly the user's own cleanup is not the app keeping less
+        cleanedUp: deltaBytes < 0 && moved * 2 >= -deltaBytes,
+        uncompared: deltaBytes !== null ? null : finished.length > 1 ? 'DIFFERENT_SCOPE' : 'FIRST_SCAN',
         removableBytes: Number.isFinite(last.removableBytes) ? last.removableBytes : null,
-        history: points.reverse()
+        history: thinned(period).reverse().map((s) => ({ at: s.scannedAt, bytes: sizeOf(s) }))
       };
     })
     .filter(Boolean)
     .sort((a, b) => b.scannedAt.localeCompare(a.scannedAt));
-  // Over all apps, also those past the listed ones; what an app has to remove is known only once
-  // a scan of it was looked at with the summary on
+  // Over all apps, also those past the listed ones; what an app has to remove is not known when
+  // its last scan was made before Atlas kept it
   const removable = rows.filter((r) => r.removableBytes > 0);
   return {
     version: 1,
     updatedAt: new Date(now).toISOString(),
     update: versionOf(update),
-    apps: rows.slice(0, MAX_APPS).map(({ app, ...row }) => ({ ...row, icon: null, logo: null, ...(picture ? picture(app) : {}) })),
+    // The latest scans, by size, so that a row does not move each time its app is scanned
+    apps: rows.slice(0, MAX_APPS).sort((a, b) => b.bytes - a.bytes).map(({ app, ...row }) => ({ ...row, icon: null, logo: null, ...(picture ? picture(app) : {}) })),
     moreApps: Math.max(0, rows.length - MAX_APPS),
     removable: {
       bytes: removable.reduce((sum, r) => sum + r.removableBytes, 0),
@@ -71,9 +85,31 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
       heldCount: quarantine.heldCount || 0,
       readyBytes: quarantine.readyBytes || 0,
       scheduledBytes: quarantine.scheduledBytes || 0,
-      nextDueAt: quarantine.nextDueAt || null
+      nextDueAt: quarantine.nextDueAt || null,
+      // Moved by hand and still waiting, and when the first of these may be emptied
+      waitingBytes: quarantine.waitingBytes || 0,
+      nextReadyAt: quarantine.nextReadyAt || null
     }
   };
+}
+
+const sizeOf = (s) => (s.listedBytes || 0) + (s.measuredBytes || 0);
+const timeOf = (s) => Date.parse(s.scannedAt);
+
+/**
+ * The scans that counted the same things as the last one, newest first, over the time the change
+ * is shown for; when all of them are older, the one before. Others would look like growth.
+ */
+function scansOfPeriod(finished) {
+  const same = finished.filter((s) => s.scope === finished[0].scope);
+  const recent = same.filter((s) => timeOf(same[0]) - timeOf(s) <= PERIOD_MS);
+  return recent.length > 1 ? recent : same.slice(0, 2);
+}
+
+/** At most as many as the line has room for, always with the first and the last. */
+function thinned(scans) {
+  if (scans.length <= MAX_POINTS) return [...scans];
+  return Array.from({ length: MAX_POINTS }, (_, i) => scans[Math.round((i * (scans.length - 1)) / (MAX_POINTS - 1))]);
 }
 
 /** A version as "1.2.3", or null for anything else. */

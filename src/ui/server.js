@@ -853,7 +853,8 @@ export function createAtlasServer(options = {}) {
     '/api/scan/start'
   ]);
   // The numbers of the Mac app's menu bar summary, written after anything that changes them
-  // while the user has it on.
+  // while the user has it on. What a scan found to remove is kept with it either way, so the
+  // summary knows it once it is turned on.
   // The icon of the user's own copy, else of its editor extension, else a logo Atlas ships
   const menuPicture = (service) => (app) => ({
     icon: keepMenuIcon(defaultBaseDir, cachedAppIcon(app.bundlePath || '') || extensionIconOfApp(app, service.platformServices.homeDir)),
@@ -863,13 +864,14 @@ export function createAtlasServer(options = {}) {
   let menuSummaryTimer = null;
   const refreshMenuSummary = () => {
     clearTimeout(menuSummaryTimer);
-    if (!settings.menuBar) return;
     menuSummaryTimer = setTimeout(() => {
       // The sample data is never shown there
       if (currentMode() !== 'live') return;
       try {
         const service = activeService();
-        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock(), picture: menuPicture(service), update: newerVersion() }));
+        service.keepScanNumbers({ choices: cleanupChoicesOf(service.activeState), now: clock() });
+        if (!settings.menuBar) return;
+        writeMenuSummary(defaultBaseDir, service.menuSummary({ now: clock(), picture: menuPicture(service), update: newerVersion() }));
       } catch {
         // The menu keeps the numbers it has; the next change writes them again
       }

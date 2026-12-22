@@ -1023,18 +1023,22 @@ export class ArtifactAtlasService {
   }
 
   /**
-   * The numbers of the Mac app's menu bar summary. What the app now scanned has to remove is
-   * worked out here and kept with its scan's summary, for when another app is scanned.
+   * Keeps with the last scan's summary what the app has to remove and what the user moved to the
+   * Quarantine from it, for the menu bar summary once another app is scanned. Numbers only.
    */
-  menuSummary({ choices = {}, now = Date.now(), picture = null, update = null } = {}) {
+  keepScanNumbers({ choices = {}, now = Date.now() } = {}) {
     const state = this.activeState;
-    if (state?.scan?.id && state.application?.id) {
-      const kept = this.sqliteStore.listScanSummaries(state.application.id, 1)[0];
-      if (kept?.scanId === state.scan.id) {
-        const { bytes } = reclaimableNow(state, { history: this.cleanupHistory(choices), now });
-        if (kept.removableBytes !== bytes) this.sqliteStore.saveScanSummary({ ...kept, removableBytes: bytes });
-      }
-    }
+    if (!state?.scan?.id || !state.application?.id) return;
+    const kept = this.sqliteStore.listScanSummaries(state.application.id, 1)[0];
+    if (kept?.scanId !== state.scan.id) return;
+    const { bytes: removableBytes } = reclaimableNow(state, { history: this.cleanupHistory(choices), now });
+    const movedBytes = (state.artifacts || []).reduce((sum, a) => sum + (a.quarantined ? a.sizeBytes || 0 : 0), 0);
+    if (kept.removableBytes === removableBytes && (kept.movedBytes || 0) === movedBytes) return;
+    this.sqliteStore.saveScanSummary({ ...kept, removableBytes, movedBytes });
+  }
+
+  /** The numbers of the summary in the menu bar and beside the clock (graph/menu-summary.js). */
+  menuSummary({ now = Date.now(), picture = null, update = null } = {}) {
     const apps = this.sqliteStore
       .listScannedApplications()
       .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id) }));
