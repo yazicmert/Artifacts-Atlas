@@ -2,9 +2,11 @@
 
 These SVG files come from [Simple Icons](https://simpleicons.org) 16.37.0, which publishes its
 icon data under CC0 1.0. They are not covered by this repository's MIT license.
-`visualstudiocode.svg` comes from Simple Icons 11.0.0 (CC0 1.0 too): later versions no longer have it.
+`visualstudiocode.svg` and `windows11.svg` come from Simple Icons 11.0.0 (CC0 1.0 too): later
+versions no longer have them. `apple.svg` comes from 16.41.0. Apple's and Windows' name the systems
+the downloads are for.
 `codex.svg` comes from [Devicon](https://devicon.dev) 2.18.0 (`codex-plain.svg`, unchanged), under the
-MIT license in `LICENSE-devicon.txt`. It is shown in the site's animation only, by the project
+MIT license in `LICENSE-devicon.txt`. It is shown on the project site only, by the project
 owner's decision; the license covers the file, not the trademark, which is OpenAI's.
 
 Every logo is a trademark of its owner. They are shown on the project site only to name the
