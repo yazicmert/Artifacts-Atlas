@@ -667,7 +667,8 @@ internal sealed class SummaryPanel : Form
 
     private float AppRow(Graphics g, MenuSummary.App app, float y)
     {
-        Row(g, y, RowHeight, app.Name, delegate { Ask(null); });
+        string name = app.Name;
+        Row(g, y, RowHeight, "Scan " + name + " again", delegate { Ask(new ShellAction("scan-app", name)); });
         Image icon;
         GraphicsPath logo;
         if (icons.TryGetValue(app, out icon)) { g.DrawImage(icon, new RectangleF(16, y + 8, 30, 30)); }

@@ -235,7 +235,7 @@ function baseName(filePath) {
 
 function appNameFromPath(appPath) {
   // The picker knows the application's name; a typed path only has its file name
-  const listed = (uiState.bootstrap?.availableBundles || []).find((b) => b.bundlePath === appPath);
+  const listed = [...(uiState.bootstrap?.availableBundles || []), uiState.menuApp].find((b) => b?.bundlePath === appPath);
   return listed ? listed.name : baseName(appPath).replace(/\.(app|lnk|exe)$/i, '');
 }
 
@@ -6198,7 +6198,6 @@ async function syncShellMenu() {
   try {
     const scanning = uiState.scanningName || null;
     const state = await apiRequest('/api/shell', 'POST', { scanning });
-    uiState.recentApps = state.recent;
     const quarantine = state.quarantineBytes > 0 ? formatBytes(state.quarantineBytes) : null;
     await window.webkit?.messageHandlers?.atlasDock?.postMessage({ recent: state.recent.map((a) => a.name), scanning, update: state.update, quarantine });
   } catch {
@@ -6206,11 +6205,22 @@ async function syncShellMenu() {
   }
 }
 
-/* An item chosen in one of those menus: the same as the window's own button for it, with the
-   same questions. A dialog that is open is not swept away: it may be in the middle of a decision. */
-async function handleShellAction({ action, name = '' } = {}) {
+/* An item chosen in one of those menus, or an app's row in the summary: the same as the window's
+   own button for it, with the same questions. A dialog that is open is not swept away: it may be
+   in the middle of a decision. */
+async function handleShellAction({ action, name = '', bundleId = null } = {}) {
   // Chosen while the window was still opening
   await uiState.ready;
+  // Asked before anything else, so nothing below waits and a second click finds the first one's scan
+  let app = null;
+  if (action === 'scan-app') {
+    try {
+      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId })).app;
+    } catch (err) {
+      showToast(`Could not scan ${name || 'that app'}: ${err.message}`);
+      return;
+    }
+  }
   const openDialog = [...document.querySelectorAll('.modal-backdrop:not(.hidden)')];
   const settings = document.getElementById('settings-modal');
   if (openDialog.some((d) => d !== settings && d.id !== 'app-picker-modal')) {
@@ -6226,9 +6236,13 @@ async function handleShellAction({ action, name = '' } = {}) {
   }
   if (action === 'scan') return openAppPickerModal();
   if (action === 'scan-app') {
-    const app = (uiState.recentApps || []).find((a) => a.name === name);
-    if (app) return handleDroppedOrSelectedBundle(app.bundlePath);
-    showToast(`${name || 'That app'} is not in the list of apps any more. Choose it here.`);
+    // What was asked last counts, not a Wrapped that waited for another app
+    uiState.tabAfterScan = null;
+    if (app) {
+      uiState.menuApp = app;
+      return handleDroppedOrSelectedBundle(app.bundlePath);
+    }
+    showToast(`${name || 'That app'} was not found on ${deviceName()}. If you moved it, choose it here.`, 8000);
     return openAppPickerModal();
   }
   if (action === 'quarantine') return showExplorerTab('quarantine');

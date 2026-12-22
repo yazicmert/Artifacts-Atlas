@@ -55,7 +55,7 @@ import { groupFacts } from '../graph/file-facts.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
 import { keepMenuUpdate, readMenuUpdate, removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
 import './public/icons.js'; // globalThis.AtlasIcons, the same choice of logos as in the window
-import { createShellBridge, MAX_RECENT_APPS } from './shell-bridge.js';
+import { createShellBridge, MAX_RECENT_APPS, nameOf } from './shell-bridge.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
@@ -674,15 +674,42 @@ export function createAtlasServer(options = {}) {
   const discoverAvailableBundles = () =>
     currentMode() === 'live' ? installedBundles() : demoBundles();
 
-  // The apps scanned last that can be scanned again by name, for those menus; never the samples
-  const recentApps = () => {
+  // The apps scanned before that can be scanned again, newest first; never the samples. Where one
+  // is now: in the list, else where it was chosen from (an app outside the Applications folders,
+  // or data the list shows under an app installed since), else in the list under the bundle
+  // identifier of an app that was moved.
+  const scannedApps = () => {
     if (currentMode() !== 'live') return [];
+    const service = activeService();
     const listed = installedBundles();
-    return activeService()
-      .sqliteStore.listScannedApplications()
-      .map((a) => ({ name: a.name, bundlePath: listed.find((b) => b.bundlePath === a.bundlePath)?.bundlePath }))
-      .filter((a) => a.bundlePath)
-      .slice(0, MAX_RECENT_APPS);
+    const withData = new Set(listKnownApplicationsWithData({ platformServices: service.platformServices }).map((k) => `${KNOWN_APP_PREFIX}${k.profileId}`));
+    const isThere = (reference) => {
+      if (reference.startsWith(KNOWN_APP_PREFIX)) return withData.has(reference);
+      const stat = fs.lstatSync(reference, { throwIfNoEntry: false });
+      return Boolean(stat && (platform === 'win32' || stat.isDirectory()));
+    };
+    const placeOf = ({ bundlePath, bundleId }) => {
+      if (!bundlePath) return null;
+      if (listed.some((b) => b.bundlePath === bundlePath)) return bundlePath;
+      try {
+        if (isThere(bundlePath)) return bundlePath;
+      } catch {
+        // Its place cannot be read
+      }
+      return (bundleId && listed.find((b) => b.bundleId === bundleId)?.bundlePath) || null;
+    };
+    return service.sqliteStore
+      .listScannedApplications()
+      .map((a) => ({ name: a.name, bundleId: a.bundleId || null, bundlePath: placeOf(a) }))
+      .filter((a) => a.bundlePath);
+  };
+  const recentApps = () => scannedApps().slice(0, MAX_RECENT_APPS).map(({ name, bundlePath }) => ({ name, bundlePath }));
+  // The app a menu names. The summary lists more apps than the menus offer, and two apps can share
+  // a name (ChatGPT and ChatGPT Classic), which the bundle identifier tells apart where it is given.
+  const scannedAppNamed = (name, bundleId) => {
+    const wanted = nameOf(name);
+    const app = wanted && scannedApps().find((a) => nameOf(a.name) === wanted && (!bundleId || a.bundleId === bundleId));
+    return app ? { name: app.name, bundlePath: app.bundlePath } : null;
   };
 
   // The UI works from summaries. The file list, evidence and edge lists stay on the server:
@@ -1755,6 +1782,11 @@ export function createAtlasServer(options = {}) {
           menuBar: settings.menuBar,
           lastAction: shell.lastAction
         });
+      }
+      // Where the app chosen in one of those menus is now; null when it cannot be found any more
+      if (url.pathname === '/api/shell/app' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, { ok: true, app: scannedAppNamed(body.name, typeof body.bundleId === 'string' ? body.bundleId : null) });
       }
       if (url.pathname === '/api/shell/actions' && req.method === 'GET') {
         if (!shell.enabled) return sendJson(res, 404, { ok: false, error: 'NO_SHELL' });

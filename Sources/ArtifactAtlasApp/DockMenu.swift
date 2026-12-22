@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import ArtifactAtlasCore
 
 /// What the window says the Dock menu has to offer (src/ui/shell-bridge.js): app names, a running
 /// scan, a new version and the Quarantine's size. Kept in memory only, and only while the app runs.
@@ -43,32 +44,25 @@ final class DockMenuController: NSObject {
     private(set) var state = DockMenuState()
     let updateMark = UpdateMark()
     /// Hands an action to the newest window.
-    var perform: ((_ action: String, _ name: String) -> Void)?
-    private var isPageReady = false
-    private var waiting: (action: String, name: String, since: Date)?
+    var perform: ((ShellRequest) -> Void)?
+    private var queue = ShellRequestQueue()
 
-    /// A window's page starts to load; what is asked meanwhile waits for it.
-    func pageIsLoading() {
-        isPageReady = false
+    /// A window's page starts to load, or the last window was closed; what is asked meanwhile
+    /// waits for the next page.
+    func pageIsGone() {
+        queue.pageIsGone()
     }
 
     /// The page tells its state once it can take an action, and at every change.
     func heard(_ next: DockMenuState) {
         state = next
         updateMark.show(next.update)
-        isPageReady = true
-        guard let asked = waiting else { return }
-        waiting = nil
-        if Date().timeIntervalSince(asked.since) < 60 { perform?(asked.action, asked.name) }
+        if let asked = queue.pageIsReady() { perform?(asked) }
     }
 
     /// Does it in the window now, or as soon as the one being opened is ready.
-    func ask(_ action: String, name: String = "") {
-        if isPageReady && !AtlasWindows.open.isEmpty {
-            perform?(action, name)
-        } else {
-            waiting = (action, name, Date())
-        }
+    func ask(_ request: ShellRequest) {
+        if let now = queue.ask(request, hasWindow: !AtlasWindows.open.isEmpty) { perform?(now) }
     }
 
     func makeMenu() -> NSMenu {
@@ -109,6 +103,6 @@ final class DockMenuController: NSObject {
 
     @objc private func chosen(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? [String], choice.count == 2 else { return }
-        ask(choice[0], name: choice[1])
+        ask(ShellRequest(choice[0], name: choice[1]))
     }
 }

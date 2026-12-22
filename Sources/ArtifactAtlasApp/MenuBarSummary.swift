@@ -48,8 +48,7 @@ struct MenuBarSummaryContent: View {
             icon: { MenuSummaryPicture.image(for: $0, dataDirectory: dataDirectory) },
             onOpen: { target in
                 open()
-                if target == .quarantine { dockMenu.ask("quarantine") }
-                if target == .update { dockMenu.ask("update") }
+                if let request = target.request { dockMenu.ask(request) }
             },
             onQuit: { NSApp.terminate(nil) }
         )
