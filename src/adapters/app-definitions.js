@@ -61,7 +61,11 @@ function replacedByOf(r, where) {
 }
 
 /** The readers record-readers.js has, by name (kept here so this module reads no code of theirs). */
-export const READERS = Object.freeze(['opencode-db', 'goose-db', 'goose-jsonl', 'vscode-chat', 'antigravity-transcript']);
+export const READERS = Object.freeze([
+  'opencode-db', 'goose-db', 'goose-jsonl', 'vscode-chat', 'antigravity-transcript',
+  'zed-threads', 'warp-db', 'kiro-cli', 'kiro-editor', 'droid-jsonl', 'pi-jsonl', 'openclaw-db', 'kimi-wire', 'kimi-code',
+  'vibe-jsonl', 'grok-updates', 'openhands-events', 'auggie-json', 'codebuddy-jsonl', 'hermes-db', 'ollama-db'
+]);
 
 /** Where a record's folders start: the home folder, or each of the application's own data folders. */
 const BASES = ['home', 'appData'];
@@ -92,7 +96,7 @@ function namePattern(v, where) {
 }
 
 function recordSpec(r, where) {
-  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'dirName', 'maxDepth', 'container', 'reader', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
+  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'dirName', 'companions', 'maxDepth', 'container', 'reader', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
   // One folder, or a few the application uses on different systems or versions; those not there are skipped
   if ((r.folder === undefined) === (r.folders === undefined)) fail(where, 'must have either folder or folders');
   const folders = r.folder !== undefined ? [homeFolder(r.folder, `${where}.folder`)] : null;
@@ -106,6 +110,9 @@ function recordSpec(r, where) {
   const fileName = namePattern(r.fileName, `${where}.fileName`);
   // The folder directly around a file, when an app keeps other things beside its conversations
   const dirName = r.dirName === undefined ? null : namePattern(r.dirName, `${where}.dirName`);
+  // Files the app keeps beside a session's record that are no session of their own (a copy of
+  // the conversation for the model, a subagent's): never read, also not by their shape
+  const companions = r.companions === undefined ? null : namePattern(r.companions, `${where}.companions`);
   const maxDepth = r.maxDepth === undefined ? 3 : r.maxDepth;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 8) fail(`${where}.maxDepth`, 'must be a whole number from 0 to 8');
   if (!['jsonl', 'json', 'opaque', 'reader'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json", "opaque" or "reader"');
@@ -113,7 +120,7 @@ function recordSpec(r, where) {
   if (r.container === 'reader') {
     for (const k of ['messages', 'log', 'session', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not used with a "reader": it reads its format itself');
     if (!READERS.includes(r.reader)) fail(`${where}.reader`, `must be one of ${READERS.join(', ')}`);
-    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, maxDepth, container: 'reader', reader: r.reader, messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [], time: [] }, message: null, tools: null, args: null });
+    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, companions, maxDepth, container: 'reader', reader: r.reader, messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [], time: [] }, message: null, tools: null, args: null });
   }
   if (r.reader !== undefined) fail(`${where}.reader`, 'is only for the "reader" container');
   // A file whose contents are never read: one file is one session, named by the file
@@ -121,7 +128,7 @@ function recordSpec(r, where) {
     for (const k of ['messages', 'log', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not read from an "opaque" file');
     onlyKeys(r.session, ['id'], `${where}.session`);
     if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || !PLACE_IDS.includes(r.session.id[0])) fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"] or ["$dirName"]');
-    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [r.session.id[0]], time: [] }, message: null, tools: null, args: null });
+    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, companions, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [r.session.id[0]], time: [] }, message: null, tools: null, args: null });
   }
   if (r.container === 'jsonl' && r.messages !== undefined) fail(`${where}.messages`, 'is only for "json" files');
   replacedByOf(r, where);
@@ -204,6 +211,7 @@ function recordSpec(r, where) {
     base,
     fileName,
     dirName,
+    companions,
     maxDepth,
     container: r.container,
     messages: field(r.messages, `${where}.messages`) || null,

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "codebuddy",
+  "name": "CodeBuddy",
+  "apps": [
+    "codebuddy"
+  ],
+  "checked": false,
+  "note": "Written from CodeBuddy's own package (@tencent-ai/codebuddy-code): ~/.codebuddy/projects/<folder>/<id>.jsonl. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".codebuddy/projects",
+      "fileName": "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\\.jsonl$",
+      "maxDepth": 1,
+      "container": "reader",
+      "reader": "codebuddy-jsonl"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { keptFolderInAppHome, keptFolderDescription, isAppHomeTopLevelFile } from './app-folders.js';
+import { keptFolderInAppHome, keptFolderDescription, isAppHomeTopLevelFile, PLUGIN_FOLDER_RX } from './app-folders.js';
 import { CLAUDE_JSON_COPY } from '../discovery/claude-config.js';
 import {
   ArtifactType,
@@ -500,7 +500,7 @@ export class ClassificationEngine {
         consequences: 'Removing it loses what you set up; the app does not make it again.'
       };
     }
-    if (/\/\.(claude|codex|cursor|gemini|antigravity|antigravity-ide|windsurf|codeium|continue|kiro|trae|vscode|vscode-insiders|vscode-oss|vscode-oss-insiders)\/(plugins|extensions)\//.test(lowerPath)) {
+    if (PLUGIN_FOLDER_RX.test(lowerPath)) {
       return {
         artifactType: ArtifactType.USER_CONTENT,
         riskCategory: RiskCategory.HIGH,

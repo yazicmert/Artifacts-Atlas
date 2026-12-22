@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "zed",
+  "name": "Zed",
+  "apps": [
+    "zed"
+  ],
+  "checked": false,
+  "note": "Written from the published schema of Zed's agent threads (zed-chat-export, codeburn): threads.db, one row a thread, its messages packed with Zstandard. A thread's messages have no times of their own. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        "Library/Application Support/Zed/threads",
+        "AppData/Local/Zed/threads",
+        ".local/share/zed/threads"
+      ],
+      "fileName": "^threads\\.db$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "zed-threads"
+    }
+  ]
+}

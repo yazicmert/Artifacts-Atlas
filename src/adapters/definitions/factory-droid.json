@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "factory-droid",
+  "name": "Factory Droid",
+  "apps": [
+    "factory"
+  ],
+  "checked": false,
+  "note": "Written from Factory's own package and a published reader of its files (codeburn): ~/.factory/sessions/<folder>/<id>.jsonl, with the model and token counts in <id>.settings.json beside it. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".factory/sessions",
+      "fileName": "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\\.jsonl$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "droid-jsonl"
+    }
+  ]
+}

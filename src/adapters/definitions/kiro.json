@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": "kiro",
+  "name": "Kiro",
+  "apps": [
+    "kiro"
+  ],
+  "checked": false,
+  "note": "Written from published readers of Kiro's files (codeburn, memorph): the command line's sessions/cli/<id>.jsonl, the editor's sess_<id> folders, and its older workspace-sessions files, which have no times. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".kiro/sessions/cli",
+      "fileName": "^[A-Za-z0-9_-]{8,80}\\.jsonl$",
+      "maxDepth": 0,
+      "container": "reader",
+      "reader": "kiro-cli"
+    },
+    {
+      "folder": ".kiro/sessions",
+      "fileName": "^messages\\.jsonl$",
+      "dirName": "^sess_",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "kiro-editor"
+    },
+    {
+      "base": "appData",
+      "folder": "User/globalStorage/kiro.kiroagent/workspace-sessions",
+      "fileName": "^(?!sessions\\.json$)[A-Za-z0-9_-]{8,80}\\.json$",
+      "maxDepth": 1,
+      "container": "json",
+      "messages": "history",
+      "session": {
+        "id": [
+          "sessionId",
+          "$fileStem"
+        ]
+      },
+      "message": {
+        "role": [
+          "message.role"
+        ],
+        "user": [
+          "user"
+        ],
+        "assistant": [
+          "assistant"
+        ],
+        "text": [
+          "message.content"
+        ]
+      }
+    }
+  ]
+}

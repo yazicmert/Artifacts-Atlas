@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "kimi",
+  "name": "Kimi",
+  "apps": [
+    "kimi"
+  ],
+  "checked": false,
+  "note": "Written from Kimi CLI's own package (kimi-cli 1.52, wire.jsonl in ~/.kimi/sessions) and a published reader of Kimi Code's files (codeburn, agents/main/wire.jsonl in ~/.kimi-code/sessions). A subagent's events are not counted as the person's. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".kimi/sessions",
+      "fileName": "^wire\\.jsonl$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "kimi-wire",
+      "companions": "^(context|wire)[A-Za-z0-9_.-]*\\.jsonl$"
+    },
+    {
+      "folders": [
+        ".kimi-code/sessions",
+        "Library/Application Support/kimi-desktop/daimon-share/daimon/runtime/kimi-code/home/sessions"
+      ],
+      "fileName": "^wire\\.jsonl$",
+      "dirName": "^main$",
+      "maxDepth": 4,
+      "container": "reader",
+      "reader": "kimi-code",
+      "companions": "^(context|wire)[A-Za-z0-9_.-]*\\.jsonl$"
+    }
+  ]
+}

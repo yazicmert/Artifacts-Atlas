@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "openclaw",
+  "name": "OpenClaw",
+  "apps": [
+    "openclaw"
+  ],
+  "checked": false,
+  "note": "Written from OpenClaw's own package and a published reader (codeburn): each agent's openclaw-agent.sqlite, and the sessions/<id>.jsonl files it kept before (a session in both is read once). Messages a schedule or a chat app sent count as prompts. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        ".openclaw/agents",
+        ".clawdbot/agents",
+        ".moltbot/agents",
+        ".moldbot/agents"
+      ],
+      "fileName": "^openclaw-agent\\.sqlite$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "openclaw-db"
+    },
+    {
+      "folders": [
+        ".openclaw/agents",
+        ".clawdbot/agents",
+        ".moltbot/agents",
+        ".moldbot/agents"
+      ],
+      "fileName": "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\\.jsonl$",
+      "dirName": "^sessions$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "pi-jsonl"
+    }
+  ]
+}

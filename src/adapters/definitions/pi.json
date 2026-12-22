@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "pi",
+  "name": "Pi",
+  "apps": [
+    "pi"
+  ],
+  "checked": false,
+  "note": "Written from Pi's own package (@mariozechner/pi-coding-agent): ~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".pi/agent/sessions",
+      "fileName": "^[A-Za-z0-9._-]{8,120}\\.jsonl$",
+      "maxDepth": 1,
+      "container": "reader",
+      "reader": "pi-jsonl"
+    }
+  ]
+}

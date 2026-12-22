@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "mistral-vibe",
+  "name": "Mistral Vibe",
+  "apps": [
+    "vibe"
+  ],
+  "checked": false,
+  "note": "Written from Mistral Vibe's own package: logs/session/<folder>/messages.jsonl with its details in meta.json. Sessions of its newer store (logs/session/unified) are counted by their folder and dates, never opened. Its messages have no times. Not yet checked against real files.",
+  "records": [
+    {
+      "folder": ".vibe/logs/session",
+      "fileName": "^messages\\.jsonl$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "vibe-jsonl"
+    },
+    {
+      "folder": ".vibe/logs/session/unified",
+      "fileName": "^CURRENT$",
+      "maxDepth": 2,
+      "container": "opaque",
+      "session": {
+        "id": [
+          "$dirName"
+        ]
+      }
+    }
+  ]
+}

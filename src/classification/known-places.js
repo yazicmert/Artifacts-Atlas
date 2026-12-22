@@ -17,6 +17,8 @@
  * Every rule is asked with the '/'-separated lower-case path below the home folder (or below the
  * app's own data folder where a system keeps those elsewhere), so names above it never count.
  */
+import { TOOL_ANYWHERE, TOOL_APP_DATA_PLACES, TOOL_HOME_PLACES } from './known-places-tools.js';
+
 const CLAUDE_DOCS = "Claude Code's documentation (Explore the .claude directory)";
 const CLAUDE_SETUP = "Claude Code's documentation (Advanced setup)";
 // `days: null`: removed without waiting. "By default": the user can set another time, and the
@@ -164,7 +166,8 @@ const HOME_PLACES = [
     rules: [...lmStudio, { id: 'lmstudio-older-home', rx: '^', type: 'USER_CONTENT', raise: 'HIGH', what: 'In LM Studio\'s own folder of older versions. It is named like a cache but holds your chats, presets, attached files and models.', lose: 'It can be a chat or preset that exists nowhere else.' }]
   },
   { root: '/.ollama/', rules: ollama },
-  { root: '/.continue/', rules: [{ id: 'continue-index', rx: '^index/', what: 'An index of your projects Continue searches.', lose: 'Nothing lasting: Continue builds it again.' }] }
+  { root: '/.continue/', rules: [{ id: 'continue-index', rx: '^index/', what: 'An index of your projects Continue searches.', lose: 'Nothing lasting: Continue builds it again.' }] },
+  ...TOOL_HOME_PLACES
 ];
 
 /** Folders below the place a system keeps application data (Application Support, AppData). */
@@ -188,7 +191,8 @@ const APP_DATA_PLACES = [
       { id: 'jan-engines', rx: '^(?:llamacpp|engines|extensions)/', type: 'USER_CONTENT', raise: 'HIGH', what: 'An engine or extension Jan runs models with.', lose: 'Jan may not run models until it is downloaded again.' },
       { id: 'jan-logs', rx: '^logs/', what: 'Jan\'s logs.', lose: 'You lose those logs.' }
     ]
-  }
+  },
+  ...TOOL_APP_DATA_PLACES
 ];
 
 /** In the data folder of VS Code and any editor built on it (editor-paths.js names them). */
@@ -208,6 +212,7 @@ const EDITOR_PLACES = [
 
 /** Anywhere below the home folder, in any app built on a browser. */
 const ANYWHERE = [
+  ...TOOL_ANYWHERE,
   { id: 'claude-cowork-session', rx: '/local-agent-mode-sessions/', type: 'USER_CONTENT', raise: 'HIGH', what: 'Files of a Claude desktop session that works in its own folder, its results among them.', lose: 'It can be a result of that session.' },
   // A store below Library/Caches is the system's to clear, and a real cache
   { id: 'browser-store', rx: '^(?!.*/library/caches/).*/(?:local storage|session storage|indexeddb|shared_proto_db|databases|leveldb|[^/]+\\.leveldb)/', ...BROWSER_STORE },

@@ -16,7 +16,14 @@ export const REMADE_FOLDERS = new Set([
 export const isRemadeFolder = (name) => REMADE_FOLDERS.has(name) || /[-_]logs?$/.test(name);
 
 /** The dot-folders AI coding tools keep in the home folder. */
-export const AI_APP_HOMES = ['claude', 'codex', 'cursor', 'gemini', 'antigravity', 'antigravity-ide', 'windsurf', 'codeium', 'continue', 'kiro', 'trae', 'aider', 'agents'];
+export const AI_APP_HOMES = [
+  'claude', 'codex', 'cursor', 'gemini', 'antigravity', 'antigravity-ide', 'windsurf', 'codeium', 'continue', 'kiro', 'trae', 'trae-cn', 'aider', 'agents',
+  'qwen', 'cline', 'copilot', 'factory', 'augment', 'kimi', 'kimi-code', 'vibe', 'pi', 'openclaw', 'clawdbot', 'moltbot', 'moldbot', 'grok', 'openhands',
+  'hermes', 'iflow', 'codebuddy', 'qoder', 'qoder-cn', 'junie', 'letta', 'warp', 'cherrystudio'
+];
+
+/** A plug-in or extension installed in one of them, or in an editor. */
+export const PLUGIN_FOLDER_RX = new RegExp(`/\\.(?:${[...AI_APP_HOMES, 'vscode', 'vscode-insiders', 'vscode-oss', 'vscode-oss-insiders'].join('|')})/(?:plugins|extensions)/`);
 
 const homeSegment = `/\\.(?:${AI_APP_HOMES.join('|')})/`;
 // Built once: the classifier asks for every file (no 'g' flag, so they keep no state)
@@ -41,6 +48,8 @@ const KEPT_DESCRIPTIONS = {
  */
 export function keptFolderInAppHome(lowerPath) {
   const m = KEPT_FOLDER_RX.exec(lowerPath);
+  // OpenClaw's `agents` holds its sessions and sign-ins, not agents the person defined (known-places-tools.js)
+  if (m && m[1] === 'agents' && /\/\.(?:openclaw|clawdbot|moltbot|moldbot)\/agents\/$/.test(lowerPath.slice(0, m.index + m[0].length))) return null;
   return m && KEPT_DESCRIPTIONS[m[1]] ? m[1] : null;
 }
 

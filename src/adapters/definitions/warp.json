@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "warp",
+  "name": "Warp",
+  "apps": [
+    "warp"
+  ],
+  "checked": false,
+  "note": "Written from a published reader of Warp's database (codeburn): what the person asked an agent and the commands the agent ran. The person's own terminal history in the same database is never read. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        "Library/Group Containers/2BBY89MBSN.dev.warp/Library/Application Support",
+        "AppData/Local/warp",
+        ".local/state/warp-terminal",
+        ".local/state/warp-terminal-preview"
+      ],
+      "fileName": "^warp\\.sqlite$",
+      "maxDepth": 2,
+      "container": "reader",
+      "reader": "warp-db"
+    }
+  ]
+}

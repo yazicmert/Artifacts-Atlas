@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "id": "amp",
+  "name": "Amp",
+  "apps": [
+    "amp"
+  ],
+  "checked": false,
+  "note": "Written from a published reader of Amp's files (codeburn): ~/.local/share/amp/threads/<id>.json. Newer versions keep threads on Amp's servers and may leave none here. Not yet checked against real files.",
+  "records": [
+    {
+      "folders": [
+        ".local/share/amp/threads",
+        "AppData/Local/amp/threads"
+      ],
+      "fileName": "^T-[A-Za-z0-9-]{8,80}\\.json$",
+      "maxDepth": 0,
+      "container": "json",
+      "messages": "messages",
+      "session": {
+        "id": [
+          "id",
+          "$fileStem"
+        ],
+        "time": [
+          "created"
+        ]
+      },
+      "message": {
+        "role": [
+          "role"
+        ],
+        "user": [
+          "user"
+        ],
+        "assistant": [
+          "assistant"
+        ],
+        "text": [
+          "content"
+        ],
+        "time": [
+          "meta.sentAt",
+          "timestamp",
+          "usage.timestamp"
+        ],
+        "model": [
+          "usage.model"
+        ],
+        "usage": {
+          "input": [
+            "usage.inputTokens",
+            "usage.cacheCreationInputTokens"
+          ],
+          "output": [
+            "usage.outputTokens"
+          ],
+          "cacheRead": [
+            "usage.cacheReadInputTokens"
+          ]
+        },
+        "toolCalls": "content",
+        "toolName": [
+          "name"
+        ],
+        "toolArgs": [
+          "input"
+        ]
+      },
+      "tools": {
+        "write": [
+          "create_file"
+        ],
+        "edit": [
+          "edit_file"
+        ],
+        "read": [
+          "Read",
+          "read_file"
+        ],
+        "shell": [
+          "Bash"
+        ]
+      },
+      "args": {
+        "path": [
+          "path",
+          "file_path"
+        ],
+        "content": [
+          "content",
+          "new_str"
+        ],
+        "command": [
+          "cmd",
+          "command"
+        ],
+        "workdir": [
+          "cwd"
+        ]
+      }
+    }
+  ]
+}

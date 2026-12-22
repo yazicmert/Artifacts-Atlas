@@ -1332,6 +1332,13 @@ export class GenericMacOSAppAdapter {
             files.push({ file, source: { definition: spec }, recordSource: { kind: 'definition', definitionId: def.id, record: index, checked: def.checked, user: def.source === 'user' } });
           }
         }
+        // Files beside the records that are no session of their own: not looked at by shape either
+        if (spec.companions) {
+          for (const base of [...new Set(bases)]) {
+            if (!inDataDirs(base) || !isRealDirectory(base)) continue;
+            for (const file of walkRecordFiles(base, 8, (name) => spec.companions.test(name))) claimed.add(file);
+          }
+        }
         // A format whose copies sit in several folders: the copy changed last comes first
         if (spec.container === 'reader' && RECORD_READERS[spec.reader]?.newestFirst) {
           const changed = (f) => fs.lstatSync(f.file, { throwIfNoEntry: false })?.mtimeMs || 0;

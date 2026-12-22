@@ -179,8 +179,9 @@ export const KNOWN_APP_PROFILES = [
     ai: true,
     bundleIdPrefixes: ['com.electron.ollama', 'com.ollama.'],
     names: ['ollama'],
-    extraLocations: ['.ollama'],
-    // Logs and downloaded updates; models stay in %HOMEPATH%\.ollama (ollama/ollama, docs/windows.md)
+    // Its own window keeps its chats in db.sqlite in its app data folder
+    extraLocations: ['.ollama', 'Library/Application Support/Ollama'],
+    // Logs, chats and downloaded updates; models stay in %HOMEPATH%\.ollama (ollama/ollama, docs/windows.md)
     windowsLocations: ['AppData/Local/Ollama']
   },
   {
@@ -241,8 +242,34 @@ export const KNOWN_APP_PROFILES = [
   { id: 'msty', ai: true, bundleIdPrefixes: [], names: ['msty'], extraLocations: [] },
   { id: 'continue', ai: true, bundleIdPrefixes: [], names: ['continue'], extraLocations: ['.continue'] },
   { id: 'aider', ai: true, bundleIdPrefixes: [], names: ['aider'], extraLocations: ['.aider'] },
-  { id: 'trae', ai: true, bundleIdPrefixes: [], names: ['trae'], extraLocations: ['.trae'] },
-  { id: 'kiro', ai: true, bundleIdPrefixes: [], names: ['kiro'], extraLocations: ['.kiro'] },
+  // Trae's editor (built on VS Code) and its command line; the edition for China has folders of its own
+  {
+    id: 'trae',
+    ai: true,
+    bundleIdPrefixes: ['com.trae.', 'cn.trae.'],
+    names: ['trae', 'trae cn'],
+    extraLocations: ['.trae', '.trae-cn', 'Library/Application Support/Trae', 'Library/Application Support/Trae CN'],
+    windowsLocations: ['AppData/Roaming/Trae', 'AppData/Roaming/Trae CN']
+  },
+  // Kiro's editor (built on VS Code) and its command line share ~/.kiro; the command line, first
+  // released as Amazon Q Developer CLI, keeps a database in its own app data folder
+  {
+    id: 'kiro',
+    ai: true,
+    bundleIdPrefixes: ['dev.kiro.'],
+    names: ['kiro', 'kiro cli', 'kiro-cli'],
+    extraLocations: ['.kiro', 'Library/Application Support/Kiro', 'Library/Application Support/kiro-cli', '.local/share/kiro-cli'],
+    windowsLocations: ['AppData/Roaming/Kiro']
+  },
+  // Amazon Q Developer: its command line's database. What its editor plugins keep is in ~/.aws, a
+  // protected folder that is never read (it holds sign-ins).
+  {
+    id: 'amazonq',
+    ai: true,
+    bundleIdPrefixes: ['com.amazon.codewhisperer'],
+    names: ['amazon q', 'amazon-q', 'amazon q developer'],
+    extraLocations: ['Library/Application Support/amazon-q', '.local/share/amazon-q']
+  },
   // Qwen Code keeps everything in ~/.qwen on every system, moved by QWEN_HOME (QwenLM/qwen-code,
   // packages/core/src/config/storage.ts: os.homedir() joined with '.qwen')
   { id: 'qwen', ai: true, bundleIdPrefixes: [], names: ['qwen code', 'qwen'], extraLocations: ['.qwen'] },
@@ -259,7 +286,58 @@ export const KNOWN_APP_PROFILES = [
   { id: 'kilo', ai: true, bundleIdPrefixes: [], names: ['kilo code', 'kilo'], extraLocations: ['.local/share/kilo'] },
   // Goose uses the XDG layout on macOS and Linux and %APPDATA%\Block\goose\data on Windows
   // (block/goose, crates/goose/src/config/paths.rs with etcetera's choose_app_strategy)
-  { id: 'goose', ai: true, bundleIdPrefixes: [], names: ['goose'], extraLocations: ['.local/share/goose'], windowsLocations: ['AppData/Roaming/Block/goose'] }
+  { id: 'goose', ai: true, bundleIdPrefixes: [], names: ['goose'], extraLocations: ['.local/share/goose'], windowsLocations: ['AppData/Roaming/Block/goose'] },
+  // The coding tools below were written from their own published packages, or published readers
+  // of their files; each definition in src/adapters/definitions says which. A name that is also a
+  // common word (factory, vibe, hermes) is not a name to match folders by.
+  // Factory Droid: ~/.factory on every system, moved by FACTORY_DIR
+  { id: 'factory', ai: true, bundleIdPrefixes: [], names: ['factory droid'], extraLocations: ['.factory'] },
+  // Amp (Sourcegraph): ~/.local/share/amp and ~/.config/amp, %LOCALAPPDATA%\amp on Windows
+  { id: 'amp', ai: true, bundleIdPrefixes: [], names: ['amp'], extraLocations: ['.local/share/amp', '.config/amp', '.cache/amp'], windowsLocations: ['AppData/Local/amp'] },
+  // Augment: its command line Auggie keeps ~/.augment on every system
+  { id: 'augment', ai: true, bundleIdPrefixes: [], names: ['augment', 'auggie'], extraLocations: ['.augment'] },
+  // Kimi CLI: ~/.kimi (KIMI_SHARE_DIR); Kimi Code: ~/.kimi-code (KIMI_CODE_HOME); the desktop app's own folder
+  { id: 'kimi', ai: true, bundleIdPrefixes: [], names: ['kimi', 'kimi cli', 'kimi code'], extraLocations: ['.kimi', '.kimi-code', 'Library/Application Support/kimi-desktop'] },
+  // Mistral Vibe: ~/.vibe on every system, moved by VIBE_HOME
+  { id: 'vibe', ai: true, bundleIdPrefixes: [], names: ['mistral vibe'], extraLocations: ['.vibe'] },
+  // Pi: ~/.pi/agent on every system, moved by PI_CODING_AGENT_DIR
+  { id: 'pi', ai: true, bundleIdPrefixes: [], names: ['pi', 'pi coding agent'], extraLocations: ['.pi'] },
+  // OpenClaw: ~/.openclaw, with the folders of its earlier names
+  { id: 'openclaw', ai: true, bundleIdPrefixes: ['ai.openclaw.'], names: ['openclaw', 'clawdbot', 'moltbot'], extraLocations: ['.openclaw', '.clawdbot', '.moltbot', '.moldbot'] },
+  // Grok's command line: ~/.grok, moved by GROK_HOME
+  { id: 'grok', ai: true, bundleIdPrefixes: [], names: ['grok', 'grok build', 'grok cli'], extraLocations: ['.grok'] },
+  { id: 'openhands', ai: true, bundleIdPrefixes: [], names: ['openhands'], extraLocations: ['.openhands'] },
+  // Hermes Agent: ~/.hermes, %LOCALAPPDATA%\hermes on Windows, moved by HERMES_HOME
+  { id: 'hermes', ai: true, bundleIdPrefixes: [], names: ['hermes agent'], extraLocations: ['.hermes'], windowsLocations: ['AppData/Local/hermes'] },
+  // Crush: its settings, its list of projects and caches; each project keeps its own sessions in .crush/
+  { id: 'crush', ai: true, bundleIdPrefixes: [], names: ['crush'], extraLocations: ['.local/share/crush', '.config/crush', '.cache/crush'], windowsLocations: ['AppData/Local/crush'] },
+  { id: 'iflow', ai: true, bundleIdPrefixes: [], names: ['iflow', 'iflow cli'], extraLocations: ['.iflow'] },
+  // CodeBuddy and Qoder: a command line and an editor each, with one folder in the home folder
+  { id: 'codebuddy', ai: true, bundleIdPrefixes: [], names: ['codebuddy', 'codebuddy cn'], extraLocations: ['.codebuddy'] },
+  { id: 'qoder', ai: true, bundleIdPrefixes: [], names: ['qoder'], extraLocations: ['.qoder', '.qoder-cn'] },
+  // Junie's command line (JetBrains): ~/.junie (junie.jetbrains.com, "Junie CLI configuration")
+  { id: 'junie', ai: true, bundleIdPrefixes: [], names: ['junie'], extraLocations: ['.junie'] },
+  { id: 'letta', ai: true, bundleIdPrefixes: [], names: ['letta', 'letta code'], extraLocations: ['.letta'] },
+  // Warp keeps its database, with the agent's conversations and the terminal's own history, in a
+  // group container on a Mac and in %LOCALAPPDATA%\warp on Windows
+  {
+    id: 'warp',
+    ai: true,
+    bundleIdPrefixes: ['dev.warp.'],
+    names: ['warp'],
+    extraLocations: ['Library/Group Containers/2BBY89MBSN.dev.warp', 'Library/Application Support/dev.warp.Warp-Stable', '.warp', '.local/state/warp-terminal', '.config/warp-terminal'],
+    windowsLocations: ['AppData/Local/warp', 'AppData/Roaming/warp']
+  },
+  // AnythingLLM Desktop: docs.anythingllm.com, "Where is my data located?"
+  {
+    id: 'anythingllm',
+    ai: true,
+    bundleIdPrefixes: [],
+    names: ['anythingllm', 'anythingllm desktop'],
+    extraLocations: ['Library/Application Support/anythingllm-desktop', '.config/anythingllm-desktop'],
+    windowsLocations: ['AppData/Roaming/anythingllm-desktop']
+  },
+  { id: 'cherrystudio', ai: true, bundleIdPrefixes: ['com.kangfenmao.cherrystudio'], names: ['cherry studio'], extraLocations: ['.cherrystudio', 'Library/Application Support/CherryStudio'], windowsLocations: ['AppData/Roaming/CherryStudio'] }
 ];
 
 /** Every location a known application may keep data in, for the given home layout. */
@@ -281,7 +359,15 @@ export function profileDisplayName(profile) {
     vscodium: 'VSCodium',
     copilot: 'GitHub Copilot',
     gemini: 'Antigravity',
-    opencode: 'OpenCode'
+    opencode: 'OpenCode',
+    amazonq: 'Amazon Q',
+    factory: 'Factory Droid',
+    augment: 'Augment (Auggie)',
+    openclaw: 'OpenClaw',
+    openhands: 'OpenHands',
+    iflow: 'iFlow',
+    codebuddy: 'CodeBuddy',
+    anythingllm: 'AnythingLLM'
   };
   return special[profile.id] || profile.names[0].replace(/\b[a-z]/g, (c) => c.toUpperCase());
 }
@@ -343,7 +429,8 @@ export function findKnownAppProfile({ name = '', bundleId = '' }) {
     KNOWN_APP_PROFILES.find(
       (profile) =>
         (lowerBundle && profile.bundleIdPrefixes.some((prefix) => lowerBundle.startsWith(prefix))) ||
-        (lowerName && profile.names.includes(lowerName))
+        // The name the app is listed under counts too: a scan of its data knows only that name
+        (lowerName && (profile.names.includes(lowerName) || profileDisplayName(profile).toLowerCase() === lowerName))
     ) || null
   );
 }
