@@ -16,6 +16,7 @@ struct ArtifactAtlasMain {
     }
 }
 
+@MainActor
 final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     let backendManager = BackendProcessManager()
     /// Starting and stopping the backend never overlap: a window opened from the menu bar right
@@ -219,6 +220,15 @@ struct AtlasWebViewContainer: NSViewRepresentable {
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
 
+/// The page's surface (`--surface` in src/ui/public/styles.css), light or dark as the system is.
+enum WindowSurface {
+    static let color = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 26 / 255, green: 26 / 255, blue: 25 / 255, alpha: 1)
+            : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 251 / 255, alpha: 1)
+    }
+}
+
 struct ArtifactAtlasRootView: View {
     let appDelegate: AtlasAppDelegate
     private var backendManager: BackendProcessManager { appDelegate.backendManager }
@@ -273,6 +283,9 @@ struct ArtifactAtlasRootView: View {
                 .padding(32)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The row of the window's own buttons has the page's color, so the two read as one header
+        .background(Color(nsColor: WindowSurface.color), ignoresSafeAreaEdges: .all)
         .onAppear {
             // Back in the Dock when it was only in the menu bar
             NSApp.setActivationPolicy(.regular)
