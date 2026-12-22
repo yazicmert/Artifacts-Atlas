@@ -165,11 +165,11 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   const andList = (words) => (words.length > 2 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join(' and '));
   const said = (p) => (p.unread ? `<span class="net-text is-unread">${escapeHtml(net.apps[p.app].name)} worked here</span>` : `<span class="net-text">${escapeHtml(p.text)}</span>`);
 
-  const promptRow = (i, { note = '', cls = '', app = severalApps() } = {}) => {
+  const promptRow = (i, { note = '', cls = '', app = severalApps(), when = true } = {}) => {
     const p = net.prompts[i];
     const changed = p.files.filter((f) => f.changed).length;
     const read = p.files.length - changed;
-    const meta = [app && !p.unread ? net.apps[p.app].name : '', p.unread && !p.timed ? '' : day(p.time), many() && p.project ? p.project : '', note || [changed ? `${changed} changed` : '', read ? `${read} looked at` : ''].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+    const meta = [app && !p.unread ? net.apps[p.app].name : '', !when || (p.unread && !p.timed) ? '' : day(p.time), many() && p.project ? p.project : '', note || [changed ? `${changed} changed` : '', read ? `${read} looked at` : ''].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
     return `<button type="button" class="net-row net-prompt ${cls}" data-prompt="${i}">${said(p)}<span class="net-meta">${escapeHtml(meta)}</span></button>`;
   };
   const splitName = (name) => {
@@ -334,7 +334,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     // The latest part of a long story; the earlier one is a click away
     let skip = whole ? 0 : Math.max(0, story.count - story.undated.length - STORY_ROWS);
     const hidden = skip;
-    const row = (e, app = false) => `<li class="net-part ${e.link ? 'is-change' : 'has-failed'}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body">${promptRow(e.prompt, { note: storyNote(net, e), app })}</div></li>`;
+    const row = (e, app = false) => `<li class="net-part ${e.link ? 'is-change' : 'has-failed'}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body">${promptRow(e.prompt, { note: storyNote(net, e), app, when: !app })}</div></li>`;
     const chapters = story.chapters
       .map((c) => {
         const rows = c.entries.slice(skip);
