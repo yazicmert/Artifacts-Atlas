@@ -74,6 +74,19 @@ public static class Taskbar
         SendMessageTimeout(hwnd, 0x0080, new IntPtr(which), icon, 0x0002, 200, out now);
     }
 
+    /// <summary>A program's own icon in the two sizes this screen uses.</summary>
+    public static void IconsOf(string exePath, out System.Drawing.Icon small, out System.Drawing.Icon big)
+    {
+        IntPtr[] bigs = new IntPtr[1], smalls = new IntPtr[1];
+        ExtractIconEx(exePath, 0, bigs, smalls, 1);
+        if (bigs[0] == IntPtr.Zero || smalls[0] == IntPtr.Zero) { throw new InvalidOperationException(); }
+        big = System.Drawing.Icon.FromHandle(bigs[0]);
+        small = System.Drawing.Icon.FromHandle(smalls[0]);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconEx(string file, int index, IntPtr[] big, IntPtr[] small, uint count);
+
     public static void BringToFront(IntPtr hwnd)
     {
         if (IsIconic(hwnd)) { ShowWindow(hwnd, 9); }

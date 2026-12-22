@@ -34,6 +34,7 @@ final class MenuBarBridge: NSObject, WKScriptMessageHandlerWithReply {
 @MainActor
 struct MenuBarSummaryContent: View {
     let dataDirectory: URL
+    let dockMenu: DockMenuController
     @Environment(\.openWindow) private var openWindow
     @State private var summary: MenuSummary?
     @State private var readAt = Date()
@@ -42,7 +43,11 @@ struct MenuBarSummaryContent: View {
         MenuSummaryView(
             summary: summary,
             now: readAt,
-            onOpen: open,
+            icon: { MenuSummaryPicture.image(for: $0, dataDirectory: dataDirectory) },
+            onOpen: { target in
+                open()
+                if target == .quarantine { dockMenu.ask("quarantine") }
+            },
             onQuit: { NSApp.terminate(nil) }
         )
         .onAppear(perform: read)

@@ -94,7 +94,7 @@ struct ArtifactAtlasDesktopApp: App {
         }
 
         MenuBarExtra(isInserted: $showMenuBarSummary) {
-            MenuBarSummaryContent(dataDirectory: appDelegate.backendManager.dataDirectoryURL)
+            MenuBarSummaryContent(dataDirectory: appDelegate.backendManager.dataDirectoryURL, dockMenu: appDelegate.dockMenu)
         } label: {
             Image(nsImage: MenuBarIcon.image)
         }
@@ -195,7 +195,7 @@ struct AtlasWebViewContainer: NSViewRepresentable {
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         config.userContentController.addScriptMessageHandler(MenuBarBridge(), contentWorld: .page, name: MenuBarBridge.name)
         let dockMenu = self.dockMenu
-        config.userContentController.add(DockMenuBridge { dockMenu.state = $0 }, contentWorld: .page, name: DockMenuBridge.name)
+        config.userContentController.add(DockMenuBridge { dockMenu.heard($0) }, contentWorld: .page, name: DockMenuBridge.name)
         let webView = DropAwareWebView(frame: .zero, configuration: config)
         webView.registerForDraggedTypes([.fileURL])
         let coordinator = context.coordinator
@@ -210,6 +210,7 @@ struct AtlasWebViewContainer: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
         // The newest window takes the Dock menu's items
+        dockMenu.pageIsLoading()
         dockMenu.perform = { [weak coordinator] action, name in coordinator?.sendShellAction(action, name: name) }
         webView.load(URLRequest(url: url))
         return webView

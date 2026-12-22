@@ -16,8 +16,8 @@ const EMPTY = { heldBytes: 0, heldCount: 0, readyBytes: 0, scheduledBytes: 0, ne
 test('MS1. Only scans that counted the same things are compared, oldest first, and a cancelled one is left out', () => {
   const s = buildMenuSummary(
     [
-      { name: 'Codex', summaries: [scan(2, 10)] },
-      { name: 'Claude Code', summaries: [scan(9, 999, { cancelled: true }), scan(8, 70, { measuredBytes: 30, removableBytes: 7 }), scan(6, 5000, { scope: 'b' }), scan(5, 60)] },
+      { name: 'Codex', bundleId: '/Applications/Codex.app', summaries: [scan(2, 10)] },
+      { name: 'Claude Code', bundleId: 'com.anthropic.claudefordesktop', summaries: [scan(9, 999, { cancelled: true }), scan(8, 70, { measuredBytes: 30, removableBytes: 7 }), scan(6, 5000, { scope: 'b' }), scan(5, 60)] },
       { name: 'Never finished', summaries: [scan(3, 1, { cancelled: true })] }
     ],
     { ...EMPTY, heldBytes: 4, nextDueAt: '2026-01-20T00:00:00.000Z', entries: [{ originalPath: '/h/secret-file' }] }
@@ -27,11 +27,14 @@ test('MS1. Only scans that counted the same things are compared, oldest first, a
   assert.deepEqual([claude.bytes, claude.deltaBytes, claude.removableBytes], [100, 40, 7]);
   assert.deepEqual(claude.history.map((p) => p.bytes), [60, 100]);
   assert.deepEqual([codex.deltaBytes, codex.removableBytes], [null, null], 'nothing is said that is not known');
+  assert.deepEqual([claude.bundleId, codex.bundleId], ['com.anthropic.claudefordesktop', null], 'a bundle identifier, never a path');
+  assert.deepEqual(s.removable, { bytes: 7, apps: 1, onlyApp: 'Claude Code', unknownApps: 1 });
   assert.doesNotMatch(JSON.stringify(s), /secret/, 'no session and no file');
 });
 
-test('MS2. Many apps are counted, not listed', () => {
-  const s = buildMenuSummary(Array.from({ length: 9 }, (_, i) => ({ name: `App ${i}`, summaries: [scan(i + 1, i)] })), EMPTY);
+test('MS2. Many apps are counted, not listed, and what they have to remove is still added up', () => {
+  const s = buildMenuSummary(Array.from({ length: 9 }, (_, i) => ({ name: `App ${i}`, summaries: [scan(i + 1, i, { removableBytes: 10 })] })), EMPTY);
+  assert.deepEqual(s.removable, { bytes: 90, apps: 9, onlyApp: null, unknownApps: 0 });
   assert.deepEqual([s.apps.length, s.moreApps, s.apps[0].name], [6, 3, 'App 8']);
 });
 

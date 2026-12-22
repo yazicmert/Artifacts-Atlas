@@ -49,10 +49,12 @@ import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeE
 import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js';
 import { extensionHomesFor } from '../discovery/extension-homes.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
+import { extensionIconOfApp, keepMenuIcon } from '../discovery/menu-icons.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { groupFacts } from '../graph/file-facts.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
 import { removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
+import './public/icons.js'; // globalThis.AtlasIcons, the same choice of logos as in the window
 import { createShellBridge, MAX_RECENT_APPS } from './shell-bridge.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
@@ -803,6 +805,11 @@ export function createAtlasServer(options = {}) {
   ]);
   // The numbers of the Mac app's menu bar summary, written after anything that changes them
   // while the user has it on.
+  // The icon of the user's own copy, else of its editor extension, else a logo Atlas ships
+  const menuPicture = (service) => (app) => ({
+    icon: keepMenuIcon(defaultBaseDir, cachedAppIcon(app.bundlePath || '') || extensionIconOfApp(app, service.platformServices.homeDir)),
+    logo: globalThis.AtlasIcons.logoForApp(app)
+  });
   // Soon after rather than at once, so the answer to the window does not wait for it
   let menuSummaryTimer = null;
   const refreshMenuSummary = () => {
@@ -813,7 +820,7 @@ export function createAtlasServer(options = {}) {
       if (currentMode() !== 'live') return;
       try {
         const service = activeService();
-        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock() }));
+        writeMenuSummary(defaultBaseDir, service.menuSummary({ choices: cleanupChoicesOf(service.activeState), now: clock(), picture: menuPicture(service) }));
       } catch {
         // The menu keeps the numbers it has; the next change writes them again
       }

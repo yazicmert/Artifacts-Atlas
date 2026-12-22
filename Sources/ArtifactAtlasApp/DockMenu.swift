@@ -40,9 +40,34 @@ final class DockMenuBridge: NSObject, WKScriptMessageHandler {
 /// what the window's own button does, in the window and with the same questions.
 @MainActor
 final class DockMenuController: NSObject {
-    var state = DockMenuState()
-    /// Hands an action to the window; false when there is none to take it.
+    private(set) var state = DockMenuState()
+    /// Hands an action to the newest window.
     var perform: ((_ action: String, _ name: String) -> Void)?
+    private var isPageReady = false
+    private var waiting: (action: String, name: String, since: Date)?
+
+    /// A window's page starts to load; what is asked meanwhile waits for it.
+    func pageIsLoading() {
+        isPageReady = false
+    }
+
+    /// The page tells its state once it can take an action, and at every change.
+    func heard(_ next: DockMenuState) {
+        state = next
+        isPageReady = true
+        guard let asked = waiting else { return }
+        waiting = nil
+        if Date().timeIntervalSince(asked.since) < 60 { perform?(asked.action, asked.name) }
+    }
+
+    /// Does it in the window now, or as soon as the one being opened is ready.
+    func ask(_ action: String, name: String = "") {
+        if isPageReady && !AtlasWindows.open.isEmpty {
+            perform?(action, name)
+        } else {
+            waiting = (action, name, Date())
+        }
+    }
 
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
@@ -82,6 +107,6 @@ final class DockMenuController: NSObject {
 
     @objc private func chosen(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? [String], choice.count == 2 else { return }
-        perform?(choice[0], choice[1])
+        ask(choice[0], name: choice[1])
     }
 }

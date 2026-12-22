@@ -1,0 +1,979 @@
+// The summary beside the clock: the notification area icon and the panel it opens, the same as
+// the Mac app's in the menu bar (Sources/ArtifactAtlasCore/Models/MenuSummaryView.swift).
+//
+// It reads the numbers the backend writes to menu-summary.json (src/graph/menu-summary.js), the
+// icons it copied beside them and the logos that ship with the app, and nothing else. It scans
+// and deletes nothing; what is chosen is done in the app's window.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+
+internal interface ITrayOwner
+{
+    void Start(ShellAction action);
+    void Quit();
+}
+
+internal sealed class Tray : IDisposable
+{
+    private readonly ITrayOwner owner;
+    private readonly string dataDir;
+    private readonly string logosDir;
+    private readonly NotifyIcon icon = new NotifyIcon();
+    private readonly ContextMenuStrip menu = new ContextMenuStrip();
+    private ShellState state = new ShellState();
+    private SummaryPanel panel;
+    private DateTime closedAt;
+
+    internal Tray(ITrayOwner owner, string dataDir, string logosDir, Icon picture)
+    {
+        this.owner = owner;
+        this.dataDir = dataDir;
+        this.logosDir = logosDir;
+        icon.Icon = picture;
+        icon.Text = "Artifact Atlas";
+        icon.ContextMenuStrip = menu;
+        menu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            Fill();
+            e.Cancel = false; // Windows Forms cancels the first opening of a menu that was empty
+        };
+        icon.MouseClick += delegate(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) { Toggle(); }
+        };
+        icon.Visible = true;
+    }
+
+    internal void Show(ShellState next)
+    {
+        state = next;
+    }
+
+    private void Fill()
+    {
+        menu.Items.Clear();
+        Add("Open Artifact Atlas", null).Font = new Font(menu.Font, FontStyle.Bold);
+        menu.Items.Add(new ToolStripSeparator());
+        foreach (string name in state.Recent) { Add("Scan " + name + " again", new ShellAction("scan-app", name)); }
+        Add("Scan an app\u2026", new ShellAction("scan", null));
+        menu.Items.Add(new ToolStripSeparator());
+        Add("Wrapped", new ShellAction("wrapped", null));
+        Add("Quarantine", new ShellAction("quarantine", null));
+        Add("Settings\u2026", new ShellAction("settings", null));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Quit", null, delegate { owner.Quit(); });
+    }
+
+    private ToolStripItem Add(string text, ShellAction action)
+    {
+        // An app's name may hold an ampersand, which a menu would take as a shortcut's mark
+        return menu.Items.Add(text.Replace("&", "&&"), null, delegate { owner.Start(action); });
+    }
+
+    private void Toggle()
+    {
+        // The click that closed the panel by taking the focus away does not open it again
+        if ((DateTime.UtcNow - closedAt).TotalMilliseconds < 300) { return; }
+        panel = new SummaryPanel(MenuSummary.Load(dataDir), dataDir, logosDir, DateTime.UtcNow, SummaryColors.ForSystem());
+        panel.Opened += delegate(ShellAction action) { panel.Close(); owner.Start(action); };
+        panel.QuitAsked += delegate { panel.Close(); owner.Quit(); };
+        panel.FormClosed += delegate { closedAt = DateTime.UtcNow; };
+        panel.PlaceNear(Cursor.Position);
+        panel.Show();
+        panel.Activate();
+    }
+
+    public void Dispose()
+    {
+        icon.Visible = false; // else Windows shows it until the pointer passes over it
+        icon.Dispose();
+        menu.Dispose();
+        if (panel != null && !panel.IsDisposed) { panel.Close(); }
+    }
+}
+
+/// <summary>menu-summary.json as the panel needs it.</summary>
+internal sealed class MenuSummary
+{
+    internal sealed class App
+    {
+        internal string Name;
+        internal string Icon;
+        internal string Logo;
+        internal DateTime? ScannedAt;
+        internal long Bytes;
+        internal long? Delta;
+        internal long? Removable;
+        internal List<long> History = new List<long>();
+    }
+
+    internal List<App> Apps = new List<App>();
+    internal int MoreApps;
+    internal long RemovableBytes;
+    internal int RemovableApps;
+    internal string OnlyApp;
+    internal int UnknownApps;
+    internal long HeldBytes;
+    internal long ReadyBytes;
+    internal long ScheduledBytes;
+    internal DateTime? NextDueAt;
+
+    internal static MenuSummary Load(string dataDir)
+    {
+        try { return Parse(File.ReadAllText(Path.Combine(dataDir, "menu-summary.json"), Encoding.UTF8)); }
+        catch (Exception) { return null; }
+    }
+
+    internal static MenuSummary Parse(string text)
+    {
+        Dictionary<string, object> raw = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
+        if (Json.Number(raw, "version") != 1) { return null; }
+        MenuSummary summary = new MenuSummary();
+        foreach (object entry in Json.List(raw, "apps"))
+        {
+            Dictionary<string, object> from = entry as Dictionary<string, object>;
+            string name = Json.Text(from, "name");
+            if (string.IsNullOrEmpty(name)) { continue; }
+            App app = new App();
+            app.Name = name;
+            app.Icon = Json.Text(from, "icon");
+            app.Logo = Json.Text(from, "logo");
+            app.ScannedAt = Date(Json.Text(from, "scannedAt"));
+            app.Bytes = Json.Number(from, "bytes") ?? 0;
+            app.Delta = Json.Number(from, "deltaBytes");
+            app.Removable = Json.Number(from, "removableBytes");
+            foreach (object point in Json.List(from, "history"))
+            {
+                long? bytes = Json.Number(point as Dictionary<string, object>, "bytes");
+                if (bytes.HasValue) { app.History.Add(bytes.Value); }
+            }
+            summary.Apps.Add(app);
+        }
+        summary.MoreApps = (int)(Json.Number(raw, "moreApps") ?? 0);
+        Dictionary<string, object> removable = Json.Object(raw, "removable");
+        summary.RemovableBytes = Json.Number(removable, "bytes") ?? 0;
+        summary.RemovableApps = (int)(Json.Number(removable, "apps") ?? 0);
+        summary.OnlyApp = Json.Text(removable, "onlyApp");
+        summary.UnknownApps = (int)(Json.Number(removable, "unknownApps") ?? 0);
+        Dictionary<string, object> quarantine = Json.Object(raw, "quarantine");
+        summary.HeldBytes = Json.Number(quarantine, "heldBytes") ?? 0;
+        summary.ReadyBytes = Json.Number(quarantine, "readyBytes") ?? 0;
+        summary.ScheduledBytes = Json.Number(quarantine, "scheduledBytes") ?? 0;
+        summary.NextDueAt = Date(Json.Text(quarantine, "nextDueAt"));
+        return summary;
+    }
+
+    private static DateTime? Date(string text)
+    {
+        DateTime date;
+        if (text == null || !DateTime.TryParse(text, CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out date)) { return null; }
+        return date;
+    }
+}
+
+/// <summary>The panel's sentences, word for word those of the Mac app (MenuSummaryText).</summary>
+internal static class SummaryText
+{
+    private static readonly CultureInfo English = CultureInfo.GetCultureInfo("en-US");
+    private const string Minus = "\u2212";
+
+    internal static string Size(long bytes)
+    {
+        string[] units = new string[] { "bytes", "KB", "MB", "GB", "TB" };
+        double value = Math.Max(0, bytes);
+        int unit = 0;
+        while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
+        int decimals = unit < 2 ? 0 : unit == 2 ? 1 : 2;
+        // The user's own decimal sign, as in File Explorer
+        return Math.Round(value, decimals).ToString(decimals == 0 ? "#,0" : decimals == 1 ? "#,0.#" : "#,0.##", CultureInfo.CurrentCulture) + " " + units[unit];
+    }
+
+    internal static string Change(MenuSummary.App app)
+    {
+        if (!app.Delta.HasValue) { return null; }
+        long delta = app.Delta.Value;
+        if (Math.Abs(delta) < Math.Max(1024 * 1024, app.Bytes / 1000)) { return "little change"; }
+        return delta > 0 ? "+" + Size(delta) : Minus + Size(-delta);
+    }
+
+    internal static string Detail(MenuSummary.App app, DateTime now)
+    {
+        string change = Change(app);
+        return Ago(app.ScannedAt, now) + (change == null ? "" : " \u00B7 " + change);
+    }
+
+    internal static string Ago(DateTime? at, DateTime now)
+    {
+        if (!at.HasValue) { return "Scanned"; }
+        long minutes = (long)(now - at.Value).TotalMinutes;
+        if (minutes < 1) { return "just now"; }
+        if (minutes < 60) { return minutes + " min ago"; }
+        if (minutes < 24 * 60) { return minutes / 60 + " hr ago"; }
+        long days = minutes / (24 * 60);
+        if (days < 30) { return days == 1 ? "1 day ago" : days + " days ago"; }
+        return at.Value.ToLocalTime().ToString(days < 300 ? "MMM d" : "MMM d, yyyy", English);
+    }
+
+    /// <summary>True when the title is an amount.</summary>
+    internal static bool Headline(MenuSummary s, out string title, out string detail)
+    {
+        int count = s.Apps.Count + s.MoreApps;
+        if (s.RemovableBytes > 0)
+        {
+            bool one = s.RemovableApps == 1;
+            title = (one ? "" : "Up to ") + Size(s.RemovableBytes);
+            detail = one ? "From " + (s.OnlyApp ?? "1 app") + ", at its last scan" : "From " + s.RemovableApps + " apps, at their last scans";
+            return true;
+        }
+        title = "Nothing to remove";
+        if (s.UnknownApps == 0) { detail = count == 1 ? "At the last scan of " + s.Apps[0].Name : "At the last scans of " + count + " apps"; }
+        else if (s.UnknownApps >= count)
+        {
+            title = count == 1 ? "1 app scanned" : count + " apps scanned";
+            detail = "Scan again to see what can be removed";
+        }
+        else { detail = "In " + (count - s.UnknownApps) + " of " + count + " apps; scan the others again to see"; }
+        return false;
+    }
+
+    internal static List<string> Quarantine(MenuSummary s, DateTime now)
+    {
+        List<string> lines = new List<string>();
+        if (s.ScheduledBytes > 0 && s.NextDueAt.HasValue)
+        {
+            lines.Add(Size(s.ScheduledBytes) + (s.NextDueAt.Value <= now
+                ? " due when you open Artifact Atlas"
+                : " scheduled, next " + s.NextDueAt.Value.ToLocalTime().ToString("MMM d", English)));
+        }
+        if (s.ReadyBytes > 0) { lines.Add(Size(s.ReadyBytes) + " can be emptied now"); }
+        if (lines.Count == 0) { lines.Add("Files can be put back"); }
+        return lines;
+    }
+
+    /// <summary>Where an app's line goes, 0 to 1; little change is drawn flat (MenuSummaryLine).</summary>
+    internal static double[] Heights(List<long> values)
+    {
+        if (values.Count < 2) { return new double[0]; }
+        long low = long.MaxValue, high = long.MinValue;
+        foreach (long v in values) { low = Math.Min(low, v); high = Math.Max(high, v); }
+        double span = Math.Max(high - low, Math.Max(high * 0.1, 32.0 * 1024 * 1024));
+        double middle = ((double)low + high) / 2;
+        double[] heights = new double[values.Count];
+        for (int i = 0; i < heights.Length; i++) { heights[i] = 0.5 + (values[i] - middle) / span; }
+        return heights;
+    }
+}
+
+/// <summary>The window's own inks (src/ui/public/styles.css), light or dark as the taskbar is.</summary>
+internal sealed class SummaryColors
+{
+    internal Color Surface, Ink, Ink2, Line, Fill, Safe, PrimaryHover;
+
+    internal static SummaryColors Of(bool dark)
+    {
+        SummaryColors c = new SummaryColors();
+        c.Surface = dark ? Hex(0x1A1A19) : Hex(0xFCFCFB);
+        c.Ink = dark ? Hex(0xEDEDEB) : Hex(0x1B1B1A);
+        c.Ink2 = dark ? Hex(0xB4B4AF) : Hex(0x5C5C58);
+        c.Line = dark ? Hex(0x3A3A37) : Hex(0xDCDCD7);
+        c.Safe = dark ? Hex(0x2FBF2F) : Hex(0x0CA30C);
+        c.Fill = Color.FromArgb(dark ? 23 : 15, c.Ink);
+        c.PrimaryHover = Color.FromArgb(219, c.Ink);
+        return c;
+    }
+
+    internal static SummaryColors ForSystem()
+    {
+        if (SystemInformation.HighContrast)
+        {
+            SummaryColors c = new SummaryColors();
+            c.Surface = SystemColors.Window;
+            c.Ink = c.Ink2 = c.Line = c.Safe = c.PrimaryHover = SystemColors.WindowText;
+            c.Fill = Color.FromArgb(48, SystemColors.WindowText);
+            return c;
+        }
+        bool dark = false;
+        try
+        {
+            // The taskbar's own choice, which the panel sits on
+            object light = Microsoft.Win32.Registry.GetValue(
+                "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "SystemUsesLightTheme", 1);
+            dark = light is int && (int)light == 0;
+        }
+        catch (Exception) { }
+        return Of(dark);
+    }
+
+    private static Color Hex(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
+}
+
+/// <summary>What the icon opens. Drawn by hand in units of 1/96 inch, scaled to the screen.</summary>
+internal sealed class SummaryPanel : Form
+{
+    internal delegate void ActionHandler(ShellAction action);
+    internal event ActionHandler Opened;
+    internal event EventHandler QuitAsked;
+
+    private const int PanelWidth = 372;
+    private const int RowHeight = 46;
+
+    private sealed class Target
+    {
+        internal RectangleF Area;
+        internal string Label;
+        internal MethodInvoker Do;
+    }
+
+    private readonly MenuSummary summary;
+    private readonly DateTime now;
+    private readonly SummaryColors colors;
+    private readonly float scale;
+    private readonly List<Target> targets = new List<Target>();
+    private readonly Dictionary<MenuSummary.App, Image> icons = new Dictionary<MenuSummary.App, Image>();
+    private readonly Dictionary<MenuSummary.App, GraphicsPath> logos = new Dictionary<MenuSummary.App, GraphicsPath>();
+    private int hovered = -1;
+    private int focused = -1;
+
+    internal SummaryPanel(MenuSummary summary, string dataDir, string logosDir, DateTime now, SummaryColors colors)
+    {
+        this.summary = summary;
+        this.now = now;
+        this.colors = colors;
+        using (Graphics screen = Graphics.FromHwnd(IntPtr.Zero)) { scale = Math.Max(1f, screen.DpiX / 96f); }
+        Text = "Artifact Atlas summary";
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        KeyPreview = true;
+        StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = colors.Surface;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        if (summary != null) { LoadPictures(dataDir, logosDir); }
+        using (Bitmap probe = new Bitmap(1, 1))
+        using (Graphics g = Graphics.FromImage(probe))
+        {
+            g.ScaleTransform(scale, scale);
+            ClientSize = new Size((int)Math.Ceiling(PanelWidth * scale), (int)Math.Ceiling(Draw(g) * scale));
+        }
+        AccessibleName = Text;
+        AccessibleDescription = Spoken();
+    }
+
+    private void LoadPictures(string dataDir, string logosDir)
+    {
+        foreach (MenuSummary.App app in summary.Apps)
+        {
+            try
+            {
+                if (app.Icon != null && Regex.IsMatch(app.Icon, "^[0-9a-f]{24}\\.png$"))
+                {
+                    byte[] data = File.ReadAllBytes(Path.Combine(dataDir, "menu-icons", app.Icon));
+                    using (MemoryStream stream = new MemoryStream(data))
+                    using (Image read = Image.FromStream(stream)) { icons[app] = new Bitmap(read); }
+                    continue;
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                if (app.Logo != null && Regex.IsMatch(app.Logo, "^[a-z0-9]+$"))
+                {
+                    logos[app] = SvgPath.Load(Path.Combine(logosDir, app.Logo + ".svg"));
+                }
+            }
+            catch (Exception) { }
+        }
+    }
+
+    /// <summary>Beside the taskbar, near the icon that was clicked, wherever the taskbar is.</summary>
+    internal void PlaceNear(Point click)
+    {
+        Rectangle area = Screen.FromPoint(click).WorkingArea;
+        int gap = (int)(12 * scale);
+        int x = Math.Max(area.Left + gap, Math.Min(click.X - Width / 2, area.Right - Width - gap));
+        int y = Math.Max(area.Top + gap, Math.Min(click.Y - Height / 2, area.Bottom - Height - gap));
+        if (click.Y >= area.Bottom) { y = area.Bottom - Height - gap; }
+        else if (click.Y <= area.Top) { y = area.Top + gap; }
+        Location = new Point(x, y);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams p = base.CreateParams;
+            p.ClassStyle |= 0x00020000; // the system's shadow
+            p.ExStyle |= 0x00000080; // not in Alt+Tab
+            return p;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            int round = 2; // Windows 11 rounds the corners itself; Windows 10 keeps them square
+            DwmSetWindowAttribute(Handle, 33, ref round, 4);
+        }
+        catch (Exception) { }
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        Close();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) { Hover(At(e.Location)); }
+    protected override void OnMouseLeave(EventArgs e) { Hover(-1); }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        int at = At(e.Location);
+        if (e.Button == MouseButtons.Left && at >= 0) { targets[at].Do(); }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys key)
+    {
+        switch (key)
+        {
+            case Keys.Escape: Close(); return true;
+            case Keys.Down:
+            case Keys.Tab: Focus(1); return true;
+            case Keys.Up:
+            case Keys.Shift | Keys.Tab: Focus(-1); return true;
+            case Keys.Enter:
+            case Keys.Space:
+                if (focused >= 0 && focused < targets.Count) { targets[focused].Do(); }
+                return true;
+        }
+        return base.ProcessCmdKey(ref msg, key);
+    }
+
+    private void Focus(int step)
+    {
+        if (targets.Count == 0) { return; }
+        focused = focused < 0 ? (step > 0 ? 0 : targets.Count - 1) : (focused + step + targets.Count) % targets.Count;
+        AccessibleDescription = targets[focused].Label;
+        Invalidate();
+    }
+
+    private int At(Point point)
+    {
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (targets[i].Area.Contains(point.X / scale, point.Y / scale)) { return i; }
+        }
+        return -1;
+    }
+
+    private void Hover(int at)
+    {
+        if (at == hovered) { return; }
+        hovered = at;
+        Cursor = at >= 0 ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(colors.Surface);
+        e.Graphics.ScaleTransform(scale, scale);
+        float height = Draw(e.Graphics);
+        using (Pen edge = new Pen(colors.Line, 1 / scale))
+        {
+            e.Graphics.DrawRectangle(edge, 0, 0, PanelWidth - 1 / scale, height - 1 / scale);
+        }
+    }
+
+    private string Spoken()
+    {
+        if (summary == null || summary.Apps.Count == 0) { return "No scan yet"; }
+        string title, detail;
+        bool amount = SummaryText.Headline(summary, out title, out detail);
+        return (amount ? "Can be removed: " : "") + title + ". " + detail;
+    }
+
+    // ---- Drawing. Every measure is that of the Mac panel; returns the height it needs.
+
+    private float Draw(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        targets.Clear();
+        float y = 0;
+        if (summary != null && summary.Apps.Count > 0)
+        {
+            y = Header(g);
+            y = Rule(g, y) + 6;
+            foreach (MenuSummary.App app in summary.Apps) { y = AppRow(g, app, y); }
+            if (summary.MoreApps > 0)
+            {
+                Write(g, summary.MoreApps + " more in Artifact Atlas", 11, false, colors.Ink2, 56, y + 5, 280, false);
+                y += 25;
+            }
+            y += 6;
+        }
+        else
+        {
+            Write(g, "No scan yet", 15, true, colors.Ink, 16, 18, 340, false);
+            Write(g, "Scan an app in Artifact Atlas to see its size here.", 12, false, colors.Ink2, 16, 40, 340, false);
+            y = 74;
+        }
+        if (summary != null && summary.HeldBytes > 0)
+        {
+            y = Rule(g, y) + 6;
+            y = QuarantineRow(g, y) + 6;
+        }
+        y = Rule(g, y);
+        return Footer(g, y);
+    }
+
+    private float Header(Graphics g)
+    {
+        string title, detail;
+        float y = 14;
+        bool amount = SummaryText.Headline(summary, out title, out detail);
+        if (amount)
+        {
+            Dot(g, 16, y + 5);
+            Write(g, "Can be removed", 11, false, colors.Ink2, 27, y, 320, false);
+            y += 16;
+        }
+        Write(g, title, amount ? 26 : 17, true, colors.Ink, amount ? 15 : 16, y, 340, false);
+        y += amount ? 35 : 24;
+        Write(g, detail, 11, false, colors.Ink2, 16, y, 340, false);
+        return y + 15 + 12;
+    }
+
+    private float AppRow(Graphics g, MenuSummary.App app, float y)
+    {
+        Row(g, y, RowHeight, app.Name, delegate { Ask(null); });
+        Image icon;
+        GraphicsPath logo;
+        if (icons.TryGetValue(app, out icon)) { g.DrawImage(icon, new RectangleF(16, y + 8, 30, 30)); }
+        else
+        {
+            Badge(g, 18, y + 10);
+            if (logos.TryGetValue(app, out logo)) { FillIn(g, logo, 23, y + 15, 16, colors.Ink); }
+            else { WindowSign(g, 24, y + 17); }
+        }
+        bool line = app.History.Count > 1;
+        float textWidth = line ? 128 : 176;
+        Write(g, app.Name, 13, false, colors.Ink, 56, y + 6, textWidth, false, FontStyle.Regular, true);
+        Write(g, SummaryText.Detail(app, now), 11, false, colors.Ink2, 56, y + 24, textWidth, false);
+        if (line) { Sparkline(g, app, 190, y + 14); }
+        bool removable = app.Removable.HasValue && app.Removable.Value > 0;
+        Write(g, SummaryText.Size(app.Bytes), 13, true, colors.Ink, 238, y + (removable ? 6 : 14), 118, true);
+        if (removable)
+        {
+            float width = Write(g, SummaryText.Size(app.Removable.Value) + " removable", 11, false, colors.Ink2, 238, y + 24, 118, true);
+            Dot(g, 356 - width - 11, y + 29);
+        }
+        return y + RowHeight;
+    }
+
+    private float QuarantineRow(Graphics g, float y)
+    {
+        List<string> lines = SummaryText.Quarantine(summary, now);
+        float height = RowHeight + (lines.Count - 1) * 15;
+        Row(g, y, height, "Quarantine", delegate { Ask(new ShellAction("quarantine", null)); });
+        float middle = y + height / 2;
+        Badge(g, 18, middle - 13);
+        ShieldSign(g, 31, middle);
+        Write(g, "Quarantine", 13, false, colors.Ink, 56, y + 6, 200, false, FontStyle.Regular, true);
+        for (int i = 0; i < lines.Count; i++) { Write(g, lines[i], 11, false, colors.Ink2, 56, y + 24 + i * 15, 210, false); }
+        Write(g, SummaryText.Size(summary.HeldBytes), 13, true, colors.Ink, 238, middle - 9, 118, true);
+        return y + height;
+    }
+
+    private float Footer(Graphics g, float y)
+    {
+        y += 12;
+        RectangleF open = new RectangleF(16, y, 276, 30);
+        RectangleF quit = new RectangleF(300, y, 56, 30);
+        Button(g, open, "Open Artifact Atlas", true, delegate { Ask(null); });
+        Button(g, quit, "Quit", false, delegate { if (QuitAsked != null) { QuitAsked(this, EventArgs.Empty); } });
+        return y + 30 + 14;
+    }
+
+    private void Ask(ShellAction action)
+    {
+        if (Opened != null) { Opened(action); }
+    }
+
+    private void Row(Graphics g, float y, float height, string label, MethodInvoker action)
+    {
+        RectangleF area = new RectangleF(6, y, PanelWidth - 12, height);
+        if (Add(area, label, action)) { FillRound(g, area, 8, colors.Fill); }
+    }
+
+    /// <summary>Remembers a place that can be chosen; true when the pointer or the keyboard is on it.</summary>
+    private bool Add(RectangleF area, string label, MethodInvoker action)
+    {
+        Target target = new Target();
+        target.Area = area;
+        target.Label = label;
+        target.Do = action;
+        targets.Add(target);
+        return targets.Count - 1 == hovered || targets.Count - 1 == focused;
+    }
+
+    private void Button(Graphics g, RectangleF area, string text, bool primary, MethodInvoker action)
+    {
+        bool lit = Add(area, text, action);
+        if (primary) { FillRound(g, area, 8, lit ? colors.PrimaryHover : colors.Ink); }
+        else
+        {
+            if (lit) { FillRound(g, area, 8, colors.Fill); }
+            RectangleF inner = new RectangleF(area.X + 0.5f, area.Y + 0.5f, area.Width - 1, area.Height - 1);
+            using (GraphicsPath shape = Round(inner, 7.5f))
+            using (Pen pen = new Pen(colors.Line, 1)) { g.DrawPath(pen, shape); }
+        }
+        using (Font font = FontOf(13, false, true))
+        using (Brush brush = new SolidBrush(primary ? colors.Surface : colors.Ink))
+        using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
+        {
+            format.Alignment = StringAlignment.Center;
+            format.LineAlignment = StringAlignment.Center;
+            g.DrawString(text, font, brush, area, format);
+        }
+    }
+
+    private float Rule(Graphics g, float y)
+    {
+        using (Brush brush = new SolidBrush(colors.Line)) { g.FillRectangle(brush, 16, y, PanelWidth - 32, 1); }
+        return y + 1;
+    }
+
+    private void Dot(Graphics g, float x, float y)
+    {
+        using (Brush brush = new SolidBrush(colors.Safe)) { g.FillEllipse(brush, x, y, 6, 6); }
+    }
+
+    private void Badge(Graphics g, float x, float y)
+    {
+        FillRound(g, new RectangleF(x, y, 26, 26), 7, colors.Fill);
+    }
+
+    private void WindowSign(Graphics g, float x, float y)
+    {
+        using (GraphicsPath shape = Round(new RectangleF(x, y, 14, 12), 2.5f))
+        using (Pen pen = new Pen(colors.Ink2, 1.3f))
+        {
+            g.DrawPath(pen, shape);
+            g.DrawLine(pen, x, y + 3.6f, x + 14, y + 3.6f);
+        }
+    }
+
+    private void ShieldSign(Graphics g, float x, float y)
+    {
+        using (GraphicsPath shape = new GraphicsPath())
+        using (Pen pen = new Pen(colors.Ink2, 1.3f))
+        {
+            pen.LineJoin = LineJoin.Round;
+            pen.StartCap = pen.EndCap = LineCap.Round;
+            shape.AddLines(new PointF[] { new PointF(x - 6, y - 5), new PointF(x, y - 7.5f), new PointF(x + 6, y - 5) });
+            shape.AddBezier(x + 6, y - 5, x + 6.4f, y + 2, x + 3.5f, y + 5.5f, x, y + 7.5f);
+            shape.AddBezier(x, y + 7.5f, x - 3.5f, y + 5.5f, x - 6.4f, y + 2, x - 6, y - 5);
+            g.DrawPath(pen, shape);
+            g.DrawLines(pen, new PointF[] { new PointF(x - 2.6f, y + 0.2f), new PointF(x - 0.7f, y + 2.2f), new PointF(x + 2.8f, y - 2f) });
+        }
+    }
+
+    private void Sparkline(Graphics g, MenuSummary.App app, float x, float y)
+    {
+        double[] heights = SummaryText.Heights(app.History);
+        PointF[] points = new PointF[heights.Length];
+        for (int i = 0; i < points.Length; i++)
+        {
+            points[i] = new PointF(x + 3 + 34f * i / (points.Length - 1), y + 3 + 12f * (float)(1 - heights[i]));
+        }
+        using (Pen pen = new Pen(colors.Ink2, 1.5f))
+        using (Brush brush = new SolidBrush(colors.Ink))
+        {
+            pen.LineJoin = LineJoin.Round;
+            pen.StartCap = pen.EndCap = LineCap.Round;
+            g.DrawLines(pen, points);
+            PointF last = points[points.Length - 1];
+            g.FillEllipse(brush, last.X - 2.5f, last.Y - 2.5f, 5, 5);
+        }
+    }
+
+    private static void FillIn(Graphics g, GraphicsPath logo, float x, float y, float size, Color color)
+    {
+        using (GraphicsPath shape = (GraphicsPath)logo.Clone())
+        using (Matrix place = new Matrix(size / 24, 0, 0, size / 24, x, y))
+        using (Brush brush = new SolidBrush(color))
+        {
+            shape.Transform(place);
+            g.FillPath(brush, shape);
+        }
+    }
+
+    private static void FillRound(Graphics g, RectangleF area, float radius, Color color)
+    {
+        using (GraphicsPath shape = Round(area, radius))
+        using (Brush brush = new SolidBrush(color)) { g.FillPath(brush, shape); }
+    }
+
+    private static GraphicsPath Round(RectangleF r, float radius)
+    {
+        float d = radius * 2;
+        GraphicsPath path = new GraphicsPath();
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    private float Write(Graphics g, string text, float size, bool strong, Color color, float x, float y, float width, bool right)
+    {
+        return Write(g, text, size, strong, color, x, y, width, right, FontStyle.Regular, false);
+    }
+
+    /// <summary>One line, cut with "…" when it does not fit; returns the width it took.</summary>
+    private float Write(Graphics g, string text, float size, bool strong, Color color, float x, float y, float width, bool right, FontStyle style, bool medium)
+    {
+        using (Font font = FontOf(size, strong, medium))
+        using (Brush brush = new SolidBrush(color))
+        using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
+        {
+            format.FormatFlags |= StringFormatFlags.NoWrap;
+            format.FormatFlags |= StringFormatFlags.NoClip;
+            format.Trimming = StringTrimming.None;
+            format.Alignment = right ? StringAlignment.Far : StringAlignment.Near;
+            float needed = g.MeasureString(text, font, int.MaxValue, format).Width;
+            for (int keep = text.Length - 1; needed > width && keep > 0; keep--)
+            {
+                string shorter = text.Substring(0, keep).TrimEnd() + "\u2026";
+                needed = g.MeasureString(shorter, font, int.MaxValue, format).Width;
+                if (needed <= width) { text = shorter; }
+            }
+            g.DrawString(text, font, brush, new RectangleF(x, y, width, size * 1.7f), format);
+            return needed;
+        }
+    }
+
+    private static readonly string Regular = Family("Segoe UI", "Inter");
+    private static readonly string SemiBold = Family("Segoe UI Semibold", "Inter SemiBold");
+
+    private static string Family(string wanted, string other)
+    {
+        foreach (string name in new string[] { wanted, other })
+        {
+            try { using (FontFamily family = new FontFamily(name)) { return family.Name; } } catch (ArgumentException) { }
+        }
+        return null;
+    }
+
+    private static Font FontOf(float size, bool strong, bool medium)
+    {
+        // Segoe UI has no medium weight; semibold is the nearest that still stands apart
+        string family = strong || medium ? SemiBold : Regular;
+        if (family != null) { return new Font(family, size, FontStyle.Regular, GraphicsUnit.Pixel); }
+        return new Font(Regular ?? SystemFonts.MessageBoxFont.FontFamily.Name, size, strong || medium ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            foreach (Image image in icons.Values) { image.Dispose(); }
+            foreach (GraphicsPath path in logos.Values) { path.Dispose(); }
+        }
+        base.Dispose(disposing);
+    }
+
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+}
+
+/// <summary>Reads the paths of a logo the app ships (a 24 by 24 SVG) into one that can be filled.</summary>
+internal static class SvgPath
+{
+    internal static GraphicsPath Load(string file)
+    {
+        string svg = File.ReadAllText(file, Encoding.UTF8);
+        GraphicsPath path = new GraphicsPath(svg.Contains("evenodd") ? FillMode.Alternate : FillMode.Winding);
+        foreach (Match match in Regex.Matches(svg, "<path[^>]*\\sd=\"([^\"]+)\"")) { new Reader(match.Groups[1].Value, path).Read(); }
+        return path;
+    }
+
+    private sealed class Reader
+    {
+        private readonly string text;
+        private readonly GraphicsPath path;
+        private int at;
+        private float x, y, startX, startY, controlX, controlY;
+
+        internal Reader(string text, GraphicsPath path)
+        {
+            this.text = text;
+            this.path = path;
+        }
+
+        internal void Read()
+        {
+            char command = ' ';
+            char before = ' ';
+            while (Skip())
+            {
+                if (char.IsLetter(text[at])) { command = text[at++]; }
+                Step(command, before);
+                before = char.ToUpperInvariant(command);
+                // More numbers after a move are lines
+                if (command == 'M') { command = 'L'; }
+                if (command == 'm') { command = 'l'; }
+            }
+        }
+
+        private void Step(char command, char before)
+        {
+            bool relative = char.IsLower(command);
+            float ox = relative ? x : 0, oy = relative ? y : 0;
+            float x1, y1, x2, y2, x3, y3;
+            switch (char.ToUpperInvariant(command))
+            {
+                case 'M':
+                    x = startX = ox + Number(); y = startY = oy + Number();
+                    path.StartFigure();
+                    break;
+                case 'L': x3 = ox + Number(); y3 = oy + Number(); Line(x3, y3); break;
+                case 'H': Line(ox + Number(), y); break;
+                case 'V': Line(x, oy + Number()); break;
+                case 'C':
+                    x1 = ox + Number(); y1 = oy + Number(); x2 = ox + Number(); y2 = oy + Number(); x3 = ox + Number(); y3 = oy + Number();
+                    Curve(x1, y1, x2, y2, x3, y3);
+                    break;
+                case 'S':
+                    x1 = before == 'C' || before == 'S' ? 2 * x - controlX : x;
+                    y1 = before == 'C' || before == 'S' ? 2 * y - controlY : y;
+                    x2 = ox + Number(); y2 = oy + Number(); x3 = ox + Number(); y3 = oy + Number();
+                    Curve(x1, y1, x2, y2, x3, y3);
+                    break;
+                case 'Q':
+                    x1 = ox + Number(); y1 = oy + Number(); x3 = ox + Number(); y3 = oy + Number();
+                    Quadratic(x1, y1, x3, y3);
+                    break;
+                case 'T':
+                    x1 = before == 'Q' || before == 'T' ? 2 * x - controlX : x;
+                    y1 = before == 'Q' || before == 'T' ? 2 * y - controlY : y;
+                    x3 = ox + Number(); y3 = oy + Number();
+                    Quadratic(x1, y1, x3, y3);
+                    break;
+                case 'A':
+                    float rx = Number(), ry = Number(), turn = Number();
+                    bool large = Flag(), sweep = Flag();
+                    x3 = ox + Number(); y3 = oy + Number();
+                    Arc(rx, ry, turn, large, sweep, x3, y3);
+                    break;
+                case 'Z':
+                    path.CloseFigure();
+                    x = startX; y = startY;
+                    break;
+                default: throw new FormatException();
+            }
+        }
+
+        private void Line(float toX, float toY)
+        {
+            path.AddLine(x, y, toX, toY);
+            x = toX; y = toY;
+        }
+
+        private void Curve(float x1, float y1, float x2, float y2, float x3, float y3)
+        {
+            path.AddBezier(x, y, x1, y1, x2, y2, x3, y3);
+            controlX = x2; controlY = y2; x = x3; y = y3;
+        }
+
+        private void Quadratic(float cx, float cy, float x3, float y3)
+        {
+            path.AddBezier(x, y, x + (cx - x) * 2 / 3, y + (cy - y) * 2 / 3, x3 + (cx - x3) * 2 / 3, y3 + (cy - y3) * 2 / 3, x3, y3);
+            controlX = cx; controlY = cy; x = x3; y = y3;
+        }
+
+        /// <summary>An arc from its two ends (SVG 1.1, F.6.5), as curves of at most a quarter turn.</summary>
+        private void Arc(double rx, double ry, double turn, bool large, bool sweep, float toX, float toY)
+        {
+            rx = Math.Abs(rx); ry = Math.Abs(ry);
+            if (rx == 0 || ry == 0) { Line(toX, toY); return; }
+            if (toX == x && toY == y) { return; }
+            double cos = Math.Cos(turn * Math.PI / 180), sin = Math.Sin(turn * Math.PI / 180);
+            double dx = (x - toX) / 2.0, dy = (y - toY) / 2.0;
+            double px = cos * dx + sin * dy, py = cos * dy - sin * dx;
+            double over = px * px / (rx * rx) + py * py / (ry * ry);
+            if (over > 1) { rx *= Math.Sqrt(over); ry *= Math.Sqrt(over); }
+            double under = rx * rx * py * py + ry * ry * px * px;
+            double k = Math.Sqrt(Math.Max(0, (rx * rx * ry * ry - under) / under)) * (large == sweep ? -1 : 1);
+            double cx1 = k * rx * py / ry, cy1 = -k * ry * px / rx;
+            double cx = cos * cx1 - sin * cy1 + (x + toX) / 2.0, cy = sin * cx1 + cos * cy1 + (y + toY) / 2.0;
+            double from = Math.Atan2((py - cy1) / ry, (px - cx1) / rx);
+            double span = Math.Atan2((-py - cy1) / ry, (-px - cx1) / rx) - from;
+            if (sweep && span < 0) { span += 2 * Math.PI; }
+            if (!sweep && span > 0) { span -= 2 * Math.PI; }
+            int parts = (int)Math.Ceiling(Math.Abs(span) / (Math.PI / 2) - 1e-6);
+            double part = span / parts, handle = 4.0 / 3 * Math.Tan(part / 4);
+            for (int i = 0; i < parts; i++)
+            {
+                double a = from + i * part, b = a + part;
+                PointF one = On(cx, cy, rx, ry, cos, sin, Math.Cos(a) - handle * Math.Sin(a), Math.Sin(a) + handle * Math.Cos(a));
+                PointF two = On(cx, cy, rx, ry, cos, sin, Math.Cos(b) + handle * Math.Sin(b), Math.Sin(b) - handle * Math.Cos(b));
+                PointF end = i == parts - 1 ? new PointF(toX, toY) : On(cx, cy, rx, ry, cos, sin, Math.Cos(b), Math.Sin(b));
+                Curve(one.X, one.Y, two.X, two.Y, end.X, end.Y);
+            }
+        }
+
+        private static PointF On(double cx, double cy, double rx, double ry, double cos, double sin, double u, double v)
+        {
+            return new PointF((float)(cx + cos * rx * u - sin * ry * v), (float)(cy + sin * rx * u + cos * ry * v));
+        }
+
+        private bool Skip()
+        {
+            while (at < text.Length && (char.IsWhiteSpace(text[at]) || text[at] == ',')) { at++; }
+            return at < text.Length;
+        }
+
+        /// <summary>The two flags of an arc may stand without a space between them and the next number.</summary>
+        private bool Flag()
+        {
+            if (!Skip()) { throw new FormatException(); }
+            return text[at++] == '1';
+        }
+
+        private float Number()
+        {
+            Skip();
+            int start = at;
+            if (at < text.Length && (text[at] == '-' || text[at] == '+')) { at++; }
+            bool point = false;
+            while (at < text.Length)
+            {
+                char c = text[at];
+                if (c == '.' && !point) { point = true; }
+                else if ((c == 'e' || c == 'E') && at + 1 < text.Length) { if (text[at + 1] == '-' || text[at + 1] == '+') { at++; } }
+                else if (c < '0' || c > '9') { break; }
+                at++;
+            }
+            return float.Parse(text.Substring(start, at - start), NumberStyles.Float, CultureInfo.InvariantCulture);
+        }
+    }
+}
