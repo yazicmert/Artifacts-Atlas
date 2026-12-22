@@ -264,6 +264,16 @@ const MIGRATIONS = [
       DROP INDEX IF EXISTS idx_artifacts_canonical_path;
       DROP TABLE IF EXISTS artifacts;
     `
+  },
+  {
+    // The same for the tool calls: one row each after every scan, hundreds of thousands with a
+    // long history, never read back.
+    version: 10,
+    name: '010_drop_operations',
+    sql: `
+      DROP INDEX IF EXISTS idx_operations_target_path;
+      DROP TABLE IF EXISTS operations;
+    `
   }
 ];
 
@@ -334,12 +344,12 @@ export class SQLiteStore {
     const appliedRows = this.db.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all();
     const appliedVersions = new Set(appliedRows.map((r) => Number(r.version)));
 
-    let droppedFileIndex = false;
+    let droppedRows = false;
     for (const migration of MIGRATIONS) {
       if (appliedVersions.has(migration.version)) {
         continue;
       }
-      if (migration.version === 9) droppedFileIndex = true;
+      if (migration.version === 9 || migration.version === 10) droppedRows = true;
       this.db.exec('BEGIN TRANSACTION;');
       try {
         this.db.exec(migration.sql);
@@ -352,7 +362,7 @@ export class SQLiteStore {
         throw err;
       }
     }
-    if (droppedFileIndex) this.vacuumAfterDrop();
+    if (droppedRows) this.vacuumAfterDrop();
   }
 
   /** Gives the space of dropped rows back to the disk, once, when there is much of it. */
@@ -454,29 +464,8 @@ export class SQLiteStore {
         );
       }
 
-      const opStmt = this.db.prepare(`
-        INSERT OR REPLACE INTO operations (
-          id, schema_version, session_id, application_id, workspace_id,
-          sequence, tool_name, operation_type, target_path, timestamp,
-          source_record_ref, confidence
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const op of operations) {
-        opStmt.run(
-          op.id,
-          op.schemaVersion,
-          op.sessionId,
-          op.applicationId,
-          op.workspaceId,
-          op.sequence,
-          op.toolName,
-          op.operationType,
-          op.targetPath,
-          op.timestamp,
-          op.sourceRecordRef,
-          op.confidence
-        );
-      }
+      // Tool calls stay in memory (see migration 10)
+      void operations;
 
       if (scan) {
         this.db

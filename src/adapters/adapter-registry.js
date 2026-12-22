@@ -9,7 +9,7 @@ import { sniffRecordShape, readRecordFile } from './record-formats.js';
 import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexCompletedItem, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import {
   ProvenanceConfidence,
   createWorkspaceModel,
@@ -399,7 +399,18 @@ const SHELL_TOOLS = new Set(['bash', 'run_command', 'shell']);
  * the scan's own home folder and protected paths).
  */
 function isUsableShellOutput(out, platformServices) {
-  if (!out || typeof out.path !== 'string' || !path.isAbsolute(out.path)) return false;
+  if (!out || typeof out.path !== 'string') return false;
+  // Commands name the same few paths again and again
+  let known = usableOutputs.get(platformServices);
+  if (!known || known.size > 200000) usableOutputs.set(platformServices, (known = new Map()));
+  let usable = known.get(out.path);
+  if (usable === undefined) known.set(out.path, (usable = isUsableOutputPath(out, platformServices)));
+  return usable;
+}
+const usableOutputs = new WeakMap();
+
+function isUsableOutputPath(out, platformServices) {
+  if (!path.isAbsolute(out.path)) return false;
   const resolved = path.resolve(out.path);
   const home = platformServices.homeDir;
   if (home && (home === resolved || home.startsWith(resolved.endsWith(path.sep) ? resolved : resolved + path.sep))) return false;
@@ -1007,6 +1018,7 @@ export class CodexAdapter {
             );
           }
           const session = sessionsById.get(sessionId);
+          if (rec.startedByAgent) session.startedByAgent = true;
           if (workspace && !session.workspaceId) session.workspaceId = workspace.id;
           if (rec.timestamp) {
             if (!session.startedAt || rec.timestamp < session.startedAt) session.startedAt = rec.timestamp;
@@ -1097,6 +1109,7 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
     shellOutputs: [],
     shellTool: null
   };
+  if (entry.type === 'session_meta' && isCodexSubagentMeta(payload)) rec.startedByAgent = true;
   // The flat shape
   if (entry.type === 'function_call' || entry.type === 'tool_call') {
     const target = entry.target_file || entry.file_path || entry.path;
@@ -1160,6 +1173,8 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
   return rec;
 }
 
+const PASSIVE_ROLLOUT_LINE = /^\{"timestamp":"([^"\\]+)",(?:"ordinal":\d+,)?"type":"(?:response_item|event_msg)","payload":\{"type":"(?:message|reasoning|function_call_output|custom_tool_call_output|agent_message|agent_reasoning|token_count)"/;
+
 export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
   const st = fs.lstatSync(rolloutPath, { throwIfNoEntry: false });
   if (!st || !st.isFile()) return null;
@@ -1186,6 +1201,12 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
     // A large line that is not a session record or a tool call is a model reply or a tool's
     // output: nothing on it is read, so it is not parsed
     if (line.length > 65536 && !/"(session_meta|function_call|custom_tool_call|local_shell_call|tool_call|FileChange|CommandExecution)"/.test(line)) continue;
+    // Nor is a reply, the model's thinking or a tool's output of any size: only its time counts
+    const passive = PASSIVE_ROLLOUT_LINE.exec(line);
+    if (passive && line.endsWith('}')) {
+      records.push({ lineIdx, rec: { sessionId: null, cwd: null, timestamp: passive[1], title: null, ops: [], shellOutputs: [], shellTool: null } });
+      continue;
+    }
     try {
       const rec = rolloutRecordStructure(JSON.parse(line), { cwd: lastCwd, homeDir });
       if (rec.cwd && path.isAbsolute(rec.cwd)) lastCwd = rec.cwd;

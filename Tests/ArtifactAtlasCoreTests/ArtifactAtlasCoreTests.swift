@@ -74,4 +74,25 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         XCTAssertTrue(platform.isProtectedPath(tempHome.appendingPathComponent(".ssh/id_ed25519").path))
         XCTAssertFalse(platform.isProtectedPath(tempHome.appendingPathComponent("Projects/demo/index.ts").path))
     }
+
+    /// The backend must get an error for what iCloud keeps online, not a download that holds it.
+    func testAProcessStartedWithoutDownloadsKeepsThemOff() throws {
+        func policyOfAChild() throws -> String {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            // 3: dataless files, 0: the whole process
+            proc.arguments = ["python3", "-c", "import ctypes; print(ctypes.CDLL(None).getiopolicy_np(3, 0))"]
+            let out = Pipe()
+            proc.standardOutput = out
+            try proc.run()
+            proc.waitUntilExit()
+            return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        XCTAssertEqual(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, 3)
+        let before = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS)
+        let child = try DatalessFiles.withoutDownloads { try policyOfAChild() }
+        XCTAssertEqual(child, String(IOPOL_MATERIALIZE_DATALESS_FILES_OFF))
+        XCTAssertEqual(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS), before)
+    }
 }

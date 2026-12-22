@@ -67,7 +67,7 @@ export function wrappedStory(w) {
       text:
         share >= 0.6
           ? `${pct(share)} of your prompts were for ${name}, so what follows is mostly about it. Pick another project, or an earlier week or month on the timeline, to see the rest.`
-          : `Your prompts went to ${plural(projects.length, 'project')}; ${name} had the most (${pct(share)}).`
+          : `Your prompts went to ${plural(Math.max(w.projectCount || 0, projects.length), 'project')}; ${name} had the most (${pct(share)}).`
     });
   }
 
@@ -82,7 +82,7 @@ export function wrappedStory(w) {
           : `A request usually took about ${Math.round(per)} prompts: several rounds of back and forth.`;
     const corrected = n.stepsWithCorrections || 0;
     const fix = corrected
-      ? ` In ${corrected} of ${plural(n.stepCount, 'request')} (${pct(corrected / n.stepCount)}) you seem to have had to correct it, going by your wording.`
+      ? ` In ${corrected.toLocaleString('en-US')} of ${plural(n.stepCount, 'request')} (${pct(corrected / n.stepCount)}) you seem to have had to correct it, going by your wording.`
       : ' None seems to have needed a correction.';
     out.push({ id: 'requests', title: 'How requests went', text: how + fix });
   }
@@ -91,7 +91,7 @@ export function wrappedStory(w) {
   // Only a file's last save time is known; it is compared with when each session wrote and ran
   if (n.filesWritten > 0) {
     const kept = n.filesKept || 0;
-    const count = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    const count = (k, one, many) => `${k.toLocaleString('en-US')} ${k === 1 ? one : many}`;
     const inSession = (n.filesChangedInSession || 0) + (n.filesChangedInOtherSession || 0);
     const outside = n.filesChangedOutside || 0;
     const otherChange = Math.max(0, (n.filesChangedLater || 0) - inSession - outside);
@@ -101,6 +101,7 @@ export function wrappedStory(w) {
     if (outside) parts.push(`${count(outside, 'was', 'were')} changed by you or another program while no session ran`);
     if (otherChange) parts.push(`${count(otherChange, 'was', 'were')} changed later`);
     if (n.filesGone) parts.push(`${count(n.filesGone, 'is', 'are')} gone`);
+    if (n.filesFolderGone) parts.push(`${count(n.filesFolderGone, 'was', 'were')} in project folders that are no longer where they were (moved, renamed or deleted), so what became of ${n.filesFolderGone === 1 ? 'it' : 'them'} is not known`);
     const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
     const many = n.filesInManySessions ? ` ${plural(n.filesInManySessions, 'file')} ${n.filesInManySessions === 1 ? 'was' : 'were'} worked on in more than one session.` : '';
     out.push({ id: 'files', title: 'What stayed', text: `Of the ${plural(n.filesWritten, 'file')} it wrote, ${list}.${many}` });

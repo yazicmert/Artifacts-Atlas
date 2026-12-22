@@ -27,16 +27,30 @@ export function physicalInodeKey(lstat, filePath) {
   }
 }
 
+/** Where macOS keeps what iCloud Drive and other sync apps manage, in any home folder. */
+const MAC_SYNCED_PLACES = /^\/Users\/[^/]+\/(Desktop|Documents|Library\/(Mobile Documents|CloudStorage))\//;
+
 /**
  * True for a file that is listed on this disk but whose content is not on it: an online-only
- * file of a sync app such as OneDrive (a placeholder), which Windows downloads when it is read.
- * Windows reports no space allocated to it. A small file can hold its content in the volume's
- * own records with no space allocated either, so only files over 4 KB count. Windows drive
- * paths only: a WSL distribution's share reports space its own way.
+ * file of a sync app such as OneDrive or iCloud Drive (a placeholder), which the system
+ * downloads when it is read. No space is allocated to it. A small file can hold its content in
+ * the volume's own records with no space allocated either, so only files over 4 KB count.
+ * Windows drive paths (a WSL distribution's share reports space its own way), and on a Mac the
+ * places sync apps manage.
  */
 export function isOnlineOnly(lstat, filePath, platform = process.platform) {
-  if (platform !== 'win32' || !lstat || typeof filePath !== 'string' || !/^[A-Za-z]:\\/.test(filePath)) return false;
+  if (!lstat || typeof filePath !== 'string') return false;
+  if (platform === 'win32' ? !/^[A-Za-z]:\\/.test(filePath) : platform !== 'darwin' || !MAC_SYNCED_PLACES.test(filePath)) return false;
   return Number(lstat.size) > 4096 && Number(lstat.blocks) === 0;
+}
+
+/**
+ * True when macOS refused to download something for this process (EDEADLK): the Mac app starts
+ * the backend with downloads turned off, so a folder or file iCloud keeps online answers with
+ * this error at once instead of being fetched. Node has no name for it, only its number.
+ */
+export function isNotDownloaded(err, platform = process.platform) {
+  return Boolean(err) && (err.code === 'EDEADLK' || (platform === 'darwin' && err.errno === -11));
 }
 
 const SYSTEM_PROTECTED_PREFIXES = [

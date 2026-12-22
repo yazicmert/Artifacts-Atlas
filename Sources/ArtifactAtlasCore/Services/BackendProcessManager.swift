@@ -7,6 +7,24 @@ public struct ServerReadyPayload: Codable, Sendable {
     public let pid: Int32
 }
 
+/// Files and folders iCloud Drive keeps online only ("dataless"). Reading one, and even listing
+/// such a folder, makes macOS download it and holds the reader until it is there.
+public enum DatalessFiles {
+    /// Runs `body` with downloads turned off for this process, then puts the setting back. A
+    /// process started meanwhile keeps it off: it gets EDEADLK at once instead of waiting.
+    public static func withoutDownloads<T>(_ body: () throws -> T) rethrows -> T {
+        let before = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS)
+        let changed = setiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0
+        defer {
+            if changed && before >= 0 {
+                _ = setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, before)
+            }
+        }
+        return try body()
+    }
+}
+
 /// Resolves bundled Node.js runtime and application server scripts inside `ArtifactAtlas.app/Contents/Resources`,
 /// with fallback to repository paths during local development.
 public struct BundledRuntimeResolver {
@@ -202,7 +220,7 @@ public final class BackendProcessManager {
             lock.unlock()
         }
 
-        try proc.run()
+        try DatalessFiles.withoutDownloads { try proc.run() }
 
         let waitResult = semaphore.wait(timeout: .now() + timeoutSeconds)
         outPipe.fileHandleForReading.readabilityHandler = nil

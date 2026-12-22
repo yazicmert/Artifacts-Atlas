@@ -53,14 +53,36 @@ export function readRolloutBytes(file, { head = null } = {}) {
 
 /* ------------------------------------------------------------- the person's text */
 
-/** Blocks Codex writes as a user message of their own; none is the person's words. */
-const ADDED_TAGS = ['environment_context', 'user_instructions', 'skill', 'user_shell_command', 'turn_aborted', 'subagent_notification', 'content_filter_guidance'];
-const ADDED_PART = new RegExp(`^\\s*<(${ADDED_TAGS.join('|')})>[\\s\\S]*</\\1>\\s*$`);
-const AGENTS_PART = /^\s*# AGENTS\.md instructions\b[\s\S]*<\/INSTRUCTIONS>\s*$/;
+/**
+ * Blocks Codex writes into a user message; none is the person's words. The names are the ones
+ * the program holds: only these are left out, so XML a person pastes stays theirs.
+ */
+const ADDED_TAGS = [
+  'environment_context', 'user_instructions', 'skill', 'user_shell_command', 'turn_aborted', 'subagent_notification', 'content_filter_guidance',
+  'recommended_plugins', 'codex_internal_context', 'plugins_instructions', 'skills_instructions', 'apps_instructions', 'catalog_apps_instructions',
+  'environments_instructions', 'developer_instructions', 'managed_developer_instructions', 'model_instructions', 'model_switch', 'model_catalog_change',
+  'collaboration_mode', 'multi_agent_mode', 'multi_agent_role', 'agent_message_board_notification', 'codex_delegation', 'persistent_mode',
+  'context_window', 'context_window_guidance', 'context_window_reminder', 'token_budget', 'rollout_budget', 'current_time_reminder', 'current_time_unavailable',
+  'image_resize_notice', 'git_attribution', 'user_verification_notice', 'command_sessions', 'startup_context', 'transcript_delta',
+  'realtime_conversation', 'realtime_delegation', 'side_conversation', 'thread_network_requirements'
+];
+const ADDED_START = new RegExp(`^\\s*<(${ADDED_TAGS.join('|')})(?: [^>]*)?>[\\s\\S]*?</\\1>\\s*`);
+const AGENTS_START = /^\s*# AGENTS\.md instructions\b[\s\S]*?<\/INSTRUCTIONS>\s*/;
 /** The app puts open files and tabs before the person's words, which follow this heading. */
 const REQUEST_HEADING = /^## My request for Codex:[ \t]*$/m;
+/** Where an attached picture was, with its number and the path of its copy. */
+const IMAGE_MARK = /<image\b[^>]*>|<\/image>|\[Image #\d+\]/g;
+export const IMAGE_ONLY_PROMPT = '[image]';
 
-const isAddedPart = (text) => ADDED_PART.test(text) || AGENTS_PART.test(text);
+/** A part without the blocks Codex put before the person's words. */
+function withoutAdded(text) {
+  let rest = text;
+  for (;;) {
+    const next = rest.replace(ADDED_START, '').replace(AGENTS_START, '');
+    if (next === rest) return rest;
+    rest = next;
+  }
+}
 
 function partsOf(payload) {
   const content = payload?.content;
@@ -82,7 +104,10 @@ export function codexUserText(payload) {
       parts = parts.filter((_, i) => kinds[i] === 'unknown' || String(kinds[i]).startsWith('user.'));
     }
   } else return '';
-  const text = parts.filter((p) => p && !isAddedPart(p)).join('\n');
+  const joined = parts.map((p) => (p ? withoutAdded(p) : '')).filter(Boolean).join('\n');
+  const text = joined.replace(IMAGE_MARK, '').replace(/\n{3,}/g, '\n\n');
+  // A picture sent without a word is a prompt too
+  if (!text.trim()) return joined.trim() ? IMAGE_ONLY_PROMPT : '';
   const heading = /^\s*# (Context from my IDE setup|Files mentioned by the user)/.test(text) ? REQUEST_HEADING.exec(text) : null;
   return (heading ? text.slice(heading.index + heading[0].length) : text).trim();
 }

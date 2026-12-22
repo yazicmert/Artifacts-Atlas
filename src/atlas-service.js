@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { distinctNames } from './insights/project-names.js';
+import { isBroadUserFolder } from './platform/broad-folders.js';
 import crypto from 'node:crypto';
 import { PlatformServices } from './platform/platform-services.js';
 import { AdapterRegistry } from './adapters/adapter-registry.js';
@@ -247,7 +249,7 @@ export class ArtifactAtlasService {
       if (!scope.projectFolders || !fs.existsSync(ws.canonicalPath)) {
         continue;
       }
-      if (this.isWalkableProjectFolder(ws.canonicalPath)) {
+      if (this.isWalkableProjectFolder(ws.canonicalPath) && !isBroadUserFolder(ws.canonicalPath, this.platformServices.homeDir)) {
         candidateRoots.push(ws.canonicalPath);
       } else {
         projectFoldersLeftOut.push(ws.canonicalPath);
@@ -273,9 +275,10 @@ export class ArtifactAtlasService {
       if (this.platformServices.isProtectedSystemPath(resolved)) {
         continue;
       }
-      const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
-      if (stat && stat.isFile()) {
-        recordedFiles.add(resolved);
+      try {
+        if (fs.lstatSync(resolved, { throwIfNoEntry: false })?.isFile()) recordedFiles.add(resolved);
+      } catch {
+        // In a folder that cannot be read: one such file must not end the scan
       }
     }
 
@@ -447,6 +450,7 @@ export class ArtifactAtlasService {
   /**
    * A project folder may be walked in full only when it is a real project location: never the
    * home folder, a folder that contains it, a drive or filesystem root, or a protected path.
+   * (Nor a folder where everything is kept, such as Documents: see broad-folders.js.)
    */
   isWalkableProjectFolder(folderPath) {
     const resolved = path.resolve(folderPath);
@@ -1042,6 +1046,9 @@ export class ArtifactAtlasService {
       return { ...s, workspaceId: id };
     });
     for (const [id, p] of recordProjects) workspaces.set(id, p);
+    // Two folders of one name are told apart by the folder they are in
+    const shownNames = distinctNames([...workspaces.values()]);
+    for (const [id, name] of shownNames) if (name !== workspaces.get(id).name) workspaces.set(id, { ...workspaces.get(id), name });
     const readable = placed.concat(fromHistory.sessions);
     const sessions = readable.filter((s) => {
       if (projectKey) return s.workspaceId === projectKey;
@@ -1084,6 +1091,8 @@ export class ArtifactAtlasService {
         to,
         // Every session's recorded writes and hours, so a file another session wrote later, or
         // changed while no session ran, is told apart (dates and paths only)
+        // Project folders that are no longer where the sessions ran
+        missingFolders: [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p)),
         history: writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES })
       }
     );
@@ -1093,13 +1102,14 @@ export class ArtifactAtlasService {
       const ws = workspaces.get(flow.workspaceId);
       flow.project = ws ? { name: ws.name, path: ws.canonicalPath } : null;
       const key = ws ? ws.canonicalPath : '';
-      const p = byProject.get(key) || { id: ws ? ws.id : null, name: ws ? ws.name : null, path: ws ? ws.canonicalPath : null, sessions: 0, prompts: 0, steps: 0, corrections: 0, filesWritten: 0, filesKept: 0, activeMs: 0 };
+      const p = byProject.get(key) || { id: ws ? ws.id : null, name: ws ? ws.name : null, path: ws ? ws.canonicalPath : null, sessions: 0, prompts: 0, steps: 0, corrections: 0, filesWritten: 0, filesKept: 0, filesFolderGone: 0, activeMs: 0 };
       p.sessions += 1;
       p.prompts += flow.numbers.promptCount;
       p.steps += flow.numbers.stepCount;
       p.corrections += flow.numbers.corrections;
       p.filesWritten += flow.numbers.filesWritten;
       p.filesKept += flow.numbers.filesKept;
+      p.filesFolderGone += flow.numbers.filesFolderGone || 0;
       p.activeMs += flow.numbers.activeMs;
       byProject.set(key, p);
     }
@@ -1108,7 +1118,8 @@ export class ArtifactAtlasService {
     wrapped.period = { from, to };
     // Every session of the scan by week or month and project, from the dates the scan has: the
     // way into an earlier period, whatever period and project are picked now
-    wrapped.timeline = sessionTimeline(readable, workspaces);
+    // (An agent another session started belongs to that session and is not counted again)
+    wrapped.timeline = sessionTimeline(readable.filter((s) => !s.startedByAgent), workspaces);
     // An app that keeps its conversations encoded (`opaque` records, such as Antigravity's): when
     // they were and what files they left, from the dates and links the scan has (no file is
     // opened). For those without a transcript this is all there is (`encodedOnly`)
@@ -1141,7 +1152,7 @@ export class ArtifactAtlasService {
     const shownName = (p) => {
       const inside = (dir) => dir && (p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
       const ws = places.find((w) => inside(w.canonicalPath));
-      if (ws) return [ws.name, ...path.relative(ws.canonicalPath, p).split(path.sep)].join('/');
+      if (ws) return [shownNames.get(ws.id) || ws.name, ...path.relative(ws.canonicalPath, p).split(path.sep)].join('/');
       if (home && inside(home)) return ['~', ...path.relative(home, p).split(path.sep)].join('/');
       return path.basename(p);
     };
