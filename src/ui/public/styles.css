@@ -573,6 +573,53 @@ button {
   align-items: center;
   gap: 12px;
 }
+/* Insights: a project several AI apps worked in, opened for its parts */
+.shared-projects {
+  margin: 12px 0;
+}
+.shared-project {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.shared-project summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+.shared-project-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shared-project-name::before {
+  content: '▸';
+  display: inline-block;
+  width: 16px;
+  color: var(--ink-3);
+}
+.shared-project[open] .shared-project-name::before {
+  content: '▾';
+}
+/* The parts below the bar name its colours */
+.shared-project .viz-legend {
+  display: none;
+}
+.shared-project > .insight-quiet {
+  margin: 4px 0 8px;
+}
+.shared-project .viz-segbar {
+  margin-bottom: 8px;
+}
+.shared-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.shared-project-name .mono {
+  color: var(--ink-3);
+  font-size: 11px;
+}
 /* The icon an installed AI extension carries, next to its name */
 .extension-icon {
   flex: none;
@@ -3034,6 +3081,8 @@ button.viz-ranked-row {
 .viz-s-6 { background: var(--series-6); }
 .viz-s-6 .viz-seg-label { color: var(--on-series-6); }
 .viz-s-other { background: var(--series-other); }
+.viz-striped { background-image: repeating-linear-gradient(135deg, transparent 0 4px, var(--surface-raised) 4px 6px); }
+.viz-striped .viz-seg-label { padding: 0 4px; border-radius: 3px; background: var(--surface-raised); color: var(--ink); }
 .viz-s-other .viz-seg-label { color: var(--on-series-other); }
 .viz-seg:hover,
 .viz-seg:focus-visible {

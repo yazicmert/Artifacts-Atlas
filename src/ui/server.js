@@ -50,6 +50,8 @@ import { measureSharedCaches } from '../graph/shared-caches.js';
 import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
 import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js';
 import { extensionHomesFor } from '../discovery/extension-homes.js';
+import { PEER_APPS, peerAppsFor } from '../discovery/peer-apps.js';
+import { sharedProjects } from '../graph/peer-links.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { extensionIconOfApp, keepMenuIcon } from '../discovery/menu-icons.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
@@ -188,6 +190,13 @@ export function createAtlasServer(options = {}) {
     const included = keys(raw?.included);
     return { included, declined: keys(raw?.declined).filter((key) => !included.includes(key)) };
   };
+  // Other coding apps whose session records a scan reads too, to tell apart who wrote what in the
+  // projects they share, and those the user said not now to (keys only; discovery/peer-apps.js)
+  const normalizePeerApps = (raw) => {
+    const keys = (list) => (Array.isArray(list) ? [...new Set(list)] : []).filter((key) => PEER_APPS.some((p) => p.key === key));
+    const included = keys(raw?.included);
+    return { included, declined: keys(raw?.declined).filter((key) => !included.includes(key)) };
+  };
   const loadSettings = () => {
     try {
       const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
@@ -224,7 +233,8 @@ export function createAtlasServer(options = {}) {
           raw.scheduledDeletionTotals && typeof raw.scheduledDeletionTotals.lastAt === 'string' ? raw.scheduledDeletionTotals : null,
         // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
         wslHomes: normalizeWslHomes(raw.wslHomes),
-        extensionHomes: normalizeExtensionHomes(raw.extensionHomes)
+        extensionHomes: normalizeExtensionHomes(raw.extensionHomes),
+        peerApps: normalizePeerApps(raw.peerApps)
       };
     } catch {
       return {
@@ -235,6 +245,7 @@ export function createAtlasServer(options = {}) {
         pendingUpdate: null,
         scanPermissionsReviewedAt: null,
         extensionHomes: normalizeExtensionHomes(null),
+        peerApps: normalizePeerApps(null),
         keptReviewGroups: {},
         suggestAgain: {},
         quarantineWaits: normalizeQuarantineWaits(null),
@@ -478,6 +489,22 @@ export function createAtlasServer(options = {}) {
     const homes = extensionHomesFor(state.application, activeService().platformServices);
     const included = new Set((state.application?.extensionHomes || []).map((h) => h.key));
     return homes.map((h) => ({ key: h.key, name: h.name, folder: h.folder, included: included.has(h.key), declined: settings.extensionHomes.declined.includes(h.key) }));
+  }
+  /** The other coding apps with session records here, whether this scan read them, and whether the
+      user said not now. Nothing is offered in the sample. */
+  function peerAppsNow(state) {
+    const read = new Set(state.scan?.peerApps?.read || []);
+    const failed = new Set(state.scan?.peerApps?.failed || []);
+    const inProjects = (state.workspaces || []).length > 0;
+    return peerAppsFor(state.application, activeService().platformServices).map((p) => ({
+      key: p.key,
+      name: p.name,
+      folder: p.folder,
+      included: read.has(p.key),
+      failed: failed.has(p.name),
+      declined: settings.peerApps.declined.includes(p.key),
+      offer: currentMode() === 'live' && inProjects && !settings.peerApps.included.includes(p.key) && !settings.peerApps.declined.includes(p.key)
+    }));
   }
   // The icon each installed AI extension carries, read once per scan
   let extensionIcons = { scanId: null, byKey: new Map() };
@@ -768,6 +795,7 @@ export function createAtlasServer(options = {}) {
       // Whether the map can be split by AI extension, and whether it opens that way (VS Code)
       aiExtensions: hasAiExtensions(state),
       extensionHomes: extensionHomesNow(state),
+      peerApps: peerAppsNow(state),
       // Those whose own icon can be shown (/api/extension-icon)
       extensionIcons: (state.editorExtensions || []).length ? AI_EXTENSIONS.map((e) => e.key).filter((key) => extensionIcon(key)) : [],
       isEditor: Boolean(state.application && findKnownAppProfile({ name: state.application.name, bundleId: state.application.bundleId })?.editor)
@@ -1347,7 +1375,9 @@ export function createAtlasServer(options = {}) {
               : [],
           artificialDelayMs: Number(body.artificialDelayMs || 0),
           scanScope: settings.scanScope,
-          extensionHomes: settings.extensionHomes.included
+          extensionHomes: settings.extensionHomes.included,
+          // The sample's apps are all made up: they are told apart without a question
+          peerApps: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.included
         };
         // From the window the scan runs in the background: it can wait for the user to allow a
         // folder (in System Settings) without the request running into a time limit
@@ -1400,6 +1430,20 @@ export function createAtlasServer(options = {}) {
         settings.extensionHomes = { included, declined };
         saveSettings();
         return sendJson(res, 200, { ok: true, extensionHomes: extensionHomesNow(activeService().activeState) });
+      }
+
+      // Which other coding apps' session records scans read too. Known apps only, by key; the
+      // folders are those their readers know
+      if (url.pathname === '/api/peer-apps' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const { included: include } = normalizePeerApps({ included: body?.include });
+        const { included: out } = normalizePeerApps({ included: body?.leaveOut });
+        settings.peerApps = normalizePeerApps({
+          included: [...settings.peerApps.included, ...include].filter((key) => !out.includes(key)),
+          declined: [...settings.peerApps.declined, ...out, ...normalizePeerApps({ included: body?.decline }).included].filter((key) => !include.includes(key))
+        });
+        saveSettings();
+        return sendJson(res, 200, { ok: true, peerApps: peerAppsNow(activeService().activeState) });
       }
 
       if (url.pathname === '/api/scan/progress' && req.method === 'GET') {
@@ -1740,6 +1784,10 @@ export function createAtlasServer(options = {}) {
       }
 
       // What each AI extension of the scanned editor left, and where its sessions are kept
+      // The projects this app shares with the other apps the user added (graph/peer-links.js)
+      if (url.pathname === '/api/insights/shared-projects' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, shared: sharedProjects(activeService().activeState) });
+      }
       if (url.pathname === '/api/insights/extensions' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, extensions: editorExtensionsNow() });
       }

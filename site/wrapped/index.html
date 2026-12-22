@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Wrapped: how the work with your AI went — Artifact Atlas</title>
+<meta name="description" content="Wrapped reads the session records of Claude Code, Codex, Cursor and other AI apps on your computer and says in plain words what you worked on, where it got stuck and what became of the files. Your prompts are never stored." />
+<link rel="canonical" href="https://yazicmert.github.io/Artifacts-Atlas/wrapped/" />
+<meta name="robots" content="max-image-preview:large" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Artifact Atlas" />
+<meta property="og:title" content="Wrapped: your AI sessions, told back to you" />
+<meta property="og:description" content="What you worked on, where it got stuck and what became of the files, in plain words, read on your own computer." />
+<meta property="og:url" content="https://yazicmert.github.io/Artifacts-Atlas/wrapped/" />
+<meta property="og:image" content="https://yazicmert.github.io/Artifacts-Atlas/wrapped/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Wrapped in Artifact Atlas: thirteen weeks of sessions by project, above the words Your AI sessions, told back to you." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Wrapped: your AI sessions, told back to you" />
+<meta name="twitter:description" content="What you worked on, where it got stuck and what became of the files, in plain words, read on your own computer." />
+<meta name="twitter:image" content="https://yazicmert.github.io/Artifacts-Atlas/wrapped/og.png" />
+<link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="../favicon-96.png" sizes="96x96" type="image/png" />
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+<link rel="stylesheet" href="../style.css?v=32" />
+<link rel="stylesheet" href="wrapped.css?v=2" />
+</head>
+<body class="wrapped-page">
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="wordmark" href="../" aria-label="Artifact Atlas home">
+      <svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor">
+        <path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" />
+        <circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" />
+      </svg>
+      <span class="wordmark-name">Artifact Atlas</span>
+    </a>
+    <nav class="topnav" aria-label="Site">
+      <a class="optional" href="../#insights">Insights</a>
+      <a href="./" aria-current="page">Wrapped</a>
+      <a class="optional" href="../#supported">Supported apps</a>
+      <a class="optional" href="../#install">Download</a>
+      <a href="../permissions/">Permissions</a>
+      <a class="optional" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+    </nav>
+  </div>
+</div>
+
+<main>
+  <header class="hero">
+    <p class="eyebrow">Wrapped · a view in Artifact Atlas</p>
+    <h1>Your AI sessions, told back to you.</h1>
+    <p class="lead">Coding apps keep a record of your sessions on your disk. Wrapped reads those records and says in plain words what you worked on, where it got stuck and what became of the files.</p>
+    <div class="actions">
+      <a class="btn primary" href="../#install">Get Artifact Atlas</a>
+      <a class="btn" href="#your-prompts">What happens to your prompts</a>
+    </div>
+  </header>
+
+  <section id="story" aria-labelledby="tale-title">
+    <h2 class="visually-hidden" id="tale-title">An example of Wrapped</h2>
+    <div class="tale-card tale" id="tale">
+      <div class="tale-head"><p><strong>Claude Code</strong> <span id="tale-period">in all recorded time</span></p><button type="button" class="tale-clear" id="tale-clear" hidden>Show everything</button></div>
+      <dl class="tale-figures">
+        <div><dd data-n="0">102</dd><dt>sessions</dt></div>
+        <div><dd data-n="1">409</dd><dt>prompts</dt></div>
+        <div><dd data-n="2">41 h 29 min</dd><dt>active time</dt></div>
+        <div><dd data-n="3">84%</dd><dt>of the files it wrote still as last left</dt></div>
+      </dl>
+      <div class="tale-chart">
+        <p class="chart-title" id="weeks-title">Sessions by week and project</p>
+        <div class="weeks" id="weeks" role="img" aria-label="Sessions per week over thirteen weeks, from 28 September to 21 December, by project. The table below has every number.">
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:42%"><i class="s1" style="flex-grow:1"></i><i class="s3" style="flex-grow:4"></i></span></span><span class="wk-label">28 Sep</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:58%"><i class="s1" style="flex-grow:2"></i><i class="s3" style="flex-grow:5"></i></span></span><span class="wk-label">5 Oct</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:50%"><i class="s1" style="flex-grow:1"></i><i class="s2" style="flex-grow:2"></i><i class="s3" style="flex-grow:3"></i></span></span><span class="wk-label">12 Oct</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:67%"><i class="s1" style="flex-grow:3"></i><i class="s2" style="flex-grow:3"></i><i class="s3" style="flex-grow:2"></i></span></span><span class="wk-label">19 Oct</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:67%"><i class="s1" style="flex-grow:2"></i><i class="s2" style="flex-grow:5"></i><i class="s3" style="flex-grow:1"></i></span></span><span class="wk-label">26 Oct</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:75%"><i class="s1" style="flex-grow:3"></i><i class="s2" style="flex-grow:6"></i></span></span><span class="wk-label">2 Nov</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:33%"><i class="s1" style="flex-grow:2"></i><i class="s2" style="flex-grow:2"></i></span></span><span class="wk-label">9 Nov</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:83%"><i class="s1" style="flex-grow:5"></i><i class="s2" style="flex-grow:4"></i><i class="s3" style="flex-grow:1"></i></span></span><span class="wk-label">16 Nov</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:100%"><i class="s1" style="flex-grow:7"></i><i class="s2" style="flex-grow:4"></i><i class="s3" style="flex-grow:1"></i></span></span><span class="wk-label">23 Nov</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:83%"><i class="s1" style="flex-grow:8"></i><i class="s2" style="flex-grow:2"></i></span></span><span class="wk-label">30 Nov</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:75%"><i class="s1" style="flex-grow:6"></i><i class="s2" style="flex-grow:1"></i><i class="s3" style="flex-grow:2"></i></span></span><span class="wk-label">7 Dec</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:92%"><i class="s1" style="flex-grow:7"></i><i class="s2" style="flex-grow:3"></i><i class="s3" style="flex-grow:1"></i></span></span><span class="wk-label">14 Dec</span></div>
+          <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:25%"><i class="s1" style="flex-grow:3"></i></span></span><span class="wk-label">21 Dec</span></div>
+        </div>
+        <div class="keys" id="keys"><span class="key"><i class="s1"></i>web-app</span><span class="key"><i class="s2"></i>garden-shop</span><span class="key"><i class="s3"></i>recipe-notes</span></div>
+        <p class="tale-hint" id="tale-hint" hidden>Pick a week or a project, and the story is told again for it. The arrow keys move between weeks.</p>
+      </div>
+      <div class="tale-story" id="tale-story">
+        <p class="tale-lede" id="tale-lede" aria-live="polite">You worked with Claude Code in 102 sessions: 409 prompts over about 41.5 hours of active time.</p>
+        <dl class="tale-lines" id="tale-lines">
+          <div data-id="projects"><dt>Where it went</dt><dd>Your prompts went to 3 projects; web-app had the most (48%).</dd></div>
+          <div data-id="requests"><dt>How requests went</dt><dd>A request usually took one follow-up prompt. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.</dd></div>
+          <div data-id="files"><dt>What stayed</dt><dd>Of the 164 files it wrote, 138 are still as they were last left, 3 were rewritten later by another app you added to the scan, 16 were changed by you or another program while no session ran and 7 are gone. 108 files were worked on in more than one session.</dd></div>
+          <div data-id="stuck"><dt>Where it got stuck</dt><dd>The request that took the most rounds was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.</dd></div>
+          <div data-id="words"><dt>Say it up front</dt><dd>You often added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.</dd></div>
+          <div data-id="languages"><dt>What it wrote</dt><dd>It wrote 35,197 lines in 8 languages, TypeScript the most (35%).</dd></div>
+        </dl>
+      </div>
+      <details class="table"><summary>Show the weeks as a table</summary><div class="table-scroll"><table><thead><tr><th scope="col">Week</th><th scope="col">web-app</th><th scope="col">garden-shop</th><th scope="col">recipe-notes</th><th scope="col">Sessions</th></tr></thead><tbody><tr><th scope="row">28 Sep – 4 Oct 2026</th><td>1</td><td>0</td><td>4</td><td>5</td></tr><tr><th scope="row">5 Oct – 11 Oct 2026</th><td>2</td><td>0</td><td>5</td><td>7</td></tr><tr><th scope="row">12 Oct – 18 Oct 2026</th><td>1</td><td>2</td><td>3</td><td>6</td></tr><tr><th scope="row">19 Oct – 25 Oct 2026</th><td>3</td><td>3</td><td>2</td><td>8</td></tr><tr><th scope="row">26 Oct – 1 Nov 2026</th><td>2</td><td>5</td><td>1</td><td>8</td></tr><tr><th scope="row">2 Nov – 8 Nov 2026</th><td>3</td><td>6</td><td>0</td><td>9</td></tr><tr><th scope="row">9 Nov – 15 Nov 2026</th><td>2</td><td>2</td><td>0</td><td>4</td></tr><tr><th scope="row">16 Nov – 22 Nov 2026</th><td>5</td><td>4</td><td>1</td><td>10</td></tr><tr><th scope="row">23 Nov – 29 Nov 2026</th><td>7</td><td>4</td><td>1</td><td>12</td></tr><tr><th scope="row">30 Nov – 6 Dec 2026</th><td>8</td><td>2</td><td>0</td><td>10</td></tr><tr><th scope="row">7 Dec – 13 Dec 2026</th><td>6</td><td>1</td><td>2</td><td>9</td></tr><tr><th scope="row">14 Dec – 20 Dec 2026</th><td>7</td><td>3</td><td>1</td><td>11</td></tr><tr><th scope="row">21 Dec – 27 Dec 2026</th><td>3</td><td>0</td><td>0</td><td>3</td></tr></tbody></table></div></details>
+    </div>
+    <p class="tale-note">An example: the projects and prompts are invented. The numbers and the sentences are what the app made of them.</p>
+  </section>
+
+  <section class="part" id="requests">
+    <div class="part-head">
+      <h2>Where it got stuck</h2>
+      <p>Prompts that carry on with the same work count as one request. Wrapped shows the requests that took the most rounds, and how each round went.</p>
+    </div>
+    <ol class="rounds">
+      <li><p class="said">Show delivery dates at checkout</p><p class="read">Wrote one file and changed two. The first test run failed, the second passed.</p></li>
+      <li class="is-correction"><p class="said"><mark>Still wrong</mark>, Sundays are in the list and we do not deliver then</p><p class="read"><b>Read as a correction:</b> “still” next to “wrong”.</p></li>
+      <li class="is-correction"><p class="said">Mobile shows an empty box, <mark>still not</mark> right</p><p class="read"><b>Read as a correction.</b> You stopped this reply before it finished.</p></li>
+      <li><p class="said">Stop there. Keep the page as it was, only change the list on mobile</p><p class="read">Belongs to the same request, because it follows a stop.</p></li>
+      <li class="is-correction"><p class="said">The holidays are missing, it <mark>does not work</mark> for 25 December</p><p class="read"><b>Read as a correction:</b> “does not work”.</p></li>
+    </ol>
+    <p class="rounds-sum">5 prompts, 3 corrections, 1 stop, 2 failed tool calls. Added only after the first prompt: <span class="words"><span>sundays</span><span>list</span><span>deliver</span><span>mobile</span><span>shows</span><span>empty</span><span>box</span></span></p>
+    <div class="split">
+      <figure class="sizes">
+        <p class="chart-title">Prompts it took per request</p>
+        <div class="weeks weeks-small" role="group" aria-label="Requests by the number of prompts they took"><div class="wk" tabindex="0" data-tip="1 prompt: 117 requests"><span class="wk-track" style="--h:100%"><span class="wk-value">117</span><span class="wk-stack" style="height:100%"><i class="s1" style="flex-grow:117"></i></span></span><span class="wk-label">1</span></div><div class="wk" tabindex="0" data-tip="2 prompts: 79 requests, 26 with a correction"><span class="wk-track" style="--h:68%"><span class="wk-value">79</span><span class="wk-stack" style="height:68%"><i class="s2" style="flex-grow:26"></i><i class="s1" style="flex-grow:53"></i></span></span><span class="wk-label">2</span></div><div class="wk" tabindex="0" data-tip="3 prompts: 31 requests, 28 with a correction"><span class="wk-track" style="--h:26%"><span class="wk-value">31</span><span class="wk-stack" style="height:26%"><i class="s2" style="flex-grow:28"></i><i class="s1" style="flex-grow:3"></i></span></span><span class="wk-label">3</span></div><div class="wk" tabindex="0" data-tip="4–5 prompts: 9 requests, 8 with a correction"><span class="wk-track" style="--h:8%"><span class="wk-value">9</span><span class="wk-stack" style="height:8%"><i class="s2" style="flex-grow:8"></i><i class="s1" style="flex-grow:1"></i></span></span><span class="wk-label">4–5</span></div><div class="wk" tabindex="0" data-tip="6+ prompts: 0 requests"><span class="wk-track" style="--h:0%"><span class="wk-stack" style="height:0%"></span></span><span class="wk-label">6+</span></div></div>
+        <div class="keys"><span class="key"><i class="s1"></i>No correction</span><span class="key"><i class="s2"></i>With a correction</span></div>
+        <details class="table"><summary>Show as a table</summary><div class="table-scroll"><table><thead><tr><th scope="col">Prompts</th><th scope="col">Requests</th><th scope="col">With a correction</th></tr></thead><tbody><tr><th scope="row">1</th><td>117</td><td>0</td></tr><tr><th scope="row">2</th><td>79</td><td>26</td></tr><tr><th scope="row">3</th><td>31</td><td>28</td></tr><tr><th scope="row">4–5</th><td>9</td><td>8</td></tr><tr><th scope="row">6+</th><td>0</td><td>0</td></tr></tbody></table></div></details>
+      </figure>
+      <div class="aside">
+        <h3>An estimate, and it says so</h3>
+        <p>A correction is read from clear wording in English or Turkish. It can be wrong both ways: “Add an undo button” counts as one, because of “undo”, and “I do not like the colour” does not.</p>
+        <p>The words you often added late are listed too. Saying them at the start may save a round.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="results">
+    <div class="part-head">
+      <h2>29 comparisons. One held up.</h2>
+      <p>Wrapped sets how a change was asked for and done against what became of it: files written again within a week, failed tool calls, working time and tokens. In this example, one difference passed every test.</p>
+    </div>
+    <div class="split split-results">
+      <figure class="finding">
+        <h3>Ran a command after its last write: files written again less often</h3>
+        <p>35% of the files were written again within a week, against 58% otherwise.</p>
+        <div class="versus"><span class="versus-name">Ran a command after its last write</span><span class="versus-num">35%</span><span class="versus-track"><i style="width:61%"></i></span><span class="versus-sub">211 changes</span></div>
+        <div class="versus"><span class="versus-name">Ended with the write</span><span class="versus-num">58%</span><span class="versus-track"><i style="width:100%"></i></span><span class="versus-sub">144 changes</span></div>
+      </figure>
+      <div class="aside">
+        <h3>What a difference has to pass</h3>
+        <ul class="gates">
+          <li>At least 15 changes on each side.</li>
+          <li>Compared within one project and one size of change.</li>
+          <li>Rarely as large when the same changes are shuffled.</li>
+          <li>The same direction in the earlier and the later half of the work.</li>
+        </ul>
+        <p>It says what went together, never what caused what. If nothing holds up, it says that instead.</p>
+      </div>
+    </div>
+    <div class="table-scroll ledger-wrap">
+      <table class="ledger">
+        <caption>Some of what was compared. The app lists all of it.</caption>
+        <thead><tr><th scope="col">Compared</th><th scope="col" class="t">Measured</th><th scope="col">With</th><th scope="col">Without</th><th scope="col" class="t">Result</th></tr></thead>
+        <tbody>
+            <tr class="is-found"><th scope="row">Ran a command after its last write</th><td class="t">Files written again</td><td>35%</td><td>58%</td><td class="t">Differs</td></tr>
+            <tr><th scope="row">A file named in the prompt</th><td class="t">Files written again</td><td>52%</td><td>42%</td><td class="t">No clear difference</td></tr>
+            <tr><th scope="row">Prompts of more than 8 words</th><td class="t">Files written again</td><td>50%</td><td>41%</td><td class="t">No clear difference</td></tr>
+            <tr><th scope="row">Used a skill</th><td class="t">Files written again</td><td>52%</td><td>43%</td><td class="t">No clear difference</td></tr>
+            <tr><th scope="row">Used a skill</th><td class="t">Failed tool calls</td><td>4%</td><td>7%</td><td class="t">No clear difference</td></tr>
+            <tr><th scope="row">The later half of the time</th><td class="t">Working time</td><td>4 min</td><td>5 min</td><td class="t">No clear difference</td></tr>
+            <tr><th scope="row">Read a file before writing</th><td class="t">Files written again</td><td>–</td><td>–</td><td class="t">Not enough changes</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="part" id="files">
+    <div class="part-head">
+      <h2>What became of the files</h2>
+      <p>For each file it wrote, Wrapped compares the last save with every write your sessions recorded. In this example, the older the week, the less is still as it was left.</p>
+    </div>
+    <div class="left" role="group" aria-label="What became of the files written in four weeks">
+        <div class="left-row"><span class="left-week">Week of 2 Nov</span><span class="left-bar"><i class="s3" style="flex-grow:2" tabindex="0" data-tip="Week of 2 Nov: 2 of 27 files. Still as last left"></i><i class="s1" style="flex-grow:24" tabindex="0" data-tip="Week of 2 Nov: 24 of 27 files. Rewritten in a later session"></i><i class="sother" style="flex-grow:1" tabindex="0" data-tip="Week of 2 Nov: 1 of 27 files. Gone"></i></span><span class="left-num"><b>7%</b> still as left</span></div>
+        <div class="left-row"><span class="left-week">Week of 16 Nov</span><span class="left-bar"><i class="s3" style="flex-grow:23" tabindex="0" data-tip="Week of 16 Nov: 23 of 53 files. Still as last left"></i><i class="s1" style="flex-grow:25" tabindex="0" data-tip="Week of 16 Nov: 25 of 53 files. Rewritten in a later session"></i><i class="s4" style="flex-grow:2" tabindex="0" data-tip="Week of 16 Nov: 2 of 53 files. Changed outside sessions"></i><i class="sother" style="flex-grow:3" tabindex="0" data-tip="Week of 16 Nov: 3 of 53 files. Gone"></i></span><span class="left-num"><b>43%</b> still as left</span></div>
+        <div class="left-row"><span class="left-week">Week of 7 Dec</span><span class="left-bar"><i class="s3" style="flex-grow:18" tabindex="0" data-tip="Week of 7 Dec: 18 of 35 files. Still as last left"></i><i class="s1" style="flex-grow:11" tabindex="0" data-tip="Week of 7 Dec: 11 of 35 files. Rewritten in a later session"></i><i class="s4b" style="flex-grow:1" tabindex="0" data-tip="Week of 7 Dec: 1 of 35 files. Rewritten by another app"></i><i class="s4" style="flex-grow:3" tabindex="0" data-tip="Week of 7 Dec: 3 of 35 files. Changed outside sessions"></i><i class="sother" style="flex-grow:2" tabindex="0" data-tip="Week of 7 Dec: 2 of 35 files. Gone"></i></span><span class="left-num"><b>51%</b> still as left</span></div>
+        <div class="left-row"><span class="left-week">Week of 14 Dec</span><span class="left-bar"><i class="s3" style="flex-grow:31" tabindex="0" data-tip="Week of 14 Dec: 31 of 41 files. Still as last left"></i><i class="s1" style="flex-grow:2" tabindex="0" data-tip="Week of 14 Dec: 2 of 41 files. Rewritten in a later session"></i><i class="s4b" style="flex-grow:2" tabindex="0" data-tip="Week of 14 Dec: 2 of 41 files. Rewritten by another app"></i><i class="s4" style="flex-grow:4" tabindex="0" data-tip="Week of 14 Dec: 4 of 41 files. Changed outside sessions"></i><i class="sother" style="flex-grow:2" tabindex="0" data-tip="Week of 14 Dec: 2 of 41 files. Gone"></i></span><span class="left-num"><b>76%</b> still as left</span></div>
+    </div>
+    <dl class="fates">
+      <div><dt><i class="s3"></i>Still as last left</dt><dd>The last save is the last write a session recorded.</dd></div>
+      <div><dt><i class="s1"></i>Rewritten in a later session</dt><dd>Another session recorded a write to it.</dd></div>
+      <div><dt><i class="s4b"></i>Rewritten by another app</dt><dd>Codex, for example, if you added its records to a scan of Claude Code.</dd></div>
+      <div><dt><i class="s4"></i>Changed outside sessions</dt><dd>Saved while no session ran, by you or another program.</dd></div>
+      <div><dt><i class="sother"></i>Gone</dt><dd>The file is not there any more. If its whole project folder moved, it says that.</dd></div>
+    </dl>
+    <details class="table"><summary>Show as a table</summary><div class="table-scroll"><table><thead><tr><th scope="col">Week</th><th scope="col">Files written</th><th scope="col">As left</th><th scope="col">Later session</th><th scope="col">Another app</th><th scope="col">Outside sessions</th><th scope="col">Gone</th></tr></thead><tbody><tr><th scope="row">2 Nov – 8 Nov 2026</th><td>27</td><td>2</td><td>24</td><td>0</td><td>0</td><td>1</td></tr><tr><th scope="row">16 Nov – 22 Nov 2026</th><td>53</td><td>23</td><td>25</td><td>0</td><td>2</td><td>3</td></tr><tr><th scope="row">7 Dec – 13 Dec 2026</th><td>35</td><td>18</td><td>11</td><td>1</td><td>3</td><td>2</td></tr><tr><th scope="row">14 Dec – 20 Dec 2026</th><td>41</td><td>31</td><td>2</td><td>2</td><td>4</td><td>2</td></tr></tbody></table></div></details>
+  </section>
+
+  <section class="part" id="made">
+    <div class="part-head">
+      <h2>What it wrote, and with what</h2>
+      <p>Lines by language, the skills your sessions used, and the Markdown files they loaded, read or wrote.</p>
+    </div>
+    <div class="three">
+      <div><h3>Languages</h3><ul class="ranks"><li><span class="rk-name">TypeScript</span><span class="rk-num">12,235 lines</span><span class="rk-track"><i style="width:100%"></i></span></li><li><span class="rk-name">Python</span><span class="rk-num">6,992 lines</span><span class="rk-track"><i style="width:57%"></i></span></li><li><span class="rk-name">CSS</span><span class="rk-num">5,635 lines</span><span class="rk-track"><i style="width:46%"></i></span></li><li><span class="rk-name">Swift</span><span class="rk-num">4,151 lines</span><span class="rk-track"><i style="width:34%"></i></span></li><li><span class="rk-name">HTML</span><span class="rk-num">3,417 lines</span><span class="rk-track"><i style="width:28%"></i></span></li></ul><p class="foot">35,197 lines in all, 3 more languages: Markdown, SQL, JSON.</p></div>
+      <div><h3>Skills</h3><ul class="ranks"><li><span class="rk-name">write-tests</span><span class="rk-num">28×</span><span class="rk-track"><i style="width:100%"></i></span></li><li><span class="rk-name">tidy-css</span><span class="rk-num">14×</span><span class="rk-track"><i style="width:50%"></i></span></li><li><span class="rk-name">release-notes</span><span class="rk-num">8×</span><span class="rk-track"><i style="width:29%"></i></span></li><li><span class="rk-name">recipe-units</span><span class="rk-num">7×</span><span class="rk-track"><i style="width:25%"></i></span></li></ul><p class="foot">6 installed. No session used <span class="mono">accessibility</span> and <span class="mono">check-links</span>. The app also shows where each skill came from.</p></div>
+      <div><h3>Instructions and notes</h3><ul class="ranks ranks-docs"><li><span class="rk-name mono">web-app/CLAUDE.md</span><span class="rk-sub">loaded in 50 sessions</span></li><li><span class="rk-name mono">garden-shop/CLAUDE.md</span><span class="rk-sub">loaded in 32 sessions</span></li><li><span class="rk-name mono">recipe-notes/notes/recipe-import.md</span><span class="rk-sub">read 1× · written 6×</span></li><li><span class="rk-name mono">recipe-notes/notes/meal-plan.md</span><span class="rk-sub">written 5×</span></li></ul><p class="foot">What the files say is not shown, only their names, counts and the headings it wrote.</p></div>
+    </div>
+  </section>
+
+  <section class="part band" id="network">
+    <div class="band-inner">
+      <div class="part-head">
+        <h2>Every prompt, and the files it touched</h2>
+        <p>The Network view, next to Wrapped, draws which files a prompt looked at and changed, and which later prompt came back to them. Pick a prompt to see what the app did for it, step by step.</p>
+      </div>
+      <p class="net-line">7 of 7 prompts changed files, 9 files in all. 4 came back to a file an earlier prompt had changed.</p>
+      <div class="net">
+        <div class="net-stage">
+          <svg class="net-svg net-back" viewBox="0 0 100 700" preserveAspectRatio="none" aria-hidden="true"><path class="b p0 p1" d="M100 550.0C35 550.0 35 650.0 100 650.0"/><path class="b p0 p2" d="M100 450.0C0 450.0 0 650.0 100 650.0"/><path class="b p2 p4" d="M100 250.0C0 250.0 0 450.0 100 450.0"/><path class="b p5 p6" d="M100 50.0C35 50.0 35 150.0 100 150.0"/><path class="b p2 p6" d="M100 50.0C0 50.0 0 450.0 100 450.0"/></svg>
+          <fieldset class="net-ps">
+            <legend>Prompts, newest first</legend>
+            <label class="net-p" for="np6"><input type="radio" name="net-prompt" id="np6" /><span class="net-t">The share link should copy with one click</span><span class="net-m">2 changed</span></label>
+            <label class="net-p" for="np5"><input type="radio" name="net-prompt" id="np5" /><span class="net-t">Links to a saved search should open for the whole team</span><span class="net-m">2 changed</span></label>
+            <label class="net-p" for="np4"><input type="radio" name="net-prompt" id="np4" /><span class="net-t">Show the result count next to each saved search</span><span class="net-m">2 changed, 1 looked at</span></label>
+            <label class="net-p" for="np3"><input type="radio" name="net-prompt" id="np3" /><span class="net-t">Write down how saved searches work in docs/search.md</span><span class="net-m">1 changed, 2 looked at</span></label>
+            <label class="net-p" for="np2"><input type="radio" name="net-prompt" id="np2" /><span class="net-t">Name a search when it is saved</span><span class="net-m">2 changed</span></label>
+            <label class="net-p" for="np1"><input type="radio" name="net-prompt" id="np1" /><span class="net-t">The list is empty after a reload, still not saved</span><span class="net-m">2 changed</span></label>
+            <label class="net-p" for="np0"><input type="radio" name="net-prompt" id="np0" checked /><span class="net-t">Let people save a search and open it again</span><span class="net-m">3 changed, 2 looked at</span></label>
+          </fieldset>
+          <svg class="net-svg net-links" viewBox="0 0 100 700" preserveAspectRatio="none" aria-hidden="true"><path class="r p0" d="M0 650.0C50 650.0 50 427.8 100 427.8"/><path class="r p0" d="M0 650.0C50 650.0 50 583.3 100 583.3"/><path class="r p3" d="M0 350.0C50 350.0 50 350.0 100 350.0"/><path class="r p3" d="M0 350.0C50 350.0 50 505.6 100 505.6"/><path class="k p4" d="M0 250.0C50 250.0 50 272.2 100 272.2"/><path class="c p0" d="M0 650.0C50 650.0 50 661.1 100 661.1"/><path class="c p0" d="M0 650.0C50 650.0 50 350.0 100 350.0"/><path class="c p0" d="M0 650.0C50 650.0 50 505.6 100 505.6"/><path class="c p1" d="M0 550.0C50 550.0 50 583.3 100 583.3"/><path class="c p1" d="M0 550.0C50 550.0 50 505.6 100 505.6"/><path class="c p2" d="M0 450.0C50 450.0 50 350.0 100 350.0"/><path class="c p2" d="M0 450.0C50 450.0 50 194.4 100 194.4"/><path class="c p3" d="M0 350.0C50 350.0 50 272.2 100 272.2"/><path class="c p4" d="M0 250.0C50 250.0 50 427.8 100 427.8"/><path class="c p4" d="M0 250.0C50 250.0 50 350.0 100 350.0"/><path class="c p5" d="M0 150.0C50 150.0 50 116.7 100 116.7"/><path class="c p5" d="M0 150.0C50 150.0 50 38.9 100 38.9"/><path class="c p6" d="M0 50.0C50 50.0 50 38.9 100 38.9"/><path class="c p6" d="M0 50.0C50 50.0 50 194.4 100 194.4"/></svg>
+          <div class="net-fs" role="group" aria-label="Files">
+            <p class="net-head">Files</p>
+            <div class="net-f p5 p6"><span class="net-n">ShareLink.tsx</span><span class="net-m">src</span></div>
+            <div class="net-f p5"><span class="net-n">routes.ts</span><span class="net-m">src</span></div>
+            <div class="net-f p2 p6"><span class="net-n">search.css</span><span class="net-m">src/styles</span></div>
+            <div class="net-f p3 p4"><span class="net-n">search.md</span><span class="net-m">docs</span></div>
+            <div class="net-f p0 p2 p3 p4"><span class="net-n">SavedSearches.tsx</span><span class="net-m">src</span></div>
+            <div class="net-f p0 p4"><span class="net-n">search.ts</span><span class="net-m">src/api</span></div>
+            <div class="net-f p0 p1 p3"><span class="net-n">saved.ts</span><span class="net-m">src/api</span></div>
+            <div class="net-f p0 p1"><span class="net-n">store.ts</span><span class="net-m">src</span></div>
+            <div class="net-f p0"><span class="net-n">SearchPage.tsx</span><span class="net-m">src</span></div>
+          </div>
+        </div>
+        <div class="net-ways" aria-live="polite">
+          <p class="net-head">What it did, in order</p>
+          <div class="net-way way0"><p class="net-asked">Let people save a search and open it again</p><p class="net-sum">10 tool calls over 8 min</p><ol><li class="is-look"><span>Looked at</span><code>SearchPage.tsx</code><code>search.ts</code><code>store.ts</code></li><li class="is-change"><span>Changed</span><code>SavedSearches.tsx</code><code>saved.ts</code><code>SearchPage.tsx</code></li><li class="is-test has-failed"><span>Ran tests <em>ended with an error</em></span></li><li class="is-change"><span>Changed</span><code>saved.ts <small>again</small></code></li><li class="is-test"><span>Ran tests</span></li><li class="is-build"><span>Ran a build</span></li></ol><p class="net-note">Came back to its files later: “The list is empty after a reload, still not saved” and “Name a search when it is saved”.</p></div>
+          <div class="net-way way1"><p class="net-asked">The list is empty after a reload, still not saved</p><p class="net-sum">4 tool calls over 2 min</p><ol><li class="is-look"><span>Looked at</span><code>store.ts</code></li><li class="is-change"><span>Changed</span><code>saved.ts</code><code>store.ts</code></li><li class="is-test"><span>Ran tests</span></li></ol></div>
+          <div class="net-way way2"><p class="net-asked">Name a search when it is saved</p><p class="net-sum">2 tool calls over under a minute</p><ol><li class="is-change"><span>Changed</span><code>SavedSearches.tsx</code><code>search.css</code></li></ol><p class="net-note">No test, build or check is recorded after its last change.</p><p class="net-note">Came back to its files later: “Show the result count next to each saved search” and “The share link should copy with one click”.</p></div>
+          <div class="net-way way3"><p class="net-asked">Write down how saved searches work in docs/search.md</p><p class="net-sum">3 tool calls over 2 min</p><ol><li class="is-look"><span>Looked at</span><code>SavedSearches.tsx</code><code>saved.ts</code></li><li class="is-change"><span>Changed</span><code>search.md</code></li></ol></div>
+          <div class="net-way way4"><p class="net-asked">Show the result count next to each saved search</p><p class="net-sum">5 tool calls over 4 min</p><ol><li class="is-look"><span>Looked at</span><code>search.md <small>likely</small></code><code>search.ts</code></li><li class="is-change"><span>Changed</span><code>search.ts</code><code>SavedSearches.tsx</code></li><li class="is-check"><span>Ran a code check</span></li></ol></div>
+          <div class="net-way way5"><p class="net-asked">Links to a saved search should open for the whole team</p><p class="net-sum">4 tool calls over 2 min</p><ol><li class="is-look"><span>Looked at</span><code>routes.ts</code></li><li class="is-change"><span>Changed</span><code>routes.ts</code><code>ShareLink.tsx</code></li><li class="is-test"><span>Ran tests</span></li></ol><p class="net-note">Came back to its files later: “The share link should copy with one click”.</p></div>
+          <div class="net-way way6"><p class="net-asked">The share link should copy with one click</p><p class="net-sum">3 tool calls over 3 min</p><ol><li class="is-change"><span>Changed</span><code>ShareLink.tsx</code><code>search.css</code></li><li class="is-test"><span>Ran tests</span></li></ol></div>
+        </div>
+      </div>
+      <div class="net-legend"><span><i class="c"></i>Changed</span><span><i class="r"></i>Looked at</span><span><i class="k"></i>Likely looked at, from a command</span><span><i class="b"></i>Came back to its file</span></div>
+      <p class="band-note">These are the steps the app recorded, not its thoughts: what it wrote or reasoned is not read. An example with an invented project.</p>
+    </div>
+  </section>
+
+  <section class="part part-side" id="vs-code">
+    <div class="part-head">
+      <h2>One editor, a Wrapped for each assistant</h2>
+      <p>After a scan of VS Code, each AI extension with sessions has its own story, timeline and projects.</p>
+      <p>Claude Code and Codex keep their sessions outside the editor. They are named here, and read only if you add their folders to the scan.</p>
+    </div>
+    <div class="ext">
+      <ul class="ranks ranks-ext">
+        <li><span class="rk-name"><i class="app-logo" style="-webkit-mask-image:url(../logos/githubcopilot.svg);mask-image:url(../logos/githubcopilot.svg)" aria-hidden="true"></i>GitHub Copilot</span><span class="rk-num">64 prompts</span><span class="rk-track"><i style="width:100%"></i></span><span class="rk-sub">18 sessions · 1.7 prompts per request · 7 corrections</span></li>
+        <li><span class="rk-name"><i class="app-logo" style="-webkit-mask-image:url(../logos/cline.svg);mask-image:url(../logos/cline.svg)" aria-hidden="true"></i>Cline</span><span class="rk-num">41 prompts</span><span class="rk-track"><i style="width:64%"></i></span><span class="rk-sub">9 sessions · 2.4 prompts per request · 6 corrections</span></li>
+        <li><span class="rk-name"><i class="app-logo" style="-webkit-mask-image:url(../logos/roocode.svg);mask-image:url(../logos/roocode.svg)" aria-hidden="true"></i>Roo Code</span><span class="rk-num">12 prompts</span><span class="rk-track"><i style="width:19%"></i></span><span class="rk-sub">4 sessions · 1.5 prompts per request · 1 correction</span></li>
+      </ul>
+      <p class="ext-title">Not in this scan</p>
+      <ul class="ext-more">
+        <li><i class="app-logo" style="-webkit-mask-image:url(../logos/claudecode.svg);mask-image:url(../logos/claudecode.svg)" aria-hidden="true"></i><span><strong>Claude Code</strong> keeps its sessions in <span class="mono">~/.claude</span></span></li>
+        <li><i class="app-logo" style="-webkit-mask-image:url(../logos/codex.svg);mask-image:url(../logos/codex.svg)" aria-hidden="true"></i><span><strong>Codex</strong> keeps its sessions in <span class="mono">~/.codex</span></span></li>
+      </ul>
+      <p class="foot">Example numbers.</p>
+    </div>
+  </section>
+
+  <section class="part" id="apps">
+    <div class="part-head">
+      <h2>Which apps it can read</h2>
+      <p>How much Wrapped can say depends on what an app writes down.</p>
+    </div>
+    <div class="app-tiers">
+      <div class="app-tier">
+        <div class="app-tier-head"><h3>Prompts, tool calls and files</h3><p>The full story, from records that name each file a tool call wrote.</p></div>
+        <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/claudecode.svg);mask-image:url(../logos/claudecode.svg)" aria-hidden="true"></i></span>Claude Code</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/codex.svg);mask-image:url(../logos/codex.svg)" aria-hidden="true"></i></span>Codex</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/cursor.svg);mask-image:url(../logos/cursor.svg)" aria-hidden="true"></i></span>Cursor</li></ul>
+      </div>
+      <div class="app-tier">
+        <div class="app-tier-head"><h3>As much as their records hold</h3><p>Recognised from each app’s own format. Not yet checked against every version.</p></div>
+        <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/googlegemini.svg);mask-image:url(../logos/googlegemini.svg)" aria-hidden="true"></i></span>Gemini CLI</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/githubcopilot.svg);mask-image:url(../logos/githubcopilot.svg)" aria-hidden="true"></i></span>Copilot</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/cline.svg);mask-image:url(../logos/cline.svg)" aria-hidden="true"></i></span>Cline</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/opencode.svg);mask-image:url(../logos/opencode.svg)" aria-hidden="true"></i></span>OpenCode</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/zedindustries.svg);mask-image:url(../logos/zedindustries.svg)" aria-hidden="true"></i></span>Zed</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/antigravity.svg);mask-image:url(../logos/antigravity.svg)" aria-hidden="true"></i></span>Antigravity</li><li class="app-any"><a href="../#supported">See all supported apps</a></li></ul>
+      </div>
+      <div class="app-tier">
+        <div class="app-tier-head"><h3>Dates and files only</h3><p>Conversations kept in encoded files, which are never opened. Wrapped shows when they were and which files belong to them.</p></div>
+        <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/openai.svg);mask-image:url(../logos/openai.svg)" aria-hidden="true"></i></span>ChatGPT Classic</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(../logos/windsurf.svg);mask-image:url(../logos/windsurf.svg)" aria-hidden="true"></i></span>Windsurf Cascade</li><li>GPT4All</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="your-prompts">
+    <div class="part-head">
+      <h2>What happens to your prompts</h2>
+      <p>They are read when you open Wrapped or Network, in memory, on your computer. Close the window and they are gone from the app.</p>
+    </div>
+    <div class="table-scroll ledger-wrap">
+      <table class="ledger ledger-words">
+        <thead><tr><th scope="col">In the record</th><th scope="col">What Wrapped does with it</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">What you typed</th><td>Read and shown in the window: short excerpts, corrections, added words.</td></tr>
+          <tr><th scope="row">What the AI answered or thought</th><td>Not used and not shown.</td></tr>
+          <tr><th scope="row">Commands it ran</th><td>Checked for the files they name and for tests, builds and checks. The command is not shown.</td></tr>
+          <tr><th scope="row">Text it wrote into files</th><td>Counted in lines. Of a Markdown file, the headings are shown.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="after-table">None of this text is stored, and none of it is sent anywhere. The app’s only requests are for its own updates, and you can turn that check off.</p>
+    <div class="split split-limits">
+      <div class="aside">
+        <h3>What it does not claim</h3>
+        <ul class="plain">
+          <li>It does not rate you, the AI or the work.</li>
+          <li>It does not know why something happened.</li>
+          <li>A file that only a command changed is not in the results, since no write was recorded. The view says how many prompts that may concern.</li>
+          <li>Only a file’s last save is known, not the ones before it.</li>
+        </ul>
+      </div>
+      <div class="aside">
+        <h3>Keep more than a month</h3>
+        <p>Claude Code deletes a session’s record 30 days after it was last used. To look further back, let it keep them longer, in <span class="mono">~/.claude/settings.json</span>:</p>
+<pre>{ "cleanupPeriodDays": 365 }</pre>
+        <p>For sessions already deleted, Wrapped shows what is left in the prompt history: what you typed and when, without files or tool calls.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="real" aria-label="Wrapped in the app">
+    <figure>
+      <div class="window">
+        <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>Artifact Atlas</span></div>
+        <picture>
+          <source srcset="app-dark.webp" media="(prefers-color-scheme: dark)" type="image/webp" />
+          <img src="app-light.webp" width="1280" height="800" loading="lazy" decoding="async" alt="The Wrapped tab in Artifact Atlas with the same example: four figures, sessions by week and project, and the scan’s details beside it." />
+        </picture>
+      </div>
+      <figcaption>The same example in the app.</figcaption>
+    </figure>
+  </section>
+
+  <section class="closing">
+    <h2>See your own.</h2>
+    <p>Install Artifact Atlas, scan the app you work with, and open the Wrapped tab. Free, open source, for macOS and Windows.</p>
+    <div class="actions">
+      <a class="btn primary" href="../#install">Get Artifact Atlas</a>
+      <a class="btn" href="../permissions/">What it can read</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="footer-inner footer-rich">
+    <div class="footer-brand">
+      <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
+      <p>Know which AI session made a file before you delete it.</p>
+    </div>
+    <nav aria-label="Product"><h3>Product</h3><a href="../#install">Download</a><a href="../#insights">Insights</a><a href="./" aria-current="page">Wrapped</a><a href="../#editor-ai">AI in VS Code</a><a href="../#supported">Supported apps</a><a href="../permissions/">Permissions</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a></nav>
+    <nav aria-label="Legal"><h3>Legal</h3><a href="../legal/privacy/">Privacy</a><a href="../legal/terms/">Terms</a><a href="../legal/notices/">Notices</a></nav>
+  </div>
+  <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans. Logos are trademarks of their owners.</span></div>
+</footer>
+<script src="example.js?v=1" defer></script>
+<script src="wrapped.js?v=1" defer></script>
+<script src="../motion.js?v=25" defer></script>
+<script src="../header.js?v=26" defer></script>
+</body>
+</html>

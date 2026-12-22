@@ -15,7 +15,8 @@ export const SHELL_OUTPUT_RULE_ID = 'provenance.inferred.shell_output';
 export const RECOGNISED_SESSION_RECORD_RULE_ID = 'provenance.inferred.session_record';
 
 /** A file born this long before its session started was not made by it (narrowing only). */
-const BORN_BEFORE_SESSION_MS = 60 * 1000;
+export const BORN_BEFORE_SESSION_MS = 60 * 1000;
+export const UNKNOWN_ORIGIN_RULE_ID = 'provenance.unknown.no_verified_ledger';
 
 /**
  * Paths named as output by commands sessions ran (SHELL_OUTPUT / SHELL_OUTPUT_DIR operations),
@@ -522,7 +523,7 @@ export class ProvenanceEngine {
         confidence: ProvenanceConfidence.UNKNOWN,
         sourceType: 'UNATTRIBUTED_FILESYSTEM_ENTRY',
         sourceRef: artifact.canonicalPath,
-        ruleId: 'provenance.unknown.no_verified_ledger',
+        ruleId: UNKNOWN_ORIGIN_RULE_ID,
         summary:
           'No direct tool operation record or dedicated application container links this file to an AI session. Timestamp correlation alone is not treated as provenance.',
         details: { workspaceId: artifact.workspaceId }

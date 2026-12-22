@@ -3,21 +3,25 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Scan my home folder — Artifact Atlas</title>
-<meta name="description" content="The in-app consent that lets Artifact Atlas scan the data folders of the applications on your Mac." />
+<title>Scan my home folder: your consent first — Artifact Atlas</title>
+<meta name="description" content="Until you agree inside the app, Artifact Atlas shows only sample data. What a scan of your home folder reads on macOS and Windows, and how to take it back." />
+<link rel="canonical" href="https://yazicmert.github.io/Artifacts-Atlas/permissions/home-folder-scan/" />
+<meta name="robots" content="max-image-preview:large" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Artifact Atlas" />
-<meta property="og:title" content="Scan my home folder — Artifact Atlas" />
-<meta property="og:description" content="The in-app consent that lets Artifact Atlas scan the data folders of the applications on your Mac." />
+<meta property="og:title" content="Scan my home folder: your consent first — Artifact Atlas" />
+<meta property="og:description" content="Until you agree inside the app, Artifact Atlas shows only sample data. What a scan of your home folder reads on macOS and Windows, and how to take it back." />
 <meta property="og:url" content="https://yazicmert.github.io/Artifacts-Atlas/permissions/home-folder-scan/" />
 <meta property="og:image" content="https://yazicmert.github.io/Artifacts-Atlas/og-image.png" />
-<meta property="og:image:width" content="1280" />
-<meta property="og:image:height" content="640" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Artifact Atlas beside its map of the files one AI app left on disk, grouped by kind, with a color for how safe each is to remove." />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="../../favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-<link rel="stylesheet" href="../../style.css?v=28" />
+<link rel="stylesheet" href="../../style.css?v=32" />
 </head>
 <body class="doc">
 <div class="topbar">
@@ -31,6 +35,7 @@
     </a>
     <nav class="topnav" aria-label="Site">
       <a class="optional" href="../../#install">Install</a>
+      <a class="optional" href="../../wrapped/">Wrapped</a>
       <a href="../../permissions/" aria-current="page">Permissions</a>
       <a href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
     </nav>
@@ -52,6 +57,7 @@
     <li>For Claude Code, Cursor and Codex: session IDs, timestamps, tool names and the file paths those tools wrote, so files can be linked to the session that created them. A command a session ran is read only for the paths it clearly creates; the command itself is never kept.</li>
     <li>For other apps (such as Gemini CLI, Cline, OpenCode, Zed or Warp): the session records a definition names inside the app's own folders, for the same structure only. A database is opened read-only. Of Warp’s, only what you asked its agent and the commands that agent ran are read, never your own terminal commands or any output. Files an app keeps encoded, such as Antigravity's conversation files, are counted and never opened; where the app keeps a readable transcript beside them, that is read the same way.</li>
     <li>For VS Code and the editors built on it: the editor's own list of installed extensions (<code>extensions.json</code>), for each one's ID, folder name and install time, to tell which version is in use, and the icon an AI extension carries, to show it next to its name. The folder an extension keeps outside the editor, such as <code>.claude</code> or <code>.cline</code>, is read with the editor only if you add it. No extension is run.</li>
+    <li>For Claude Code, Codex and Cursor: the session records of the other two, only if you add them after a scan, to tell apart who wrote what in projects you use them in together. Only sessions' project folders, file paths and times are kept, never a prompt, and you can stop it under Insights.</li>
     <li>In the project folders those sessions worked in: the files their tool calls named. The rest of a project folder is counted only if you <a href="../project-folders/">include whole project folders</a>.</li>
     <li>When you open the sessions on the map or select an item: the first prompt of each session shown, read from the session's own record and used to label it on the map and in the details panel. It is not stored.</li>
     <li>When you open Network: the prompts, and the names of the files each looked at and changed, from the same records. Of a command only the names of its files and whether it runs tests, a build or a code check are taken; its text and output are never kept or shown.</li>
@@ -86,13 +92,13 @@
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../#wrapped">Wrapped</a><a href="../../#editor-ai">AI in VS Code</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../wrapped/">Wrapped</a><a href="../../#editor-ai">AI in VS Code</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
 </footer>
-<script src="../../header.js?v=24" defer></script>
-<script src="../../motion.js?v=24" defer></script>
+<script src="../../header.js?v=26" defer></script>
+<script src="../../motion.js?v=25" defer></script>
 </body>
 </html>

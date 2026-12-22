@@ -55,6 +55,8 @@ import { combinedDefinitions, definitionsForApplication, findDefinition } from '
 import { findKnownAppProfile } from './discovery/app-footprint.js';
 import { readInstalledExtensions } from './discovery/editor-extensions.js';
 import { extensionHomesFor, readingOfExtensionHome } from './discovery/extension-homes.js';
+import { peerAppsFor } from './discovery/peer-apps.js';
+import { linkPeers, peerActivity, peerFromRecords, peerWriteHistory } from './graph/peer-links.js';
 import { extensionOfSession, extensionsWithSessions } from './graph/editor-extensions.js';
 import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
 
@@ -186,6 +188,9 @@ export class ArtifactAtlasService {
     scanScope = null,
     // Keys of the editor's AI extensions whose own folders outside it the user added to its scan
     extensionHomes = [],
+    // Keys of other coding apps whose session records the user added, to tell apart who wrote what
+    // in projects they share (peer-apps.js)
+    peerApps = [],
     // Asked with the folders that could not be read: resolves to 'retry', 'skip' or 'skip-all'.
     // Only the window passes it; without it unreadable folders are recorded and skipped.
     onPermissionNeeded = null
@@ -327,6 +332,32 @@ export class ArtifactAtlasService {
     }
     if (signal.aborted) throw new Error('SCAN_CANCELLED');
 
+    // Other coding apps' session records the user added: which files they wrote and when, kept
+    // apart from this scan's own sessions (peer-links.js). They widen nothing that is listed
+    const peers = [];
+    const peersFailed = [];
+    for (const peer of peerAppsFor(application, this.platformServices).filter((p) => (peerApps || []).includes(p.key))) {
+      const before = this.lastProgress;
+      try {
+        const records = await this.adapterRegistry.getAdapterById(peer.adapterId).parseProvenanceRecordsAsync(
+          { application, authorizedRoots: peer.folders, platformServices: this.platformServices, definitions },
+          {
+            signal,
+            onProgress: (p) => {
+              this.lastProgress = { phase: 'records', recordsDone: (before?.recordsDone || 0) + (p.recordsDone || 0), recordBytes: (before?.recordBytes || 0) + (p.recordBytes || 0) };
+              if (typeof onProgress === 'function') onProgress(this.lastProgress);
+            }
+          }
+        );
+        peers.push(peerFromRecords({ key: peer.key, name: peer.name, records }));
+      } catch (err) {
+        if (err.message === 'SCAN_CANCELLED') throw err;
+        // Records of another app that cannot be read must not cost the user this scan
+        peersFailed.push(peer.name);
+      }
+    }
+    if (signal.aborted) throw new Error('SCAN_CANCELLED');
+
     // Project folders named in session transcripts hold the user's own work. By default only
     // the files a session's tool calls name are read there. With the "whole project folders"
     // scan permission they are walked in full; that is the user's choice, made before the scan.
@@ -463,6 +494,17 @@ export class ArtifactAtlasService {
       // Measured dependency and Git folders a command's output covers get its session IDs
       bulkFolders: scan.bulkFolders || []
     });
+    // Before the labels: a file another app wrote too is a shared one
+    const linkedPeers = linkPeers({
+      peers,
+      artifacts: provenanceResult.artifacts,
+      projects: projectWorkspaces,
+      scan,
+      appDataRoots: (application?.knownDataDirectories || []).map((d) => d.path),
+      platformServices: this.platformServices,
+      provenanceEdges: provenanceResult.provenanceEdges
+    });
+    scan.peerApps = { read: linkedPeers.map((p) => p.key), failed: peersFailed };
 
     await enterPhase('classifying');
     // An editor's own list of its extensions says which versions it replaced
@@ -521,6 +563,7 @@ export class ArtifactAtlasService {
       graph,
       authorizedRoots,
       editorExtensions,
+      peers: linkedPeers,
       isDemoEnvironment: this.activeState.isDemoEnvironment
     };
 
@@ -751,7 +794,9 @@ export class ArtifactAtlasService {
     const wanted = new Set(artifactIds);
     const selected = this.activeState.artifacts.filter((a) => wanted.has(a.id) && !a.quarantined);
     const costs = computePromptCosts(this.activeState);
-    const running = (art) => (art.sessionIds || []).some((sid) => costs.sessions[sid]?.possiblyRunning);
+    const runningPeer = peerActivity(this.activeState);
+    const runningHere = (art) => (art.sessionIds || []).some((sid) => costs.sessions[sid]?.possiblyRunning);
+    const running = (art) => runningHere(art) || Boolean(runningPeer(art));
     return {
       selectionSize: selected.length,
       allowed: selected.filter((art) => !running(art)),
@@ -763,7 +808,9 @@ export class ArtifactAtlasService {
         provenanceConfidence: art.provenanceConfidence,
         code: 'SESSION_MAY_BE_RUNNING',
         reasons: [
-          'A session this file belongs to changed in the last hour or has no date, so it may still be running. Its files are not moved.'
+          runningHere(art)
+            ? 'A session this file belongs to changed in the last hour or has no date, so it may still be running. Its files are not moved.'
+            : `A ${runningPeer(art)} session that worked on this file changed in the last hour or has no date, so it may still be running. Its files are not moved.`
         ]
       }))
     };
@@ -1294,7 +1341,7 @@ export class ArtifactAtlasService {
       const ws = workspaces.get(s.workspaceId);
       return { dbPath, transcriptPath, cwd: ws ? ws.canonicalPath : null };
     };
-    const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES });
+    const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES, peers: peerWriteHistory(this.activeState) });
     const missingFolders = [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p));
     const wrapped = await buildWrapped(
       sessions.map((s) => ({

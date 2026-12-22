@@ -1,3 +1,4 @@
+import { sharedProjects } from './peer-links.js';
 import { formatArtifactTypeLabel } from '../classification/classification-engine.js';
 import { madeWithTotals } from './graph-engine.js';
 
@@ -76,6 +77,7 @@ export function reportData(state, { leftovers = null, copies = null } = {}) {
     measuredBytes: scan.measuredPhysicalBytes || 0,
     fileCount: live.length,
     madeWith: madeWithTotals(live, scan.bulkFolders || []),
+    sharedProjects: sharedProjectRows(state),
     truncated: Boolean(scan.truncated),
     kinds: Array.from(kinds, ([type, v]) => ({ label: formatArtifactTypeLabel(type), ...v })).sort((a, b) => b.bytes - a.bytes),
     risks: ['LOW', 'REVIEW', 'HIGH', 'PROTECTED'].map((k) => ({ label: RISK_LABELS[k], ...(risks.get(k) || { count: 0, bytes: 0 }) })),
@@ -85,6 +87,18 @@ export function reportData(state, { leftovers = null, copies = null } = {}) {
     copies: copies ? { groupCount: copies.groupCount, duplicateBytes: copies.duplicateBytes } : null,
     growth: state.growth?.comparable ? { since: state.growth.previousScannedAt, deltaBytes: state.growth.deltaBytes } : null
   };
+}
+
+/** Projects this app shares with others the user added, each file once, by who wrote it. */
+function sharedProjectRows(state) {
+  const shared = sharedProjects(state);
+  if (!shared) return [];
+  const app = state.application?.name || 'This app';
+  return shared.projects.flatMap((r) =>
+    [[`only ${app}`, r.own], ...shared.apps.map((a) => [`only ${a.name}`, r.peers[a.key]]), ['several of them', r.several], ['no record', r.none]]
+      .filter(([, p]) => p?.count > 0)
+      .map(([who, p]) => ({ name: r.name, path: r.path, who, count: p.count, bytes: p.bytes }))
+  );
 }
 
 export function reportCsv(data) {
@@ -99,6 +113,7 @@ export function reportCsv(data) {
       rows.push(['session likely', s.label, s.likely.count, s.likely.bytes, formatBytes(s.likely.bytes), 'named as output by commands it ran (inferred, at least)']);
     }
   }
+  for (const r of data.sharedProjects || []) rows.push(['shared project', r.name, r.count, r.bytes, formatBytes(r.bytes), `${r.who}: ${r.path}`]);
   for (const w of data.worktrees) rows.push(['worktree', w.name, w.fileCount, w.bytes, formatBytes(w.bytes), w.path]);
   for (const b of data.buildProjects) rows.push(['build output', b.name, b.count, b.bytes, formatBytes(b.bytes), b.rebuild ? `${b.path} (${b.rebuild})` : b.path]);
   return rows.map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
@@ -180,6 +195,11 @@ ${section(
   'What each session left behind',
   table(['Session', 'Its output', 'Likely made', 'Left behind'], data.sessions.slice(0, 50).map((s) => [`${escapeHtml(s.label)}${s.startedAt ? `<span class="path">${escapeHtml(new Date(s.startedAt).toLocaleDateString('en-US', { dateStyle: 'medium' }))}</span>` : ''}`, formatBytes(s.output.bytes), formatBytes(s.likely.bytes), formatBytes(s.costBytes)])),
   'At least: "likely made" counts only what a command a session ran names as its output (installs, builds, folders, redirected output); other files its commands made are not counted. Sessions are named by the title the app keeps for them, or by their ID; neither prompts nor commands are included.'
+)}
+${section(
+  'Projects shared with other AI apps',
+  table(['Project', 'Written by', 'Files', 'Size'], (data.sharedProjects || []).map((r) => [`${escapeHtml(r.name)}<span class="path">${escapeHtml(r.path)}</span>`, escapeHtml(r.who), r.count.toLocaleString('en-US'), formatBytes(r.bytes)])),
+  'By the session records of these apps, each file counted once. A file several of them wrote is not split.'
 )}
 ${section('Worktrees', table(['Worktree', 'Files', 'Size'], data.worktrees.map((w) => [`${escapeHtml(w.name)}<span class="path">${escapeHtml(w.path)}</span>`, w.fileCount.toLocaleString('en-US'), formatBytes(w.bytes)])))}
 ${section('Build outputs by project', table(['Project', 'Files', 'Size'], data.buildProjects.map((b) => [`${escapeHtml(b.name)}<span class="path">${escapeHtml(b.path)}${b.rebuild ? ` · ${escapeHtml(b.rebuild)}` : ''}</span>`, b.count.toLocaleString('en-US'), formatBytes(b.bytes)])))}

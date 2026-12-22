@@ -3,6 +3,7 @@
  * classifier and the suggested cleanup went by, in plain words. It decides nothing itself.
  */
 import { computePromptCosts } from './prompt-costs.js';
+import { peerActivity } from './peer-links.js';
 import { suggestionContext, whyNotSuggested, SUGGESTION_DEFAULT_DAYS } from './cleanup-suggestions.js';
 
 const DAY_MS = 86400000;
@@ -42,8 +43,13 @@ export function explainDecision(artifact, { state, history = null, now = Date.no
   if (a.gitRepositoryRoot) against.push('It is inside a Git repository.');
   const sessions = (a.sessionIds || []).length;
   if (sessions > 1) against.push(`${plural(sessions, 'session')} use it.`);
+  else if ((a.peers || []).length) against.push(`${a.peers.map((p) => p.name).join(' and ')} worked on it too.`);
   else if ((a.sharedDependencyIndicators || []).length) against.push('It is shared with something else on this disk.');
   if ((a.sessionIds || []).some((sid) => costs.sessions[sid]?.possiblyRunning)) against.push('Its session may still be running, so it stays for now.');
+  else if (a.peers) {
+    const app = peerActivity(state, { now })(a);
+    if (app) against.push(`A session of ${app} may still be using it, so it stays for now.`);
+  }
 
   const changed = Date.parse(a.modifiedAt || '');
   if (Number.isFinite(changed)) {

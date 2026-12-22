@@ -3,20 +3,62 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Artifact Atlas — What your AI prompts left on disk</title>
-<meta name="description" content="Local-first app for macOS and Windows that shows which AI session and prompt created each file on your disk, what each prompt cost in files and gigabytes, and cleans up safely through a recoverable quarantine." />
-<meta property="og:title" content="Artifact Atlas — What your AI prompts left on disk" />
-<meta property="og:description" content="See which AI session and prompt created each file, what each prompt cost, and remove the leftovers safely. Runs offline on macOS and Windows." />
+<title>Find and clean up the files AI apps leave — Artifact Atlas</title>
+<meta name="description" content="See what Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made a file when a record shows it, and clean up safely." />
+<link rel="canonical" href="https://yazicmert.github.io/Artifacts-Atlas/" />
+<meta name="robots" content="max-image-preview:large" />
 <meta property="og:type" content="website" />
+<meta property="og:site_name" content="Artifact Atlas" />
+<meta property="og:title" content="Find and clean up the files AI apps leave — Artifact Atlas" />
+<meta property="og:description" content="See what Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made a file when a record shows it, and clean up safely." />
 <meta property="og:url" content="https://yazicmert.github.io/Artifacts-Atlas/" />
-<meta property="og:image" content="https://yazicmert.github.io/Artifacts-Atlas/screenshot.png" />
-<meta property="og:image:width" content="2880" />
-<meta property="og:image:height" content="1760" />
+<meta property="og:image" content="https://yazicmert.github.io/Artifacts-Atlas/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Artifact Atlas beside its map of the files one AI app left on disk, grouped by kind, with a color for how safe each is to remove." />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-<link rel="stylesheet" href="style.css?v=30" />
+<link rel="stylesheet" href="style.css?v=32" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://yazicmert.github.io/Artifacts-Atlas/#website",
+      "name": "Artifact Atlas",
+      "url": "https://yazicmert.github.io/Artifacts-Atlas/",
+      "inLanguage": "en"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://yazicmert.github.io/Artifacts-Atlas/#app",
+      "name": "Artifact Atlas",
+      "description": "See what Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made a file when a record shows it, and clean up safely.",
+      "url": "https://yazicmert.github.io/Artifacts-Atlas/",
+      "image": "https://yazicmert.github.io/Artifacts-Atlas/og-image.png",
+      "screenshot": "https://yazicmert.github.io/Artifacts-Atlas/screenshot.png",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14 or later (Apple silicon), Windows 10, Windows 11",
+      "downloadUrl": [
+        "https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg",
+        "https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe"
+      ],
+      "license": "https://github.com/yazicmert/Artifacts-Atlas/blob/main/LICENSE",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "sameAs": "https://github.com/yazicmert/Artifacts-Atlas"
+    }
+  ]
+}
+</script>
 </head>
 <body>
 <div class="topbar">
@@ -31,7 +73,7 @@
     <nav class="topnav" aria-label="Site">
       <a class="optional" href="#how-links-are-known">How it works</a>
       <a class="optional" href="#insights">Insights</a>
-      <a class="optional" href="#wrapped">Wrapped</a>
+      <a class="optional" href="wrapped/">Wrapped</a>
       <a class="optional" href="#in-your-chat">In your AI</a>
       <a class="optional" href="#supported">Supported apps</a>
       <a class="optional" href="#install">Download</a>
@@ -89,7 +131,7 @@
         </div>
         <div class="mac-desktop" id="mac-desktop">
           <div class="window">
-            <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>Artifact Atlas</span></div>
+            <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
             <div id="demo" class="demo">
               <img src="screenshot.png" width="1440" height="880"
                    alt="Artifact Atlas showing one AI session, named by its starting prompt, with what that prompt cost: its output, the files the app keeps for it and its record." />
@@ -129,7 +171,7 @@
   </section>
 
   <section class="spec" id="risk">
-    <h2>Cleanup risk <small>The only color in the app</small></h2>
+    <h2>Cleanup risk <small>What color on the map means</small></h2>
     <div class="spec-body">
       <p>Decided by where a file lives and how it is used, never by its extension alone.</p>
       <dl class="rows">
@@ -185,6 +227,8 @@
           <p>How much each app grew, and in which sessions.</p></div>
         <div><h3>Worktrees and build outputs</h3>
           <p>Second copies of your projects, and what a build can make again.</p></div>
+        <div><h3>Projects two apps share</h3>
+          <p>Claude Code, Codex and Cursor in one project: add the other app after a scan, and each file is counted once, by who wrote it. Files its open sessions worked on stay where they are.</p></div>
         <div><h3>Identical files</h3>
           <p>The same content in different places, found when you ask.</p></div>
         <div><h3>Review first, by folder</h3>
@@ -208,7 +252,7 @@
   <section class="spec" id="wrapped">
     <h2>How the work went <small>The Wrapped tab</small></h2>
     <div class="spec-body">
-      <p>Your sessions, told back to you: a few sentences in plain words, charts you can click, and every week, not only the project you worked on last.</p>
+      <p>Your sessions, told back to you: what you worked on, where it got stuck and what became of the files, in a few plain sentences.</p>
       <figure class="wrapped-fig">
         <div class="wrapped-fig-head"><span class="wrapped-fig-title">Sessions per week</span><span class="wrapped-legend"><span><i class="key s1"></i>web-app</span><span><i class="key s2"></i>api</span></span></div>
         <svg class="wrapped-chart" viewBox="0 0 480 156" role="img" aria-labelledby="wrapped-chart-title">
@@ -235,22 +279,17 @@
         <figcaption>Example numbers. In the app, a week or a project opens that period, and the story is told again for it.</figcaption>
       </figure>
       <div class="principles">
-        <div><h3>Results that hold up</h3>
-          <p>How the work was asked and done, set against files written again, failed tool calls and time. Only differences that hold up are shown, with their numbers. A few plain sentences tell the rest.</p></div>
-        <div><h3>Back through time</h3>
-          <p>Every session by week or month and project, so the latest work does not stand for all of it. Pick a week or a month to see just that period. Older Claude Code sessions, whose record is gone, are shown from its prompt history.</p></div>
-        <div><h3>Requests and corrections</h3>
-          <p>Prompts that carry on one piece of work count as one request. A correction is read from your wording, so it is an estimate, and the view says so.</p></div>
-        <div><h3>What became of the files</h3>
-          <p>Still as it was left, rewritten in a later session, changed by you while no session ran, or gone, worked out from save times and each session’s recorded writes.</p></div>
-        <div><h3>Skills, languages and notes</h3>
-          <p>The skills a session used and where they came from, the installed skills no session of the period used, the languages it wrote, and the Markdown files it read or wrote.</p></div>
         <div><h3>Where it got stuck</h3>
-          <p>Failed tool calls, stops, the words you added after a first try, and the tokens it took.</p></div>
-        <div><h3>Prompts and their files</h3>
-          <p>In the Network tab: which files each prompt looked at and changed, and which later prompt came back to it. Open a prompt to see what the AI did for it, step by step: what it looked at, what it changed, when it ran tests, a build or a check, and the files it returned to.</p></div>
+          <p>The requests that took the most rounds, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.</p></div>
+        <div><h3>What became of the files</h3>
+          <p>Still as it was left, rewritten in a later session or by another app, changed while no session ran, or gone.</p></div>
+        <div><h3>Every prompt and its files</h3>
+          <p>In the Network tab: which files a prompt looked at and changed, step by step, and which later prompt came back to them.</p></div>
+        <div><h3>Results that hold up</h3>
+          <p>How a change was asked for, set against files written again and failed tool calls. A difference is shown only when it is unlikely to be chance, and never as a cause.</p></div>
       </div>
-      <p class="note">For Claude Code, Codex, Cursor, Gemini CLI and the other apps whose session records it recognises. For conversations an app keeps encoded, it shows when they were and what files they left. Prompts are read in memory when you open Wrapped or Network and shown only in the window; none of their text is stored. Claude Code deletes session records after 30 days unless you change <code>cleanupPeriodDays</code>; for older sessions Wrapped shows what its prompt history (<code>history.jsonl</code>) still holds, the prompts you typed and when, without tool calls, files or tokens.</p>
+      <p class="note">Your prompts are read in memory when you open the view and shown only in the window. None of their text is stored.</p>
+      <p><a class="btn" href="wrapped/">See what Wrapped shows</a></p>
     </div>
   </section>
 
@@ -419,16 +458,18 @@ What have you left on my disk?</pre>
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="#wrapped">Wrapped</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="wrapped/">Wrapped</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="legal/privacy/">Privacy</a><a href="legal/terms/">Terms</a><a href="legal/notices/">Notices</a></nav>
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
 </footer>
 <script src="icons.js?v=26" defer></script>
-<script src="demo.js?v=29" defer></script>
+<script src="demo.js?v=31" defer></script>
 <script src="story.js?v=25" defer></script>
 <script src="motion.js?v=25" defer></script>
-<script src="header.js?v=25" defer></script>
+<script src="header.js?v=26" defer></script>
+<link rel="stylesheet" href="download-hold.css?v=1" />
+<script src="download-hold.js?v=1" defer></script>
 </body>
 </html>
