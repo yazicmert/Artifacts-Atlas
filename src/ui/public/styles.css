@@ -3254,11 +3254,47 @@ button.viz-ranked-row {
 .net-key-likely { border-top-style: dashed; }
 .net-key-changed { border-top: 2px solid var(--series-1); }
 .net-key-back { border-top: 2px dotted var(--series-1); }
+.net-empty { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0 -8px; }
 .net-pager { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
 .net-crumb { margin-bottom: 14px; }
 .net-crumb .chip-btn,
 .net-all { margin-left: -8px; }
 .net-all { margin-top: 10px; }
+.net-asked { max-width: 640px; }
+.net-asked .net-meta { margin: 0; }
+.net-files-title { margin-top: 26px; }
+/* What a prompt did, in order: a line of steps, with curves back to a file it changed again */
+.net-path-section { margin-top: 22px; }
+.net-path-section > .insight-quiet { margin-bottom: 14px; }
+.net-path { position: relative; }
+.net-parts,
+.net-work { list-style: none; margin: 0; padding: 0; }
+.net-parts { padding-left: 38px; }
+.net-part { position: relative; display: flex; gap: 14px; padding-bottom: 14px; }
+.net-part:last-child { padding-bottom: 4px; }
+.net-part:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 4.5px;
+  top: 12px;
+  bottom: -6px;
+  border-left: 1px solid var(--line);
+}
+.net-dot { position: relative; flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; border: 1.5px solid var(--ink-3); background: var(--bg); }
+.is-change > .net-dot { border-color: var(--series-1); background: var(--series-1); }
+.is-test > .net-dot,
+.is-build > .net-dot,
+.is-check > .net-dot { border-radius: 2px; border-color: var(--ink-2); background: var(--ink-2); }
+.net-part-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; min-height: 22px; }
+.net-part-title { font-size: 12.5px; margin-right: 4px; }
+.net-part-body .word-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-part-body .is-likely { border-style: dashed; }
+.net-failed { font-weight: 600; }
+.net-failed::before { content: '· '; font-weight: 400; color: var(--ink-2); }
+.net-again { color: var(--ink-2); font-size: 11px; }
+.net-part-gap { padding-left: 24px; }
+.net-work { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.net-work .is-current { border-color: var(--series-1); }
 .net-hubs,
 .net-steps { margin-top: 26px; }
 .net-steps { display: flex; flex-direction: column; gap: 4px; }

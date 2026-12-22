@@ -1120,3 +1120,134 @@ function shellReads(command, cwd, { homeDir = null, powershell = false, wanted }
   run(script, startCwd, 0);
   return [...found];
 }
+
+/* ---------------------------------------------------------- what a command is */
+
+// Tools whose name alone says it; those with subcommands are below
+const TEST_TOOLS = new Set(['pytest', 'py.test', 'jest', 'vitest', 'mocha', 'ava', 'rspec', 'phpunit', 'pest', 'ctest', 'tox', 'nox', 'bats', 'nextest', 'xctest', 'karma', 'gotestsum']);
+const BUILD_TOOLS = new Set(['webpack', 'rollup', 'esbuild', 'tsup', 'ninja', 'msbuild', 'tsc']);
+const CHECK_TOOLS = new Set(['eslint', 'mypy', 'pyright', 'flake8', 'pylint', 'golangci-lint', 'shellcheck', 'swiftlint', 'stylelint', 'rubocop', 'clippy-driver', 'vue-tsc', 'phpstan', 'actionlint', 'hadolint']);
+const SUBCOMMANDS = {
+  cargo: { test: 'test', t: 'test', nextest: 'test', build: 'build', b: 'build', check: 'check', c: 'check', clippy: 'check' },
+  go: { test: 'test', build: 'build', install: 'build', vet: 'check' },
+  swift: { test: 'test', build: 'build' },
+  dotnet: { test: 'test', build: 'build', publish: 'build' },
+  deno: { test: 'test', compile: 'build', check: 'check', lint: 'check' },
+  flutter: { test: 'test', build: 'build', analyze: 'check' },
+  dart: { test: 'test', compile: 'build', analyze: 'check' },
+  mvn: { test: 'test', verify: 'test', package: 'build', compile: 'build', install: 'build' },
+  gradle: { test: 'test', check: 'test', build: 'build', assemble: 'build' },
+  make: { test: 'test', tests: 'test', check: 'test', build: 'build', all: 'build', lint: 'check' },
+  just: { test: 'test', build: 'build', check: 'check', lint: 'check' },
+  rake: { test: 'test', spec: 'test', build: 'build' },
+  rails: { test: 'test' },
+  playwright: { test: 'test' },
+  cypress: { run: 'test' },
+  vite: { build: 'build' },
+  next: { build: 'build', lint: 'check' },
+  astro: { build: 'build', check: 'check' },
+  docker: { build: 'build' },
+  ruff: { check: 'check' },
+  biome: { check: 'check', lint: 'check', ci: 'check' },
+  mix: { test: 'test', compile: 'build' },
+  bun: { test: 'test', build: 'build' },
+  zig: { test: 'test', build: 'build' }
+};
+const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+/** A package's own script, by the first part of its name (`test:unit`, `build-docs`). */
+const scriptKind = (name) => {
+  const first = String(name).toLowerCase().split(/[:_.-]/)[0];
+  if (first === 'test' || first === 'tests' || first === 'e2e') return 'test';
+  if (first === 'build' || first === 'compile' || first === 'bundle') return 'build';
+  return first === 'lint' || first === 'typecheck' || first === 'check' ? 'check' : null;
+};
+
+function kindOfCommand(name, args) {
+  const words = args.filter((a) => a.safe).map((a) => a.word);
+  if (words.some((w) => w === '--help' || w === '--version')) return null;
+  const tool = name.toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, '');
+  // The command another one runs: `npx jest`, `uv run pytest`, `python -m pytest`
+  const inner = (rest) => {
+    const at = rest.findIndex((w) => !w.startsWith('-'));
+    return at === -1 ? null : kindOfCommand(baseName(rest[at]) || '', rest.slice(at + 1).map((word) => ({ word, safe: true })));
+  };
+  const plain = words.filter((w) => !w.startsWith('-'));
+  if (tool === 'npx' || tool === 'bunx' || tool === 'pnpx' || tool === 'uvx') return inner(words);
+  if (['uv', 'poetry', 'pipenv', 'pdm', 'hatch', 'bundle', 'rye'].includes(tool) && (plain[0] === 'run' || plain[0] === 'exec')) return inner(words.slice(words.indexOf(plain[0]) + 1));
+  if (PYTHON.test(tool)) {
+    const m = words.indexOf('-m');
+    if (m === -1) return null;
+    if (words[m + 1] === 'unittest') return 'test';
+    return words[m + 1] === 'build' ? 'build' : inner(words.slice(m + 1));
+  }
+  if (tool === 'node') return words.includes('--test') ? 'test' : words.includes('--check') || words.includes('-c') ? 'check' : null;
+  if (PACKAGE_RUNNERS.has(tool)) {
+    if ((plain[0] === 'exec' || plain[0] === 'dlx' || plain[0] === 'x') && tool !== 'yarn') return inner(words.slice(words.indexOf(plain[0]) + 1));
+    if (plain[0] === 'run' || plain[0] === 'run-script') return plain[1] ? scriptKind(plain[1]) : null;
+    if (plain[0] === 'test' || (tool === 'npm' && plain[0] === 't')) return 'test';
+    // Only `yarn build` and the like run a script without `run`
+    return tool === 'npm' ? null : plain[0] ? scriptKind(plain[0]) || (tool === 'yarn' ? inner(words) : null) : null;
+  }
+  if (tool === 'tsc') return words.includes('--noEmit') ? 'check' : 'build';
+  if (tool === 'prettier') return words.includes('--check') || words.includes('-c') ? 'check' : null;
+  if (tool === 'cmake') return words.includes('--build') ? 'build' : null;
+  if (tool === 'xcodebuild') return plain.some((w) => w === 'test' || w === 'test-without-building') ? 'test' : words.length && !words.some((w) => /^-(list|version|show)/.test(w)) ? 'build' : null;
+  if (TEST_TOOLS.has(tool)) return 'test';
+  if (BUILD_TOOLS.has(tool)) return 'build';
+  if (CHECK_TOOLS.has(tool)) return 'check';
+  const known = tool === 'gradlew' ? 'gradle' : tool === 'mvnw' ? 'mvn' : tool === 'gmake' ? 'make' : tool;
+  const own = Object.hasOwn(SUBCOMMANDS, known) ? SUBCOMMANDS[known] : null;
+  if (!own) return null;
+  if (tool === 'make' && plain.length === 0) return 'build';
+  for (const w of plain) {
+    const label = Object.hasOwn(own, w) ? own[w] : null;
+    if (label) return label;
+    // The subcommand comes first, except for tools that take several goals
+    if (!['mvn', 'mvnw', 'gradle', 'gradlew', 'make', 'gmake'].includes(tool)) return null;
+  }
+  return null;
+}
+
+/**
+ * Whether a shell command runs tests, a build or a check (a linter, a type checker), in the
+ * order it runs them: `'test' | 'build' | 'check'`, each once. For the path of a prompt in the
+ * Network view (AGENTS.md rule 6): only these labels leave, never the command, and a command
+ * that is not known by name gives none.
+ */
+export function shellCommandKinds(command, { powershell = false } = {}) {
+  const script = readable(command, powershell);
+  if (!script) return [];
+  const found = new Set();
+  const run = (src, depth) => {
+    let tokens;
+    try {
+      tokens = tokenize(src, null);
+    } catch {
+      return;
+    }
+    let words = [];
+    const flush = () => {
+      const cmd = words.length ? simpleCommand(words) : null;
+      words = [];
+      if (!cmd || SKIPPED_STATEMENTS.has(cmd.name)) return;
+      if (SHELLS.has(cmd.name)) {
+        const c = cmd.args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.word));
+        if (c !== -1 && depth < MAX_NESTING && cmd.args[c + 1]?.safe) run(cmd.args[c + 1].word, depth + 1);
+        return;
+      }
+      const kind = kindOfCommand(cmd.name, cmd.args);
+      if (kind) found.add(kind);
+    };
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (tok.op) flush();
+      else if (tok.redirect === 'heredoc') continue;
+      else if (tok.redirect) {
+        if (tokens[t + 1]?.word !== undefined) t += 1;
+      } else words.push(tok);
+    }
+    flush();
+  };
+  run(script, 0);
+  return [...found];
+}

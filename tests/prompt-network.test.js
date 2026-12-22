@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readTurns, buildWrapped, numbersOnly, analyzeSessionFlow } from '../src/insights/prompt-flow.js';
-import { buildPromptNetwork, withoutWorktree } from '../src/insights/prompt-network.js';
-import { shellFileReads, shellMarkdownReads } from '../src/provenance/shell-outputs.js';
-import { networkPage, promptNeighbours, fileNeighbours, PROMPTS_PER_PAGE } from '../src/ui/public/prompt-network.js';
+import { buildPromptNetwork, pathOfCalls, withoutWorktree } from '../src/insights/prompt-network.js';
+import { shellCommandKinds, shellFileReads, shellMarkdownReads } from '../src/provenance/shell-outputs.js';
+import { networkPage, promptNeighbours, fileNeighbours, pathPartText, pathReturns, PROMPTS_PER_PAGE } from '../src/ui/public/prompt-network.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
 /*
@@ -105,12 +105,18 @@ test('prompt network: each prompt with what it looked at and changed, and nothin
     assert.equal(net.files.find((f) => f.name === 'src/routes.js').gone, true);
     assert.deepEqual({ prompts: net.numbers.prompts, changing: net.numbers.changing, cameBack: net.numbers.cameBack }, { prompts: 3, changing: 2, cameBack: 1 });
 
-    const all = JSON.stringify(net) + JSON.stringify(wrapped.sessions[0].links);
+    // The path: its own calls in order; a subagent's are not among them, a failed edit changed nothing
+    const way = (i) => net.prompts[i].path.parts.map((x) => [x.kind, x.failed, x.files.map((f) => net.files[f].name)]);
+    assert.deepEqual(way(0), [['look', 0, ['src/app.js']], ['change', 0, ['src/login.js', 'src/app.js', 'src/routes.js']]]);
+    assert.deepEqual(way(1), [['change', 1, ['src/login.js']], ['look', 0, ['src/routes.js']]]);
+    assert.equal(net.prompts[1].path.ms, 10 * 60000);
+    const all = JSON.stringify(net) + JSON.stringify(wrapped.sessions[0].links) + JSON.stringify(wrapped.sessions[0].calls);
     for (const word of NEVER) assert.ok(!all.includes(word), word);
     // What may be kept of a session holds no prompt and no link
     const kept = numbersOnly(wrapped.sessions[0]);
     assert.equal(kept.prompts, undefined);
     assert.equal(kept.links, undefined);
+    assert.equal(kept.calls, undefined);
     // Nothing is collected unless the network is asked for
     assert.equal(analyzeSessionFlow(file, { sessionId: SID }).links, undefined);
     assert.equal(readTurns(file, { sessionId: SID }).links.length, 0);
@@ -212,6 +218,124 @@ test('the network endpoint: the project worked in last, names only, and the toke
     }
   } finally {
     await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('the network opens on a project with files, not on a later chat without any', async () => {
+  const { root, home, file } = madeHome();
+  // A later chat in another project that names no file, and a later one only the history has
+  const chat = path.join(home, 'Projects', 'chat');
+  const old = path.join(home, 'Projects', 'old');
+  const CHAT_ID = '22222222-2222-4333-8444-666666666666';
+  const dir = path.join(path.dirname(path.dirname(file)), chat.replace(/[^A-Za-z0-9]/g, '-'));
+  for (const d of [chat, old, dir]) fs.mkdirSync(d, { recursive: true });
+  const line = { sessionId: CHAT_ID, cwd: chat, type: 'user', promptId: 'q1', timestamp: '2026-11-05T10:00:00.000Z', origin: { kind: 'human' }, message: { role: 'user', content: 'What is a closure?' } };
+  fs.writeFileSync(path.join(dir, `${CHAT_ID}.jsonl`), JSON.stringify(line) + '\n');
+  fs.writeFileSync(path.join(home, '.claude', 'history.jsonl'), JSON.stringify({ display: 'An older question', pastedContents: {}, timestamp: Date.parse('2026-11-06T10:00:00.000Z'), project: old, sessionId: '33333333-2222-4333-8444-666666666666' }) + '\n');
+  const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sb'), dataDir: path.join(root, 'd'), platform: 'darwin', liveHomeDir: home, applicationDirs: [path.join(root, 'none')] });
+  await new Promise((done) => atlas.server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${atlas.server.address().port}`;
+  const headers = { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' };
+  const network = async (q = '') => (await (await fetch(`${base}/api/prompt-network${q}`, { headers })).json()).network;
+  const post = (p, body) => fetch(base + p, { method: 'POST', headers, body: JSON.stringify(body) });
+  try {
+    await post('/api/permissions/home-folder-scan', { granted: true });
+    assert.equal((await (await post('/api/scan/start', { bundlePath: 'atlas-known:claude' })).json()).ok, true);
+    const first = await network();
+    assert.deepEqual(first.projects.map((p) => p.name), ['old', 'chat', 'shop'], 'the list stays in the order of work');
+    const idOf = (name) => first.projects.find((p) => p.name === name).id;
+    assert.equal(first.projectId, idOf('shop'));
+    assert.equal(first.prompts.length, 2);
+    assert.equal(first.filledProject, null);
+    // A project the user picks is shown as it is, with the way to one that has files
+    const picked = await network(`?project=${idOf('chat')}`);
+    assert.equal(picked.projectId, idOf('chat'));
+    assert.equal(picked.numbers.prompts, 1);
+    assert.equal(picked.prompts.length, 0);
+    assert.equal(picked.onlyFromHistory, false);
+    assert.deepEqual(picked.filledProject, { id: idOf('shop'), name: 'shop' });
+    const deleted = await network(`?project=${encodeURIComponent(idOf('old'))}`);
+    assert.equal(deleted.numbers.prompts, 1);
+    assert.equal(deleted.onlyFromHistory, true);
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('what a command runs: tests, a build or a check by the command itself, never by a word in it', () => {
+  const TABLE = [
+    ['npm test 2>&1 | tail -5', ['test']], ['npm run test:unit', ['test']], ['CI=1 npx vitest run', ['test']], ['python3 -m pytest -q', ['test']], ['uv run pytest', ['test']],
+    ['node --test tests/a.test.js', ['test']], ['swift build && swift test', ['build', 'test']], ['./gradlew clean build', ['build']], ['make', ['build']], ['make -j4 test', ['test']],
+    ['tsc --noEmit', ['check']], ['npx tsc', ['build']], ['pnpm lint', ['check']], ['bash -lc "go test ./..."', ['test']], ['for f in a; do node --check $f; done', ['check']],
+    ['git commit -m "npm test"', []], ['echo npm test', []], ['grep -rn pytest .', []], ['cat jest.config.js', []], ['npm i jest', []], ['npm run dev', []], ['npm test --help', []],
+    ['cat <<E > a.sh\nnpm test\nE', []], ['constructor name', []], ['make constructor', []], ['$RUN test', []], ['', []], [null, []]
+  ];
+  for (const [command, kinds] of TABLE) assert.deepEqual(shellCommandKinds(command), kinds, String(command));
+  assert.deepEqual(shellCommandKinds('npm test | Select-Object -Last 5', { powershell: true }), ['test']);
+  assert.deepEqual(shellCommandKinds('if ($x) { npm test }', { powershell: true }), [], 'what only PowerShell understands is left out');
+});
+
+test('the path of a prompt: like steps together, a failed test apart, returns and an untested end', () => {
+  const call = (kind, extra = {}) => ({ kind, labels: [], read: [], changed: [], failed: false, time: null, ...extra });
+  const files = new Map(['/p/a.js', '/p/b.js', '/p/README.md'].map((f) => [f, {}]));
+  const run = (failed = false) => call('command', { labels: ['test'], failed });
+  const way = pathOfCalls([
+    call('look', { read: ['/p/a.js'] }),
+    call('command', { read: ['/p/b.js', '/elsewhere/word.like'] }),
+    call('other'),
+    call('change', { changed: ['/p/a.js'] }),
+    run(true),
+    run(false),
+    // One command that changed a file and then tested it, and failed at the test
+    call('command', { changed: ['/p/a.js'], labels: ['test'], failed: true }),
+    call('command'),
+    call('change', { changed: ['/p/b.js'] })
+  ], files);
+  assert.deepEqual(way.parts.map((p) => [p.kind, p.calls, p.failed, p.files]), [
+    ['look', 2, 0, ['/p/a.js', '/p/b.js']], ['change', 1, 0, ['/p/a.js']], ['test', 1, 1, []], ['test', 1, 0, []], ['change', 1, 0, ['/p/a.js']], ['test', 1, 1, []], ['command', 1, 0, []], ['change', 1, 0, ['/p/b.js']]
+  ]);
+  assert.equal(way.other, 1);
+  assert.equal(way.unchecked, true);
+  assert.equal(pathOfCalls([call('change', { changed: ['/p/a.js'] }), run(), call('change', { changed: ['/p/README.md'] })], files).unchecked, false, 'a text needs no test');
+  const back = pathReturns(way.parts);
+  assert.deepEqual(back.back, [{ from: 1, to: 4 }]);
+  assert.deepEqual([...back.again[4]], ['/p/a.js']);
+  assert.deepEqual(pathPartText(way.parts[2]), { title: 'Ran tests', failed: 'ended with an error' });
+  assert.deepEqual(pathPartText({ kind: 'command', calls: 3, failed: 1, files: [] }), { title: 'Ran 3 commands', failed: '1 of 3 ended with an error' });
+});
+
+test('the piece of work: the prompts that belong together, also one that named no file', () => {
+  const prompt = (text, work, more = {}) => ({ time: null, text, work, correction: false, interrupted: false, ...more });
+  const link = (turn, p) => ({ turn, path: p, kind: 'changed', how: 'tool', time: null, subagent: false, lines: 1 });
+  const flow = { sessionId: 's', project: null, prompts: [prompt('Add a login', 0), prompt('It does not work', 0, { correction: true }), prompt('Now the footer', 1), prompt('What is a closure?', 2)], links: [link(0, '/p/a.js'), link(2, '/p/b.js')], calls: [] };
+  const net = buildPromptNetwork([flow]);
+  assert.deepEqual(net.prompts.map((p) => [p.text, p.work, p.correction]), [['Add a login', 0, false], ['It does not work', 0, true], ['Now the footer', null, false]]);
+  assert.equal(net.numbers.shown, 2);
+  assert.equal(networkPage(net).prompts.length, 2, 'the overview draws only prompts with a file');
+  assert.equal(networkPage(net).onlyHubs, 0);
+});
+
+test('the path in a Codex record: a completed command and change, with an error the app recorded', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-path-codex-')));
+  try {
+    const p = path.join(root, 'app');
+    const file = path.join(root, 'rollout-2026-11-01T10-00-00-11111111-2222-4333-8444-777777777777.jsonl');
+    const line = (type, payload) => JSON.stringify({ timestamp: at(1), type, payload });
+    fs.writeFileSync(file, [
+      line('session_meta', { id: '11111111-2222-4333-8444-777777777777', cwd: p }),
+      line('event_msg', { type: 'user_message', message: 'Fix the header' }),
+      line('response_item', { type: 'function_call', name: 'shell', call_id: 'c1', arguments: JSON.stringify({ command: ['bash', '-lc', 'npm test -- SECRET_COMMAND'], workdir: p }) }),
+      line('response_item', { type: 'function_call_output', call_id: 'c1', output: JSON.stringify({ output: 'SECRET_OUTPUT', metadata: { exit_code: 1 } }) }),
+      line('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'c2', input: `*** Begin Patch\n*** Update File: ${path.join(p, 'head.js')}\n@@\n+SECRET_LINE\n*** End Patch` })
+    ].join('\n') + '\n');
+    const flow = analyzeSessionFlow(file, { withLinks: true });
+    const net = buildPromptNetwork([{ sessionId: 's', project: { name: 'app', path: p }, ...flow }], { nameOf: nameIn(p) });
+    assert.deepEqual(net.prompts[0].path.parts.map((x) => [x.kind, x.failed]), [['test', 1], ['change', 0]]);
+    assert.equal(net.prompts[0].path.unchecked, true);
+    for (const word of NEVER) assert.ok(!(JSON.stringify(net) + JSON.stringify(flow.calls)).includes(word), word);
+  } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });

@@ -7,6 +7,9 @@
 export const PROMPTS_PER_PAGE = 16;
 export const FILES_PER_PAGE = 22;
 const SIDE_ROWS = 10;
+const PATH_ROWS = 14;
+const PATH_FILES = 6;
+const WORK_ROWS = 8;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The prompts of a page and the files they share it with, in an order that crosses few links. */
@@ -28,7 +31,7 @@ export function networkPage(net, page = 0) {
   // Those that join prompts first, then those that were changed
   const ranked = [...touched].sort((a, b) => b[1].links - a[1].links || b[1].changed - a[1].changed || a[0] - b[0]);
   const files = ranked.slice(0, FILES_PER_PAGE).sort((a, b) => a[1].rows / a[1].links - b[1].rows / b[1].links || a[0] - b[0]).map(([f]) => f);
-  return { prompts, files, moreFiles: ranked.length - files.length, onlyHubs: net.prompts.length - drawn.length, pages: Math.max(1, Math.ceil(drawn.length / PROMPTS_PER_PAGE)) };
+  return { prompts, files, moreFiles: ranked.length - files.length, onlyHubs: net.prompts.filter((p) => p.files.length).length - drawn.length, pages: Math.max(1, Math.ceil(drawn.length / PROMPTS_PER_PAGE)) };
 }
 
 /** What a prompt built on, and which later ones came back to what it left. */
@@ -47,6 +50,45 @@ export function promptNeighbours(net, index) {
 export function fileNeighbours(net, file) {
   const links = net.prompts.flatMap((p, i) => p.files.filter((f) => f.file === file).map((f) => ({ prompt: i, ...f })));
   return { read: links.filter((l) => !l.changed), changed: links.filter((l) => l.changed) };
+}
+
+/** What a part of a prompt's path says, in words. */
+export function pathPartText(part) {
+  const n = part.calls;
+  const failed = !part.failed ? '' : part.failed === n ? (n === 1 ? 'ended with an error' : `all ${n} ended with an error`) : `${part.failed} of ${n} ended with an error`;
+  const files = part.files.length > 0;
+  const said = {
+    look: files ? 'Looked at' : 'Searched',
+    change: files ? 'Changed' : 'Tried to change a file',
+    test: n === 1 ? 'Ran tests' : `Ran tests ${n} times`,
+    build: n === 1 ? 'Ran a build' : `Ran a build ${n} times`,
+    check: n === 1 ? 'Ran a code check' : `Ran a code check ${n} times`,
+    command: n === 1 ? 'Ran a command' : `Ran ${n} commands`,
+    agent: n === 1 ? 'Gave work to an agent' : `Gave work to an agent ${n} times`,
+    web: n === 1 ? 'Looked on the web' : `Looked on the web ${n} times`
+  };
+  return { title: said[part.kind] || 'Used a tool', failed };
+}
+
+/**
+ * Where a path came back to a file it had changed: from the later part to the last one before
+ * it that changed the file, and the files each part changed again.
+ */
+export function pathReturns(parts) {
+  const last = new Map();
+  const back = new Map();
+  const again = parts.map(() => new Set());
+  parts.forEach((part, i) => {
+    if (part.kind !== 'change') return;
+    for (const f of part.files) {
+      if (last.has(f)) {
+        again[i].add(f);
+        back.set(`${last.get(f)}-${i}`, { from: last.get(f), to: i });
+      }
+      last.set(f, i);
+    }
+  });
+  return { again, back: [...back.values()] };
 }
 
 const curve = (a, b) => {
@@ -109,7 +151,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize }) {
       </div>
       ${legendHtml(true)}${pager}
       ${hubs.length ? `<section class="net-hubs"><h3 class="net-column-title">Files most work passes through</h3><p class="insight-quiet">Changed by a fifth of the prompts or more. They would join everything with everything, so they are not drawn above.${p.onlyHubs ? ` ${plural(p.onlyHubs, 'prompt')} touched only these.` : ''}</p><div class="word-chips">${hubs.map(([f, i]) => `<button type="button" class="word-chip net-hub" data-file="${i}">${escapeHtml(f.name)} <span class="insight-num">${f.changedBy}</span></button>`).join('')}</div></section>` : ''}
-      ${n.notShown ? `<p class="insight-quiet">The latest ${net.prompts.length.toLocaleString('en-US')} prompts with files; ${n.notShown.toLocaleString('en-US')} earlier ones are only in the numbers.</p>` : ''}`;
+      ${n.notShown ? `<p class="insight-quiet">The latest ${n.shown.toLocaleString('en-US')} prompts with files; ${n.notShown.toLocaleString('en-US')} earlier ones are only in the numbers.</p>` : ''}`;
   }
 
   const legendHtml = (arcs) => `<div class="net-legend"><span><i class="net-key net-key-changed"></i>Changed</span><span><i class="net-key net-key-read"></i>Looked at</span><span><i class="net-key net-key-likely"></i>Likely looked at, from a command</span>${arcs ? '<span><i class="net-key net-key-back"></i>Came back to its file</span>' : ''}</div>`;
@@ -126,17 +168,83 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize }) {
           .join('')}${steps.length > 8 ? `<p class="net-more">${plural(steps.length - 8, 'more prompt')}</p>` : ''}</section>`
       : '';
 
+  const took = (ms) => {
+    const min = Math.round(ms / 60000);
+    return ms < 60000 ? 'under a minute' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+  };
+
+  /** What the app did for a prompt, in order. */
+  function pathHtml(p) {
+    const { parts, other, calls, ms, unchecked, cut: missing, cutAt } = p.path;
+    if (!parts.length) return { html: '', hidden: 0 };
+    const { again } = pathReturns(parts);
+    const likely = new Set(p.files.filter((f) => f.likely && !f.changed).map((f) => f.file));
+    const rows = whole ? parts : parts.slice(0, PATH_ROWS);
+    let hidden = parts.length - rows.length;
+    const items = rows.map((part, k) => {
+      const { title, failed } = pathPartText(part);
+      const files = whole ? part.files : part.files.slice(0, PATH_FILES);
+      const more = part.files.length - files.length;
+      hidden += more;
+      const chips = files
+        .map((f) => `<button type="button" class="word-chip net-hub${likely.has(f) ? ' is-likely' : ''}" data-file="${f}" title="${escapeHtml(net.files[f].name)}${likely.has(f) ? ' (likely, from a command)' : ''}">${escapeHtml(splitName(net.files[f].name).base)}${again[k].has(f) ? ' <span class="net-again">again</span>' : ''}</button>`)
+        .join('');
+      const gap = missing && k === cutAt ? `<li class="net-part net-part-gap"><span class="net-meta">${plural(missing, 'part')} in between not shown</span></li>` : '';
+      return `${gap}<li class="net-part is-${part.kind}${part.failed ? ' has-failed' : ''}" data-part="${k}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body"><span class="net-part-title">${title}${failed ? ` <span class="net-failed">${failed}</span>` : ''}</span>${chips}${more ? `<span class="net-meta">and ${plural(more, 'more file')}</span>` : ''}</div></li>`;
+    });
+    const notes = [
+      parts.length === rows.length && p.interrupted ? 'You stopped it here.' : '',
+      parts.length === rows.length && unchecked ? 'No test, build or check is recorded after its last change.' : ''
+    ].filter(Boolean);
+    const sum = [plural(calls, 'tool call'), ms !== null ? `over ${took(ms)}` : ''].filter(Boolean).join(' ');
+    return {
+      hidden,
+      html: `<section class="net-path-section"><h3 class="net-column-title">What it did, in order</h3>
+        <p class="insight-quiet">${sum}${other ? `, ${other.toLocaleString('en-US')} of them to other tools` : ''}. These are its steps, not its thoughts: what the app wrote or reasoned is not read.</p>
+        <div class="net-path"><svg class="net-links" aria-hidden="true"></svg><ol class="net-parts">${items.join('')}</ol></div>
+        ${notes.map((t) => `<p class="net-more">${t}</p>`).join('')}</section>`
+    };
+  }
+
+  /** The prompts of one piece of work, where it began and where it was put right. */
+  function workHtml(i) {
+    const work = net.prompts[i].work;
+    if (work === null) return { html: '', hidden: 0 };
+    const all = net.prompts.map((p, k) => k).filter((k) => net.prompts[k].work === work);
+    const at = all.indexOf(i);
+    const from = whole ? 0 : Math.max(0, Math.min(at - 3, all.length - WORK_ROWS));
+    const rows = whole ? all : all.slice(from, from + WORK_ROWS);
+    const items = rows.map((k) => {
+      const p = net.prompts[k];
+      const changed = p.files.filter((f) => f.changed).length;
+      const note = [k === all[0] ? 'started it' : p.correction ? 'seems a correction' : '', changed ? `${changed} changed` : '', p.interrupted ? 'you stopped it' : ''].filter(Boolean).join(' · ') || 'no file changed';
+      return `<li${k === i ? ' aria-current="true"' : ''}>${promptRow(k, { note, cls: k === i ? 'is-current' : '' })}</li>`;
+    });
+    return {
+      hidden: all.length - rows.length,
+      html: `<section class="net-steps"><h3 class="net-column-title">The piece of work it belongs to</h3><p class="insight-quiet">Which prompts belong together is an estimate, from their wording, their time and the files they changed.</p><ol class="net-work">${items.join('')}</ol></section>`
+    };
+  }
+
   function promptHtml(i) {
     const n = promptNeighbours(net, i);
     const read = cut(n.read);
     const changed = cut(n.changed);
-    return `<div class="net-stage net-focus" data-stage="focus">
+    const p = net.prompts[i];
+    const way = pathHtml(p);
+    const work = workHtml(i);
+    const about = [day(p.time), p.project].filter(Boolean).join(' · ');
+    const head = `<div class="net-asked"><p class="net-cell-text">${escapeHtml(p.text)}</p><p class="net-meta">${escapeHtml(about)}</p></div>`;
+    if (!n.read.length && !n.changed.length) return `${head}${way.html}${showAll(way.hidden + work.hidden)}${work.html}`;
+    return `${head}${way.html}${work.html}
+      <h3 class="net-column-title net-files-title">All its files</h3>
+      <div class="net-stage net-focus" data-stage="focus">
         <svg class="net-links" aria-hidden="true"></svg>
         ${column('Looked at', read.rows.map((l) => fileRow(l.file, linkNote(l), l.likely ? 'is-likely' : '')), 0, 'No file it only looked at is recorded.')}
-        <div class="net-column net-center"><div class="net-cell"><p class="net-cell-text">${escapeHtml(net.prompts[i].text)}</p><p class="net-meta">${escapeHtml([day(net.prompts[i].time), net.prompts[i].project].filter(Boolean).join(' · '))}</p></div></div>
+        <div class="net-column net-center"><div class="net-cell"><p class="net-cell-name">This prompt</p></div></div>
         ${column('Changed', changed.rows.map((l) => fileRow(l.file, linkNote(l), 'is-changed')), 0, 'It changed no file.')}
       </div>
-      ${showAll(read.more + changed.more)}${legendHtml(false)}
+      ${showAll(read.more + changed.more + way.hidden + work.hidden)}${legendHtml(false)}
       ${stepList('It built on', n.before, 'from')}${stepList('Later prompts that came back to its files', n.after, 'to')}`;
   }
 
@@ -158,11 +266,32 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize }) {
       ${showAll(read.more + changed.more)}${legendHtml(false)}`;
   }
 
+  /** From a part of the path that changed a file again, back to the part that changed it before. */
+  function drawPath() {
+    const box = root.querySelector('.net-path');
+    if (!box || box.offsetParent === null) return;
+    const svg = box.querySelector('.net-links');
+    const at = box.getBoundingClientRect();
+    svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
+    svg.replaceChildren();
+    const dot = new Map([...box.querySelectorAll('[data-part]')].map((el) => [Number(el.dataset.part), el.querySelector('.net-dot').getBoundingClientRect()]));
+    for (const { from, to } of pathReturns(net.prompts[focus.index].path.parts).back) {
+      const [a, b] = [dot.get(to), dot.get(from)];
+      if (!a || !b) continue;
+      const [y1, y2] = [a, b].map((r) => r.top + r.height / 2 - at.top);
+      const p = document.createElementNS(SVG_NS, 'path');
+      p.setAttribute('d', arc(a.left - at.left - 3, y1, y2, Math.min(40, 14 + Math.abs(y1 - y2) / 12)));
+      p.setAttribute('class', 'net-link is-back');
+      svg.append(p);
+    }
+  }
+
   /** The curves, from where the rows are now. */
   function drawLinks() {
+    if (focus?.kind === 'prompt') drawPath();
     const stage = root.querySelector('.net-stage');
     if (!stage || stage.offsetParent === null) return;
-    const svg = stage.querySelector('.net-links');
+    const svg = stage.querySelector(':scope > .net-links');
     const box = stage.getBoundingClientRect();
     svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
     svg.replaceChildren();
