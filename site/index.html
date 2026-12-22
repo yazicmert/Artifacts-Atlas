@@ -245,6 +245,8 @@
           <p>The skills a session used and where they came from, the installed skills no session of the period used, the languages it wrote, and the Markdown files it read or wrote.</p></div>
         <div><h3>Where it got stuck</h3>
           <p>Failed tool calls, stops, the words you added after a first try, and the tokens it took.</p></div>
+        <div><h3>Prompts and their files</h3>
+          <p>In the Network tab: which files each prompt looked at and changed, and which later prompt came back to them.</p></div>
       </div>
       <p class="note">For Claude Code, Codex, Cursor, Gemini CLI and the other apps whose session records it recognises. For conversations an app keeps encoded, it shows when they were and what files they left. Prompts are read in memory when you open Wrapped and shown only in the window; none of their text is stored. Claude Code deletes session records after 30 days unless you change <code>cleanupPeriodDays</code>; for older sessions Wrapped shows what its prompt history (<code>history.jsonl</code>) still holds, the prompts you typed and when, without tool calls, files or tokens.</p>
     </div>

@@ -43,7 +43,8 @@ import { buildCleanupHistory, groupLeftOut } from './graph/cleanup-history.js';
 import { explainDecision } from './graph/decision-factors.js';
 import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
-import { buildWrapped, writeHistory } from './insights/prompt-flow.js';
+import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
+import { buildPromptNetwork } from './insights/prompt-network.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { workResults } from './insights/work-results.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
@@ -65,6 +66,22 @@ export const DEFAULT_MAX_FILES = Infinity;
 
 /** Upper bound on files named by session tool calls that are read inside project folders. */
 export const MAX_RECORDED_FILES = 50000;
+
+/** The projects of these sessions, the one worked in last first: names and counts. */
+function projectsByLastSession(sessions, workspaces) {
+  const found = new Map();
+  for (const s of sessions) {
+    const ws = workspaces.get(s.workspaceId);
+    if (!ws) continue;
+    const last = Date.parse(s.endedAt || s.startedAt || '') || 0;
+    const p = found.get(ws.id) || found.set(ws.id, { id: ws.id, name: ws.name, sessions: 0, last: 0 }).get(ws.id);
+    p.sessions += 1;
+    p.last = Math.max(p.last, last);
+  }
+  return [...found.values()].sort((a, b) => b.last - a.last);
+}
+
+const withoutProject = (shown, name) => (name && shown.startsWith(`${name}/`) ? shown.slice(name.length + 1) : shown);
 
 /** Titles the adapters make up from a session ID when the record names none. */
 const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|Cursor Agent|Session) \S+$/;
@@ -1181,7 +1198,7 @@ export class ArtifactAtlasService {
    * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project, and
    * `extensionKey` those of one AI extension of a scanned editor (VS Code).
    */
-  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, extensionKey = null, signal = null } = {}) {
+  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, extensionKey = null, signal = null, network = false } = {}) {
     const roots = this.activeState.authorizedRoots || [];
     const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
     const scanned = (this.activeState.sessions || []).filter((s) => s.sourcePath && this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots));
@@ -1227,6 +1244,10 @@ export class ArtifactAtlasService {
     const extensions = extensionsWithSessions(all);
     const extension = extensionKey ? extensions.find((e) => e.key === extensionKey) || null : null;
     const readable = extensionKey ? all.filter((s) => extensionOfSession(s)?.key === extensionKey) : all;
+    // The network opens on the project worked in last: another project's prompts say nothing
+    // about its files
+    const networkProjects = network ? projectsByLastSession(readable, workspaces) : [];
+    if (network && projectKey === 'latest') projectKey = networkProjects[0]?.id || null;
     const sessions = readable.filter((s) => {
       if (projectKey) return s.workspaceId === projectKey;
       if (!projectPath) return true;
@@ -1253,6 +1274,7 @@ export class ArtifactAtlasService {
       return { dbPath, transcriptPath, cwd: ws ? ws.canonicalPath : null };
     };
     const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES });
+    const missingFolders = [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p));
     const wrapped = await buildWrapped(
       sessions.map((s) => ({
         ...s,
@@ -1270,8 +1292,9 @@ export class ArtifactAtlasService {
         // Every session's recorded writes and hours, so a file another session wrote later, or
         // changed while no session ran, is told apart (dates and paths only)
         // Project folders that are no longer where the sessions ran
-        missingFolders: [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p)),
-        history
+        missingFolders,
+        history,
+        withLinks: network
       }
     );
     // Projects: the sessions' folders, with their totals. AI extensions: the same, by extension
@@ -1357,6 +1380,19 @@ export class ArtifactAtlasService {
       return path.basename(p);
     };
     for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
+    if (network) {
+      wrapped.network = {
+        ...buildPromptNetwork(wrapped.sessions, {
+          from,
+          to,
+          // In one project the names start inside it
+          nameOf: (p) => (projectKey ? withoutProject(shownName(p), workspaces.get(projectKey)?.name) : shownName(p)),
+          statusOf: (p) => fileStatus(p, null, this.platformServices, { missingFolders })
+        }),
+        projects: networkProjects,
+        projectId: projectKey
+      };
+    }
     // A project's own skills: only in project folders this scan walked (the project-folders
     // permission), in the folder the app reads them from
     const projectList = [...(this.activeState.workspaces || []), ...recordProjects.values()].map((w) => ({ name: w.name, path: w.canonicalPath }));
@@ -1376,6 +1412,14 @@ export class ArtifactAtlasService {
       projects: projectList
     });
     return wrapped;
+  }
+
+  /**
+   * The network of prompts and files for the active scan (prompt-network.js): read like
+   * Wrapped, from the same records and under the same rules, and kept nowhere.
+   */
+  async promptNetwork(options = {}) {
+    return (await this.wrappedView({ ...options, network: true })).network;
   }
 
   /** The shipped definitions and the user's own, read now; files that did not validate, with why. */

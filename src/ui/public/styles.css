@@ -2197,7 +2197,8 @@ button.crumb:hover {
 /* ---------- Insights ---------- */
 
 #panel-insights,
-#panel-wrapped {
+#panel-wrapped,
+#panel-network {
   padding: 24px 24px 96px;
 }
 .insights-wrap {
@@ -3126,4 +3127,145 @@ button.viz-ranked-row {
 .wrapped-elsewhere {
   align-items: center;
   padding: 4px 0;
+}
+
+/* ---------- Network: prompts, their files and the prompts that came back ---------- */
+.net-wrap { max-width: 1040px; }
+.net-summary {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.net-stage {
+  position: relative;
+  display: grid;
+  align-items: start;
+}
+.net-overview {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  column-gap: clamp(72px, 14vw, 170px);
+  padding-left: 40px;
+}
+.net-focus {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: start;
+  column-gap: clamp(40px, 7vw, 90px);
+}
+.net-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.net-link {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  opacity: 0.4;
+  transition: opacity 0.15s ease;
+}
+.net-link.is-likely { stroke-dasharray: 2 4; }
+.net-link.is-changed,
+.net-link.is-back {
+  stroke: var(--series-1);
+  stroke-width: 1.5;
+  opacity: 0.45;
+}
+.net-link.is-back { stroke-dasharray: 1 4; stroke-linecap: round; stroke-width: 2; }
+.net-focus .net-link { opacity: 0.75; }
+.is-lit .net-link { opacity: 0.07; }
+.is-lit .net-link.is-on { opacity: 1; }
+.net-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.net-column-title {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.net-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+.net-file { border-radius: 14px; padding: 4px 12px; }
+.net-row:hover,
+.net-row.is-on { border-color: var(--ink-3); }
+.net-row:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 1px;
+}
+.is-lit .net-row:not(.is-on) { opacity: 0.35; }
+.net-text,
+.net-name,
+.net-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.net-text { font-size: 12.5px; }
+.net-name { font-size: 12px; font-weight: 500; }
+.net-meta { font-size: 11px; color: var(--ink-2); }
+.net-more { margin: 4px 0 0; font-size: 11.5px; color: var(--ink-2); }
+.net-center { align-self: center; }
+.net-cell {
+  padding: 16px 18px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 22px;
+  background: var(--surface-raised);
+  text-align: center;
+}
+.net-cell-text { margin: 0 0 6px; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.net-cell-name { margin: 0 0 4px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.net-cell .net-meta { margin: 0; white-space: normal; }
+.net-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 16px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.net-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.net-key { width: 22px; border-top: 1px solid var(--ink-3); }
+.net-key-likely { border-top-style: dashed; }
+.net-key-changed { border-top: 2px solid var(--series-1); }
+.net-key-back { border-top: 2px dotted var(--series-1); }
+.net-pager { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.net-crumb { margin-bottom: 14px; }
+.net-crumb .chip-btn,
+.net-all { margin-left: -8px; }
+.net-all { margin-top: 10px; }
+.net-hubs,
+.net-steps { margin-top: 26px; }
+.net-steps { display: flex; flex-direction: column; gap: 4px; }
+.net-hubs .insight-quiet { margin-bottom: 8px; }
+.net-hub { font: inherit; font-size: 12px; color: var(--ink); cursor: pointer; }
+.net-hub:hover { border-color: var(--ink-3); }
+@container (max-width: 640px) {
+  .net-overview { column-gap: 48px; padding-left: 24px; }
+  .net-focus { grid-template-columns: minmax(0, 1fr); row-gap: 14px; }
+}
+#network-body { container-type: inline-size; }
+@media (prefers-reduced-motion: reduce) {
+  .net-link,
+  .net-row { transition: none; }
 }

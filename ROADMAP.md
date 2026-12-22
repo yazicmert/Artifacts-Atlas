@@ -53,7 +53,8 @@
 - [x] Sixteen more, written from the tools' published packages or published readers of their files: Zed, Warp, Kiro (command line and editor), Factory Droid, Amp, Auggie, Kimi, Mistral Vibe, Pi, OpenClaw, Grok, OpenHands, CodeBuddy, Hermes Agent, Ollama's own window, and GPT4All (never opened); iFlow and Qoder by the shape of their records. Their folders are explained and labelled, with Crush, Junie, Letta, Amazon Q, AnythingLLM and Cherry Studio. Not yet compared with real files.
 - [x] VS Code, VS Code Insiders and VSCodium split by AI extension: on the map and in Insights, with earlier versions the editor replaced and data of extensions no longer installed. Not yet checked against a real VS Code folder.
 - [x] Wrapped's results: how the work was asked and done against what became of it, from traces only, with only the differences that hold up.
-- [ ] Results that also see files changed by commands (today only recorded writes count).
+- [x] The Network view: which files each prompt looked at and changed, with the files commands changed as Claude Code lists them, and the later prompts that came back.
+- [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.

@@ -486,6 +486,7 @@ export function createAtlasServer(options = {}) {
   }
 
   let wrappedAbort = null;
+  let networkAbort = null;
   const activeService = () => {
     const mode = currentMode();
     if (!services.has(mode)) {
@@ -1888,6 +1889,31 @@ export function createAtlasServer(options = {}) {
           throw err;
         } finally {
           if (wrappedAbort === abort) wrappedAbort = null;
+        }
+      }
+
+      // The network of prompts and files, under Wrapped's rules: read now, for this window only
+      if (url.pathname === '/api/prompt-network' && req.method === 'GET') {
+        const service = activeService();
+        if (!service.activeState?.scan) return sendJson(res, 409, { ok: false, error: 'NO_SCAN' });
+        const days = Number(url.searchParams.get('days'));
+        const asked = url.searchParams.get('project');
+        const known = asked && ((service.activeState.workspaces || []).some((w) => w.id === asked) || HISTORY_PROJECT_KEY.test(asked));
+        if (asked && asked !== 'all' && !known) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_PROJECT' });
+        if (networkAbort) networkAbort.abort();
+        const abort = (networkAbort = new AbortController());
+        try {
+          const network = await service.promptNetwork({
+            from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
+            projectKey: asked === 'all' ? null : asked || 'latest',
+            signal: abort.signal
+          });
+          return sendJson(res, 200, { ok: true, network: { ...network, days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, dayChoices: WRAPPED_DAY_CHOICES } });
+        } catch (err) {
+          if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
+          throw err;
+        } finally {
+          if (networkAbort === abort) networkAbort = null;
         }
       }
 

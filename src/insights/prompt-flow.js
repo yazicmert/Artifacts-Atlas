@@ -11,7 +11,9 @@
  *     Markdown files. They go to the local window with the response and nowhere else: never
  *     into SQLite, the scan state, a log or a file.
  * The command text of shell calls is never kept; only the fact that a call ran and the paths of
- * the Markdown files it clearly reads (shellMarkdownReads, inferred). The text a
+ * the files it clearly reads (inferred): Markdown (shellMarkdownReads), and for the network of
+ * prompts and files (`withLinks`) any file in Claude Code's records (shellFileReads), where the
+ * app's own list of the files a command changed is read too, paths and line counts only. The text a
  * write or edit call carries is only counted (lines, Markdown elements), and only the headings
  * of Markdown files are taken from it, for display (written-content.js).
  *
@@ -22,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -354,7 +356,7 @@ function subagentFiles(transcriptPath) {
  * app), from the list the app re-adds after a compaction; it is not counted as a use.
  * Subagent transcripts add their events and writes, never prompts, tool counts or tokens.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -411,6 +413,64 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     for (const p of shellMarkdownReads(shell.script, base, { homeDir })) addReadPath(p, 'shell', time, subagent);
   };
 
+  // The files each prompt looked at and changed, for the network (prompt-network.js), only when
+  // asked for: paths, line counts and times. `at` is the prompt the record at hand belongs to:
+  // the app writes its id on what a prompt led to, also on a subagent's records; without one
+  // it is the prompt before it
+  const linked = [];
+  const failedCalls = new Set();
+  const turnOfPrompt = new Map();
+  const callTurn = new Map();
+  let at = null;
+  let subagentTurn = null;
+  let inSubagentFile = false;
+  const turnBefore = (time) => {
+    if (time === null) return null;
+    let found = null;
+    for (const t of turns) if (t.time !== null && t.time <= time) found = t;
+    return found;
+  };
+  const placeRecord = (record, time, subagent) => {
+    const id = typeof record.promptId === 'string' ? record.promptId : null;
+    if (!subagent) {
+      at = current;
+      if (id && at && !pendingCommand && !turnOfPrompt.has(id)) turnOfPrompt.set(id, at);
+      return;
+    }
+    if (id && turnOfPrompt.has(id)) subagentTurn = turnOfPrompt.get(id);
+    at = record.isSidechain && !inSubagentFile ? current : subagentTurn || turnBefore(time);
+  };
+  const addLink = (p, kind, how, id, time, subagent, lines = null, turn = at) => {
+    if (turn && p) linked.push({ turn, path: p, kind, how, id: id || null, time, subagent, lines });
+  };
+  /** The files a finished command changed, as the app lists them: paths and line counts only. */
+  const addChangedFiles = (result, id, time, subagent) => {
+    const diff = result && typeof result === 'object' ? result.bashEditDiff : null;
+    if (!diff || !Array.isArray(diff.changedFiles)) return;
+    diff.changedFiles.forEach((p, i) => {
+      if (typeof p !== 'string' || !p) return;
+      const n = Array.isArray(diff.changedLines) ? diff.changedLines[i] : null;
+      const lines = n && Number.isFinite(n.added) && Number.isFinite(n.removed) ? n.added + n.removed : null;
+      addLink(resolveTarget(local(p), cwd), 'changed', 'command', null, time, subagent, lines, callTurn.get(id) || at);
+    });
+  };
+  const linkTool = (kind, name, tool, input, id, time, subagent, shell) => {
+    if (id) callTurn.set(id, at);
+    if (kind === 'write' || kind === 'edit') {
+      const lines = new Map(writtenContentOf(name, input, tool.targets).map((w) => [w.path, w.lines]));
+      for (const t of tool.targets) addLink(t, 'changed', 'tool', id, time, subagent, lines.get(t) ?? null);
+    } else if (kind === 'read') {
+      for (const t of tool.targets) addLink(t, 'read', 'tool', id, time, subagent);
+    } else if (kind === 'shell' && !fromLinux) {
+      const sh = shell || (input && typeof input.command === 'string' ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null } : null);
+      if (!sh || typeof sh.script !== 'string') return;
+      const base = typeof sh.workdir === 'string' && path.isAbsolute(sh.workdir) ? sh.workdir : sh.workdir && cwd ? path.resolve(cwd, sh.workdir) : cwd;
+      // Any file a command reads in Claude Code's own records; Markdown only in other apps'
+      const reads = shell || !keepsParts ? shellMarkdownReads : shellFileReads;
+      for (const p of reads(sh.script, base, { homeDir })) addLink(p, 'read', 'command', id, time, subagent);
+    }
+  };
+
   const addTool = (name, input, id, time, subagent, shell = null) => {
     const kind = toolKind(name);
     const tool = { kind, targets: kind === 'shell' ? [] : targetsOf(input, cwd, local), isError: false, time };
@@ -427,6 +487,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       addSkill(skill, 'tool', time, subagent);
       tool.helper = 'skill';
     }
+    if (withLinks) linkTool(kind, name, tool, input, id, time, subagent, shell);
     if (subagent) return;
     toolCalls += 1;
     if (id) toolById.set(id, tool);
@@ -471,6 +532,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     pendingCommand = null;
     current = { text: `/${c.name}${c.args ? ` ${c.args}` : ''}`, time: c.time, tools: [], interrupted: false };
     turns.push(current);
+    if (c.promptId) turnOfPrompt.set(c.promptId, current);
     addSkill(c.name, 'typed', c.time, false);
   };
 
@@ -510,7 +572,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       }
       const command = typedCommandOf(record);
       if (command) {
-        pendingCommand = { ...command, time };
+        pendingCommand = { ...command, time, promptId: typeof record.promptId === 'string' ? record.promptId : null };
         if (listedSkills.has(command.name)) confirmCommand();
       }
 
@@ -535,11 +597,17 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       }
     }
 
+    if (withLinks) placeRecord(record, time, subagent);
+
     // Claude Code: tool calls and token use on assistant records, results on user records
     if (message && Array.isArray(message.content)) {
       for (const block of message.content) {
         if (!block || typeof block !== 'object') continue;
         if (block.type === 'tool_use') addTool(block.name, block.input, block.id, time, subagent);
+        if (withLinks && block.type === 'tool_result' && block.tool_use_id) {
+          if (block.is_error === true) failedCalls.add(block.tool_use_id);
+          addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
+        }
         if (!subagent && block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
           const tool = toolById.get(block.tool_use_id);
           if (tool) tool.isError = true;
@@ -649,8 +717,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   pendingCommand = null;
   if (subagents && !records) {
     const mainCwd = cwd;
+    inSubagentFile = true;
     for (const file of subagentFiles(transcriptPath)) {
       cwd = mainCwd;
+      subagentTurn = null;
       readFile(file, true);
     }
   }
@@ -661,8 +731,14 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     const gap = times[i] - times[i - 1];
     if (gap > 0 && gap <= ACTIVE_GAP_MS) activeMs += gap;
   }
+  const indexOfTurn = withLinks ? new Map(turns.map((t, i) => [t, i])) : null;
   return {
     turns,
+    // What a call that failed named was not read or written; a change a failed command still
+    // made is in the app's own list
+    links: linked
+      .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
+      .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
     toolCalls,
     writes,
     events,
@@ -878,8 +954,8 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks });
   const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i));
   const changes = changesOf(read.turns);
   // Each file once for the session: what became of it after the session's last write
@@ -929,7 +1005,10 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     display: { headings: written.headings },
     steps,
     // One row per change, for the results (work-results.js)
-    changes
+    changes,
+    // For the network of prompts and files (prompt-network.js), only when asked for; the text
+    // is for display only and numbersOnly() leaves it out
+    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text })), links: read.links } : {})
   };
 }
 
@@ -1038,7 +1117,7 @@ function withSessionDates(flow, session) {
   if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
 }
 
-export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [] } = {}) {
+export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false } = {}) {
   const flows = [];
   // Cursor's chats share one database: opened read-only once, closed at the end
   const cursorStores = new Map();
@@ -1051,7 +1130,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, ...(fileOutcome ? { fileOutcome } : {}) };
+      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript
