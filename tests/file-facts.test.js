@@ -157,6 +157,7 @@ test('FF8. That an app deletes a file by itself is told with its age and without
   assert.doesNotMatch(sweepText('claude-debug', 3), /still here/);
   assert.match(sweepText('claude-transcript', 3), /desktop app/);
   assert.match(sweepText('gemini-chats'), /Gemini CLI deletes these by itself after 30 days, when you use it in that project/);
+  assert.match(sweepText('codex-worktree', 99), /15 newest/);
   assert.equal(sweepText('claude-agent-memory', 99), null);
   assert.equal(sweepText(null, 99), null);
 });

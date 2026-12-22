@@ -31,6 +31,7 @@ export function sweepText(id, ageDays = null) {
   const sweep = rule?.sweep;
   if (!sweep) return null;
   const one = ageDays !== null;
+  if (sweep.text) return sweep.text;
   const text = sweep.days === null
     ? `${sweep.by} deletes ${one ? 'this' : 'these'} by itself the next time it cleans up.`
     : `${sweep.by} deletes ${one ? 'this' : 'these'} by itself after ${sweep.days} days${sweep.where ? `, ${sweep.where}` : ''}, unless you set another time.`;
@@ -55,7 +56,7 @@ export function fileFacts(artifact, { belongs, trends, keyOf, now = Date.now() }
   const facts = [];
   const session = belongs.session(artifact);
   if (session?.state === 'gone') facts.push('The session it belongs to has no record on this disk any more.');
-  else if (session && artifact.knownPlace?.sessionId && id !== 'claude-transcript') facts.push('The session it belongs to still has its record on this disk.');
+  else if (session && artifact.knownPlace?.sessionId && !placeById(id)?.record) facts.push('The session it belongs to still has its record on this disk.');
   const project = belongs.project(artifact);
   if (project?.state === 'gone') facts.push(`The project it was made for, “${project.name}”, is not where it was. It may have been moved, renamed or deleted.`);
   const changed = Date.parse(artifact.modifiedAt || '');

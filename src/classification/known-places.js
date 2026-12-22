@@ -11,7 +11,8 @@
  *   known        seen in the app's folders or described publicly, not documented by the app
  *
  * `session: true` marks a rule whose first group is the ID of the session the file belongs to;
- * `sweep` names the app that deletes the file by itself, after `sweep.days` unless set otherwise.
+ * `sweep` names the app that deletes the file by itself, after `sweep.days` unless set otherwise
+ * (or says it in `sweep.text`); `record: true` marks the record of the session itself.
  *
  * Every rule is asked with the '/'-separated lower-case path below the home folder (or below the
  * app's own data folder where a system keeps those elsewhere), so names above it never count.
@@ -21,6 +22,8 @@ const CLAUDE_SETUP = "Claude Code's documentation (Advanced setup)";
 // `days: null`: removed without waiting. "By default": the user can set another time, and the
 // setting is not read
 const CLAUDE_SWEEP = { by: 'Claude Code', days: 30 };
+const CODEX_DOCS = "Codex's documentation (learn.chatgpt.com)";
+const ANTIGRAVITY_DOCS = "Antigravity's documentation and changelog";
 const GEMINI_DOCS = "Gemini CLI's documentation (in its published package)";
 // It looks only at the project it runs in
 const GEMINI_SWEEP = { by: 'Gemini CLI', days: 30, where: 'when you use it in that project' };
@@ -43,7 +46,7 @@ const program = (app, more = '') => ({
 
 /** Rules by the folder they are below. The first that matches counts. */
 const claude = [
-  { id: 'claude-transcript', rx: `^projects/[^/]+/${ID}(?:\\.jsonl$|/subagents/)`, session: true, sweep: true, sweepNote: 'It keeps those of sessions held in the Claude desktop app.', what: 'The record of a session: the conversation and what was done in it.', lose: 'You can no longer go back to that session, and its files lose their link to it.' },
+  { id: 'claude-transcript', rx: `^projects/[^/]+/${ID}(?:\\.jsonl$|/subagents/)`, session: true, record: true, sweep: true, sweepNote: 'It keeps those of sessions held in the Claude desktop app.', what: 'The record of a session: the conversation and what was done in it.', lose: 'You can no longer go back to that session, and its files lose their link to it.' },
   { id: 'claude-transcript-aside', rx: `^projects/[^/]+/${ID}(?:\\.orphaned-[^/]*\\.jsonl|\\.jsonl\\.superseded-[^/]*)$`, session: true, sweep: true, type: 'SESSION_HISTORY', raise: 'HIGH', what: 'An earlier transcript of a session that Claude Code set aside instead of deleting it. It is not in the list of sessions.', lose: 'You lose that earlier version of the conversation.' },
   { id: 'claude-connector-downloads', rx: '^projects/[^/]+/connector-downloads/', type: 'USER_CONTENT', raise: 'HIGH', what: 'Files Claude saved from a connected app.', lose: 'You lose these copies of the files.' },
   { id: 'claude-tool-results', rx: `^projects/[^/]+/${ID}/tool-results/`, session: true, sweep: true, what: 'Large results of tool calls in a session, kept apart from its transcript, and long messages you sent.', lose: 'You lose the full text of those results if you go back to the session.' },
@@ -76,12 +79,21 @@ const claude = [
 ].map((r) => ({ basis: 'documented', source: r.basis === 'known' ? null : CLAUDE_DOCS, ...r, sweep: r.sweep ? { ...CLAUDE_SWEEP, ...(r.sweep === 'soon' ? { days: null } : {}) } : null }));
 
 const codex = [
-  { id: 'codex-worktree', rx: '^worktrees/', ...WORKING_COPY },
+  {
+    id: 'codex-worktree', rx: '^worktrees/', ...WORKING_COPY, basis: 'documented', source: CODEX_DOCS,
+    sweep: { by: 'Codex', text: 'The ChatGPT desktop app keeps the 15 newest worktrees Codex made, unless you set another number, and saves a snapshot before it deletes one.' }
+  },
+  { id: 'codex-transcript', rx: `^(?:sessions|archived_sessions)/(?:.*/)?rollout-[^/]*${ID}\\.jsonl(?:\\.zst)?$`, basis: 'documented', source: CODEX_DOCS, session: true, record: true, what: 'The record of a session: the conversation and what was done in it.', lose: 'You can no longer go back to that session, and its files lose their link to it.' },
+  { id: 'codex-history', rx: '^history\\.jsonl$', basis: 'documented', source: CODEX_DOCS, what: 'The history Codex keeps of what you typed.', lose: 'You lose that history; it is not made again.' },
+  { id: 'codex-memories', rx: '^memories(?:_v2)?/', basis: 'documented', source: CODEX_DOCS, type: 'USER_CONTENT', raise: 'HIGH', what: 'What Codex remembers from earlier chats.', lose: 'You lose that memory.' },
+  { id: 'codex-hooks', rx: '^hooks/', basis: 'documented', source: CODEX_DOCS, type: 'USER_CONTENT', raise: 'HIGH', what: 'Scripts or files for Codex\'s hooks, usually written by you.', lose: 'A hook in your settings may need it.' },
+  { id: 'codex-sandbox-secrets', rx: '^\\.sandbox-secrets/', basis: 'documented', source: CODEX_DOCS, type: 'USER_CONTENT', raise: 'PROTECTED', what: 'Secrets of the sandbox Codex runs commands in on Windows.', lose: 'The sandbox may stop working until it is set up again.' },
+  { id: 'codex-log', rx: '^log/', basis: 'documented', source: CODEX_DOCS, what: 'Codex\'s own log files.', lose: 'You lose those logs.' },
   { id: 'codex-automations', rx: '^automations/', type: 'USER_CONTENT', raise: 'PROTECTED', what: 'Automations you set up in Codex.', lose: 'You lose what you set up; it is not made again.' },
-  { id: 'codex-themes', rx: '^themes/', type: 'USER_CONTENT', raise: 'PROTECTED', what: 'A color theme you added to Codex.', lose: 'You lose the theme.' },
+  { id: 'codex-themes', rx: '^themes/', basis: 'documented', source: CODEX_DOCS, type: 'USER_CONTENT', raise: 'PROTECTED', what: 'A color theme you added to Codex.', lose: 'You lose the theme.' },
   { id: 'codex-attachments', rx: '^attachments/', what: 'Pictures and text you attached to a chat.', lose: 'You lose the attachments when you look back at the chat. One may be the only copy.' },
   { id: 'codex-shell-snapshots', rx: `^shell_snapshots/${ID}`, session: true, what: 'Your shell\'s aliases and functions, kept for the commands Codex runs in a session.', lose: 'Codex makes a new one for a new session.' },
-  { id: 'codex-program', rx: '^packages/standalone/', ...program('Codex') },
+  { id: 'codex-program', rx: '^packages/standalone/', basis: 'documented', source: CODEX_DOCS, ...program('Codex') },
   { id: 'codex-curated-skills', rx: '^vendor_imports/skills/', what: 'The list of skills Codex offers to install, fetched from the internet.', lose: 'You lose the list, until Codex fetches it again.' },
   { id: 'codex-logs-db', rx: '^(?:sqlite/)?logs(?:_\\d+)?\\.(?:db|sqlite)(?:-wal|-shm)?$', what: 'A database Codex writes its own log to.', lose: 'You lose that log.' },
   { id: 'codex-temp', rx: '^(?:\\.tmp|tmp)/', what: 'Codex\'s own temporary folder.', lose: 'A running session may still use it.' }
@@ -100,12 +112,19 @@ const cursor = [
 const gemini = [
   { id: 'antigravity-scratch', rx: '^antigravity(?:-ide|-cli|-backup)?/(?:scratch|playground)/', type: 'USER_CONTENT', raise: 'HIGH', what: 'Work Antigravity did in a conversation without a project. This may be its only copy.', lose: 'You lose that work; the app does not make it again.' },
   // The caches in it are made again; the rest is the profile
-  { id: 'antigravity-browser-profile', rx: '^antigravity-browser-profile/(?!(?:.*/)?(?:cache|code cache|gpucache|shadercache|grshadercache|dawn[a-z]*cache)/)', type: 'USER_CONTENT', raise: 'HIGH', basis: 'documented', source: "Antigravity's documentation (Separate Chrome profile)", what: 'The profile of the browser Antigravity\'s agent uses, with its sign-ins.', lose: 'The agent may be signed out of the sites you signed in to.' },
-  { id: 'antigravity-browser-cache', rx: '^antigravity-browser-profile/', what: 'A cache of the browser Antigravity\'s agent uses.', lose: 'Nothing lasting: the browser fills it again.' },
+  { id: 'antigravity-browser-profile', rx: '^antigravity-browser-profile/(?!(?:.*/)?(?:cache|code cache|gpucache|shadercache|grshadercache|dawn[a-z]*cache)/)', type: 'USER_CONTENT', raise: 'HIGH', what: 'The profile, with its sign-ins, of the browser Antigravity\'s agent used in earlier versions.', lose: 'The agent may be signed out of the sites you signed in to.' },
+  { id: 'antigravity-browser-cache', rx: '^antigravity-browser-profile/', what: 'A cache of the browser Antigravity\'s agent used in earlier versions.', lose: 'Nothing lasting: a browser fills its cache again.' },
   { id: 'antigravity-recordings', rx: `^antigravity(?:-ide|-cli|-backup)?/browser_recordings/${ID}/`, session: true, what: 'Pictures of what Antigravity\'s agent did in its browser. They can add up to a lot of space.', lose: 'You can no longer watch that recording.' },
-  { id: 'antigravity-knowledge', rx: '^antigravity(?:-ide|-cli|-backup)?/knowledge/', type: 'USER_CONTENT', raise: 'HIGH', what: 'What Antigravity\'s agent learned and keeps for later conversations.', lose: 'You lose that knowledge.' },
+  { id: 'antigravity-knowledge', rx: '^antigravity(?:-ide|-cli|-backup)?/knowledge/', basis: 'documented', source: ANTIGRAVITY_DOCS, type: 'USER_CONTENT', raise: 'HIGH', what: 'What Antigravity\'s agent learned and keeps for later conversations.', lose: 'You lose that knowledge.' },
   { id: 'antigravity-skills', rx: '^antigravity(?:-ide|-cli|-backup)?/(?:skills|global_workflows)/', type: 'USER_CONTENT', raise: 'PROTECTED', what: 'Skills and workflows you added to Antigravity.', lose: 'You lose what you set up; it is not made again.' },
-  { id: 'antigravity-settings', rx: '^antigravity(?:-ide|-cli|-backup)?/(?:mcp_config\\.json|user_settings\\.pb|installation_id|settings\\.json)$', type: 'USER_CONTENT', raise: 'PROTECTED', what: 'Antigravity\'s settings. The list of MCP servers can hold keys.', lose: 'You lose what you set up in Antigravity.' },
+  { id: 'antigravity-settings', rx: '^antigravity(?:-ide|-cli|-backup)?/(?:mcp_config\\.json|user_settings\\.pb|installation_id|settings\\.json|keybindings\\.json)$', type: 'USER_CONTENT', raise: 'PROTECTED', what: 'Antigravity\'s settings. The list of MCP servers can hold keys.', lose: 'You lose what you set up in Antigravity.' },
+  { id: 'antigravity-worktree', rx: '^antigravity(?:-ide|-cli|-backup)?/brain/[^/]+/\\.system_generated/worktrees/', ...WORKING_COPY, basis: 'documented', source: ANTIGRAVITY_DOCS },
+  { id: 'antigravity-chat-scratch', rx: `^antigravity(?:-ide|-cli|-backup)?/brain/${ID}/scratch/`, basis: 'documented', source: ANTIGRAVITY_DOCS, session: true, what: 'Temporary files the agent made in a conversation: helper scripts, notes, a repository it cloned. They are deleted with the conversation.', lose: 'You lose those files. A forked conversation may still use them.' },
+  { id: 'antigravity-artifacts', rx: `^antigravity(?:-ide|-cli|-backup)?/brain/${ID}/`, basis: 'documented', source: ANTIGRAVITY_DOCS, session: true, what: 'What belongs to one conversation: its plans, walkthroughs, pictures and log.', lose: 'You lose it when you look back at the conversation. One may be the only copy.' },
+  { id: 'antigravity-conversation', rx: `^antigravity(?:-ide|-cli|-backup)?/conversations/${ID}`, basis: 'documented', source: ANTIGRAVITY_DOCS, session: true, record: true, what: 'A saved conversation. Antigravity keeps them all until you delete them; earlier versions kept the newest 500.', lose: 'You lose that conversation. To delete old ones together with their files, use Antigravity itself.' },
+  { id: 'antigravity-changelog', rx: '^antigravity-cli/cache/changelog\\.md$', basis: 'documented', source: ANTIGRAVITY_DOCS, what: 'A copy of Antigravity\'s list of changes.', lose: 'Nothing. It is fetched again.' },
+  { id: 'antigravity-plugins', rx: '^config/plugins/', basis: 'documented', source: ANTIGRAVITY_DOCS, type: 'USER_CONTENT', raise: 'HIGH', what: 'A plug-in you installed in Antigravity.', lose: 'You would have to install it again.' },
+  { id: 'antigravity-config', rx: '^config/', basis: 'documented', source: ANTIGRAVITY_DOCS, type: 'USER_CONTENT', raise: 'PROTECTED', what: 'What you set up in Antigravity for all your projects: rules, skills, agents, hooks and MCP servers.', lose: 'You lose what you set up; it is not made again.' },
   { id: 'gemini-shell-history', rx: '^tmp/[^/]+/shell_history$', basis: 'documented', source: GEMINI_DOCS, type: 'USER_CONTENT', raise: 'HIGH', what: 'The shell commands you typed in Gemini CLI for one project.', lose: 'You lose that history; it is not made again.' },
   { id: 'gemini-tool-outputs', rx: '^tmp/[^/]+/tool-outputs/', basis: 'documented', source: GEMINI_DOCS, sweep: GEMINI_SWEEP, what: 'Large results of tool calls Gemini CLI made.', lose: 'You lose the full text of those results if you go back to the chat.' },
   { id: 'gemini-chats', rx: '^tmp/[^/]+/chats/', basis: 'documented', source: GEMINI_DOCS, sweep: GEMINI_SWEEP, what: 'The record of a chat in Gemini CLI.', lose: 'You can no longer go back to that chat.' },
@@ -197,7 +216,7 @@ const ANYWHERE = [
   { id: 'crash-reports', rx: '/crashpad/', what: 'Crash reports of the app.', lose: 'You lose those reports.' }
 ];
 
-const ready = (rules) => rules.map((r) => Object.freeze({ basis: 'known', source: null, sweep: null, sweepNote: null, type: null, raise: null, ...r, rx: new RegExp(r.rx) }));
+const ready = (rules) => rules.map((r) => Object.freeze({ basis: 'known', source: null, sweep: null, sweepNote: null, record: false, type: null, raise: null, ...r, rx: new RegExp(r.rx) }));
 const HOME = HOME_PLACES.map((g) => ({ root: g.root, rules: ready(g.rules) }));
 const APP_DATA = APP_DATA_PLACES.map((g) => ({ root: g.root, rules: ready(g.rules) }));
 const EDITOR = ready(EDITOR_PLACES);
