@@ -105,7 +105,13 @@ const STOPWORDS = new Set(
     'done have has had can could should would will shall may might must not no yes please just also only some any ' +
     'all each every more most other such own same so too very about above after again against before below ' +
     'between both during out over under until while use using make made need needs want like now new get got let ' +
-    'add added keep put set change try see show thing things way ekle ekledim koy gozuksun olsun sey '
+    'add added keep put set change try see show thing things way ekle ekledim koy gozuksun olsun sey ' +
+    // Short answers and connecting words, in both
+    'devam peki yani eger cunku ben buna bunda bundan buraya burada burasi suraya surada ona onda ondan orada senden benden bizden ' +
+    'istedigim istedigin istiyorsan istersen edebilirsin yapabilirsin gecebilirsin baslayabilirsin yazabilirsin verebilirsin olabilirsin ' +
+    'edebilir yapabilir miyiz misiniz birde tamam evet tabi tabii bence mesela ornegin acaba suan halen kisim kismi kisminda kisimda ' +
+    'siradaki sirada kaldigin yerden adim adima ettim yaptim attim verdim soyle sekli haline halde olan oluyor olsa olursa ' +
+    'because okay continue please going want lets let’s could maybe also really image '
   )
     .split(/\s+/)
     .filter(Boolean)
@@ -138,23 +144,31 @@ function isContinuePrompt(text) {
   return folded.length > 0 && folded.length <= 40 && (CONTINUE_PHRASES.has(folded) || [...CONTINUE_PHRASES].some((p) => folded.startsWith(`${p} `) && folded.length <= p.length + 12));
 }
 
+/** Web addresses, and the paths of pictures dropped into a prompt (they may hold spaces). */
+const PASTED_ADDRESS = /\b(?:https?|file):\/\/\S+/gi;
+const PASTED_PICTURE = /(?:~|\/)[^\n"'`<>]*?\.(?:png|jpe?g|heic|gif|webp|tiff?|mov|mp4)\b/gi;
+
 /**
  * The words of a prompt that may say what was wanted: no stopwords, no correction markers,
  * three letters or more. File names and paths are kept whole. Returns Map(folded -> shown).
  */
 export function contentWords(text) {
   const out = new Map();
-  const raw = String(text || '');
-  // File names and paths first, whole
-  for (const m of raw.matchAll(/[\w.\-/~]*[\w-]+\.[a-z0-9]{1,6}\b/gi)) {
-    const name = path.basename(m[0]);
+  let raw = String(text || '').replace(PASTED_ADDRESS, ' ').replace(PASTED_PICTURE, ' ');
+  // File names and paths first, whole: a folder's name on the way to a file is not a word
+  raw = raw.replace(/[\w.\-/~]*[\w-]+\.[a-z0-9]{1,6}\b/gi, (m) => {
+    const name = path.basename(m);
     if (/[a-z]/i.test(name) && name.length >= 3) out.set(fold(name), name);
-  }
+    return m.includes('/') ? ' ' : m;
+  });
+  raw = raw.replace(/(^|[\s"'`(])~?(?:\/[^\s/"'`)]+){2,}\/?/g, '$1 ');
   for (const m of raw.matchAll(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu)) {
     const word = m[0];
     const key = fold(word);
     if (key.length < 3 || /^\d+$/.test(key) || STOPWORDS.has(key)) continue;
-    if (!out.has(key)) out.set(key, word.toLocaleLowerCase('tr'));
+    if (key.length >= 16 && /\d/.test(key) && !/[-_]/.test(key)) continue; // An ID
+    // Turkish lowering only where the word shows it is Turkish: "Image" has no dotless ı
+    if (!out.has(key)) out.set(key, /[çğışöüİ]/i.test(word.replace(/I/g, '')) ? word.toLocaleLowerCase('tr') : word.toLowerCase());
   }
   return out;
 }
@@ -679,12 +693,20 @@ export function groupSteps(turns) {
  *   changed-in-other-session   saved again while another session ran, which recorded no write
  *   changed-outside            saved again when no session ran: by you or another program
  *   changed-later              saved again, with no history to tell when
- *   gone, unknown
+ *   gone                       the file is not there; its project folder is
+ *   folder-gone                the whole project folder is not where it was: moved, renamed,
+ *                              deleted or on a disk that is not connected
+ *   unknown
  */
-export function fileStatus(filePath, lastWriteAt, platformServices, { history = null, sessionKey = null } = {}) {
+export function fileStatus(filePath, lastWriteAt, platformServices, { history = null, sessionKey = null, missingFolders = [] } = {}) {
   if (platformServices && platformServices.isProtectedSystemPath(filePath)) return 'unknown';
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  if (!st) return 'gone';
+  let st;
+  try {
+    st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  } catch {
+    return 'unknown';
+  }
+  if (!st) return missingFolders.some((dir) => filePath.startsWith(dir + path.sep)) ? 'folder-gone' : 'gone';
   if (!st.isFile()) return 'unknown';
   if (lastWriteAt === null) return 'kept';
   if (history && history.writtenLaterBy(filePath, lastWriteAt + CHANGED_LATER_SLACK_MS, sessionKey)) return 'rewritten-later';
@@ -744,7 +766,8 @@ function countOutcomes(files) {
     filesChangedInSession: is('changed-in-session'),
     filesChangedInOtherSession: is('changed-in-other-session'),
     filesChangedOutside: is('changed-outside'),
-    filesGone: is('gone')
+    filesGone: is('gone'),
+    filesFolderGone: is('folder-gone')
   };
 }
 
@@ -808,13 +831,13 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null } = {}) {
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null } = {}) {
   const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd });
   const steps = groupSteps(read.turns).map((s, i) => summarizeStep(s, i));
   // Each file once for the session: what became of it after the session's last write
   const lastWrites = new Map();
   for (const st of steps) for (const f of st.files) if (!lastWrites.has(f.path) || (f.lastWrite ?? -Infinity) > (lastWrites.get(f.path) ?? -Infinity)) lastWrites.set(f.path, f.lastWrite);
-  const files = [...lastWrites].map(([p, lastWrite]) => ({ path: p, lastWrite, status: fileOutcome(p, lastWrite, platformServices, { history, sessionKey }) }));
+  const files = [...lastWrites].map(([p, lastWrite]) => ({ path: p, lastWrite, status: fileOutcome(p, lastWrite, platformServices, { history, sessionKey, missingFolders }) }));
   const statusOf = new Map(files.map((f) => [f.path, f.status]));
   // In a request, a file a later request of the same session wrote again was reworked
   steps.forEach((st, i) => {
@@ -963,7 +986,7 @@ function withSessionDates(flow, session) {
   if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
 }
 
-export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null } = {}) {
+export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [] } = {}) {
   const flows = [];
   // Cursor's chats share one database: opened read-only once, closed at the end
   const cursorStores = new Map();
@@ -976,7 +999,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, platformServices, from, to, ...(fileOutcome ? { fileOutcome } : {}) };
+      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript

@@ -6,13 +6,15 @@
  */
 import path from 'node:path';
 import { promptExcerpt } from '../provenance/session-prompt.js';
+import { IMAGE_ONLY_PROMPT } from '../provenance/codex-rollout.js';
 import { wrappedStory, WRAPPED_GLOSSARY } from './wrapped-story.js';
 
 export const WRAPPED_DAY_CHOICES = [7, 30, 90, 365];
 
 function sessionLabel(flow) {
   if (flow.title) return flow.title;
-  const first = flow.steps[0];
+  // Named by words where there are some: a session can start with a picture alone
+  const first = flow.steps.find((s) => s.display.firstPrompt && s.display.firstPrompt !== IMAGE_ONLY_PROMPT) || flow.steps[0];
   return first && first.display.firstPrompt ? promptExcerpt(first.display.firstPrompt, 60) : 'Session';
 }
 
@@ -99,6 +101,7 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
         toolErrors: flow.numbers.toolErrors,
         filesWritten: flow.numbers.filesWritten,
         filesKept: flow.numbers.filesKept,
+        filesFolderGone: flow.numbers.filesFolderGone || 0,
         activeMs: flow.numbers.activeMs,
         tokens: flow.numbers.tokens.input + flow.numbers.tokens.output + flow.numbers.tokens.cacheRead + flow.numbers.tokens.cacheWrite,
         stuckStep: stuck ? stepForWindow(flow, stuck) : null
@@ -113,7 +116,8 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       markdown: undefined,
       skills: undefined,
       docs: undefined,
-      keptShare: n.filesWritten ? n.filesKept / n.filesWritten : null,
+      // Of the files that can be looked for: a project folder that moved says nothing about them
+      keptShare: n.filesWritten - (n.filesFolderGone || 0) > 0 ? n.filesKept / (n.filesWritten - (n.filesFolderGone || 0)) : null,
       correctedStepShare: n.stepCount ? n.stepsWithCorrections / n.stepCount : null
     },
     // Each project keeps the color the timeline gave it
@@ -121,6 +125,7 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       const t = wrapped.timeline ? wrapped.timeline.projects.find((x) => (x.id || null) === (p.id || null)) : null;
       return { ...p, path: undefined, slot: t ? t.slot : 'other' };
     }),
+    projectCount: wrapped.projects.filter((p) => p.prompts > 0).length,
     sessions,
     sessionCount: wrapped.sessions.length,
     hardestSteps: hardestAcrossProjects(wrapped, maxSteps).map((h) => stepForWindow(wrapped.sessions.find((f) => f.sessionId === h.sessionId), h.step)),

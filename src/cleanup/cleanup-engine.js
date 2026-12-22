@@ -142,7 +142,7 @@ export class CleanupEngine {
       return {
         valid: false,
         code: 'ONLINE_ONLY_REJECTED',
-        issues: ['The file is stored online only (for example by OneDrive) and takes no space on this disk; moving it would download it first.'],
+        issues: ['The file is stored online only (for example by iCloud Drive or OneDrive) and takes no space on this disk; moving it would download it first.'],
         warnings
       };
     }

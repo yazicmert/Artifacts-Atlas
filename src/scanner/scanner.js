@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ScanStatus, createScanModel } from '../models/entities.js';
 import { isoFromMs } from './iso-time.js';
-import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
+import { physicalInodeKey, isOnlineOnly, isNotDownloaded } from '../platform/platform-services.js';
 
 /** Dependency and version-control folders that are skipped inside project folders. */
 export const PROJECT_BULK_DIRECTORIES = new Set([
@@ -18,10 +18,24 @@ export const PROJECT_BULK_DIRECTORIES = new Set([
   '.gradle'
 ]);
 
+/** A folder that has not answered after this long is skipped (a disk or sync app that hangs). */
+export const LIST_TIMEOUT_MS = 20000;
+/** After this long the window says the scan is waiting for a folder. */
+const LIST_SLOW_MS = 1500;
+
+async function listDirectory(dirPath) {
+  const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+  // Listed, so the disk answers; its files can be looked at only with this permission too
+  fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.X_OK);
+  return entries;
+}
+
 export class Scanner {
-  constructor({ platformServices, maxFiles = Infinity }) {
+  constructor({ platformServices, maxFiles = Infinity, listImpl = listDirectory, listTimeoutMs = LIST_TIMEOUT_MS }) {
     this.platformServices = platformServices;
     this.maxFiles = maxFiles;
+    this.listImpl = listImpl;
+    this.listTimeoutMs = listTimeoutMs;
   }
 
   /**
@@ -73,7 +87,10 @@ export class Scanner {
     });
     // Files whose content is online only (a sync app's placeholders): listed, never read, and
     // counted as taking no space here. Their size online is told apart.
-    scanRecord.onlineOnly = { fileCount: 0, bytes: 0 };
+    // A folder kept online only is not listed: that alone would download it.
+    scanRecord.onlineOnly = { fileCount: 0, bytes: 0, folderCount: 0, firstFolder: null };
+    // Folders that did not answer in time, and what was skipped because of them
+    scanRecord.slowFolders = [];
 
     const rawEntries = [];
     const seenInodes = new Map(); // physicalInodeKey -> first canonicalPath
@@ -85,6 +102,13 @@ export class Scanner {
     const indexedFilePaths = new Set();
     let currentPath = null;
     let lastProgressAt = 0;
+    let waiting = false;
+    // Listings given up on that have still not come back. Each holds one of the few threads
+    // Node reads files with, so a disk that hangs is left before it takes them all.
+    let stuckListings = 0;
+    let hungInThisRoot = false;
+    const mustSkipRest = () => stuckListings >= 3;
+    const mustSkipRoot = () => mustSkipRest() || (hungInThisRoot && stuckListings >= 2);
 
     const emitProgress = () => {
       if (typeof onProgress === 'function') {
@@ -92,6 +116,8 @@ export class Scanner {
           scanId: scanRecord.id,
           status: scanRecord.status,
           currentPath,
+          // The folder has not answered yet: the scan waits, it is not stuck
+          waiting,
           scannedLocationsCount: scanRecord.scannedLocations.length,
           discoveredArtifactCount: scanRecord.discoveredArtifactCount,
           totalLogicalBytes: scanRecord.totalLogicalBytes,
@@ -111,6 +137,56 @@ export class Scanner {
     const markTruncated = () => {
       scanRecord.truncated = true;
       scanRecord.maxFilesLimit = this.maxFiles;
+    };
+
+    /**
+     * Lists a folder without blocking the app: progress and Cancel answer while a slow disk is
+     * read. Null when cancelled or when the folder does not answer in time (recorded).
+     */
+    const listFolder = async (dirPath) => {
+      if (signal?.aborted) return null;
+      const listing = this.listImpl(dirPath);
+      let settled = false;
+      listing.then(() => (settled = true), () => (settled = true));
+      let slowTimer;
+      let limitTimer;
+      let onAbort;
+      try {
+        const outcome = await Promise.race([
+          listing,
+          new Promise((resolve) => {
+            slowTimer = setTimeout(() => {
+              waiting = true;
+              emitProgress();
+            }, Math.min(LIST_SLOW_MS, this.listTimeoutMs));
+            limitTimer = setTimeout(() => resolve('timeout'), this.listTimeoutMs);
+            onAbort = () => resolve('aborted');
+            signal?.addEventListener('abort', onAbort, { once: true });
+          })
+        ]);
+        if (outcome === 'timeout') {
+          scanRecord.slowFolders.push(dirPath);
+          hungInThisRoot = true;
+          if (!settled) {
+            stuckListings += 1;
+            const back = () => (stuckListings -= 1);
+            listing.then(back, back);
+          }
+          return null;
+        }
+        return outcome === 'aborted' ? null : outcome;
+      } finally {
+        clearTimeout(slowTimer);
+        clearTimeout(limitTimer);
+        signal?.removeEventListener('abort', onAbort);
+        waiting = false;
+      }
+    };
+
+    /** A folder iCloud keeps online: listing it would download it, so it is left alone. */
+    const noteOnlineFolder = (dirPath) => {
+      scanRecord.onlineOnly.folderCount += 1;
+      scanRecord.onlineOnly.firstFolder ||= dirPath;
     };
 
     /** Counts a file's size without listing it. Returns the bytes added. */
@@ -176,10 +252,18 @@ export class Scanner {
           break;
         }
         const dir = stack.pop();
-        let children;
-        try {
-          children = fs.readdirSync(dir, { withFileTypes: true });
-        } catch {
+        let children = null;
+        if (!mustSkipRoot()) {
+          try {
+            children = await listFolder(dir);
+          } catch (err) {
+            if (isNotDownloaded(err)) {
+              noteOnlineFolder(dir);
+              continue;
+            }
+          }
+        }
+        if (!children) {
           entry.unreadableCount += 1;
           continue;
         }
@@ -189,7 +273,12 @@ export class Scanner {
           if (child.isDirectory()) {
             stack.push(childPath);
           } else if (child.isFile()) {
-            const st = fs.lstatSync(childPath, { throwIfNoEntry: false });
+            let st = null;
+            try {
+              st = fs.lstatSync(childPath, { throwIfNoEntry: false });
+            } catch {
+              entry.unreadableCount += 1; // One file that cannot be read never ends the scan
+            }
             if (st && st.isFile()) measureFile(st, entry, childPath);
           }
           if (++entriesSinceYield >= 2000) {
@@ -281,6 +370,7 @@ export class Scanner {
         scanRecord.status = ScanStatus.CANCELLED;
         return;
       }
+      if (mustSkipRoot()) return;
 
       const check = knownCheck || this.platformServices.inspectEntry(dirPath, normalizedRoots);
       if (!check.allowed) {
@@ -330,14 +420,22 @@ export class Scanner {
         }
       }
 
-      // Test whether directory is readable (fs.accessSync R_OK + readdirSync)
+      // Lists the folder, which also tells whether it may be read
       let dirEntries = [];
       for (;;) {
         try {
-          fs.accessSync(dirRealPath, fs.constants.R_OK | fs.constants.X_OK);
-          dirEntries = fs.readdirSync(dirRealPath, { withFileTypes: true });
+          dirEntries = await listFolder(dirRealPath);
+          if (!dirEntries) {
+            if (signal?.aborted) scanRecord.status = ScanStatus.CANCELLED;
+            emitProgress();
+            return;
+          }
           break;
         } catch (err) {
+          if (isNotDownloaded(err)) {
+            noteOnlineFolder(dirRealPath);
+            return;
+          }
           // The scan waits while the user is asked, and lists the folder again if they allowed it
           const denied = err.code === 'EACCES' || err.code === 'EPERM';
           if (denied && typeof onPermissionDenied === 'function' && !signal?.aborted) {
@@ -459,6 +557,12 @@ export class Scanner {
       if (signal?.aborted) {
         scanRecord.status = ScanStatus.CANCELLED;
         break;
+      }
+      hungInThisRoot = false;
+      // A disk that hangs has taken most of the threads files are read with
+      if (mustSkipRest()) {
+        scanRecord.slowFolders.push(root);
+        continue;
       }
       if (!fs.existsSync(root)) {
         continue;

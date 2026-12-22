@@ -156,7 +156,7 @@ function originBadge(confidence) {
 }
 
 function pluralize(count, singular, plural = `${singular}s`) {
-  return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
+  return `${count.toLocaleString('en-US')} ${count === 1 ? singular : plural}`;
 }
 
 function formatDate(iso) {
@@ -1208,7 +1208,7 @@ const scanViz = {
         if (node.files > 0) {
           ctx.font = '10px -apple-system, sans-serif';
           ctx.fillStyle = colors.ink3;
-          ctx.fillText(`${node.files.toLocaleString()} files`, x, y + r + 26);
+          ctx.fillText(`${node.files.toLocaleString('en-US')} files`, x, y + r + 26);
         }
       }
 
@@ -1263,12 +1263,14 @@ async function executeScan({ bundlePath, workspacePath }) {
         if (pollingProgress && res.progress) {
           const prog = res.progress;
           const title = document.getElementById('scan-status-title');
-          if (prog.phase === 'permission') {
+          if (prog.waiting) {
+            title.textContent = 'Waiting for a slow folder to answer…';
+          } else if (prog.phase === 'permission') {
             title.textContent = 'Waiting for your answer…';
           } else if (prog.phase === 'records') {
-            title.textContent = `Reading session records… ${Number(prog.recordsDone || 0).toLocaleString()}${prog.recordBytes ? `, ${formatBytes(prog.recordBytes)}` : ''}`;
+            title.textContent = `Reading session records… ${Number(prog.recordsDone || 0).toLocaleString('en-US')}${prog.recordBytes ? `, ${formatBytes(prog.recordBytes)}` : ''}`;
           } else if (prog.phase === 'analyzing') {
-            title.textContent = `Analyzing ${Number(prog.discoveredArtifactCount || 0).toLocaleString()} files…`;
+            title.textContent = `Analyzing ${Number(prog.discoveredArtifactCount || 0).toLocaleString('en-US')} files…`;
           } else if (prog.phase === 'linking') {
             title.textContent = 'Linking files to their sessions…';
           } else if (prog.phase === 'classifying') {
@@ -1284,10 +1286,10 @@ async function executeScan({ bundlePath, workspacePath }) {
             document.getElementById('scan-current-path').textContent = prog.currentPath;
             scanViz.visit(prog.currentPath, prog.discoveredArtifactCount);
           }
-          document.getElementById('scan-metric-roots').textContent = String(prog.scannedLocationsCount);
-          document.getElementById('scan-metric-count').textContent = String(
+          document.getElementById('scan-metric-roots').textContent = Number(prog.scannedLocationsCount || 0).toLocaleString('en-US');
+          document.getElementById('scan-metric-count').textContent = (
             (prog.discoveredArtifactCount || 0) + (prog.measuredFileCount || 0)
-          );
+          ).toLocaleString('en-US');
           document.getElementById('scan-metric-bytes').textContent = formatBytes(
             (prog.totalPhysicalBytes || 0) + (prog.measuredPhysicalBytes || 0)
           );
@@ -1475,13 +1477,25 @@ function renderScanNoticesBanner(state) {
     const over = state.scan.overflow || { fileCount: 0, physicalBytes: 0 };
     notices.push(
       over.fileCount > 0
-        ? `The first ${state.scan.maxFilesLimit.toLocaleString()} files are listed. ${pluralize(over.fileCount, 'more file')} (${formatBytes(over.physicalBytes)}) were measured and are in the total, but are not on the map or offered for cleanup.`
-        : `The scan stopped at ${state.scan.maxFilesLimit.toLocaleString()} files. Results and sizes are partial.`
+        ? `The first ${state.scan.maxFilesLimit.toLocaleString('en-US')} files are listed. ${pluralize(over.fileCount, 'more file')} (${formatBytes(over.physicalBytes)}) were measured and are in the total, but are not on the map or offered for cleanup.`
+        : `The scan stopped at ${state.scan.maxFilesLimit.toLocaleString('en-US')} files. Results and sizes are partial.`
     );
   }
   if (state.scan.onlineOnly?.fileCount > 0) {
     notices.push(
-      `${pluralize(state.scan.onlineOnly.fileCount, 'file')} (${formatBytes(state.scan.onlineOnly.bytes)}) ${state.scan.onlineOnly.fileCount === 1 ? 'is' : 'are'} stored online only, for example by OneDrive. ${state.scan.onlineOnly.fileCount === 1 ? 'It takes' : 'They take'} no space on this disk, so ${state.scan.onlineOnly.fileCount === 1 ? 'it is' : 'they are'} counted as 0 bytes, never read (reading would download ${state.scan.onlineOnly.fileCount === 1 ? 'it' : 'them'}) and not offered for cleanup.`
+      `${pluralize(state.scan.onlineOnly.fileCount, 'file')} (${formatBytes(state.scan.onlineOnly.bytes)}) ${state.scan.onlineOnly.fileCount === 1 ? 'is' : 'are'} stored online only, for example by iCloud Drive or OneDrive. ${state.scan.onlineOnly.fileCount === 1 ? 'It takes' : 'They take'} no space on this disk, so ${state.scan.onlineOnly.fileCount === 1 ? 'it is' : 'they are'} counted as 0 bytes, never read (reading would download ${state.scan.onlineOnly.fileCount === 1 ? 'it' : 'them'}) and not offered for cleanup.`
+    );
+  }
+  if (state.scan.onlineOnly?.folderCount > 0) {
+    const n = state.scan.onlineOnly.folderCount;
+    notices.push(
+      `${pluralize(n, 'folder')} ${n === 1 ? 'is' : 'are'} kept online only by iCloud Drive (first: ${shortPath(state.scan.onlineOnly.firstFolder)}). Listing ${n === 1 ? 'it' : 'them'} would download ${n === 1 ? 'it' : 'them'}, so ${n === 1 ? 'it was' : 'they were'} left out.`
+    );
+  }
+  if (state.scan.slowFolders?.length > 0) {
+    const n = state.scan.slowFolders.length;
+    notices.push(
+      `${pluralize(n, 'folder')} did not answer in time and ${n === 1 ? 'was' : 'were'} skipped, with what is inside (first: ${shortPath(state.scan.slowFolders[0])}). A disk or sync app may be busy or not connected. The total is smaller than what is on disk.`
     );
   }
   // A definition whose files are there but give no session: the app may keep them another way now
@@ -2448,7 +2462,7 @@ function scopeNote(scan) {
   if (scope.projectFolders) {
     return `Project folders are counted in full${
       scope.dependencyFolders ? ', with dependency and Git folders' : ', without dependency and Git folders'
-    }.${leftOut > 0 ? ` ${pluralize(leftOut, 'folder')} too broad to walk (such as the home folder) ${leftOut === 1 ? 'was' : 'were'} left out.` : ''} They hold your own work.`;
+    }.${leftOut > 0 ? ` ${pluralize(leftOut, 'folder')} too broad to walk (such as the home folder or Documents) ${leftOut === 1 ? 'was' : 'were'} left out.` : ''} They hold your own work.`;
   }
   return "Project folders are your own work. Only files a session's tool calls named are counted there, so this total is smaller than the folders themselves.";
 }
@@ -2518,7 +2532,7 @@ function renderGlobalInspectorSummary() {
       <div class="inspector-section-title">This scan</div>
       <div class="scan-total">
         <span class="scan-total-value">${formatBytes(sum.allBytes)}</span>
-        <span class="scan-total-meta">${pluralize(sum.fileCount, 'file')}${sum.measuredFileCount > 0 ? ` listed, ${sum.measuredFileCount.toLocaleString()} measured` : ''} · ${pluralize(sum.sessionCount, 'session')}</span>
+        <span class="scan-total-meta">${pluralize(sum.fileCount, 'file')}${sum.measuredFileCount > 0 ? ` listed, ${sum.measuredFileCount.toLocaleString('en-US')} measured` : ''} · ${pluralize(sum.sessionCount, 'session')}</span>
       </div>
       <div class="scan-share-bar" role="img" aria-label="Share of disk space by cleanup risk">
         <span class="dot-safe" style="width:${share(sum.risks[0].bytes)}%"></span>
@@ -2787,7 +2801,7 @@ function renderNodeInspector(node, trace) {
         ${
           meta.summary
             ? `
-          <div class="kv-item"><span class="kv-key">Files</span><span class="kv-val">${Number(meta.summary.artifactCount || 0).toLocaleString()}</span></div>
+          <div class="kv-item"><span class="kv-key">Files</span><span class="kv-val">${Number(meta.summary.artifactCount || 0).toLocaleString('en-US')}</span></div>
           <div class="kv-item"><span class="kv-key">Size</span><span class="kv-val">${formatBytes(meta.summary.bytes || 0)}</span></div>
           ${
             meta.summary.measuredBytes > 0
@@ -3005,7 +3019,7 @@ function growthCardHtml(growth) {
     `<div class="insight-split">
        <div>
          <div class="insight-figure">${signedBytes(growth.deltaBytes)}</div>
-         <div class="insight-meta">since ${escapeHtml(formatDate(growth.previousScannedAt))}${growth.deltaFiles === null ? '' : ` · ${growth.deltaFiles >= 0 ? '+' : '−'}${Math.abs(growth.deltaFiles).toLocaleString()} files`}</div>
+         <div class="insight-meta">since ${escapeHtml(formatDate(growth.previousScannedAt))}${growth.deltaFiles === null ? '' : ` · ${growth.deltaFiles >= 0 ? '+' : '−'}${Math.abs(growth.deltaFiles).toLocaleString('en-US')} files`}</div>
          ${sparklineSvg(growth.history)}
        </div>
        <div>
@@ -3214,6 +3228,7 @@ const WRAPPED_STATUS_LABELS = {
   'changed-outside': 'changed outside sessions',
   'changed-later': 'changed later',
   gone: 'gone',
+  'folder-gone': 'its project folder moved or was deleted',
   unknown: 'not checked'
 };
 
@@ -3229,7 +3244,7 @@ function formatCount(n) {
   if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
   if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
   if (v >= 1e4) return `${(v / 1e3).toFixed(0)}K`;
-  return v.toLocaleString();
+  return v.toLocaleString('en-US');
 }
 
 function formatShare(x) {
@@ -3471,7 +3486,8 @@ function wrappedStoryVizHtml(item, w) {
           { name: 'Changed while a session ran', value: (n.filesChangedInSession || 0) + (n.filesChangedInOtherSession || 0), slot: 5 },
           { name: 'Changed outside sessions', value: n.filesChangedOutside, slot: 4 },
           { name: 'Changed later', value: n.filesChangedLater - (n.filesChangedInSession || 0) - (n.filesChangedInOtherSession || 0) - (n.filesChangedOutside || 0), slot: 4 },
-          { name: 'Gone', value: n.filesGone, slot: 2 }
+          { name: 'Gone', value: n.filesGone, slot: 2 },
+          { name: 'Project folder moved or deleted', value: n.filesFolderGone, slot: 'other' }
         ].filter((p) => p.value > 0),
         { label: 'Files it wrote by what became of them', unit: 'files' }
       );
@@ -3520,7 +3536,7 @@ function wrappedSummaryHtml(w) {
     wrappedStatCount(n.sessionCount, n.sessionCount === 1 ? 'session' : 'sessions'),
     wrappedStatCount(n.promptCount, n.promptCount === 1 ? 'prompt' : 'prompts'),
     wrappedStatCount(n.activeMs, 'active time', { format: formatDuration }),
-    n.filesWritten ? wrappedStatCount(n.keptShare, 'of the files it wrote still as last left', { format: formatShare }) : wrappedStat('–', 'of the files it wrote still as last left')
+    n.keptShare !== null && n.keptShare !== undefined ? wrappedStatCount(n.keptShare, 'of the files it wrote still as last left', { format: formatShare }) : wrappedStat('–', 'of the files it wrote still as last left')
   ].join('');
   const overall = (w.story || []).find((s) => s.id === 'overall');
   const glossary = (w.glossary || []).map((g) => `<dt>${escapeHtml(g.term)}</dt><dd>${escapeHtml(g.text)}</dd>`).join('');
@@ -3607,7 +3623,7 @@ function wrappedAllNumbersHtml(w) {
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session, ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session, ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
 }
 
 function wrappedStepHtml(step) {
@@ -3663,7 +3679,7 @@ function wrappedProjectsHtml(w) {
         pluralize(p.sessions, 'session'),
         p.steps ? `${(p.prompts / p.steps).toFixed(1)} prompts per request` : '',
         pluralize(p.corrections, 'correction'),
-        p.filesWritten ? `${p.filesKept} of ${pluralize(p.filesWritten, 'file')} still as left` : '',
+        !p.filesWritten ? '' : p.filesFolderGone && p.filesFolderGone === p.filesWritten ? `${pluralize(p.filesWritten, 'file')} written; the folder moved or was deleted` : `${p.filesKept} of ${pluralize(p.filesWritten, 'file')} still as left`,
         formatDuration(p.activeMs)
       ]
         .filter(Boolean)
@@ -3681,14 +3697,14 @@ function wrappedProjectsHtml(w) {
     'By project',
     `<div class="viz-ranked viz-ranked-stacked">${rows}</div>
      ${vizTableHtml(['Project', 'Sessions', 'Prompts', 'Requests', 'Corrections', 'Files written', 'Still as left'], w.projects.map((p) => [p.name || 'No project', p.sessions, p.prompts, p.steps, p.corrections, p.filesWritten, p.filesKept]))}
-     <p class="insight-quiet">Each project keeps its color from the timeline. Click one to see Wrapped for it alone.</p>`
+     <p class="insight-quiet">Each project keeps its color from the timeline. Click one to see Wrapped for it alone.${w.projectCount > w.projects.length ? ` The ${w.projects.length} with the most prompts of ${w.projectCount}.` : ''}</p>`
   );
 }
 
 function wrappedSessionsHtml(w) {
   if (!w.sessions.length) return '';
   const rows = w.sessions
-    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${[pluralize(s.prompts, 'prompt'), pluralize(s.steps, 'step'), pluralize(s.corrections, 'correction'), s.fromPromptHistory ? '' : `${s.filesKept}/${s.filesWritten} kept`, s.tokens ? `${formatCount(s.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>`)
+    .map((s) => `<div class="insight-row"><span class="insight-ellipsis" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}${s.project ? ` <span class="insight-tag">${escapeHtml(s.project)}</span>` : ''}${s.fromPromptHistory ? ' <span class="insight-tag" data-tip="Its record is gone; only the prompts in the prompt history are left">prompt history only</span>' : ''}</span><span class="insight-num">${[pluralize(s.prompts, 'prompt'), pluralize(s.steps, 'step'), pluralize(s.corrections, 'correction'), s.fromPromptHistory ? '' : s.filesFolderGone && s.filesFolderGone === s.filesWritten ? 'folder moved or deleted' : `${s.filesKept}/${s.filesWritten} kept`, s.tokens ? `${formatCount(s.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</span></div>`)
     .join('');
   const more = w.sessionCount > w.sessions.length ? `<p class="insight-quiet">The ${w.sessions.length} sessions with the most prompts of ${w.sessionCount}.</p>` : '';
   return insightCard('Sessions', rows + more, { wide: true });
@@ -4113,13 +4129,13 @@ function reviewGroupsCardHtml(review) {
     `<div class="insight-split">
        <div>
          <div class="insight-figure">${pluralize(review.groups.length, 'group')}</div>
-         <div class="insight-meta">${review.count.toLocaleString()} review-first files, ${formatBytes(review.bytes)}: decide a folder at a time</div>
+         <div class="insight-meta">${review.count.toLocaleString('en-US')} review-first files, ${formatBytes(review.bytes)}: decide a folder at a time</div>
        </div>
        <div><p class="insight-quiet">Moving a group shows the usual review, then puts the files in the Quarantine: you can put them back, and they free their space when you empty old files after 30 days. Keep hides a group until you show it again.</p></div>
      </div>
      ${rows ? `<div class="suggestion-list">${rows}</div>` : '<p class="insight-quiet">Every group is decided.</p>'}
      ${review.otherGroups ? `<p class="insight-quiet">${pluralize(review.otherGroups, 'smaller group')} not listed.</p>` : ''}
-     ${review.notListed ? `<p class="insight-quiet">${review.notListed.toLocaleString()} files past the file limit were measured but not listed, so they are in no group.</p>` : ''}
+     ${review.notListed ? `<p class="insight-quiet">${review.notListed.toLocaleString('en-US')} files past the file limit were measured but not listed, so they are in no group.</p>` : ''}
      ${kept}`,
     { wide: true }
   );
@@ -4263,7 +4279,7 @@ async function confirmUnusedCleanup() {
   const progress = setInterval(async () => {
     try {
       const p = (await apiRequest('/api/cleanup/unused/progress', 'GET')).progress;
-      if (p && p.total) document.getElementById('unused-progress').textContent = `Moving ${p.done.toLocaleString()} of ${p.total.toLocaleString()}…`;
+      if (p && p.total) document.getElementById('unused-progress').textContent = `Moving ${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')}…`;
     } catch {
       // The move itself reports the result
     }
@@ -4927,7 +4943,7 @@ async function openPurgeModal() {
           )
           .join('')}
       </div>
-      ${purge.count > purge.entries.length ? `<p class="inspector-note">The ${purge.entries.length} largest are listed; all ${purge.count.toLocaleString()} are deleted.</p>` : ''}`;
+      ${purge.count > purge.entries.length ? `<p class="inspector-note">The ${purge.entries.length} largest are listed; all ${purge.count.toLocaleString('en-US')} are deleted.</p>` : ''}`;
     confirmBtn.classList.remove('hidden');
     confirmBtn.textContent = `Delete ${pluralize(purge.count, 'File')} Permanently`;
   }
@@ -5083,7 +5099,7 @@ function bindContextualToolbarEvents() {
 async function openCleanupReviewModal(allowHighRiskSingleOverride = false) {
   const artifactIds = Array.from(uiState.selectedArtifactIds);
   if (artifactIds.length === 0) return;
-  if (artifactIds.length > 2000) showToast(`Checking ${artifactIds.length.toLocaleString()} files…`);
+  if (artifactIds.length > 2000) showToast(`Checking ${artifactIds.length.toLocaleString('en-US')} files…`);
 
   try {
     uiState.allowHighRiskSingleOverride = allowHighRiskSingleOverride;
@@ -5295,7 +5311,7 @@ function bindModalEvents() {
           try {
             const state = await apiRequest('/api/cleanup/quarantine/progress', 'GET');
             const p = state.progress;
-            if (p && p.total) confirmBtn.textContent = `Moving ${p.done.toLocaleString()} of ${p.total.toLocaleString()}…`;
+            if (p && p.total) confirmBtn.textContent = `Moving ${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')}…`;
             if (!p) resolve();
           } catch {
             // Asked again on the next tick

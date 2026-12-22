@@ -10,6 +10,8 @@ import { codexUserText, readRolloutBytes } from '../src/provenance/codex-rollout
 import { readSessionFirstPrompt } from '../src/provenance/session-prompt.js';
 import { listKnownApplicationsWithData } from '../src/discovery/app-footprint.js';
 import { buildDiagnostics } from '../src/discovery/diagnostics.js';
+import { contentWords } from '../src/insights/prompt-flow.js';
+import { wrappedForWindow } from '../src/insights/wrapped-view.js';
 
 /**
  * Lines as Codex 0.179 wrote them when run against a local stand-in for the model, cut down to
@@ -185,6 +187,51 @@ test('R4. ChatGPT Classic: found by the data it left; conversations are counted,
     assert.equal(w.activity.sessionCount, 2);
     assert.equal(w.activity.encodedOnly, 2);
     assert.ok(!JSON.stringify([state, w]).includes(SECRET));
+  } finally {
+    env.done();
+  }
+});
+
+test('R5. Blocks and pictures the app puts in a message are not the person\'s words', () => {
+  const msg = (...texts) => ({ type: 'message', role: 'user', content: texts.map((t) => item('input_text', t)) });
+  const plugins = '<recommended_plugins>\nHere is a list of plugins that are available\n</recommended_plugins>';
+  assert.equal(codexUserText(msg(plugins)), '');
+  assert.equal(codexUserText(msg(`${plugins}\n<environment_context>\nx\n</environment_context>\nfix the map`)), 'fix the map');
+  assert.equal(codexUserText(msg('<codex_internal_context source="user_goal">\nContinue working toward the active goal\n</codex_internal_context>')), '');
+  assert.equal(codexUserText(msg('<image name=[Image #1] path="/var/folders/ab/T/x.png">', '</image>', 'make it like this')), 'make it like this');
+  assert.equal(codexUserText(msg('<image>', '</image>')), '[image]', 'a picture alone is still a prompt');
+  // What a person pastes stays theirs
+  assert.equal(codexUserText(msg('<my_config>\na\n</my_config>')), '<my_config>\na\n</my_config>');
+});
+
+test('R6. Words added later: no paths of pasted pictures, addresses, IDs or connecting words', () => {
+  const words = (t) => [...contentWords(t).values()];
+  assert.deepEqual(words('/var/folders/k3/cq4s7pwx1gxcpl1xhlhj4bk40000gn/T/TemporaryItems/NSIRD_x/Ekran Resmi 2026-11-02 10.00.00.png harita'), ['harita']);
+  assert.deepEqual(words('https://example.com/a/b?c=1 devam peki yani sayfa'), ['sayfa']);
+  assert.deepEqual(words('see src/ui/theme.css and Image Icon'), ['theme.css', 'icon']);
+  assert.deepEqual(words('KIRMIZI Işık'), ['kirmizi', 'ışık']);
+});
+
+test('R7. A project that moved: its files are not called gone, and two folders of one name are told apart', async () => {
+  const env = setup(({ home, write, day }) => {
+    const old = path.join(home, 'old', 'shop');
+    const now = path.join(home, 'dev', 'shop');
+    write(path.join(day, 'rollout-a.jsonl'), rollout({ id: 'one', cwd: old, home }));
+    write(path.join(day, 'rollout-b.jsonl'), rollout({ id: 'two', cwd: now, home }));
+    write(path.join(now, 'a.txt'));
+  });
+  try {
+    const service = env.service();
+    await service.scanAndAnalyze({ bundlePath: 'atlas-known:codex' });
+    const w = await service.wrappedView({});
+    assert.deepEqual(w.projects.map((p) => p.name).sort(), ['dev/shop', 'old/shop']);
+    assert.equal(w.numbers.filesFolderGone, 2);
+    assert.equal(w.numbers.filesGone, 1);
+    const view = wrappedForWindow(w);
+    assert.equal(view.numbers.keptShare, view.numbers.filesKept / 2, 'only files that can be looked for count');
+    assert.equal(view.projectCount, 2);
+    assert.match(view.story.find((s) => s.id === 'files').text, /2 were in project folders that are no longer where they were/);
+    assert.ok(!JSON.stringify(view).includes(env.home), 'no full path');
   } finally {
     env.done();
   }
