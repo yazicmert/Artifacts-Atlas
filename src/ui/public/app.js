@@ -3807,7 +3807,7 @@ const SKILL_SOURCE_KIND_LABELS = { github: 'GitHub', git: 'Git', local: 'Local f
    counts, so a color always means the same way. */
 const SKILL_HOW = [
   ['tool', 'Called by the app'],
-  ['typed', 'Typed as a /command'],
+  ['typed', 'Chosen in a prompt'],
   ['read', 'SKILL.md read'],
   ['shell', 'Read by a command']
 ];
@@ -3879,7 +3879,7 @@ function wrappedSkillsHtml(w) {
      ${unusedHtml}
      ${vizTableHtml(['Skill', 'Uses', 'Sessions', ...SKILL_HOW.map(([, name]) => name)], used.map((u) => [u.name, u.calls, u.sessions || 1, ...SKILL_HOW.map(([key]) => u.via?.[key] || 0)]), 'Show uses as a table')}
      ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table', { logos: sources.map((s) => logoFor('forSkillSource', s)) })}
-     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command, or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address, the path the app loaded a skill from, and a project's own skills folder (.claude/skills, or .agents/skills for Codex) when project folders are scanned; nothing is fetched.</p>`
+     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command (or chosen with $ in Codex and ChatGPT), or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address, the path the app loaded a skill from, and a project's own skills folder (.claude/skills, or .agents/skills for Codex) when project folders are scanned; nothing is fetched.</p>`
   );
 }
 

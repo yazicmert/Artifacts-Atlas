@@ -21,7 +21,7 @@ Set-Location $Root
 
 $Package = Get-Content (Join-Path $Root 'package.json') -Raw | ConvertFrom-Json
 $AppVersion = if ($env:APP_VERSION) { $env:APP_VERSION -replace '^v', '' } else { $Package.version }
-$NodeVersion = if ($env:BUNDLED_NODE_VERSION) { $env:BUNDLED_NODE_VERSION } else { 'v22.14.0' }
+$NodeVersion = if ($env:BUNDLED_NODE_VERSION) { $env:BUNDLED_NODE_VERSION } else { 'v22.23.5' }
 $NodeArch = if ($env:TARGET_ARCH -eq 'arm64') { 'arm64' } else { 'x64' }
 
 $Dist = Join-Path $Root 'dist'

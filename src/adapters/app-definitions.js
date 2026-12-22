@@ -79,8 +79,20 @@ function skipRules(v, where) {
   });
 }
 
+/** A pattern for a file's or folder's name. */
+function namePattern(v, where) {
+  if (typeof v !== 'string' || !v || v.length > 200) fail(where, 'must be a pattern of at most 200 characters');
+  // A pattern that looks for repeated groups inside groups can take very long on a long name
+  if (/\([^)]*[+*][^)]*\)[+*{]/.test(v)) fail(where, 'must not repeat a repeated group');
+  try {
+    return new RegExp(v);
+  } catch {
+    return fail(where, 'is not a valid pattern');
+  }
+}
+
 function recordSpec(r, where) {
-  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'maxDepth', 'container', 'reader', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
+  onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'dirName', 'maxDepth', 'container', 'reader', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
   // One folder, or a few the application uses on different systems or versions; those not there are skipped
   if ((r.folder === undefined) === (r.folders === undefined)) fail(where, 'must have either folder or folders');
   const folders = r.folder !== undefined ? [homeFolder(r.folder, `${where}.folder`)] : null;
@@ -91,15 +103,9 @@ function recordSpec(r, where) {
   const folder = allFolders[0];
   const base = r.base === undefined ? 'home' : r.base;
   if (!BASES.includes(base)) fail(`${where}.base`, 'must be "home" or "appData"');
-  if (typeof r.fileName !== 'string' || !r.fileName || r.fileName.length > 200) fail(`${where}.fileName`, 'must be a pattern of at most 200 characters');
-  let fileName;
-  try {
-    fileName = new RegExp(r.fileName);
-  } catch {
-    fail(`${where}.fileName`, 'is not a valid pattern');
-  }
-  // A pattern that looks for repeated groups inside groups can take very long on a long name
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(r.fileName)) fail(`${where}.fileName`, 'must not repeat a repeated group');
+  const fileName = namePattern(r.fileName, `${where}.fileName`);
+  // The folder directly around a file, when an app keeps other things beside its conversations
+  const dirName = r.dirName === undefined ? null : namePattern(r.dirName, `${where}.dirName`);
   const maxDepth = r.maxDepth === undefined ? 3 : r.maxDepth;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 8) fail(`${where}.maxDepth`, 'must be a whole number from 0 to 8');
   if (!['jsonl', 'json', 'opaque', 'reader'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json", "opaque" or "reader"');
@@ -107,7 +113,7 @@ function recordSpec(r, where) {
   if (r.container === 'reader') {
     for (const k of ['messages', 'log', 'session', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not used with a "reader": it reads its format itself');
     if (!READERS.includes(r.reader)) fail(`${where}.reader`, `must be one of ${READERS.join(', ')}`);
-    return Object.freeze({ folder, folders: allFolders, base, fileName, maxDepth, container: 'reader', reader: r.reader, messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [], time: [] }, message: null, tools: null, args: null });
+    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, maxDepth, container: 'reader', reader: r.reader, messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [], time: [] }, message: null, tools: null, args: null });
   }
   if (r.reader !== undefined) fail(`${where}.reader`, 'is only for the "reader" container');
   // A file whose contents are never read: one file is one session, named by the file
@@ -115,7 +121,7 @@ function recordSpec(r, where) {
     for (const k of ['messages', 'log', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not read from an "opaque" file');
     onlyKeys(r.session, ['id'], `${where}.session`);
     if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || !PLACE_IDS.includes(r.session.id[0])) fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"] or ["$dirName"]');
-    return Object.freeze({ folder, folders: allFolders, base, fileName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [r.session.id[0]], time: [] }, message: null, tools: null, args: null });
+    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [r.session.id[0]], time: [] }, message: null, tools: null, args: null });
   }
   if (r.container === 'jsonl' && r.messages !== undefined) fail(`${where}.messages`, 'is only for "json" files');
   replacedByOf(r, where);
@@ -197,6 +203,7 @@ function recordSpec(r, where) {
     folders: allFolders,
     base,
     fileName,
+    dirName,
     maxDepth,
     container: r.container,
     messages: field(r.messages, `${where}.messages`) || null,

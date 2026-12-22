@@ -48,7 +48,7 @@
 - Maintain strict opt-in consent and zero privileged kernel hooks.
 
 ### Milestone 7 — Expanded AI Ecosystem Adapters
-- [x] Definitions written from each app's source, read as likely (not verified) sessions: Gemini CLI, Antigravity (its transcripts; the encoded conversations are never opened), Jan, Windsurf Cascade and LM Studio (never opened), GitHub Copilot CLI, Qwen Code, Cline, Roo Code and Kilo Code inside the editors they run in, Continue, OpenCode, Kilo Code 7, Goose, and Copilot Chat in VS Code (the last four through readers in code: databases read-only, only the fields named).
+- [x] Definitions written from each app's source, read as likely (not verified) sessions: Gemini CLI, Antigravity (its transcripts; the encoded conversations are never opened), Jan, Windsurf Cascade, LM Studio and ChatGPT Classic (never opened), GitHub Copilot CLI, Qwen Code, Cline, Roo Code and Kilo Code inside the editors they run in, Continue, OpenCode, Kilo Code 7, Goose, and Copilot Chat in VS Code (the last four through readers in code: databases read-only, only the fields named).
 - [x] A definition whose files are found but give no session is reported: the app may have changed its format.
 - [ ] Check each definition against real files (`checked: true`).
 - [ ] Not read yet: Zed's threads (zstd-compressed, which the bundled Node cannot open), Kiro and Trae (formats not confirmed), Amp, Crush (inside projects), Copilot Chat before VS Code 1.99 (in `state.vscdb`), OpenCode's JSON files before 1.2, and the tool calls Cline and Roo Code wrote into the AI's text before they recorded them natively.

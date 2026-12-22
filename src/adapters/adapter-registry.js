@@ -9,6 +9,7 @@ import { sniffRecordShape, readRecordFile } from './record-formats.js';
 import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
+import { codexCompletedItem, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import {
   ProvenanceConfidence,
   createWorkspaceModel,
@@ -35,7 +36,7 @@ function normalizeFileUriOrPath(rawPath, baseCwd = null) {
   return path.resolve(cleaned);
 }
 
-function safeWalkJsonlFiles(rootDir, maxDepth = 5, currentDepth = 0) {
+function safeWalkJsonlFiles(rootDir, maxDepth = 5, currentDepth = 0, wanted = (name) => name.endsWith('.jsonl')) {
   const results = [];
   if (currentDepth > maxDepth || !fs.existsSync(rootDir)) {
     return results;
@@ -53,12 +54,19 @@ function safeWalkJsonlFiles(rootDir, maxDepth = 5, currentDepth = 0) {
     }
     const fullPath = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      results.push(...safeWalkJsonlFiles(fullPath, maxDepth, currentDepth + 1));
-    } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+      results.push(...safeWalkJsonlFiles(fullPath, maxDepth, currentDepth + 1, wanted));
+    } else if (entry.isFile() && wanted(entry.name)) {
       results.push(fullPath);
     }
   }
   return results;
+}
+
+/** Codex's session files, plain or compressed where they are; of a session in both, the plain one. */
+function rolloutFiles(root) {
+  const files = safeWalkJsonlFiles(root, 5, 0, (name) => ROLLOUT_FILE.test(name));
+  const plain = new Set(files.filter((f) => !isCompressedRollout(f)));
+  return files.filter((f) => !isCompressedRollout(f) || !plain.has(f.replace(/\.zst$/i, '')));
 }
 
 /**
@@ -884,10 +892,14 @@ export class CodexAdapter {
   getCandidateDataDirectories({ bundleId, platformServices }) {
     const home = platformServices.homeDir;
     if (platformServices.isWindowsLayout) {
-      return platformServices.codexHomes().map((dir) => ({ role: 'CODEX_HOME', path: dir }));
+      return [...platformServices.codexHomes().map((dir) => ({ role: 'CODEX_HOME', path: dir })), { role: 'SKILLS', path: path.join(home, '.agents', 'skills') }];
     }
     return [
       { role: 'CODEX_HOME', path: platformServices.appHome('codex') },
+      // The person's own skills (the older place is skills/ in Codex's folder)
+      { role: 'SKILLS', path: path.join(home, '.agents', 'skills') },
+      // The ChatGPT desktop app's own data; the one named by its bundle ID is found by that
+      { role: 'APP_SUPPORT', path: path.join(home, 'Library', 'Application Support', 'OpenAI', 'Codex') },
       { role: 'APP_SUPPORT', path: path.join(home, 'Library', 'Application Support', 'Codex') },
       { role: 'CACHES', path: path.join(home, 'Library', 'Caches', bundleId || 'com.openai.codex') }
     ];
@@ -949,7 +961,7 @@ export class CodexAdapter {
       if (!fs.existsSync(root)) {
         continue;
       }
-      for (const rolloutPath of safeWalkJsonlFiles(root, 5)) {
+      for (const rolloutPath of rolloutFiles(root)) {
         const read = readRolloutStructure(rolloutPath, { homeDir: platformServices.homeDir });
         if (!read) continue;
         recordsDone += 1;
@@ -1115,6 +1127,9 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
     for (const t of patches) {
       rec.ops.push({ toolName: String(payload.name || 'apply_patch'), ...t });
     }
+    // A script that calls tools: its patches count only when what it did is not recorded beside it
+    rec.fromScript = payload.name === 'exec' && patches.length > 0;
+    if (patches.length > 0 && !rec.fromScript) rec.callId = payload.call_id || null;
     // A shell command: only the paths it names as output are kept, never the command
     const isShell = payload.type === 'local_shell_call' || CODEX_SHELL_TOOLS.has(String(payload.name || ''));
     const shell = isShell && patches.length === 0 ? codexShellCommand(payload, args && typeof args === 'object' ? args : null) : null;
@@ -1122,6 +1137,24 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
       const base = shell.workdir ? (path.isAbsolute(shell.workdir) ? shell.workdir : lastCwd ? path.resolve(lastCwd, shell.workdir) : null) : lastCwd;
       rec.shellOutputs = shellOutputs(shell.script, base, { homeDir });
       rec.shellTool = String(payload.name || payload.type);
+      rec.callId = payload.call_id || null;
+    }
+  }
+  // What a tool did, recorded by Codex itself: the files it changed, by full path, or a command
+  const item = codexCompletedItem(payload);
+  if (item) {
+    rec.itemId = item.id;
+    if (item.kind === 'files' && !item.failed) {
+      for (const c of item.changes) {
+        if (c.type === 'delete') continue;
+        rec.ops.push({ toolName: 'apply_patch', target: c.movedTo || c.path, operationType: c.type === 'add' || c.movedTo ? 'WRITE' : 'PATCH' });
+      }
+    } else if (item.kind === 'command') {
+      const shell = codexShellCommand(null, { command: item.command, workdir: item.workdir });
+      if (shell) {
+        rec.shellOutputs = shellOutputs(shell.script, shell.workdir && path.isAbsolute(shell.workdir) ? shell.workdir : lastCwd, { homeDir });
+        rec.shellTool = 'exec_command';
+      }
     }
   }
   return rec;
@@ -1132,13 +1165,10 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
   if (!st || !st.isFile()) return null;
   const cached = rolloutCache.get(rolloutPath);
   if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.homeDir === homeDir) return cached;
-  let content;
-  try {
-    content = fs.readFileSync(rolloutPath, 'utf8');
-  } catch {
-    return null;
-  }
-  const records = [];
+  const bytes = readRolloutBytes(rolloutPath);
+  if (!bytes) return null;
+  const content = bytes.toString('utf8');
+  let records = [];
   const malformed = [];
   let fileSessionId = null;
   // The folder the session is in, from its session_meta and turn_context lines, for commands
@@ -1155,7 +1185,7 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
     if (!line) continue;
     // A large line that is not a session record or a tool call is a model reply or a tool's
     // output: nothing on it is read, so it is not parsed
-    if (line.length > 65536 && !/"(session_meta|function_call|custom_tool_call|local_shell_call|tool_call)"/.test(line)) continue;
+    if (line.length > 65536 && !/"(session_meta|function_call|custom_tool_call|local_shell_call|tool_call|FileChange|CommandExecution)"/.test(line)) continue;
     try {
       const rec = rolloutRecordStructure(JSON.parse(line), { cwd: lastCwd, homeDir });
       if (rec.cwd && path.isAbsolute(rec.cwd)) lastCwd = rec.cwd;
@@ -1165,13 +1195,18 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
       malformed.push({ sourcePath: rolloutPath, lineNumber: lineIdx + 1, error: err.message });
     }
   }
+  // An item that repeats a call of its own is that call; with items, a script's text says nothing more
+  const calls = new Set(records.map(({ rec }) => rec.callId).filter(Boolean));
+  const itemised = records.some(({ rec }) => rec.itemId);
+  records = records.filter(({ rec }) => !(rec.itemId && calls.has(rec.itemId)));
+  if (itemised) for (const { rec } of records) if (rec.fromScript) rec.ops = [];
   const result = {
     size: st.size,
     mtimeMs: st.mtimeMs,
     homeDir,
     bytes: content.length,
     // Lines that name no session belong to the session the rollout's first record names
-    fileSessionId: fileSessionId || path.basename(rolloutPath, '.jsonl'),
+    fileSessionId: fileSessionId || rolloutStem(rolloutPath),
     records,
     malformed
   };
@@ -1262,6 +1297,7 @@ export class GenericMacOSAppAdapter {
           if (!inDataDirs(base) || !isRealDirectory(base)) continue;
           for (const file of walkRecordFiles(base, spec.maxDepth, (name) => spec.fileName.test(name))) {
             if (!inDataDirs(file) || claimed.has(file)) continue;
+            if (spec.dirName && !spec.dirName.test(path.basename(path.dirname(file)))) continue;
             claimed.add(file);
             // An older file the application already moved to a new one beside it: read that one only
             if (spec.replacedBy) {

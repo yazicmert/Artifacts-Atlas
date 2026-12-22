@@ -1129,8 +1129,8 @@ export class ArtifactAtlasService {
     // Where the app's skills came from: only config folders this scan was allowed to read
     const app = this.activeState.application;
     const profile = app && app.adapterId === 'generic-macos-app' ? findKnownAppProfile({ name: app.name, bundleId: app.bundleId }) : null;
-    const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes(), ...skillHomesOfProfile(profile?.id, this.platformServices.homeDir)].filter((home) =>
-      this.platformServices.isWithinAuthorizedRoots(home, roots)
+    const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes(), ...skillHomesOfProfile(app?.adapterId === 'codex-cli' ? 'codex' : profile?.id, this.platformServices.homeDir)].filter((home) =>
+      this.platformServices.isWithinAuthorizedRoots(home, roots) || this.platformServices.isWithinAuthorizedRoots(path.join(home, 'skills'), roots)
     );
     // Markdown files are shown by a name, never by their full path: inside a project, the
     // project's name and the path in it; inside the home folder, ~/ and the path in it
@@ -1150,7 +1150,7 @@ export class ArtifactAtlasService {
     // permission), in the folder the app reads them from
     const projectList = [...(this.activeState.workspaces || []), ...recordProjects.values()].map((w) => ({ name: w.name, path: w.canonicalPath }));
     const adapterId = this.activeState.application?.adapterId;
-    const projectSkillDir = adapterId === 'claude-code' ? ['.claude', 'skills'] : adapterId === 'codex' ? ['.agents', 'skills'] : null;
+    const projectSkillDir = adapterId === 'claude-code' ? ['.claude', 'skills'] : adapterId === 'codex-cli' ? ['.agents', 'skills'] : null;
     const walked = new Set((this.activeState.scan?.scannedLocations || []).map((p) => path.resolve(p)));
     const projectSkillFolders = projectSkillDir
       ? projectList

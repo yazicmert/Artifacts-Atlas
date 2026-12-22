@@ -81,7 +81,7 @@ resolve_standalone_node() {
   fi
 
   # Otherwise download official standalone Node.js darwin tarball from nodejs.org
-  local node_ver="${BUNDLED_NODE_VERSION:-v22.14.0}"
+  local node_ver="${BUNDLED_NODE_VERSION:-v22.23.5}"
   local tarball="node-${node_ver}-darwin-${NODE_ARCH}.tar.gz"
   local url="https://nodejs.org/dist/${node_ver}/${tarball}"
   local tmp_dl

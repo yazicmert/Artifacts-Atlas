@@ -149,7 +149,7 @@ jobs:
       - name: Setup Standalone Node.js Runtime (v22 LTS with node:sqlite)
         uses: actions/setup-node@v4
         with:
-          node-version: "22.14.0"
+          node-version: "22.23.5"
 
       - name: Inspect macOS Toolchain Versions
         run: |

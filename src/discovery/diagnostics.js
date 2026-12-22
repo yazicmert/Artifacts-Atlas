@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ArtifactType } from '../models/entities.js';
 import { findKnownAppProfile } from './app-footprint.js';
+import { readRolloutBytes, ROLLOUT_FILE } from '../provenance/codex-rollout.js';
 
 /**
  * A text the user can copy and share to help support more applications, made only when they
@@ -74,6 +75,12 @@ export function mergeShapes(shapes) {
     return { '<one of>': [...[...others].map((s) => JSON.parse(s)), merged] };
   }
   const list = [...others].map((s) => JSON.parse(s));
+  // Lists of different things: one list of what they hold
+  if (list.length > 1 && list.some(Array.isArray)) {
+    const plain = list.filter((s) => !Array.isArray(s) && s !== '[]');
+    const held = [mergeShapes(list.filter(Array.isArray).flat())];
+    return plain.length ? { '<one of>': [...plain, held] } : held;
+  }
   return list.length === 1 ? list[0] : list.join(' | ');
 }
 
@@ -100,24 +107,22 @@ function newestFiles(dir, test, { depth = 5, limit = 3 } = {}) {
   return found.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit).map((f) => f.path);
 }
 
-/** Codex: JSONL records, grouped by their record type. */
+/**
+ * Codex: its rollouts' lines, grouped by record type, what the record carries and, for a
+ * finished item, its kind (`event_msg/item_completed/FileChange`), with the tool names called.
+ * Field names and value types only; the start of a compressed rollout is unpacked in memory.
+ */
 export function codexRecordShapes(homeDir) {
-  const files = newestFiles(path.join(homeDir, '.codex', 'sessions'), (n) => n.endsWith('.jsonl'));
+  const files = newestFiles(path.join(homeDir, '.codex', 'sessions'), (n) => ROLLOUT_FILE.test(n));
   if (files.length === 0) return null;
   const byType = new Map();
+  const tools = new Set();
+  const kindOf = (v) => (typeof v === 'string' && /^[a-z_]{1,40}$/i.test(v) ? v : null);
   for (const file of files) {
-    let lines;
-    try {
-      // The first 512 KB is enough for the shape; a record cut off at the end is skipped
-      const fd = fs.openSync(file, 'r');
-      const buffer = Buffer.alloc(512 * 1024);
-      const n = fs.readSync(fd, buffer, 0, buffer.length, 0);
-      fs.closeSync(fd);
-      lines = buffer.subarray(0, n).toString('utf8').split('\n').slice(0, 300);
-    } catch {
-      continue;
-    }
-    for (const line of lines) {
+    // The first 512 KB is enough for the shape; a record cut off at the end is skipped
+    const bytes = readRolloutBytes(file, { head: 512 * 1024 });
+    if (!bytes) continue;
+    for (const line of bytes.subarray(0, 512 * 1024).toString('utf8').split('\n').slice(0, 300)) {
       if (!line.trim()) continue;
       let record;
       try {
@@ -125,12 +130,15 @@ export function codexRecordShapes(homeDir) {
       } catch {
         continue;
       }
-      const t = record && typeof record.type === 'string' && /^[a-z_]{1,40}$/i.test(record.type) ? record.type : '<untyped>';
-      const shape = shapeOf(record);
+      if (!record || typeof record !== 'object') continue;
+      const payload = record.payload && typeof record.payload === 'object' ? record.payload : null;
+      const t = [kindOf(record.type) || '<untyped>', kindOf(payload?.type), kindOf(payload?.item?.type)].filter(Boolean).join('/');
+      if (/tool_call$|function_call$/.test(String(payload?.type)) && KIND_VALUE.test(String(payload.name || ''))) tools.add(payload.name);
+      const shape = shapeOf(payload?.item && kindOf(payload.item.type) ? payload.item : payload && kindOf(payload.type) ? payload : record);
       byType.set(t, byType.has(t) ? mergeShapes([byType.get(t), shape]) : shape);
     }
   }
-  return { files: files.length, recordTypes: Object.fromEntries(byType) };
+  return { files: files.length, tools: [...tools].sort(), recordTypes: Object.fromEntries(byType) };
 }
 
 /**
@@ -539,7 +547,7 @@ export function codexStoreLayout(homeDir) {
       }
     }
   }
-  const archived = newestFiles(path.join(codexHome, 'archived_sessions'), (n) => n.endsWith('.jsonl'), { depth: 5, limit: 100000 }).length;
+  const archived = newestFiles(path.join(codexHome, 'archived_sessions'), (n) => ROLLOUT_FILE.test(n), { depth: 5, limit: 100000 }).length;
   if (archived) out.archivedRollouts = archived;
   return Object.keys(out).length ? out : null;
 }
@@ -662,7 +670,7 @@ export function unclassifiedFolders(state, homeDir, { limit = 20 } = {}) {
 function sectionsFor(application, all) {
   const every = ['codex', 'cursor', 'gemini'];
   if (all || !application) return every;
-  if (application.adapterId === 'codex') return ['codex'];
+  if (application.adapterId === 'codex-cli') return ['codex'];
   if (application.adapterId === 'cursor-ide') return ['cursor'];
   return findKnownAppProfile({ name: application.name, bundleId: application.bundleId })?.id === 'gemini' ? ['gemini'] : [];
 }
@@ -698,8 +706,10 @@ export function buildDiagnostics({ state, homeDir, platform, appVersion, all = f
     section('Gemini CLI record shapes (field names and types only):', geminiRecordShapes(homeDir), 'no Gemini CLI chats found');
   }
   // An application without a section of its own: how its own data folders keep their records
-  if (application && application.adapterId === 'generic-macos-app' && !wanted.includes('gemini')) {
-    const dirs = (application.knownDataDirectories || []).map((d) => d.path).filter((d) => (state.authorizedRoots || []).some((r) => d === r || d.startsWith(r + path.sep)));
+  // For Codex, the ChatGPT desktop app's own folders beside ~/.codex
+  const codexApp = application?.adapterId === 'codex-cli';
+  if (application && (codexApp || application.adapterId === 'generic-macos-app') && !wanted.includes('gemini')) {
+    const dirs = (application.knownDataDirectories || []).filter((d) => !codexApp || !['CODEX_HOME', 'SKILLS'].includes(d.role)).map((d) => d.path).filter((d) => !codexApp || path.basename(d) !== '.codex').filter((d) => (state.authorizedRoots || []).some((r) => d === r || d.startsWith(r + path.sep)));
     section(`Records of ${application.name} (field names, types and kind values only; no text):`, appRecordLayout(dirs, homeDir), 'no JSON, JSONL or SQLite files found');
   }
   return lines.join('\n');

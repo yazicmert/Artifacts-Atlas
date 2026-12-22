@@ -153,7 +153,7 @@ export class ApplicationDiscovery {
         throw new Error(`Unknown application: ${ref}`);
       }
       return this.buildApplication({
-        name: profileDisplayName(profile),
+        name: (!this.platformServices.isWindowsLayout && profile.dataName) || profileDisplayName(profile),
         bundleId: null,
         reference: ref,
         executablePath: null,

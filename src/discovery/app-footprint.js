@@ -118,10 +118,9 @@ export const KNOWN_APP_PROFILES = [
     ai: true,
     bundleIdPrefixes: ['com.openai.codex'],
     // The Codex app became the new ChatGPT desktop app in July 2026 (Chat, Work and Codex in
-    // one app); the Codex CLI is separate. An app is matched to this profile by the Codex
-    // app's bundle identifier or the name Codex, never by the name ChatGPT alone, which
-    // ChatGPT Classic also uses. Whether the new ChatGPT app keeps the Codex app's bundle
-    // identifier has not been confirmed on a real install.
+    // one app) and kept its bundle identifier (openai/codex issue 32022); the Codex CLI is
+    // separate. An app is matched to this profile by that identifier or the name Codex, never
+    // by the name ChatGPT alone, which ChatGPT Classic also uses.
     names: ['codex', 'codex cli'],
     // CODEX_HOME, else ~/.codex on every system (openai/codex, codex-rs/utils/home-dir: dirs::home_dir().join(".codex"))
     extraLocations: ['.codex']
@@ -132,7 +131,9 @@ export const KNOWN_APP_PROFILES = [
     bundleIdPrefixes: ['com.openai.chat'],
     // ChatGPT Classic: the earlier ChatGPT desktop app, renamed in July 2026
     names: ['chatgpt', 'chatgpt classic'],
-    extraLocations: []
+    // Its data stays when the new ChatGPT app replaces it, so it is offered by that data too
+    dataName: 'ChatGPT Classic',
+    extraLocations: ['Library/Application Support/com.openai.chat']
   },
   {
     id: 'windsurf',
@@ -273,7 +274,7 @@ export function listKnownApplicationsWithData({ platformServices }) {
       const location = path.join(platformServices.homeDir, rel);
       if (holdsData(location)) {
         // The folder that matched is shown to the user as the evidence
-        found.push({ profileId: profile.id, name: profileDisplayName(profile), ai: profile.ai, location });
+        found.push({ profileId: profile.id, name: profile.dataName || profileDisplayName(profile), ai: profile.ai, location });
         break;
       }
     }

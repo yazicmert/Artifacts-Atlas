@@ -26,6 +26,7 @@ import { codexShellCommand, CODEX_SHELL_TOOLS, shellMarkdownReads } from '../pro
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { linuxPathMapper } from '../platform/wsl.js';
+import { codexChosenSkill, codexCompletedItem, isCodexInterruption, isCodexSubagentMeta, isCompressedRollout, patchOfChanges, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 
 const CHUNK_BYTES = 256 * 1024;
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
@@ -161,6 +162,16 @@ export function contentWords(text) {
 /* ---------- reading a transcript ---------- */
 
 function* linesOf(filePath) {
+  if (isCompressedRollout(filePath)) {
+    const bytes = readRolloutBytes(filePath);
+    for (let start = 0; bytes && start < bytes.length; ) {
+      const nl = bytes.indexOf(10, start);
+      const end = nl < 0 ? bytes.length : nl;
+      yield bytes.subarray(start, end);
+      start = end + 1;
+    }
+    return;
+  }
   let fd;
   try {
     const st = fs.lstatSync(filePath);
@@ -374,6 +385,38 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (current) current.tools.push(tool);
   };
 
+  // Codex: a script that calls tools (`exec`), until what it did is recorded beside it. A script
+  // whose version recorded nothing counts by the patch written in it, else as one call
+  const scripts = new Map();
+  let codexChild = null;
+  const closeScripts = (callId = null) => {
+    for (const [id, s] of scripts) {
+      if (callId !== null && id !== callId) continue;
+      scripts.delete(id);
+      if (s.recorded) continue;
+      const patch = /^\*\*\* Begin Patch/m.test(s.script) || /[`"']\*\*\* Begin Patch\n/.test(s.script);
+      addTool(patch ? 'apply_patch' : 'exec', patch ? { input: s.script } : {}, id, s.time, false);
+    }
+  };
+  const addCompletedItem = (item, time) => {
+    // A call of its own already counted: only whether it failed
+    const known = item.id ? toolById.get(item.id) : null;
+    if (known) {
+      if (item.failed) known.isError = true;
+      return;
+    }
+    for (const s of scripts.values()) s.recorded = true;
+    if (item.kind === 'command') {
+      addTool('exec_command', {}, item.id, time, false, codexShellCommand(null, { command: item.command, workdir: item.workdir }));
+    } else {
+      const patch = patchOfChanges(item.changes.map((c) => ({ ...c, path: local(c.path), movedTo: c.movedTo ? local(c.movedTo) : null })));
+      // A change that failed wrote nothing
+      if (item.failed) addTool('apply_patch', {}, item.id, time, false);
+      else addTool('apply_patch', { input: patch }, item.id, time, false);
+    }
+    if (item.failed && item.id && toolById.has(item.id)) toolById.get(item.id).isError = true;
+  };
+
   const confirmCommand = () => {
     const c = pendingCommand;
     pendingCommand = null;
@@ -423,10 +466,18 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       }
 
       // The user's prompt (or an interruption)
-      const text = userTextOfRecord(record);
+      if (record.type === 'session_meta' && codexChild === null) codexChild = isCodexSubagentMeta(payload);
+      const text = codexChild ? '' : userTextOfRecord(record);
+      if (payload && isCodexInterruption(payload) && current) current.interrupted = true;
+      if (text && payload) closeScripts();
       if (text) {
         if (INTERRUPT_TEXT.test(text)) {
           if (current) current.interrupted = true;
+        } else if (payload && current && current.codexKind && current.codexKind !== payload.type && current.text === text && current.tools.length === 0) {
+          // Codex writes one prompt twice, as a message and as an event: counted once
+        } else if (payload) {
+          current = { text, time, tools: [], interrupted: false, codexKind: payload.type };
+          turns.push(current);
         } else {
           current = { text, time, tools: [], interrupted: false };
           turns.push(current);
@@ -463,22 +514,36 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
     // Codex: tool calls and their outputs are response items
     if (payload && typeof payload === 'object') {
-      if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
+      const chosen = codexChosenSkill(payload);
+      if (chosen && !codexChild) addSkill(chosen.name, 'typed', time, false, resolveTarget(local(chosen.path), cwd));
+      if (record.type === 'turn_context' && typeof payload.model === 'string' && payload.model) models[payload.model] = (models[payload.model] || 0) + 1;
+      const item = codexCompletedItem(payload);
+      if (item) addCompletedItem(item, time);
+      if (payload.type === 'custom_tool_call' && payload.name === 'exec' && typeof payload.input === 'string') {
+        scripts.set(String(payload.call_id), { script: payload.input, time, recorded: false });
+      } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         const args = parseArgs(payload.arguments ?? payload.input);
         const shell = CODEX_SHELL_TOOLS.has(String(payload.name || '')) ? codexShellCommand(payload, args) : null;
         addTool(payload.name, args, payload.call_id, time, false, shell);
       } else if (payload.type === 'local_shell_call') {
         addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+        closeScripts(String(payload.call_id));
         const tool = toolById.get(payload.call_id);
         const out = typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output || '');
         if (tool && /"exit_code"\s*:\s*[1-9]|Process exited with code [1-9]|"success"\s*:\s*false/.test(out.slice(0, 2000))) tool.isError = true;
       } else if (payload.type === 'token_count' && payload.info && payload.info.total_token_usage) {
         // Codex keeps a running total: the last one is the session's
         const u = payload.info.total_token_usage;
-        tokens.input = Number(u.input_tokens) || tokens.input;
+        // Its input count holds what came from the cache and what went into it
+        const cached = Number(u.cached_input_tokens) || 0;
+        const stored = Number(u.cache_write_input_tokens) || 0;
+        if (Number(u.input_tokens)) {
+          tokens.input = Math.max(0, Number(u.input_tokens) - cached - stored);
+          tokens.cacheRead = cached;
+          tokens.cacheWrite = stored;
+        }
         tokens.output = Number(u.output_tokens) || tokens.output;
-        tokens.cacheRead = Number(u.cached_input_tokens) || tokens.cacheRead;
       }
     }
   };
@@ -521,6 +586,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (record && typeof record === 'object') handle(record, false);
     }
   } else readFile(transcriptPath, false);
+  closeScripts();
   pendingCommand = null;
   if (subagents && !records) {
     const mainCwd = cwd;
@@ -934,12 +1000,12 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
         }
       }
       const transcript = session.readRecords ? null : session.cursor ? session.cursor.transcriptPath || null : session.sourcePath;
-      if (!flow && transcript && /\.jsonl$/i.test(transcript)) {
+      if (!flow && transcript && ROLLOUT_FILE.test(transcript)) {
         const cursorTranscript = Boolean(session.cursor) || isCursorAgentTranscript(transcript);
         flow = analyzeSessionFlow(transcript, {
           ...common,
           ...(cursorTranscript
-            ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || path.basename(transcript, '.jsonl') }), cwd: session.cursor ? session.cursor.cwd || null : null }
+            ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || rolloutStem(transcript) }), cwd: session.cursor ? session.cursor.cwd || null : null }
             : {})
         });
         // Cursor's transcripts have no times: the session's own dates stand in, for the period

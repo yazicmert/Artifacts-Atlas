@@ -91,6 +91,7 @@ Give at least one of these:
 | `folders` | Instead of `folder`: one to six folders, for an app that keeps its records in a different place on each system or version. Those that are not there are skipped. |
 | `base` | Where `folder` starts. `home` (the default) is your home folder. `appData` is each of the app's own data folders, the ones Atlas lists for it, such as `~/Library/Application Support/Code` on a Mac, `%APPDATA%\Code` on Windows or `~/.config/Code` on Linux. Use it for an extension, whose records sit inside the editor it runs in: `"base": "appData", "folder": "User/globalStorage/publisher.extension/tasks"`, with `apps` naming the editors. |
 | `fileName` | A pattern for the file names to read, at most 200 characters. |
+| `dirName` | A pattern for the name of the folder directly around the file, when the app keeps other files beside its conversations. Optional. |
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
 | `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). `reader`: a format Atlas reads in its own code, named by `reader` (see below). |
 | `messages` | For `json` only. The field holding the list of messages. If it is not set, Atlas uses the file itself when it is a list, or its `messages` field. |
@@ -118,7 +119,7 @@ Some formats cannot be described field by field: a database that holds many sess
 or a log of changes to one object. Atlas reads a few of them in its own code
 (`src/adapters/record-readers.js`), and a definition can name one with
 `"container": "reader"` and `"reader": "<name>"`. The definition then says only where
-the files are (`folder` or `folders`, `base`, `fileName`, `maxDepth`, `replacedBy`);
+the files are (`folder` or `folders`, `base`, `fileName`, `dirName`, `maxDepth`, `replacedBy`);
 `session`, `message`, `messages`, `log`, `tools` and `args` are not allowed.
 
 | `reader` | Reads |

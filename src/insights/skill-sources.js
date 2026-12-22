@@ -156,10 +156,12 @@ function pluginEntries(installed) {
 /**
  * Folders whose `skills` folder an application without an adapter reads, by its known profile.
  * Antigravity: `~/.gemini/config/skills` (its documentation), and the older `skills` folders
- * below its own folders, which it still reads.
+ * below its own folders, which it still reads. Codex: `~/.agents/skills` (its own folder's
+ * `skills` is the older place).
  */
 const SKILL_HOMES = {
-  gemini: ['.gemini/config', '.gemini/antigravity', '.gemini/antigravity-ide', '.gemini/antigravity-cli', '.gemini']
+  gemini: ['.gemini/config', '.gemini/antigravity', '.gemini/antigravity-ide', '.gemini/antigravity-cli', '.gemini'],
+  codex: ['.agents']
 };
 
 export function skillHomesOfProfile(profileId, homeDir) {
@@ -317,7 +319,8 @@ export function skillUseBySource(skillCalls, { sources, sourceOfSkill }, { proje
     }
   };
   for (const { name, calls, where = null } of skillCalls) {
-    if (where === 'bundled') {
+    // Codex unpacks the skills it comes with into skills/.system
+    if (where === 'bundled' || (typeof where === 'string' && /[\\/]skills[\\/]\.system[\\/]/.test(where))) {
       addTo(extraSource('builtin', 'builtin', 'Built into the app'), name, calls);
       continue;
     }
