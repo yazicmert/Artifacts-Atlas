@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/wrapped/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/permissions/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/permissions/home-folder-scan/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/permissions/full-disk-access/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/permissions/app-data/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/permissions/files-and-folders/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/permissions/project-folders/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/permissions/dependency-folders/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/legal/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/legal/privacy/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/legal/terms/</loc></url>
-  <url><loc>https://muzaffermertyazici.engineer/Artifacts-Atlas/legal/notices/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/wrapped/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/legal/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/legal/privacy/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/legal/terms/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/legal/notices/</loc></url>
 </urlset>

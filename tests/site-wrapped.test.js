@@ -36,7 +36,7 @@ test('the Wrapped page loads nothing from outside', () => {
 });
 
 test('the page says who it is and is linked from every other page', () => {
-  const address = 'https://muzaffermertyazici.engineer/Artifacts-Atlas/wrapped/';
+  const address = 'https://artifactatlas.muzaffermertyazici.engineer/wrapped/';
   assert.ok(html.includes(`<link rel="canonical" href="${address}"`));
   assert.ok(html.includes(`<meta property="og:url" content="${address}"`));
   assert.ok(html.includes(`${address}og.png`) && fs.existsSync(path.join(folder, 'og.png')));
@@ -66,7 +66,7 @@ test('the example has a story for every week and project, and the page starts wi
 });
 
 test('the sitemap names every page, and the walkthrough shows only real applications', () => {
-  const base = 'https://muzaffermertyazici.engineer/Artifacts-Atlas/';
+  const base = 'https://artifactatlas.muzaffermertyazici.engineer/';
   const pages = fs.readdirSync(site, { recursive: true }).map(String).filter((f) => path.basename(f) === 'index.html');
   const expected = pages.map((f) => base + f.split(path.sep).slice(0, -1).map((d) => `${d}/`).join(''));
   assert.deepEqual([...read(site, 'sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]).sort(), expected.sort());
@@ -76,7 +76,8 @@ test('the sitemap names every page, and the walkthrough shows only real applicat
 test('every page names its own address, the same one everywhere, and the icons search results use', () => {
   const pages = fs.readdirSync(site, { recursive: true }).map(String).filter((f) => path.basename(f) === 'index.html');
   const base = read(site, 'index.html').match(/<link rel="canonical" href="([^"]+)"/)[1];
-  assert.match(base, /^https:\/\/.+\/$/);
+  assert.match(base, /^https:\/\/[^/]+\/$/, 'the root of a host: search results take the icon and the name only from there');
+  assert.ok(read(site, 'robots.txt').includes(`Sitemap: ${base}sitemap.xml`));
   for (const page of pages) {
     const text = read(site, page);
     const url = base + page.split(path.sep).slice(0, -1).map((d) => `${d}/`).join('');
