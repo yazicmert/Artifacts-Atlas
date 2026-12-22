@@ -101,7 +101,8 @@ test('logos are drawn in one ink through a mask, hidden from screen readers, and
 
   const app = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
   assert.doesNotMatch(app, /<img[^>]*logos/i, 'no logo is put in the page as an image');
-  // The map draws logos on its canvas: each one is tinted to a single color before use
+  // The map draws logos on its canvas: each one is tinted to a single color before use (an
+  // installed extension's own icon is not one of them: it comes from the user's copy as it is)
   const loads = app.match(/\.src = (`\/logos\/|src;)/g) || [];
   const tints = app.match(/globalCompositeOperation = 'source-in'/g) || [];
   assert.ok(loads.length >= 2 && tints.length >= loads.length, 'every logo drawn on the map is tinted');

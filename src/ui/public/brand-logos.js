@@ -14,11 +14,11 @@
   // or Apache 2.0 only: a mark under CC BY or CC BY-SA (Git, Rust, Ruby, PHP, R, Zig) is not
   // used, and neither is one under a non-commercial or GPL licence.
   var FILES = [
-    'apachemaven', 'bitbucket', 'bower', 'claude', 'claudecode', 'codeberg', 'css', 'cursor',
+    'apachemaven', 'bitbucket', 'bower', 'claude', 'claudecode', 'cline', 'codeberg', 'css', 'cursor',
     'dart', 'deepseek', 'docker', 'elixir', 'github', 'githubcopilot', 'gitlab', 'go',
     'googlegemini', 'gradle', 'html5', 'huggingface', 'javascript', 'json', 'julia', 'kotlin',
-    'lua', 'markdown', 'mistralai', 'nodedotjs', 'npm', 'pnpm', 'puppeteer', 'python',
-    'qwen', 'scala', 'subversion', 'svelte', 'swift', 'toml', 'typescript', 'uv', 'xml', 'yaml'
+    'lua', 'markdown', 'mistralai', 'nodedotjs', 'npm', 'opencode', 'pnpm', 'puppeteer', 'python',
+    'qodo', 'qwen', 'scala', 'subversion', 'svelte', 'swift', 'toml', 'typescript', 'uv', 'windsurf', 'xml', 'yaml'
   ];
 
   // Languages as src/insights/written-content.js names them. Left out on purpose: Java
@@ -64,11 +64,17 @@
     huggingface: 'huggingface'
   };
 
-  // AI extensions of VS Code, by their key in src/discovery/editor-extensions.js. Codex has none.
+  // AI extensions of VS Code, by their key in src/discovery/editor-extensions.js, for when the
+  // icon the installed extension carries cannot be read. Codex has none. Sourcegraph's Amp is
+  // not the AMP of Simple Icons (amp.dev).
   var EXTENSIONS = {
     'github-copilot': 'githubcopilot',
     'claude-code': 'claudecode',
+    cline: 'cline',
     gemini: 'googlegemini',
+    opencode: 'opencode',
+    qodo: 'qodo',
+    'windsurf-plugin': 'windsurf',
     'qwen-code': 'qwen',
     huggingface: 'huggingface'
   };

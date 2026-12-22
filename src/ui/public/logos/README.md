@@ -1,7 +1,8 @@
 # Third-party logos
 
 These SVG files come unchanged from [Simple Icons](https://simpleicons.org) 16.37.0 (the
-`simple-icons` npm package, `icons/<slug>.svg`). Simple Icons publishes its icon data under
+`simple-icons` npm package, `icons/<slug>.svg`); `cline.svg`, `opencode.svg` and `qodo.svg`
+from 16.41.0. Simple Icons publishes its icon data under
 CC0 1.0; the marks marked below carry a licence of their own, as recorded in Simple Icons'
 data. Only marks under CC0, MIT or Apache 2.0 are used; none of them is covered by this
 repository's MIT license. Nothing is fetched while the
@@ -38,7 +39,11 @@ cannot be read, and for the built-in sample apps (`logoForApp` in `../icons.js`)
 
 Chosen by an exact name only (`../brand-logos.js`): a language name, a shared cache's id, a
 dependency folder's name, a build file's name, an instruction file's name, the host of a
-skill source, the start of a model's ID. Never by what a file says.
+skill source, an AI extension's key, the start of a model's ID. Never by what a file says.
+
+An AI extension of an editor is shown with the icon its installed copy carries (a PNG its
+`package.json` names, read by `src/discovery/extension-icon.js`), as an application is with
+its own; the marks here stand in when that cannot be read.
 
 | File | Mark | Shown for | Licence |
 | --- | --- | --- | --- |
@@ -47,6 +52,7 @@ skill source, the start of a model's ID. Never by what a file says.
 | `bower.svg` | Bower | folder `bower_components` | CC0 |
 | `claude.svg` | Claude | models `claude-…` | CC0 |
 | `claudecode.svg` | Claude Code | instruction file `CLAUDE.md` | CC0 |
+| `cline.svg` | Cline | AI extension Cline | CC0 |
 | `codeberg.svg` | Codeberg | skill source on codeberg.org | CC0-1.0 |
 | `css.svg` | CSS | language CSS | CC0 |
 | `cursor.svg` | Cursor | instruction file `.cursorrules` | CC0 |
@@ -71,9 +77,11 @@ skill source, the start of a model's ID. Never by what a file says.
 | `mistralai.svg` | Mistral AI | models `mistral-…`, `codestral-…`, `devstral-…`, `magistral-…` | CC0 |
 | `nodedotjs.svg` | Node.js | folder `node_modules` | CC0 |
 | `npm.svg` | npm | npx packages cache, build file `package.json` | CC0 |
+| `opencode.svg` | OpenCode | AI extension OpenCode | CC0 |
 | `pnpm.svg` | pnpm | folder `.pnpm-store` | CC0 |
 | `puppeteer.svg` | Puppeteer | Puppeteer browsers cache | CC0 |
 | `python.svg` | Python | language Python, folders `.venv` and `venv`, build file `pyproject.toml` | CC0 |
+| `qodo.svg` | Qodo | AI extension Qodo Gen | CC0 |
 | `qwen.svg` | Qwen | models `qwen…` | CC0 |
 | `scala.svg` | Scala | language Scala | CC0 |
 | `subversion.svg` | Subversion | folder `.svn` | CC0 |
@@ -82,6 +90,7 @@ skill source, the start of a model's ID. Never by what a file says.
 | `toml.svg` | TOML | language TOML | CC0 |
 | `typescript.svg` | TypeScript | language TypeScript | CC0 |
 | `uv.svg` | uv | uv cache | CC0 |
+| `windsurf.svg` | Windsurf | AI extension Windsurf Plugin (Codeium) | CC0 |
 | `xml.svg` | XML | language XML | CC0 |
 | `yaml.svg` | YAML | language YAML | CC0 |
 

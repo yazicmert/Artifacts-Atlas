@@ -46,6 +46,7 @@ import { recordsOfSession } from './adapters/record-formats.js';
 import { combinedDefinitions, definitionsForApplication, findDefinition } from './adapters/app-definitions.js';
 import { findKnownAppProfile } from './discovery/app-footprint.js';
 import { readInstalledExtensions } from './discovery/editor-extensions.js';
+import { extensionHomesFor, readingOfExtensionHome } from './discovery/extension-homes.js';
 import { extensionOfSession, extensionsWithSessions } from './graph/editor-extensions.js';
 import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
 
@@ -151,6 +152,8 @@ export class ArtifactAtlasService {
     onProgress = null,
     artificialDelayMs = 0,
     scanScope = null,
+    // Keys of the editor's AI extensions whose own folders outside it the user added to its scan
+    extensionHomes = [],
     // Asked with the folders that could not be read: resolves to 'retry', 'skip' or 'skip-all'.
     // Only the window passes it; without it unreadable folders are recorded and skipped.
     onPermissionNeeded = null
@@ -184,6 +187,23 @@ export class ArtifactAtlasService {
       application = this.identifyApplication(bundlePath);
     }
 
+    // The folders some of an editor's AI extensions keep their sessions in, when the user added
+    // them to this scan: read as a scan of that tool reads them (extension-homes.js)
+    const added = application
+      ? extensionHomesFor(application, this.platformServices)
+          .filter((h) => (extensionHomes || []).includes(h.key))
+          .map((home) => ({ home, ...readingOfExtensionHome(home, { application, adapterRegistry: this.adapterRegistry, platformServices: this.platformServices }) }))
+      : [];
+    if (application) {
+      const own = application.knownDataDirectories.filter((d) => !d.extensionKey);
+      const ownPaths = new Set(own.map((d) => path.resolve(d.path)));
+      application = {
+        ...application,
+        knownDataDirectories: [...own, ...added.flatMap((a) => a.directories).filter((d) => !ownPaths.has(d.path))],
+        extensionHomes: added.map((a) => a.home)
+      };
+    }
+
     const candidateRoots = [];
     if (application) {
       for (const dirEntry of application.knownDataDirectories) {
@@ -208,7 +228,15 @@ export class ArtifactAtlasService {
     // Session records are read a transcript at a time where the adapter can, so a large
     // history shows its progress and Cancel answers while it is read
     const definitions = this.appDefinitions().definitions;
-    const recordArgs = { application, authorizedRoots: candidateRoots, platformServices: this.platformServices, definitions };
+    // The application's own readers get its own folders only: those added for an AI extension are
+    // read below, each by the reader of its tool
+    const addedPaths = new Set(added.flatMap((a) => a.directories.map((d) => d.path)));
+    const recordArgs = {
+      application: added.length ? { ...application, knownDataDirectories: application.knownDataDirectories.filter((d) => !d.extensionKey) } : application,
+      authorizedRoots: candidateRoots.filter((r) => !addedPaths.has(path.resolve(r))),
+      platformServices: this.platformServices,
+      definitions
+    };
     this.lastProgress = { phase: 'records', recordsDone: 0, recordBytes: 0 };
     let parsedRecords = { workspaces: [], sessions: [], operations: [], malformedRecords: [] };
     if (application && typeof adapter.parseProvenanceRecordsAsync === 'function') {
@@ -236,6 +264,33 @@ export class ArtifactAtlasService {
         sessions: [...parsedRecords.sessions, ...kept],
         operations: [...parsedRecords.operations, ...extra.operations.filter((op) => keptIds.has(op.sessionId))],
         definitionHealth: extra.definitionHealth || []
+      };
+    }
+    for (const { home, adapter: reader, application: readAs, directories } of added) {
+      const before = this.lastProgress;
+      const more = await reader.parseProvenanceRecordsAsync(
+        { application: readAs, authorizedRoots: directories.map((d) => d.path).filter((p) => fs.existsSync(p)), platformServices: this.platformServices, definitions },
+        {
+          signal,
+          onProgress: (p) => {
+            this.lastProgress = { phase: 'records', recordsDone: (before?.recordsDone || 0) + (p.recordsDone || 0), recordBytes: (before?.recordBytes || 0) + (p.recordBytes || 0) };
+            if (typeof onProgress === 'function') onProgress(this.lastProgress);
+          }
+        }
+      );
+      // A session the editor's own folders already gave (one the extension moved) stays one
+      const known = new Set(parsedRecords.sessions.map((sess) => sess.externalSessionId));
+      const kept = more.sessions.filter((sess) => !known.has(sess.externalSessionId));
+      for (const sess of kept) sess.extensionKey = home.key;
+      const keptIds = new Set(kept.map((sess) => sess.id));
+      const places = new Set(parsedRecords.workspaces.map((ws) => ws.canonicalPath));
+      parsedRecords = {
+        ...parsedRecords,
+        workspaces: [...parsedRecords.workspaces, ...more.workspaces.filter((ws) => !places.has(ws.canonicalPath))],
+        sessions: [...parsedRecords.sessions, ...kept],
+        operations: [...parsedRecords.operations, ...more.operations.filter((op) => keptIds.has(op.sessionId))],
+        malformedRecords: [...parsedRecords.malformedRecords, ...(more.malformedRecords || [])],
+        definitionHealth: [...(parsedRecords.definitionHealth || []), ...(more.definitionHealth || [])]
       };
     }
     if (signal.aborted) throw new Error('SCAN_CANCELLED');
@@ -333,6 +388,7 @@ export class ArtifactAtlasService {
     // What this scan was allowed to read, so the result can say what it left out
     scan.scope = {
       ...scope,
+      extensionHomes: added.map((a) => a.home.key).sort(),
       projectFolderCount: parsedRecords.workspaces.length,
       projectFoldersLeftOut
     };
@@ -355,6 +411,14 @@ export class ArtifactAtlasService {
       applicationId: application ? application.id : null,
       workspaces: projectWorkspaces
     });
+    // A file in a folder added for an extension belongs to that extension
+    const addedDirs = added.flatMap((a) => a.directories.map((d) => ({ key: a.home.key, dir: this.platformServices.resolveRealPathSafe(d.path) })));
+    if (addedDirs.length) {
+      for (const art of indexedArtifacts) {
+        const at = addedDirs.find(({ dir }) => art.canonicalPath === dir || art.canonicalPath.startsWith(dir + path.sep));
+        if (at) art.extensionKey = at.key;
+      }
+    }
 
     await enterPhase('linking');
     // Resolve provenance links (VERIFIED, INFERRED, UNKNOWN) & multi-session sharing
@@ -1028,12 +1092,17 @@ export class ArtifactAtlasService {
     // Claude Code deletes a session's record after a while; the sessions it deleted are added
     // from its prompt history, as prompts and times only (prompt-history.js, AGENTS.md rule 6).
     // Wrapped's only: they are not added to the scan
-    const fromHistory = this.activeState.application && this.activeState.application.adapterId === 'claude-code'
+    const addedHomes = this.activeState.application?.extensionHomes || [];
+    // Claude Code itself, or its folder added to the scan of an editor it runs in
+    const isClaude = this.activeState.application?.adapterId === 'claude-code';
+    const readsClaude = isClaude || addedHomes.some((h) => h.key === 'claude-code');
+    const fromHistory = readsClaude
       ? promptHistorySessions(
           this.platformServices.claudeConfigHomes().filter((home) => this.platformServices.isWithinAuthorizedRoots(home, roots)),
           { knownSessionIds: new Set((this.activeState.sessions || []).map((s) => s.externalSessionId).filter(Boolean)), platformServices: this.platformServices, roots }
         )
       : { sessions: [], projects: [] };
+    if (!isClaude) for (const s of fromHistory.sessions) s.extensionKey = 'claude-code';
     for (const p of fromHistory.projects) {
       // A project folder the scan already knows keeps its own entry
       const known = (this.activeState.workspaces || []).find((w) => w.canonicalPath === p.canonicalPath);
@@ -1166,13 +1235,13 @@ export class ArtifactAtlasService {
     if (wrapped.activity) wrapped.activity.encodedOnly = recordlessActivity(encodedOnly, [], { from, to })?.sessionCount || 0;
     // Claude Code deletes a session's record 30 days after its last activity unless its
     // cleanupPeriodDays setting says otherwise: older work may simply not be on disk any more
-    wrapped.retention = this.activeState.application && this.activeState.application.adapterId === 'claude-code'
+    wrapped.retention = readsClaude && (!extensionKey || extensionKey === 'claude-code')
       ? { defaultDays: 30, setting: 'cleanupPeriodDays', historySessions: fromHistory.sessions.length, historyOldest: fromHistory.sessions.length ? Date.parse(fromHistory.sessions[0].startedAt) : null }
       : null;
     // Where the app's skills came from: only config folders this scan was allowed to read
     const app = this.activeState.application;
     const profile = app && app.adapterId === 'generic-macos-app' ? findKnownAppProfile({ name: app.name, bundleId: app.bundleId }) : null;
-    const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes(), ...skillHomesOfProfile(app?.adapterId === 'codex-cli' ? 'codex' : profile?.id, this.platformServices.homeDir)].filter((home) =>
+    const configHomes = [...this.platformServices.claudeConfigHomes(), ...this.platformServices.codexHomes(), ...[app?.adapterId === 'codex-cli' ? 'codex' : profile?.id, ...addedHomes.map((h) => h.profileId)].flatMap((id) => skillHomesOfProfile(id, this.platformServices.homeDir))].filter((home) =>
       this.platformServices.isWithinAuthorizedRoots(home, roots) || this.platformServices.isWithinAuthorizedRoots(path.join(home, 'skills'), roots)
     );
     // Markdown files are shown by a name, never by their full path: inside a project, the
@@ -1193,14 +1262,17 @@ export class ArtifactAtlasService {
     // permission), in the folder the app reads them from
     const projectList = [...(this.activeState.workspaces || []), ...recordProjects.values()].map((w) => ({ name: w.name, path: w.canonicalPath }));
     const adapterId = this.activeState.application?.adapterId;
-    const projectSkillDir = adapterId === 'claude-code' ? ['.claude', 'skills'] : adapterId === 'codex-cli' ? ['.agents', 'skills'] : null;
+    const projectSkillDirs = [
+      ...(readsClaude ? [['.claude', 'skills']] : []),
+      ...(adapterId === 'codex-cli' || addedHomes.some((h) => h.key === 'codex') ? [['.agents', 'skills']] : [])
+    ];
     const walked = new Set((this.activeState.scan?.scannedLocations || []).map((p) => path.resolve(p)));
-    const projectSkillFolders = projectSkillDir
-      ? projectList
-          .map((p, index) => ({ index, name: p.name, root: p.path, dir: p.path ? path.join(p.path, ...projectSkillDir) : null }))
-          .filter((p) => p.root && roots.some((r) => path.resolve(r) === path.resolve(p.root)) && walked.has(path.resolve(p.root)) &&
-            !this.platformServices.isProtectedSystemPath(p.root))
-      : [];
+    const projectSkillFolders = projectSkillDirs.flatMap((dir) =>
+      projectList
+        .map((p, index) => ({ index, name: p.name, root: p.path, dir: p.path ? path.join(p.path, ...dir) : null }))
+        .filter((p) => p.root && roots.some((r) => path.resolve(r) === path.resolve(p.root)) && walked.has(path.resolve(p.root)) &&
+          !this.platformServices.isProtectedSystemPath(p.root))
+    );
     wrapped.skillSources = skillUseBySource(wrapped.numbers.skills, readSkillSources(configHomes, { projectSkillFolders }), {
       projects: projectList
     });

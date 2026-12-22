@@ -7,6 +7,8 @@ import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { createAtlasServer } from '../src/ui/server.js';
 import { editorFileKind, editorPlace, parseExtensionFolder } from '../src/classification/editor-paths.js';
 import { AI_EXTENSIONS, readInstalledExtensions } from '../src/discovery/editor-extensions.js';
+import { extensionHomesFor } from '../src/discovery/extension-homes.js';
+import { readExtensionIconPng } from '../src/discovery/extension-icon.js';
 import { replacedVersionIds, summarizeEditorExtensions } from '../src/graph/editor-extensions.js';
 import { suggestionCandidates } from '../src/graph/cleanup-suggestions.js';
 import { buildMapLevel, levelArtifactIds } from '../src/graph/map-levels.js';
@@ -160,14 +162,14 @@ test('Editors: a scan of VS Code tells its AI extensions apart and keeps the use
     const offered = suggestionCandidates(state, { minDays: 7, now: realNow() + 60 * DAY }).map((a) => path.relative(home, a.canonicalPath));
     assert.ok(offered.every((p) => /CachedExtensionVSIXs|[\\/]logs[\\/]/.test(p)), offered.join('\n'));
 
-    const x = summarizeEditorExtensions(state, { elsewhereOf: (id) => (id === 'claude' ? { name: 'Claude Code' } : null) });
+    const x = summarizeEditorExtensions(state, { homes: extensionHomesFor(state.application, service.platformServices) });
     const row = (key) => x.extensions.find((e) => e.key === key);
     assert.deepEqual(x.extensions.map((e) => e.key).sort(), ['claude-code', 'cline', 'github-copilot', 'roo-code']);
     assert.deepEqual([row('cline').status, row('cline').old.versions, row('cline').old.movable, row('cline').sessions], ['installed', ['3.40.0'], 2, 1]);
     assert.equal(row('roo-code').status, 'not-installed');
     // The editor may bring Copilot itself, so nothing is said about it
     assert.deepEqual([row('github-copilot').status, row('github-copilot').sessions], [null, 1]);
-    assert.equal(row('claude-code').elsewhere.name, 'Claude Code');
+    assert.deepEqual(row('claude-code').elsewhere, { name: 'Claude Code', folder: path.join(home, '.claude'), included: false });
     assert.equal(x.other.extensions, 1);
     assert.deepEqual(replacedVersionIds(state, 'claude-code'), []);
     assert.equal(replacedVersionIds(state).length, 2);
@@ -216,13 +218,14 @@ test('Editors: the window lists VS Code by its AI extensions and points to sessi
     const { extensions } = await call('/api/insights/extensions');
     const claude = extensions.extensions.find((e) => e.key === 'claude-code');
     assert.equal(claude.elsewhere.folder, path.join(home, '.claude'));
-    assert.equal(claude.elsewhere.bundlePath, 'atlas-known:claude');
+    assert.equal(claude.elsewhere.included, false);
+    assert.deepEqual(state.extensionHomes, [{ key: 'claude-code', name: 'Claude Code', folder: path.join(home, '.claude'), included: false, declined: false }]);
 
     // Wrapped: every extension with sessions, and each on its own
     const { wrapped } = await call('/api/wrapped');
     assert.deepEqual(wrapped.extensions.rows.map((e) => [e.key, e.sessions, e.prompts]).sort(), [['cline', 1, 1], ['github-copilot', 1, 1]]);
     assert.deepEqual(wrapped.sessions.map((s) => s.extension).sort(), ['Cline', 'GitHub Copilot']);
-    assert.deepEqual(wrapped.extensions.elsewhere.map((e) => [e.name, e.bundlePath, e.here]), [['Claude Code', 'atlas-known:claude', false]]);
+    assert.deepEqual(wrapped.extensions.elsewhere.map((e) => [e.key, e.folder, e.here]), [['claude-code', path.join(home, '.claude'), false]]);
     assert.deepEqual(wrapped.extensions.unreadable, ['Roo Code']);
     const cline = (await call('/api/wrapped?extension=cline')).wrapped;
     assert.deepEqual([cline.application.name, cline.numbers.sessionCount, cline.numbers.promptCount], ['Cline', 1, 1]);
@@ -233,6 +236,114 @@ test('Editors: the window lists VS Code by its AI extensions and points to sessi
     for (const key of ['claude-code', 'nope']) assert.equal((await call(`/api/wrapped?extension=${key}`)).error, 'UNKNOWN_EXTENSION');
   } finally {
     await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Editors: the folders extensions keep outside the editor join its scan only when the user adds them', async () => {
+  const { root, home, ext, bundle } = makeHome();
+  const project = path.join(root, 'site');
+  const made = path.join(project, 'header.css');
+  write(made, 'a{}');
+  const id = '01936b2e-7c4a-4f00-8a00-0000000000aa';
+  const at = '2026-01-05T10:00:00.000Z';
+  const transcript = path.join(home, '.claude', 'projects', 'site', `${id}.jsonl`);
+  write(transcript, [
+    { type: 'user', sessionId: id, cwd: project, timestamp: at, message: { role: 'user', content: 'Make the header sticky' } },
+    { type: 'assistant', sessionId: id, cwd: project, timestamp: at, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: made, content: 'a{}' } }] } }
+  ].map((l) => JSON.stringify(l)).join('\n'));
+  // One task Cline moved to its own folder and left in the editor's, and one only there
+  for (const task of ['1765400000000', '1765400009999']) {
+    write(path.join(home, '.cline', 'data', 'tasks', task, 'api_conversation_history.json'), JSON.stringify([{ role: 'user', content: [{ type: 'text', text: '<task>\nRename the page\n</task>' }] }]));
+  }
+  // The desktop app's own data is not the extension's
+  write(path.join(home, 'Library', 'Application Support', 'Claude', 'config.json'), '{}');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(20)]);
+  const cline = path.join(ext, 'saoudrizwan.claude-dev-3.41.0');
+  write(path.join(cline, 'package.json'), JSON.stringify({ icon: 'assets/icon.png' }));
+  write(path.join(cline, 'assets', 'icon.png'), png);
+  const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sandbox'), dataDir: path.join(root, 'data'), liveHomeDir: home, applicationDirs: [path.dirname(bundle)], platform: 'darwin' });
+  await new Promise((r) => atlas.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${atlas.server.address().port}`;
+  const headers = { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' };
+  const call = async (p, body) => (await fetch(base + p, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) })).json();
+  try {
+    await call('/api/permissions/home-folder-scan', { granted: true });
+    const first = (await call('/api/scan/start', { bundlePath: bundle })).state;
+    assert.deepEqual(first.extensionHomes.map((h) => [h.key, h.included]), [['claude-code', false], ['cline', false]]);
+    assert.deepEqual(first.extensionIcons, ['cline']);
+    const icon = await fetch(`${base}/api/extension-icon?key=cline`, { headers });
+    assert.deepEqual([icon.status, icon.headers.get('content-type'), Buffer.from(await icon.arrayBuffer()).equals(png)], [200, 'image/png', true]);
+    for (const key of ['claude-code', 'nope', '../x']) assert.equal((await fetch(`${base}/api/extension-icon?key=${encodeURIComponent(key)}`, { headers })).status, 404);
+
+    // Not now: remembered, and only a known extension with a folder of its own can be named
+    const later = await call('/api/extension-homes', { decline: ['cline'], include: ['roo-code', '/etc', 'nope'] });
+    assert.deepEqual(later.extensionHomes.map((h) => [h.key, h.included, h.declined]), [['claude-code', false, false], ['cline', false, true]]);
+
+    await call('/api/extension-homes', { include: ['claude-code', 'cline'] });
+    const { state } = await call('/api/scan/start', { bundlePath: bundle });
+    assert.equal(state.application.name, first.application.name);
+    assert.deepEqual(state.extensionHomes.map((h) => [h.key, h.included]), [['claude-code', true], ['cline', true]]);
+    assert.equal(state.growth.comparable, false, 'a scan that reads more is not growth');
+    const { extensions } = await call('/api/insights/extensions');
+    const row = (key) => extensions.extensions.find((e) => e.key === key);
+    // The transcript above and the empty one of the made-up home
+    assert.deepEqual([row('claude-code').sessions, row('claude-code').elsewhere.included], [2, true]);
+    assert.ok(row('claude-code').places.some((p) => p.place === 'home' && p.count >= 1));
+    // One map and one Wrapped, the moved task counted once
+    const { wrapped } = await call('/api/wrapped');
+    assert.deepEqual(wrapped.extensions.rows.map((e) => [e.key, e.sessions]).sort(), [['claude-code', 1], ['cline', 2], ['github-copilot', 1]]);
+    assert.deepEqual(wrapped.extensions.elsewhere, []);
+    const claude = (await call('/api/wrapped?extension=claude-code')).wrapped;
+    assert.deepEqual([claude.application.name, claude.numbers.promptCount, claude.numbers.filesWritten], ['Claude Code', 1, 1]);
+    const files = (await call('/api/map/level', { levelId: 'bucket:extension:claude-code' })).level;
+    assert.ok(files.nodes.length > 1);
+
+    await call('/api/extension-homes', { leaveOut: ['claude-code'] });
+    const after = (await call('/api/scan/start', { bundlePath: bundle })).state;
+    assert.deepEqual(after.extensionHomes.map((h) => [h.key, h.included, h.declined]), [['claude-code', false, true], ['cline', true, false]]);
+  } finally {
+    await atlas.shutdown();
+  }
+  // What it reads, and that a record's write stays recorded
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin' });
+  try {
+    const state = await service.scanAndAnalyze({ bundlePath: bundle, extensionHomes: ['claude-code'] });
+    const of = (p) => state.artifacts.find((a) => a.canonicalPath === p);
+    assert.equal(of(made).provenanceConfidence, 'VERIFIED');
+    assert.equal(`${of(transcript).artifactType} ${of(transcript).cleanupClassification} ${of(transcript).extensionKey}`, 'SESSION_HISTORY HIGH claude-code');
+    assert.ok(!state.artifacts.some((a) => a.canonicalPath.includes(path.join('Application Support', 'Claude'))));
+    assert.ok(!state.artifacts.some((a) => a.canonicalPath.includes(`${path.sep}.cline${path.sep}`)));
+  } finally {
+    service.sqliteStore.close?.();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Editors: an extension\'s icon is a real PNG inside its own folder, or none', { skip: process.platform === 'win32' }, () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-icon-')));
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+  const extension = { ids: ['a.b'] };
+  const dir = path.join(root, 'extensions');
+  const folder = path.join(dir, 'a.b-1.10.0');
+  const read = (icon) => {
+    write(path.join(folder, 'package.json'), JSON.stringify({ icon }));
+    return readExtensionIconPng([dir], extension);
+  };
+  try {
+    write(path.join(root, 'outside.png'), png);
+    write(path.join(folder, 'fake.png'), 'not a picture');
+    write(path.join(folder, 'icon.svg'), '<svg/>');
+    write(path.join(folder, 'icon.png'), png);
+    fs.symlinkSync(path.join(root, 'outside.png'), path.join(folder, 'link.png'));
+    fs.symlinkSync(root, path.join(folder, 'out'));
+    for (const bad of ['../../outside.png', path.join(root, 'outside.png'), 'fake.png', 'icon.svg', 'link.png', 'out/outside.png', 'gone.png', 7]) assert.equal(read(bad), null, String(bad));
+    assert.ok(read('icon.png').equals(png));
+    // The newest version's, by number
+    write(path.join(dir, 'a.b-1.9.0', 'package.json'), JSON.stringify({ icon: 'old.png' }));
+    write(path.join(dir, 'a.b-1.9.0', 'old.png'), Buffer.concat([png, Buffer.from('old')]));
+    assert.ok(read('icon.png').equals(png));
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
