@@ -3006,6 +3006,13 @@ button.viz-ranked-row {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+/* The picture to share: as it is saved, always on light paper */
+.share-card { display: flex; flex-direction: row; flex-wrap: wrap; gap: 20px 28px; align-items: flex-start; }
+.share-card-picture { flex: none; width: min(100%, 320px); height: auto; border: 1px solid var(--line); border-radius: 10px; }
+.share-card-side { flex: 1 1 260px; min-width: 0; max-width: 460px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.5; }
+.share-card-side p, .share-card-side h4 { margin: 0; }
+.share-card-side [data-share-said] { overflow-wrap: anywhere; }
+.share-card-option { display: flex; align-items: center; gap: 8px; }
 .word-chips {
   display: flex;
   flex-wrap: wrap;

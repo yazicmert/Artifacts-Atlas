@@ -61,6 +61,7 @@ import { keepMenuUpdate, readMenuUpdate, removeMenuSummary, writeMenuSummary } f
 import './public/icons.js'; // globalThis.AtlasIcons, the same choice of logos as in the window
 import { createShellBridge, MAX_RECENT_APPS, nameOf } from './shell-bridge.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
+import { cardPng, shareCard } from '../insights/share-card.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { definitionsForApplication, describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
@@ -1989,13 +1990,29 @@ export function createAtlasServer(options = {}) {
             view.extensions.elsewhere = inEditor.extensions.filter((e) => e.elsewhere && !e.elsewhere.included).map((e) => ({ key: e.key, name: e.name, folder: e.elsewhere.folder, here: shown.has(e.key) }));
             view.extensions.unreadable = inEditor.extensions.filter((e) => !e.elsewhere && !shown.has(e.key)).map((e) => e.name);
           }
-          return sendJson(res, 200, { ok: true, wrapped: { ...view, days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });
+          return sendJson(res, 200, { ok: true, wrapped: { ...view, card: shareCard(service.activeState, { sample: currentMode() === 'demo' }), days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });
         } catch (err) {
           if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
           throw err;
         } finally {
           if (wrappedAbort === abort) wrappedAbort = null;
         }
+      }
+
+      // The picture to share, as the window drew it: written to the data folder and shown there.
+      // Only a PNG of its size is taken, under a name made here; it is sent nowhere
+      if (url.pathname === '/api/share-card' && req.method === 'POST') {
+        const card = shareCard(activeService().activeState);
+        if (card.reason) return sendJson(res, 409, { ok: false, error: card.reason });
+        const png = cardPng((await readJsonBody(req)).png);
+        if (!png) return sendJson(res, 400, { ok: false, error: 'NOT_A_CARD' });
+        const dir = path.join(defaultBaseDir, 'pictures');
+        fs.mkdirSync(dir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const file = path.join(dir, `Artifact-Atlas-${String(card.app).replace(/[^\w.-]+/g, '-').slice(0, 40)}-${stamp}.png`);
+        fs.writeFileSync(file, png);
+        const shown = await activeService().platformServices.revealInFinder(file, { simulate: Boolean(options.simulateSystemOpen) });
+        return sendJson(res, 200, { ok: true, path: file, shown: shown.ok });
       }
 
       // One change of the network the window shows, read from its record because the user opened it
