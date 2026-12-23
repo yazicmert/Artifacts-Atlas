@@ -1,13 +1,13 @@
 /**
  * The Network view's File History: one file, change by change, from the first the records hold to
- * the last. The steps come from what the network already says (fileStory); a step's lines are read
- * when the user opens that step, one at a time, and are gone when another is opened. Nothing is
- * read ahead, and the file itself is never put together or opened (AGENTS.md rule 6).
+ * the last. The steps come from what the network already says (fileStory); the lines of the step
+ * the user is on are shown in the Preview beside it (change-panel.js), one at a time, and are gone
+ * when another is opened. No other step is read ahead, and the file itself is never put together or opened (AGENTS.md rule 6).
  */
 export const HISTORY_FILES = 12;
 const HISTORY_MORE = 40;
 /** Stepping past with a key held down opens nothing: only a step the user stays on is read. */
-const STEP_WAIT = 150;
+export const STEP_WAIT = 150;
 
 /** The files prompts changed, the most often changed first. */
 export function historyFiles(net) {
@@ -34,36 +34,68 @@ export function historySteps(net, file, story) {
   return { steps, missing: Math.max(0, net.files[file].changedBy - told) };
 }
 
+/**
+ * Where a step changed the file, from the line numbers the network already says (its `moments`):
+ * the file as it was after the step, its prompt's lines in it, and how long the file was at most,
+ * so one step can be held against another. Null when the records do not say where.
+ */
+export function placeOfStep(net, file, step) {
+  const moments = net.files[file].moments || [];
+  if (step.why === 'tried' || !moments.length) return null;
+  const m = moments.findLast((x) => x.prompt === step.prompt && (step.until === undefined || (x.at >= step.at && x.at <= step.until)));
+  if (!m) return null;
+  const reach = (x) => x.length ?? Math.max(1, ...x.spans.map((s) => s[1]), ...x.cuts) * 1.08;
+  return { ...m, total: reach(m), longest: Math.max(...moments.map(reach)) };
+}
+
 /** Of a prompt told in parts, only the changes of this part; one without a time belongs to each. */
 export function changesWithin(changes, from, until) {
   return from === null || from === undefined ? changes : changes.filter((c) => c.at === null || (c.at >= from && c.at <= until));
 }
 
-/** Reads the change of the step that is open, and only that: a later step or leaving drops it. */
+/**
+ * Reads the change the user chose, and only that: a later one or leaving drops it. One record is
+ * read at a time; of those chosen meanwhile only the last is read.
+ */
 export function createStepReader(load, { wait = STEP_WAIT } = {}) {
   let ticket = 0;
   let timer = null;
+  let reading = false;
+  let next = null;
+  const read = async (job) => {
+    if (reading) {
+      next = job;
+      return;
+    }
+    reading = true;
+    const got = await Promise.resolve().then(() => load(job.asked)).catch(() => null);
+    reading = false;
+    if (job.mine === ticket) job.show(got);
+    const waiting = next;
+    next = null;
+    if (waiting && waiting.mine === ticket) read(waiting);
+  };
   const leave = () => {
     ticket += 1;
+    next = null;
     clearTimeout(timer);
   };
   return {
     leave,
     /** `show` gets the changes, or null when they could not be read; never those of a step left. */
-    open(asked, show) {
+    open(asked, show, after = wait) {
       leave();
-      const mine = ticket;
-      timer = setTimeout(async () => {
-        const got = await Promise.resolve(load(asked)).catch(() => null);
-        if (mine === ticket) show(got);
-      }, wait);
+      const job = { asked, show, mine: ticket };
+      timer = setTimeout(() => read(job), after);
     }
   };
 }
 
-/** The view itself. The words and rows it shares with the rest of Network are given to it. */
-export function createFileHistory({ root, loadChange, escapeHtml, plural, words }) {
-  const reader = createStepReader(loadChange || (async () => null));
+/**
+ * The view itself. The words and rows it shares with the rest of Network are given to it;
+ * `openStep(net, file, step)` shows a step's lines, in the Preview.
+ */
+export function createFileHistory({ root, openStep, escapeHtml, plural, words }) {
   let rows = HISTORY_FILES;
   // The file that is open: its steps, and where the user is
   let now = null;
@@ -85,18 +117,6 @@ export function createFileHistory({ root, loadChange, escapeHtml, plural, words 
     return `${first}<li><button type="button" class="net-history-step${s.why === 'tried' ? ' is-tried' : ''}" data-step="${k}" tabindex="${k === now.at ? 0 : -1}"${k === now.at ? ' aria-current="step"' : ''}>${net.apps.length > 1 ? words.appMark(app) : ''}<span class="net-history-said">${words.said(p)}<span class="net-meta">${escapeHtml(meta)}</span></span></button></li>`;
   }
 
-  const WHY = {
-    tried: () => 'This try ended with an error, so it changed nothing to show.',
-    'not-allowed': (name) => `What ${name} changed here is not shown, since its prompts are not.`,
-    'no-record': () => 'The record of this change could not be found any more.'
-  };
-  const quiet = (text) => `<p class="insight-quiet">${escapeHtml(text)}</p>`;
-  function detailHtml(net) {
-    const s = now.steps[now.at];
-    const why = s.why ? quiet(WHY[s.why](net.apps[s.app].name)) : '';
-    return `${words.promptRow(s.prompt, { note: words.note(s) })}<div class="net-history-change">${why || (now.open ? quiet('Reading the record…') : `<button type="button" class="chip-btn" data-step="${now.at}">Show Change</button>`)}</div>`;
-  }
-
   function html(net, file, story, at) {
     now = { net, file, ...historySteps(net, file, story), at: 0, open: false };
     now.at = Math.min(Math.max(0, at), now.steps.length - 1);
@@ -110,7 +130,6 @@ export function createFileHistory({ root, loadChange, escapeHtml, plural, words 
       <div class="net-history">
         <div class="net-history-bar" role="group" aria-label="Steps"><button type="button" class="chip-btn" data-step-by="-1">‹ Previous</button><span class="net-meta" data-step-count aria-live="polite"></span><button type="button" class="chip-btn" data-step-by="1">Next ›</button></div>
         <ol class="net-history-steps" aria-label="Changes, first to last">${now.steps.map((s, k) => rowHtml(net, s, k)).join('')}</ol>
-        <div class="net-history-detail">${detailHtml(net)}</div>
       </div>
       <p class="insight-quiet net-story-note">From the apps' own records. What you or another program changed in between is not in them.</p>`;
   }
@@ -141,22 +160,12 @@ export function createFileHistory({ root, loadChange, escapeHtml, plural, words 
   /** Opens a step because the user chose it: its lines are read now, those shown before are gone. */
   function go(at, options = {}) {
     if (!now || at < 0 || at >= now.steps.length || (at === now.at && now.open)) return;
-    const { net, file } = now;
-    const s = now.steps[at];
+    const { net, file, steps } = now;
+    const s = steps[at];
     now.at = at;
     now.open = true;
-    reader.leave();
-    root.querySelector('.net-history-detail').innerHTML = detailHtml(net);
     settle(options);
-    if (s.why) return;
-    const p = net.prompts[s.prompt];
-    reader.open({ sessionId: p.sessionId, turn: p.turn, file: net.files[file].key }, (got) => {
-      const box = root.querySelector('.net-history-change');
-      if (!box) return;
-      box.innerHTML = got
-        ? words.changes({ ...got, changes: changesWithin(got.changes, s.until === undefined ? null : s.at, s.until) }, file)
-        : quiet('The change could not be read. Open Network again to try once more.');
-    });
+    openStep(net, file, s);
   }
 
   return {
@@ -169,7 +178,6 @@ export function createFileHistory({ root, loadChange, escapeHtml, plural, words 
     more: () => (rows += HISTORY_MORE),
     /** Another view, or another file: nothing asked for before may still arrive. */
     leave: () => {
-      reader.leave();
       now = null;
     },
     reset: () => (rows = HISTORY_FILES),

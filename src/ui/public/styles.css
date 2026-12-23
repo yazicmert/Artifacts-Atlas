@@ -3475,7 +3475,7 @@ button.viz-ranked-row {
 .net-meet-none { margin-bottom: 12px; }
 .net-wrap > .insights-head { flex-direction: column; align-items: stretch; gap: 12px; }
 .net-wrap .wrapped-filters { flex-wrap: wrap; }
-.net-wrap .search-input { width: 220px; }
+.net-wrap .search-input { flex: 1 1 260px; max-width: 420px; }
 .net-results { max-width: 720px; }
 .net-results section { margin-bottom: 20px; }
 .net-results .net-row { margin-bottom: 4px; }
@@ -3490,13 +3490,9 @@ button.viz-ranked-row {
 /* One change as it was made: the lines before it and after it */
 .net-change { align-self: stretch; width: 100%; margin: 4px 0 6px; }
 .net-changes .net-change { margin: 0; }
-.net-chapter .net-change-body,
-.net-scene .net-change-body { max-width: 640px; }
-.net-change-btn::before { content: '›'; display: inline-block; width: 12px; transition: transform 0.15s ease; }
-.net-change-btn[aria-expanded="true"]::before { transform: rotate(90deg) translateY(2px); }
-.net-change-body { margin-top: 8px; }
+.net-change-btn[aria-pressed="true"],
+.net-preview .chip-btn[aria-pressed="true"] { background: var(--line); color: var(--ink); }
 .net-code-part { margin-bottom: 12px; }
-.net-code-part > .net-meta { margin: 0 0 5px; white-space: normal; }
 .net-code { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-raised); font: 12px/1.55 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
 .net-code:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
 .net-code-lines { width: max-content; min-width: 100%; padding: 6px 0; }
@@ -3507,10 +3503,28 @@ button.viz-ranked-row {
 .net-code-line.is-added { background: color-mix(in srgb, var(--ink) 11%, transparent); }
 .net-code-line.is-added .net-code-mark { font-weight: 700; }
 .net-code-line.is-removed { color: var(--ink-2); }
-.net-code-line del { text-decoration: line-through; text-decoration-color: var(--ink-3); }
+.net-code del { text-decoration: line-through; text-decoration-color: var(--ink-3); }
+.net-code ins { text-decoration: none; }
+/* The words of a line that changed, darker than the line */
+.net-word { border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+del.net-word { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font-weight: 600; }
+.net-code-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin-bottom: 5px; }
+.net-code-head > .net-meta { margin: 0; white-space: normal; }
+.net-code-tools { display: inline-flex; gap: 2px; margin-right: -6px; }
+.net-code-ways { width: fit-content; margin-bottom: 12px; }
+.net-code.is-sides .net-code-lines { width: auto; }
+.net-sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.net-side { display: grid; grid-template-columns: 40px 18px minmax(0, 1fr); align-items: start; min-width: 0; }
+.net-side + .net-side { border-left: 1px solid var(--line); }
+.net-side .net-code-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.net-side.is-added { background: color-mix(in srgb, var(--ink) 11%, transparent); }
+.net-side.is-added .net-code-mark { font-weight: 700; }
+.net-side.is-removed { color: var(--ink-2); }
+.net-side.is-empty { background: repeating-linear-gradient(135deg, transparent 0 5px, var(--line) 5px 6px); opacity: 0.55; }
 /* A file it made is all new: nothing to set apart */
 .net-code.is-new .is-added { background: none; }
-.net-code-gap { padding: 2px 0 2px 88px; color: var(--ink-3); }
+.net-code-gap { padding: 2px 0 2px 86px; color: var(--ink-3); }
 /* A file from its first line to its last, by the prompt that changed each line last */
 .net-lines { max-width: 664px; margin: 20px 0 24px; }
 .net-lines-sum { margin: 0 0 10px; font-size: 12.5px; line-height: 1.5; }
@@ -3557,7 +3571,6 @@ button.viz-ranked-row {
   .net-overview { column-gap: 48px; padding-left: 24px; }
   .net-focus { grid-template-columns: minmax(0, 1fr); row-gap: 14px; }
   .net-river { --step: 32px; }
-  .net-code-line { grid-template-columns: 32px 32px 16px auto; }
   .net-turns { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
   .net-turns > .net-meta { grid-column: 1 / -1; text-align: left; }
 }
@@ -3566,16 +3579,16 @@ button.viz-ranked-row {
   .net-link,
   .net-row,
   .net-line-strip i,
-  .net-change-btn::before { transition: none; }
+  .net-where-file { transition: none; }
 }
 
 /* File History: one file change by change, its steps beside the one that is open */
 .net-history-files { display: flex; flex-direction: column; gap: 4px; max-width: 640px; }
-.net-history { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 12px 28px; align-items: start; margin-top: 18px; }
-.net-history-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; margin-left: -8px; }
+.net-history { display: flex; flex-direction: column; gap: 12px; max-width: 640px; margin-top: 18px; }
+.net-history-bar { display: flex; align-items: center; gap: 12px; margin-left: -8px; }
 .net-history-bar .net-meta { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
 .net-history-bar [aria-disabled="true"] { opacity: 0.45; cursor: default; }
-.net-history-steps { list-style: none; max-height: 520px; margin: 0; padding: 4px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.net-history-steps { list-style: none; max-height: min(620px, 64vh); margin: 0; padding: 4px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
 .net-history-step { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 9px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .net-history-step:hover { background: var(--hover); }
 .net-history-step[aria-current="step"] { background: var(--line); box-shadow: inset 2px 0 0 var(--ink); }
@@ -3585,15 +3598,59 @@ button.viz-ranked-row {
 .net-history + .net-story-note { margin-top: 16px; }
 .net-history-said { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .net-history-gap { padding: 10px 9px 4px; }
-.net-history-detail { min-width: 0; }
-.net-history-detail .net-row { width: 100%; }
-.net-history-detail .net-row .net-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
-.net-history-detail .net-row .net-meta { white-space: normal; }
-.net-history-change { min-height: 180px; margin-top: 12px; }
-@container (max-width: 640px) {
-  .net-history { grid-template-columns: minmax(0, 1fr); }
-  .net-history-steps { max-height: 210px; }
+/* Where a step changed the file: its length then, against the longest it was */
+.net-where { min-width: 0; }
+.net-where-track { height: 18px; border-radius: 5px; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 100%); }
+.net-where-file { position: relative; height: 100%; min-width: 6px; border: 1px solid var(--line-strong, var(--line)); border-radius: 5px; background: var(--surface-raised); overflow: hidden; transition: width 0.25s ease; }
+.net-where-file.is-open { border-right: 0; border-radius: 5px 0 0 5px; mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.net-where-file i { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--ink); }
+.net-where-file i.is-cut { width: 2px; background: none; border-left: 2px dashed var(--ink-2); }
+.net-where .net-meta { margin: 6px 0 0; white-space: normal; }
+
+/* What Network opens on: the newest prompts by day, each with the files it changed */
+.net-latest { max-width: 760px; }
+.net-latest-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; }
+.net-latest-head .net-summary { margin: 0; }
+.net-only-failed[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+.net-latest section { margin-top: 22px; }
+.net-latest ul { list-style: none; display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; }
+.net-latest-files { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0 0 9px; }
+.net-latest-files .word-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-latest-files .word-chip[aria-pressed="true"] { border-color: var(--ink); background: var(--line); }
+.net-latest-files .net-meta { margin: 0 4px; white-space: normal; }
+.net-latest-notes { margin: 5px 0 0 9px; font-size: 12px; font-weight: 600; }
+.net-latest .net-story-note { margin-top: 22px; }
+
+/* Preview: beside Network, in place of the details, the lines of the one change that is shown */
+.net-preview { display: none; }
+.on-network:not(.details-asked) .net-preview { display: flex; flex-direction: column; gap: 12px; }
+.on-network:not(.details-asked) :is(.inspector-empty-state, .inspector-detail-content) { display: none; }
+.on-network .search-results:not(.hidden) ~ .net-preview { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+@media (min-width: 861px) {
+  .on-network .explorer-split-pane { grid-template-columns: minmax(0, 1fr) clamp(340px, 38%, 620px); }
+  .on-network.preview-wide .explorer-split-pane { grid-template-columns: minmax(0, 1fr) 64%; }
 }
+@media (max-width: 860px) {
+  .net-preview .net-wider { display: none; }
+}
+.net-preview-head,
+.net-preview-file { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.net-preview-file > .net-code-tools { flex: none; margin-top: -3px; }
+.net-preview-head { align-items: center; }
+.net-preview .net-asked { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.net-preview .net-row { width: 100%; }
+.net-preview .net-row .net-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
+.net-preview .net-row .net-meta { white-space: normal; }
+/* Long lines go on below, so nothing is hidden to the right; the panel itself scrolls */
+.net-preview .net-code { max-height: none; overflow: visible; }
+.net-preview .net-code-lines { width: auto; }
+.net-preview .net-code-line { grid-template-columns: 34px 34px 18px minmax(0, 1fr); }
+/* All new: there is no number from before */
+.net-preview .net-code.is-new .net-code-line { grid-template-columns: 34px 18px minmax(0, 1fr); }
+.net-preview .net-code.is-new .net-code-no:first-child { display: none; }
+.net-preview .net-code-no { padding-right: 6px; overflow: hidden; }
+.net-preview .net-code-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.net-row.is-shown { border-color: var(--ink-3); background: var(--hover); }
 
 /* ---------- Settings → Help ---------- */
 

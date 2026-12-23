@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MAX_PREVIEW_CHARS, MAX_PREVIEW_LINES, previewOfText, textOfCall, textOfHunks } from '../src/insights/change-text.js';
 import { holdsSecrets } from '../src/classification/classification-engine.js';
-import { changeNote, numberedLines } from '../src/ui/public/prompt-network.js';
+import { changeNote, numberedLines } from '../src/ui/public/change-view.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
 /*
