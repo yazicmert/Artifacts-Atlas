@@ -1,0 +1,163 @@
+/**
+ * Which prompt last changed which lines of a file, for a file's story in the Network view.
+ * Worked out from where the app's records say each change was: line numbers, and for each line of
+ * a change whether it was added, removed or left as it was. Never a line's text, and the file
+ * itself is not opened (AGENTS.md rule 6). Pure; kept nowhere.
+ *
+ * A place is one of
+ *   { whole: n }                 the change wrote the whole file, n lines
+ *   { hunks: [hunk], context }   hunk: { oldStart, oldLines, newStart, newLines, marks }, marks one
+ *                                character a line: ' ' unchanged, '-' removed, '+' added;
+ *                                `context` is how many unchanged lines the app keeps around a
+ *                                change (0 when that is not known)
+ *   null                         a change whose place is not recorded: what was known is given up
+ *
+ * What is known is runs of lines from top to bottom, [{ n, id }]. An id of null is a line nobody
+ * is known to have changed; a last run of endless length, a file whose end is not known.
+ */
+
+const open = () => [{ n: Infinity, id: null }];
+const lengthOf = (runs) => runs.reduce((sum, r) => sum + r.n, 0);
+const whole = (n) => Number.isSafeInteger(n) && n >= 0;
+
+const push = (runs, n, id) => {
+  if (n <= 0) return;
+  const last = runs.at(-1);
+  if (last && last.id === id) last.n += n;
+  else runs.push({ n, id });
+};
+
+/** A hunk as the app wrote it (`lines`: text behind a mark), without the text; null when it does not add up. */
+export function hunkPlace(hunk) {
+  if (!hunk || typeof hunk !== 'object' || !Array.isArray(hunk.lines)) return null;
+  const { oldStart, oldLines, newStart, newLines } = hunk;
+  if (![oldStart, oldLines, newStart, newLines].every(whole)) return null;
+  // `\ No newline at end of file` is no line
+  const marks = hunk.lines.map((line) => (typeof line === 'string' && line ? line[0] : '?')).filter((c) => c !== '\\').join('');
+  if (/[^ +-]/.test(marks)) return null;
+  const count = (c) => marks.split(c).length - 1;
+  if (count(' ') + count('-') !== oldLines || count(' ') + count('+') !== newLines) return null;
+  return { oldStart, oldLines, newStart, newLines, marks };
+}
+
+/**
+ * The place of a change from its hunks, or null when one of them is not understood. With `counts`
+ * ({ added, removed }, what the app says of the whole change) also when a part is missing.
+ */
+export function placeOfHunks(hunks, { context = 0, counts = null } = {}) {
+  if (!Array.isArray(hunks) || !hunks.length) return null;
+  const places = hunks.map(hunkPlace);
+  if (places.includes(null)) return null;
+  if (counts) {
+    const marks = places.map((h) => h.marks).join('');
+    if (marks.split('+').length - 1 !== counts.added || marks.split('-').length - 1 !== counts.removed) return null;
+  }
+  return { hunks: places, context };
+}
+
+/** The same from a unified diff written as text (Codex). */
+export function placeOfDiff(diff) {
+  if (typeof diff !== 'string') return null;
+  const hunks = [];
+  let left = null;
+  for (const line of diff.replace(/\n$/, '').split('\n')) {
+    const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (h && !(left && (left.old > 0 || left.new > 0))) {
+      const [oldStart, oldLines, newStart, newLines] = [h[1], h[2] ?? 1, h[3], h[4] ?? 1].map(Number);
+      left = { old: oldLines, new: newLines };
+      hunks.push({ oldStart, oldLines, newStart, newLines, lines: [] });
+    } else if (left && (left.old > 0 || left.new > 0)) {
+      // An unchanged empty line may have lost its space
+      const mark = line[0] || ' ';
+      if (mark === '\\') continue;
+      hunks.at(-1).lines.push(mark);
+      if (mark !== '+') left.old -= 1;
+      if (mark !== '-') left.new -= 1;
+    }
+  }
+  return placeOfHunks(hunks);
+}
+
+/** Unchanged lines at the end of a change, fewer than the app keeps: the file ended there. */
+const endsFile = (place) => {
+  const last = place.hunks.at(-1);
+  return last.oldLines > 0 && /[ ]*$/.exec(last.marks)[0].length < place.context;
+};
+
+/** Whether a change can have been made to the lines known so far. */
+function fits(runs, place) {
+  const length = lengthOf(runs);
+  let shift = 0;
+  let from = 0;
+  for (const h of place.hunks) {
+    if (h.oldLines && h.newLines && h.newStart - h.oldStart !== shift) return false;
+    const start = h.oldLines ? h.oldStart - 1 : h.newStart - 1 - shift;
+    if (start < from || start + h.oldLines > length) return false;
+    from = start + h.oldLines;
+    shift += h.newLines - h.oldLines;
+  }
+  return !endsFile(place) || length === Infinity || length === from;
+}
+
+function applied(runs, place, id) {
+  const out = [];
+  let at = 0;
+  let used = 0;
+  let pos = 0;
+  let shift = 0;
+  const take = (n, keep) => {
+    while (n > 0 && at < runs.length) {
+      const some = Math.min(n, runs[at].n - used);
+      if (keep) push(out, some, runs[at].id);
+      used += some;
+      pos += some;
+      n -= some;
+      if (used === runs[at].n) {
+        at += 1;
+        used = 0;
+      }
+    }
+  };
+  for (const h of place.hunks) {
+    take((h.oldLines ? h.oldStart - 1 : h.newStart - 1 - shift) - pos, true);
+    for (const [part] of h.marks.matchAll(/ +|-+|\++/g)) {
+      if (part[0] === '+') push(out, part.length, id);
+      else take(part.length, part[0] === ' ');
+    }
+    shift += h.newLines - h.oldLines;
+  }
+  if (!endsFile(place)) {
+    for (let k = at; k < runs.length; k++) push(out, runs[k].n - (k === at ? used : 0), runs[k].id);
+  }
+  return out;
+}
+
+/**
+ * The lines of a file after its recorded changes, oldest first: [{ id, place }].
+ * @returns {{runs: Array<{n: number, id: *}>, length: number|null}} top to bottom, without the
+ *   endless rest; `length` is null when how long the file was is not recorded
+ */
+export function lineOrigins(changes) {
+  let runs = open();
+  for (const { id, place } of changes) {
+    if (!place) runs = open();
+    else if (place.hunks) {
+      // Something between two changes is not recorded: only this change's own lines are sure
+      if (!fits(runs, place)) runs = open();
+      runs = fits(runs, place) ? applied(runs, place, id) : open();
+    } else {
+      runs = [];
+      push(runs, place.whole, id);
+    }
+  }
+  const length = lengthOf(runs);
+  return length === Infinity ? { runs: runs.filter((r) => r.n !== Infinity), length: null } : { runs, length };
+}
+
+const WORKTREE = /^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+(?=[\\/])/;
+
+/** A file in a worktree Claude Code made inside a project is that project's file. */
+export function withoutWorktree(p) {
+  const m = WORKTREE.exec(p);
+  return m ? m[1] + p.slice(m[0].length) : p;
+}

@@ -1489,7 +1489,14 @@ export class ArtifactAtlasService {
           isHere: (p) => !matcher.elsewhere(p),
           // In one project the names start inside it
           nameOf: (p) => (projectKey ? withoutProject(shownName(p), workspaces.get(projectKey)?.name) : shownName(p)),
-          statusOf: (p) => fileStatus(p, null, this.platformServices, { missingFolders })
+          statusOf: (p) => fileStatus(p, null, this.platformServices, { missingFolders }),
+          savedAt: (p) => {
+            try {
+              return fs.lstatSync(p).mtimeMs;
+            } catch {
+              return null;
+            }
+          }
         }),
         projects: networkProjects,
         projectId: projectKey,

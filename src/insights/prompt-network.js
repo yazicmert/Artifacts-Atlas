@@ -23,6 +23,7 @@
  * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */
 import path from 'node:path';
+import { lineOrigins, withoutWorktree } from './line-origins.js';
 import { networkNumbers } from './network-numbers.js';
 import { promptExcerpt } from '../provenance/session-prompt.js';
 import { isMarkdownPath } from './written-content.js';
@@ -36,13 +37,7 @@ const EXCERPT_CHARS = 280;
 const MAX_PATH_PARTS = 120;
 const RUNS = new Set(['test', 'build', 'check']);
 
-const WORKTREE = /^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+(?=[\\/])/;
-
-/** A file in a worktree Claude Code made inside a project is that project's file. */
-export function withoutWorktree(p) {
-  const m = WORKTREE.exec(p);
-  return m ? m[1] + p.slice(m[0].length) : p;
-}
+export { withoutWorktree };
 
 /**
  * A prompt's calls as the parts of its path: like calls in a row are one part. `files` are the
@@ -82,6 +77,31 @@ export function pathOfCalls(calls, files) {
   return { parts, other, calls: calls.length, ms: times.length > 1 ? Math.max(...times) - Math.min(...times) : null, unchecked };
 }
 
+/** A file saved this much after its last recorded change was changed by something else since. */
+const SAVED_LATER_MS = 2 * 60 * 1000;
+
+/**
+ * Which shown prompt last changed which lines of a file (line-origins.js), or null when no line
+ * can be told: `runs` from top to bottom, `prompt` null for a line whose prompt is not known;
+ * `length` null when how long the file was is not recorded; `at` the last recorded change, and
+ * `later` whether the file was saved after it, so its lines may be elsewhere now.
+ */
+function linesOf(changes, shownOf, savedAt) {
+  // Without a time, what came first is not known
+  if (changes.some((c) => c.at === null)) return null;
+  const seen = new Set();
+  const once = changes.filter((c) => {
+    // A session continued as another one can hold the same call twice
+    const key = c.call ? `${c.call}|${c.at}` : null;
+    return !key || (!seen.has(key) && seen.add(key));
+  });
+  once.sort((a, b) => a.at - b.at);
+  const { runs, length } = lineOrigins(once.map((c) => ({ id: shownOf.get(c.of) ?? null, place: c.place })));
+  const known = runs.reduce((n, r) => n + (r.id === null ? 0 : r.n), 0);
+  const at = once.at(-1).at;
+  return known ? { runs: runs.map((r) => ({ n: r.n, prompt: r.id })), known, length, at, later: savedAt !== null && savedAt > at + SAVED_LATER_MS } : null;
+}
+
 const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 
 /**
@@ -91,9 +111,10 @@ const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep)
  *   when only some of its prompts belong here
  * @param {{from?: number|null, to?: number|null, nameOf?: (p: string) => string, statusOf?: (p: string) => string|null, isHere?: (p: string) => boolean, maxPrompts?: number}} options
  *   `isHere`: whether what is shown knows everyone who changed this file, so apps can meet in it;
- *   `nameOf` gives the name a file is shown by, `statusOf` whether a changed file is still there
+ *   `nameOf` gives the name a file is shown by, `statusOf` whether a changed file is still there,
+ *   `savedAt` when it was last saved (null when not known)
  */
-export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
+export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, savedAt = () => null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
   const prompts = [];
   // A file a command only names is taken when it is in the session's project, or when a record
   // names it too: a word that merely looks like a file name stays out
@@ -110,7 +131,9 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     }
     return appAt.get(key);
   };
-  for (const flow of flows) {
+  // Every recorded change of a file with where it was, also by prompts outside the period
+  const changesOf = new Map();
+  for (const [nth, flow] of flows.entries()) {
     const app = appOf(flow);
     if (flow.likely) apps[app].likely = true;
     const byTurn = new Map();
@@ -119,6 +142,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const named = l.kind === 'read' && l.how === 'command';
       const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
       if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
+      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: `${nth}|${l.turn}`, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null });
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
       const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [] }).get(file);
       e[l.kind] += 1;
@@ -136,7 +160,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
       apps[app][flow.unread ? 'unread' : 'prompts'] += 1;
-      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, sessionId: flow.sessionId, project: flow.project?.name || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
+      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
     });
   }
   // Oldest first; without times, in the order of their session
@@ -244,6 +268,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
 
   // The numbers count every prompt; a row leads to its prompt or file where that is shown
   const stats = networkNumbers(prompts, { isHere, folderOf: (p) => path.dirname(p) });
+  const shownOf = new Map(shown.map((i, n) => [prompts[i].of, n]));
   const view = {
     apps,
     prompts: shown.map((i) => {
@@ -298,7 +323,11 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       notShown: withFiles.length - latest.length
     }
   };
-  for (const [p, i] of fileAt) files[i].readBy = readBy.get(p) || 0;
+  for (const [p, i] of fileAt) {
+    files[i].readBy = readBy.get(p) || 0;
+    const lines = changesOf.has(p) && isHere(p) && !files[i].gone && !files[i].folderGone ? linesOf(changesOf.get(p), shownOf, savedAt(p)) : null;
+    if (lines) files[i].lines = lines;
+  }
   const placed = (rows) => rows.map(({ file, ...row }) => ({ ...row, name: nameOf(file), file: fileAt.get(file) ?? null }));
   view.stats = {
     files: { ...stats.files, top: placed(stats.files.top) },

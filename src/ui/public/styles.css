@@ -3477,6 +3477,19 @@ button.viz-ranked-row {
 .net-link.is-other { stroke: var(--series-2); }
 .net-key-other { border-top: 2px dotted var(--series-2); }
 .net-story { margin-top: 18px; }
+/* A file from its first line to its last, by the prompt that changed each line last */
+.net-lines { max-width: 664px; margin: 20px 0 24px; }
+.net-lines-sum { margin: 0 0 10px; font-size: 12.5px; line-height: 1.5; }
+.net-line-strip { position: relative; height: 26px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: crosshair; touch-action: pan-y; }
+.net-line-strip i { position: absolute; top: 0; bottom: 0; min-width: 1px; transition: opacity 0.15s ease; }
+.net-line-strip.is-lit i:not(.is-on) { opacity: 0.18; }
+.net-line-key { flex: none; width: 22px; height: 10px; border-radius: 3px; }
+.net-line-strip .is-unknown,
+.net-line-key.is-unknown { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--line) 4px 6px); }
+.net-line-key.is-unknown { border: 1px solid var(--line); }
+.net-line-strip.is-open { border-right: 0; border-radius: 6px 0 0 6px; mask-image: linear-gradient(90deg, #000 90%, transparent); }
+.net-lines .net-legend { margin-top: 8px; }
+.net-line-said { min-height: 50px; margin-top: 10px; }
 .net-asked + .net-summary { margin-top: 12px; }
 .net-hubs + .insight-quiet { margin-top: 14px; }
 .net-chapter { margin-bottom: 14px; }
@@ -3516,7 +3529,8 @@ button.viz-ranked-row {
 #network-body { container-type: inline-size; }
 @media (prefers-reduced-motion: reduce) {
   .net-link,
-  .net-row { transition: none; }
+  .net-row,
+  .net-line-strip i { transition: none; }
 }
 
 /* ---------- Settings → Help ---------- */

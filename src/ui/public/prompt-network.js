@@ -230,12 +230,43 @@ export function networkFigures(net, story) {
   return out.length > 1 ? out : [];
 }
 
+/** The parts of a file each prompt changed last: prompt → [[first line, last line], …]. */
+export function lineRanges(lines) {
+  const out = new Map();
+  let at = 1;
+  for (const { n, prompt } of lines.runs) {
+    if (prompt !== null) (out.get(prompt) || out.set(prompt, []).get(prompt)).push([at, at + n - 1]);
+    at += n;
+  }
+  return out;
+}
+
+/** Lines in words: "line 4", "lines 40–62 and 80", "lines 1–12, 30–31 and 4 more parts". */
+export function rangeText(ranges) {
+  const num = (n) => n.toLocaleString('en-US');
+  const shown = ranges.length > 3 ? ranges.slice(0, 2) : ranges;
+  const words = shown.map(([a, b]) => (a === b ? num(a) : `${num(a)}–${num(b)}`));
+  if (ranges.length > shown.length) words.push(`${ranges.length - shown.length} more parts`);
+  return `${ranges.length === 1 && ranges[0][0] === ranges[0][1] ? 'line' : 'lines'} ${words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]}`;
+}
+
+/** How much of the file is known, in words. */
+export function linesSummary(lines, day) {
+  const num = (n) => n.toLocaleString('en-US');
+  const some = lines.length === null ? `${num(lines.known)} ${lines.known === 1 ? 'line' : 'lines'}` : lines.known === lines.length ? (lines.length === 1 ? 'its one line' : `all ${num(lines.length)} lines`) : `${num(lines.known)} of ${num(lines.length)} lines`;
+  const share = `The last prompt to change it is known for ${some}.${lines.length === null ? ' How long the file is was not recorded.' : ''}`;
+  return `${share}${lines.later ? ` This is how the file was after its last change here, ${day}. It was saved again later, so lines may have moved.` : ''}`;
+}
+
 /** What a prompt did to the file, in words. */
 export function storyNote(net, e) {
   const p = net.prompts[e.prompt];
+  const lines = e.link && e.ends ? net.files[e.link.file]?.lines : null;
+  const own = lines ? lineRanges(lines).get(e.prompt) : null;
   const did = !e.link ? 'tried to change it, which ended with an error' : e.link.lines ? `changed it, ${e.link.lines.toLocaleString('en-US')} ${e.link.lines === 1 ? 'line' : 'lines'}` : 'changed it';
   return [
     did + (e.link?.likely ? ' (likely)' : ''),
+    own ? `the last to change ${rangeText(own)}` : '',
     e.link && e.tried ? 'one try ended with an error' : '',
     e.run ? (e.run.failed ? `${RUN_WORDS[e.run.kind][1]} after it ended with an error` : `then ${RUN_WORDS[e.run.kind][0]}`) : '',
     e.again && !p.unread ? 'still the same prompt' : '',
@@ -595,6 +626,61 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
       ${stepList('It built on', n.before, 'from')}${stepList('Later prompts that came back to its files', n.after, 'to')}`;
   }
 
+  /** The file from its first line to its last, by the prompt that changed each line last. */
+  function linesHtml(i) {
+    const { lines, apps } = net.files[i];
+    if (!lines) return '';
+    const several = new Set(lines.runs.filter((r) => r.prompt !== null).map((r) => net.prompts[r.prompt].app)).size > 1;
+    const order = [...new Set(lines.runs.map((r) => r.prompt))].filter((p) => p !== null).sort((a, b) => a - b);
+    // One app: the later the change, the darker. Several: each in its color
+    const ink = (p) => (several ? appInk(net.prompts[p].app) : `color-mix(in srgb, var(--ink) ${order.length < 2 ? 70 : Math.round(28 + (57 * order.indexOf(p)) / (order.length - 1))}%, var(--surface))`);
+    const told = lines.runs.reduce((n, r) => n + r.n, 0);
+    // Where the end is not recorded, a last part without one
+    const total = lines.length ?? told * 1.08;
+    let at = 0;
+    const parts = lines.runs.map((r) => {
+      const x = at;
+      at += r.n;
+      const place = `left:${(x / total) * 100}%;width:${(r.n / total) * 100}%`;
+      return r.prompt === null ? `<i class="is-unknown" style="${place}"></i>` : `<i data-line-of="${r.prompt}" style="${place};background:${ink(r.prompt)}"></i>`;
+    });
+    if (lines.length === null) parts.push(`<i class="is-unknown" style="left:${(at / total) * 100}%;right:0"></i>`);
+    const keys = several
+      ? apps.filter((a) => order.some((p) => net.prompts[p].app === a)).map((a) => `<span><i class="net-line-key" style="background:${appInk(a)}"></i>${escapeHtml(net.apps[a].name)}</span>`).join('')
+      : order.length > 1 ? `<span><i class="net-line-key" style="background:linear-gradient(90deg, ${ink(order[0])}, ${ink(order.at(-1))})"></i>Earlier to later</span>` : '';
+    return `<section class="net-lines"><h3 class="net-column-title">Who changed which lines last</h3>
+      <p class="net-lines-sum">${escapeHtml(linesSummary(lines, day(lines.at)))}</p>
+      <div class="net-line-strip${lines.length === null ? ' is-open' : ''}" data-lines="${i}" data-total="${total}" role="img" aria-label="${escapeHtml(`The file from its first line to its last. ${plural(order.length, 'prompt')} changed the lines that are known; each says which below.`)}">${parts.join('')}</div>
+      <div class="net-legend">${keys}${lines.known !== lines.length ? '<span><i class="net-line-key is-unknown"></i>Older, or not recorded</span>' : ''}</div>
+      <div class="net-line-said"><p class="insight-quiet">Choose a part to see its prompt.</p></div></section>`;
+  }
+
+  /** The part of the file under the pointer: its lines, its prompt, and where else that one is. */
+  function sayLine(strip, x) {
+    const { lines } = net.files[Number(strip.dataset.lines)];
+    const box = strip.getBoundingClientRect();
+    const line = Math.min(Number(strip.dataset.total) - 1, Math.max(0, ((x - box.left) / box.width) * Number(strip.dataset.total)));
+    let at = 0;
+    const run = lines.runs.find((r) => (at += r.n) > line) || null;
+    const said = strip.closest('.net-lines').querySelector('.net-line-said');
+    const key = run ? `${at}|${run.prompt}` : 'end';
+    if (said.dataset.at === key) return;
+    said.dataset.at = key;
+    const where = run ? rangeText([[at - run.n + 1, at]]) : '';
+    said.innerHTML = run && run.prompt !== null
+      ? promptRow(run.prompt, { note: where })
+      : `<p class="insight-quiet">${run ? `${where[0].toUpperCase()}${where.slice(1)}: older, or changed by something that is not recorded.` : 'What comes after this is not recorded.'}</p>`;
+    lightLines(run ? run.prompt : null);
+  }
+  function lightLines(prompt) {
+    for (const strip of root.querySelectorAll('.net-line-strip')) {
+      const parts = [...strip.querySelectorAll('[data-line-of]')];
+      const own = parts.filter((el) => el.dataset.lineOf === String(prompt));
+      strip.classList.toggle('is-lit', own.length > 0);
+      for (const el of parts) el.classList.toggle('is-on', own.includes(el));
+    }
+  }
+
   /** A file's story, top to bottom: who changed it with which prompt, and what did not work. */
   function fileHtml(i) {
     const f = net.files[i];
@@ -619,7 +705,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
         if (story.several) {
           return sceneHtml(lanes, c.app, k, `<h3 class="net-scene-app">${escapeHtml(net.apps[c.app].name)}</h3>${rows.map((e) => promptRow(e.prompt, { note: storyNote(net, e), app: false })).join('')}`, !c.entries.some((e) => e.link));
         }
-        return `<section class="net-chapter">${severalApps() ? `<h3 class="net-chapter-app">${appMark(net.apps[c.app])}${escapeHtml(net.apps[c.app].name)}</h3>` : ''}<ol class="net-parts">${rows.map(row).join('')}</ol></section>`;
+        return `<section class="net-chapter">${severalApps() ? `<h3 class="net-chapter-app">${appMark(net.apps[c.app])}${escapeHtml(net.apps[c.app].name)}</h3>` : ''}<ol class="net-parts">${rows.map((e) => row(e)).join('')}</ol></section>`;
       })
       .filter(Boolean);
     const counts = net.apps.map((a, k) => [a.name, [...story.chapters.flatMap((c) => c.entries), ...story.undated].filter((e) => e.app === k && e.link).length, a]).filter(([, n]) => n);
@@ -628,7 +714,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     const sum = story.several
       ? `${andList(counts.map(([name, n]) => `${name} changed it ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}`))}.${passed > 0 && !story.undated.length ? ` It passed from one app to another ${passed === 1 ? 'once' : passed === 2 ? 'twice' : `${passed} times`}.` : ''}`
       : total ? `${plural(total, 'prompt')} changed it.` : 'No prompt changed it.';
-    return `${head}<p class="net-summary">${escapeHtml(sum)}</p>
+    return `${head}<p class="net-summary">${escapeHtml(sum)}</p>${linesHtml(i)}
       ${hidden ? `<button type="button" class="chip-btn net-all" data-all>Show ${hidden.toLocaleString('en-US')} Earlier</button>` : ''}
       <div class="net-story">${story.several ? riverHtml(lanes, chapters) : chapters.join('')}</div>
       ${story.undated.length ? `<section class="net-chapter"><h3 class="net-column-title">When is not recorded</h3><ol class="net-parts">${story.undated.map((e) => row(e, true).replace('<li class="net-part', '<li class="net-part is-undated')).join('')}</ol></section>` : ''}
@@ -820,10 +906,28 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     }
   });
   const rowOf = (e) => e.target.closest?.('.net-overview .net-row') || null;
-  root.addEventListener('pointerover', (e) => light(rowOf(e)));
-  root.addEventListener('pointerleave', () => light(null));
-  root.addEventListener('focusin', (e) => light(rowOf(e)));
-  root.addEventListener('focusout', () => light(null));
+  // A prompt of a file's story shows its lines in the strip above
+  const lineRowOf = (e) => e.target.closest?.('.net-story [data-prompt], .net-line-said [data-prompt]') || null;
+  const lit = (e) => {
+    light(rowOf(e));
+    if (!e.target.closest?.('.net-line-strip')) lightLines(lineRowOf(e)?.dataset.prompt ?? null);
+  };
+  const point = (e) => {
+    const strip = e.target.closest?.('.net-line-strip');
+    if (strip) sayLine(strip, e.clientX);
+  };
+  root.addEventListener('pointerover', lit);
+  root.addEventListener('pointermove', point);
+  root.addEventListener('pointerdown', point);
+  root.addEventListener('pointerleave', () => {
+    light(null);
+    lightLines(null);
+  });
+  root.addEventListener('focusin', lit);
+  root.addEventListener('focusout', () => {
+    light(null);
+    lightLines(null);
+  });
   // A stretch opened or closed moves those below it
   root.addEventListener('toggle', () => drawLinks(), true);
   new ResizeObserver(() => drawLinks()).observe(root);
