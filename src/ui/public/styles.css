@@ -3473,7 +3473,9 @@ button.viz-ranked-row {
 .net-turn-marks { display: inline-flex; align-items: center; gap: 3px; }
 .net-turn-marks > span:not(.net-meta) { display: inline-flex; border-bottom: 2px solid var(--lane-ink); }
 .net-meet-none { margin-bottom: 12px; }
+.net-wrap > .insights-head { flex-direction: column; align-items: stretch; gap: 12px; }
 .net-wrap .wrapped-filters { flex-wrap: wrap; }
+.net-wrap .search-input { width: 220px; }
 .net-results { max-width: 720px; }
 .net-results section { margin-bottom: 20px; }
 .net-results .net-row { margin-bottom: 4px; }
