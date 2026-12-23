@@ -58,8 +58,10 @@
 - [x] The path of a prompt in the Network view: its steps in order, the files it returned to, and the piece of work it belongs to.
 - [x] The story of files several apps changed, told down the page: who took over what from whom, with which prompt, and what came of it.
 - [x] Several apps in the Network view: the files they both changed, a file's story across them, and another app's prompts when the user allows them.
+- [x] Finding a file or a prompt in the Network view, and a file's story from the map.
 - [x] Which prompt changed which lines of a file last, from line numbers in Claude Code's and Codex's records, with the lines it cannot tell shown as unknown.
 - [x] One change opened as it was made, before and after, also when the file is different today: read from the record at that click and kept nowhere.
+- [x] File History in the Network view: one file change by change, from the first recorded to the last, each step read only when it is opened.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.

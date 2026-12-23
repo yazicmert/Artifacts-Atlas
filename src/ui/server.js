@@ -2030,6 +2030,8 @@ export function createAtlasServer(options = {}) {
         const abort = (networkAbort = new AbortController());
         try {
           const network = await service.promptNetwork({
+            // A file of the scan whose story is asked for, by its id: its project is shown
+            artifactId: url.searchParams.get('file'),
             from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
             projectKey: asked === 'all' ? null : asked || 'latest',
             // Another app's prompts only when the user allowed them; the sample's are made up

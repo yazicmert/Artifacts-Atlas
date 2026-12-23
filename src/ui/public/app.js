@@ -3130,6 +3130,7 @@ function renderNodeInspector(node, trace, decision = null) {
           ? `<button id="node-reveal-btn" class="secondary-btn inspector-reveal-btn" type="button">Show in ${fileManagerName()}</button>`
           : ''
       }
+      ${isArtifact && decision?.hasStory ? '<button id="node-story-btn" class="secondary-btn inspector-reveal-btn" type="button">Show Its Story in Network</button>' : ''}
       ${
         meta.measuredOnly && meta.pastLimit
           ? `<div class="inspector-note">${node.drillId ? 'Click it on the map to open it. ' : ''}These files are past the scan's file limit: counted and sized by folder, but not listed, so they cannot be selected here. Show the folder to look at them, or scan a narrower set of folders.</div>`
@@ -3192,6 +3193,8 @@ function renderNodeInspector(node, trace, decision = null) {
   if (revealBtn) {
     revealBtn.addEventListener('click', () => revealById(node.id, node.label));
   }
+
+  document.getElementById('node-story-btn')?.addEventListener('click', () => showFileStory(node.id));
 
   const folderBtn = document.getElementById('select-level-files-btn');
   if (folderBtn) {
@@ -4619,9 +4622,30 @@ async function renderNetworkView() {
   const params = new URLSearchParams();
   if (uiState.networkDays) params.set('days', uiState.networkDays);
   if (uiState.networkProject) params.set('project', uiState.networkProject);
+  // Opened from a file on the map: its whole story, in the project it is in
+  const wanted = uiState.networkFile || null;
+  uiState.networkFile = null;
+  if (wanted) params.set('file', wanted);
   const ticket = (uiState.networkTicket = (uiState.networkTicket || 0) + 1);
   if (!networkView) {
-    networkView = createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark, loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change });
+    const box = document.getElementById('network-search');
+    box.addEventListener('input', () => networkView.search(box.value));
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && box.value) {
+        e.stopPropagation();
+        box.value = '';
+        networkView.search('');
+      } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        networkView.enterResults();
+      }
+    });
+    const onAllProjects = () => {
+      uiState.networkProject = 'all';
+      box.focus();
+      renderNetworkView();
+    };
+    networkView = createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark, onAllProjects, loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change });
     // A mark's own icon replaces the logo once it has loaded, and goes when there is none
     body.addEventListener('load', (e) => {
       const mark = e.target.closest?.('.net-app-mark');
@@ -4676,6 +4700,19 @@ async function renderNetworkView() {
     return;
   }
   networkView.show(net);
+  if (!wanted) return;
+  uiState.networkProject = net.projectId || 'all';
+  if (!net.openFile || !networkView.openFile(net.openFile)) showToast('The records name no prompt that changed this file.');
+}
+
+/* A file's story in the Network view, from its details on the map */
+function showFileStory(artifactId) {
+  uiState.networkFile = artifactId;
+  uiState.networkDays = null;
+  uiState.networkProject = null;
+  document.getElementById('network-search').value = '';
+  networkView?.search('');
+  uiState.switchTab('network');
 }
 
 /* How much space a cleanup gives back, and by how much the disk's free space grows. A file in the
