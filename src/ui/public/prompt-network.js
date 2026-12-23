@@ -11,9 +11,11 @@
 import { createChangePanel } from './change-panel.js';
 import { createChangeView } from './change-view.js';
 import { STEP_WAIT, createFileHistory, historyFiles, historySteps } from './file-history.js';
+import { afterNote, beforeNote, chainEnd, laterPrompts, promptChain } from './network-chain.js';
 import { copyResume, noResumeText, resumeButton, resumeWhere, undoOfChange, undoText, unfinishedReasons } from './network-continue.js';
 import { LATEST_FILES, LATEST_ROWS, latestNotes, latestWork } from './network-latest.js';
 import { RESULT_ROWS, matchRanges, searchNetwork, wordsOf } from './network-search.js';
+import { SKILL_ROWS, skillNote, skillSummary, useNote } from './network-skills.js';
 
 export const PROMPTS_PER_PAGE = 16;
 export const FILES_PER_PAGE = 22;
@@ -27,6 +29,9 @@ const STORY_ROWS = 24;
 const STORY_SCENES = 12;
 const STORY_FILES = 6;
 const TOP_FILES = 6;
+const CHAIN_ROWS = 5;
+const PLACE_ROWS = 4;
+const MIN_WORKS = 5;
 /** Behind another app's stretch, an app goes on with its own only this soon. */
 const STRETCH_GAP = 6 * 3600000;
 /** Lanes with a color of their own; the icon and the name say which app it is. */
@@ -228,12 +233,15 @@ const percent = (n, of) => (n === of ? '100%' : n / of > 0.99 ? 'over 99%' : n &
  * One without anything to say is left out; fewer than two are not shown at all.
  */
 export function networkFigures(net, story) {
-  const { files, again, reach } = net.stats;
+  const { files, again, reach, places, work } = net.stats;
   const num = (n) => n.toLocaleString('en-US');
   const out = [];
   if (files.again) out.push({ key: 'files', value: `${num(files.again)} of ${num(files.total)}`, label: 'files were changed by more than one prompt' });
   if (again.typicalMs !== null) out.push({ key: 'again', value: again.typicalMs < 30000 ? 'Right after' : spanText(again.typicalMs), label: 'typically between one change of a file and the next' });
   if (reach.prompts) out.push({ key: 'reach', value: `${num(reach.typical)} ${reach.typical === 1 ? 'file' : 'files'}`, label: 'changed by a typical prompt that changed any' });
+  if (places?.total) out.push({ key: 'places', value: `${num(places.total)} ${places.total === 1 ? 'place' : 'places'}`, label: `in files ${places.total === 1 ? 'was' : 'were'} changed by more than one prompt` });
+  // Of only a few it would say nothing
+  if (work?.total >= MIN_WORKS) out.push({ key: 'work', value: `${num(work.one)} of ${num(work.total)}`, label: 'pieces of work that changed files had one prompt' });
   const passed = story?.passes || 0;
   if (passed) out.push({ key: 'apps', value: passed === 1 ? 'Once' : passed === 2 ? 'Twice' : `${num(passed)} times`, label: 'a file passed from one app to another' });
   return out.length > 1 ? out : [];
@@ -490,12 +498,52 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   const riverHtml = (lanes, items, cut = false) => `<div class="net-river${cut ? ' is-cut' : ''}" style="--lanes:${lanes.count}"><svg class="net-links" aria-hidden="true"></svg><ol>${items.join('')}</ol></div>`;
   const days = (from, to) => (day(from) === day(to) ? day(from) : `${day(from)} – ${day(to)}`);
 
-  const views = () => [['latest', 'Latest'], ...(historyFiles(net).length ? [['history', 'File History']] : []), ...(story ? [['story', 'Between Apps']] : []), ['prompts', 'Links and Numbers']];
+  const views = () => [['latest', 'Latest'], ...(historyFiles(net).length ? [['history', 'File History']] : []), ...(story ? [['story', 'Between Apps']] : []), ...(usedSkills().length ? [['skills', 'Skills']] : []), ['prompts', 'Links and Numbers']];
+  const usedSkills = () => (net.skills || []).map((s, i) => i).filter((i) => net.skills[i].uses);
+  const skillRow = (i) => `<button type="button" class="net-row net-skill" data-skill="${i}"><span class="net-name">${focus ? escapeHtml(net.skills[i].name) : marked(net.skills[i].name)}</span><span class="net-meta">${escapeHtml(skillNote(net, net.skills[i], plural))}</span></button>`;
+  const afterNoteHtml = '<p class="insight-quiet net-story-note">A file counts when it changed after the skill was used and before that prompt ended. That says when, not why; what later prompts did is not counted, and the Preview shows all that a prompt changed in a file.</p>';
+
+  /** The skills the prompts used, the most used first. */
+  function skillsHtml() {
+    const used = usedSkills();
+    const shown = allFound.has('skills') ? used : used.slice(0, SKILL_ROWS);
+    const read = net.skills.filter((s) => !s.uses).map((s) => s.name);
+    return `<div class="net-skills"><p class="net-summary">${plural(used.length, 'skill')} used here, the most used first.</p><div class="net-counts">${shown.map(skillRow).join('')}</div>
+      ${used.length > shown.length ? `<button type="button" class="chip-btn net-all" data-found="skills">Show ${(used.length - shown.length).toLocaleString('en-US')} More</button>` : ''}
+      ${read.length ? `<p class="insight-quiet">Only the file was read, which is no use of it: ${escapeHtml(read.slice(0, SKILL_ROWS).join(', '))}${read.length > SKILL_ROWS ? ` and ${read.length - SKILL_ROWS} more` : ''}.</p>` : ''}${afterNoteHtml}</div>`;
+  }
+
+  /** One skill: where and how it was used, prompt by prompt, with the files that changed after it. */
+  function skillHtml(i) {
+    const s = net.skills[i];
+    const rows = whole ? s.prompts : s.prompts.slice(0, SKILL_ROWS);
+    const item = (k) => {
+      const use = net.prompts[k].skills.find((x) => x.name === s.name);
+      const files = whole ? use.files : use.files.slice(0, LATEST_FILES);
+      const more = use.files.length - files.length;
+      const chips = files.map((f) => `<button type="button" class="word-chip net-hub" data-change="${k}" data-change-file="${f}" aria-pressed="false" title="${escapeHtml(net.files[f].name)}">${escapeHtml(base(f))}</button>`).join('');
+      return `<li class="net-latest-item">${promptRow(k, { note: useNote(use) })}<div class="net-latest-files">${chips ? `<span class="net-meta">Changed after it</span>${chips}` : '<span class="net-meta">No file changed after it</span>'}${more ? `<span class="net-meta">and ${plural(more, 'more file')}</span>` : ''}</div></li>`;
+    };
+    const older = s.promptCount - s.prompts.length;
+    return `<div class="net-asked"><p class="net-cell-name">${escapeHtml(s.name)}</p><p class="net-meta">${escapeHtml([skillNote(net, s, plural).split(' · ')[0], s.from === null ? '' : days(s.from, s.to), severalApps() ? andList(s.apps.map((a) => net.apps[a].name)) : ''].filter(Boolean).join(' · '))}</p></div>
+      <p class="net-summary">${escapeHtml(skillSummary(s, plural))}</p>
+      ${s.places.length > 1 ? `<h3 class="net-column-title">Where</h3>${barsHtml(s.places.map((x) => ({ label: escapeHtml(x.name || 'No project folder'), n: x.uses })))}` : ''}
+      <div class="net-latest net-skill-prompts"><h3 class="net-column-title">Prompts that used it, newest first</h3><ul>${rows.map(item).join('')}</ul></div>
+      ${showAll(s.prompts.length - rows.length)}${older ? `<p class="net-more">${plural(older, 'older prompt')} not listed</p>` : ''}${afterNoteHtml}`;
+  }
+
   const viewsHtml = () => `<div class="net-views" role="group" aria-label="What to show">${views().map(([k, label]) => `<button type="button" data-view="${k}" aria-pressed="${view === k}">${label}</button>`).join('')}</div>`;
+
+  /** Of a prompt that was found: how far it reached, and whether others changed its lines since. */
+  const foundNote = (i) => {
+    const changed = net.prompts[i].files.filter((f) => f.changed).length;
+    const later = changed ? laterPrompts(net, i) : 0;
+    return later ? `${changed} changed, ${later === 1 ? 'a later prompt' : `${later.toLocaleString('en-US')} later prompts`} changed its lines` : '';
+  };
 
   /** What was found, instead of the story or the prompts until the box is empty again. */
   function resultsHtml() {
-    const { files, prompts } = searchNetwork(net, query);
+    const { files, prompts, skills } = searchNetwork(net, query);
     const list = (key, all, row) => {
       const shown = allFound.has(key) ? all : all.slice(0, RESULT_ROWS);
       return `${shown.map(row).join('')}${all.length > shown.length ? `<button type="button" class="chip-btn net-all" data-found="${key}">Show ${(all.length - shown.length).toLocaleString('en-US')} More</button>` : ''}`;
@@ -507,12 +555,13 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       return `<button type="button" class="net-row net-file" data-file="${i}" title="${escapeHtml(f.name)}"><span class="net-name">${marked(name)}</span><span class="net-meta">${folder ? `${marked(folder)} · ` : ''}${escapeHtml(note)}</span></button>`;
     };
     const elsewhere = net.projectId && (net.projects || []).length > 1 && onAllProjects ? '<button type="button" class="chip-btn" data-all-projects>Search All Projects</button>' : '';
-    const count = [files.length ? plural(files.length, 'file') : '', prompts.length ? plural(prompts.length, 'prompt') : ''].filter(Boolean).join(' and ');
+    const count = andList([[files, 'file'], [prompts, 'prompt'], [skills, 'skill']].filter(([all]) => all.length).map(([all, word]) => plural(all.length, word)));
     const older = net.numbers.notShown ? ` ${plural(net.numbers.notShown, 'older prompt')} with files ${net.numbers.notShown === 1 ? 'is' : 'are'} not in it.` : '';
     return `<div class="net-results"><p class="net-summary" role="status">${count ? `${count} found.` : `Nothing here has “${escapeHtml(query)}”.`}</p>
+      ${skills.length ? `<section><h3 class="net-column-title">Skills</h3>${list('skills', skills, skillRow)}</section>` : ''}
       ${files.length ? `<section><h3 class="net-column-title">Files</h3>${list('files', files, fileFound)}</section>` : ''}
-      ${prompts.length ? `<section><h3 class="net-column-title">Prompts, newest first</h3>${list('prompts', prompts, (i) => promptRow(i))}</section>` : ''}
-      <p class="insight-quiet">Looks in file names and the first ${EXCERPT_CHARS} letters of each prompt${net.days ? ` of the last ${net.days} days` : ''}${net.projectId ? ', in this project' : ''}.${older}</p>${elsewhere}</div>`;
+      ${prompts.length ? `<section><h3 class="net-column-title">Prompts, newest first</h3>${list('prompts', prompts, (i) => promptRow(i, { note: foundNote(i) }))}</section>` : ''}
+      <p class="insight-quiet">Looks in the names of files and skills and in the first ${EXCERPT_CHARS} letters of each prompt${net.days ? ` of the last ${net.days} days` : ''}${net.projectId ? ', in this project' : ''}.${older}</p>${elsewhere}</div>`;
   }
 
   /** Counts as bars on one scale; each says its number, so no color has to be read. */
@@ -527,7 +576,18 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       : `<button type="button" class="net-row net-count" data-file="${r.file}" title="${escapeHtml(r.name)}"><span class="net-name">${escapeHtml(base(r.file))}</span><span class="net-meta">${escapeHtml(note)}</span></button>`;
 
   function figureHtml(key) {
-    const { files, again, reach } = net.stats;
+    const { files, again, reach, places, work } = net.stats;
+    if (key === 'places') {
+      return `<h3 class="net-column-title">Prompts that changed the same place</h3>${barsHtml([{ label: '2 prompts', n: places.two }, { label: '3 prompts', n: places.three }, { label: '4 or more', n: places.more }])}
+        <h3 class="net-column-title">Places most prompts changed</h3><div class="net-counts">${places.top.map((r) => numberRow(r, `${rangeText([[r.from, r.to]])} · ${plural(r.prompts, 'prompt')}`)).join('')}</div>
+        <p class="insight-quiet">A place is lines that were replaced by others at the same spot, where they stood after the last recorded change. Changed again can mean it was hard to get right, or simply that the work went on.${places.unplaced ? ` In ${plural(places.unplaced, 'file')} the lines of a change are not recorded, so there may be more.` : ''}</p>`;
+    }
+    if (key === 'work') {
+      const ends = (r) => (!r ? '' : r.failed ? `${RUN_WORDS[r.kind][1]} at the end ended with an error` : `${RUN_WORDS[r.kind][0]} at the end`);
+      return `<h3 class="net-column-title">Prompts in one piece of work</h3>${barsHtml([{ label: '1 prompt', n: work.one }, { label: '2 or 3 prompts', n: work.few }, { label: '4 or more', n: work.more }])}
+        ${work.longest.length ? `<h3 class="net-column-title">Work that had the most prompts</h3>${work.longest.map((w) => promptRow(w.prompt, { note: [plural(w.prompts, 'prompt'), w.ms === null ? '' : `over ${spanText(w.ms)}`, w.corrections ? `${w.corrections} ${w.corrections === 1 ? 'seems a correction' : 'seem corrections'}` : '', ends(w.run)].filter(Boolean).join(' · ') })).join('')}` : ''}
+        <p class="insight-quiet">Which prompts belong together is an estimate, from their wording, their time and the files they changed. More prompts can simply mean more work: it is a count, not a grade.</p>`;
+    }
     if (key === 'files') {
       const rows = allTop ? files.top : files.top.slice(0, TOP_FILES);
       const list = rows.map((r) => {
@@ -562,7 +622,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   function figuresHtml() {
     const list = networkFigures(net, story);
     if (!list.length) return '';
-    return `<section class="net-figures" aria-label="In numbers"><div class="net-figure-row">${list.map((f) => `<button type="button" class="net-figure" data-figure="${f.key}" aria-expanded="${figure === f.key}"${figure === f.key ? ' aria-controls="net-figure-details"' : ''}><span class="net-figure-value">${f.value}</span><span class="net-figure-label">${f.label}</span></button>`).join('')}</div>${figure ? `<div class="net-figure-details" id="net-figure-details">${figureHtml(figure)}</div>` : ''}</section>`;
+    return `<section class="net-figures" aria-label="In numbers"><div class="net-figure-row${list.length > 4 ? ' is-many' : ''}">${list.map((f) => `<button type="button" class="net-figure" data-figure="${f.key}" aria-expanded="${figure === f.key}"${figure === f.key ? ' aria-controls="net-figure-details"' : ''}><span class="net-figure-value">${f.value}</span><span class="net-figure-label">${f.label}</span></button>`).join('')}</div>${figure ? `<div class="net-figure-details" id="net-figure-details">${figureHtml(figure)}</div>` : ''}</section>`;
   }
 
   /** The files several apps changed, told from the first change to the last. */
@@ -705,6 +765,46 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     return copyResume({ session: sessionOf(p), project: p.project, box: (el.closest('.net-resume') || el.closest('.net-preview-resume')).querySelector('.net-resume-said'), escapeHtml });
   }
 
+  /** File by file: whose lines this prompt changed, and who changed its lines since. */
+  function chainHtml(i) {
+    const p = net.prompts[i];
+    if (!loadChange || p.unread) return { html: '', hidden: 0 };
+    const all = promptChain(net, i);
+    const told = all.filter((c) => c.before.length || c.after.length);
+    const quiet = all.filter((c) => !told.includes(c));
+    const rows = cut(told);
+    let hidden = rows.more;
+    const step = (k, file, note) => `<li class="net-part is-change"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body">${promptRow(k, { note: `${day(net.prompts[k].time)}${net.prompts[k].time === null ? '' : ' · '}${note}`, when: false })}${changeToggle(k, file)}</div></li>`;
+    const items = rows.rows.map((c) => {
+      const before = whole ? c.before : c.before.slice(-CHAIN_ROWS);
+      const after = whole ? c.after : c.after.slice(0, CHAIN_ROWS);
+      hidden += c.before.length - before.length + c.after.length - after.length;
+      const lines = net.files[c.file].lines;
+      const end = chainEnd(net, c, lines ? lineRanges(lines).get(i) || null : null, rangeText);
+      const left = c.after.length - after.length;
+      return `<section class="net-chain"><h4 class="net-chain-file">${fileLink(c.file)}</h4><ol class="net-parts">${before.map((b) => step(b.prompt, c.file, beforeNote(b))).join('')}
+        <li class="net-part is-change is-here"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body"><span class="net-part-title">This prompt</span><span class="net-meta">${escapeHtml(c.link.lines ? `changed ${plural(c.link.lines, 'line')}` : 'changed it')}</span>${changeToggle(i, c.file)}</div></li>
+        ${after.map((a) => step(a.prompt, c.file, afterNote(a))).join('')}</ol>${left || end ? `<p class="insight-quiet">${escapeHtml([left ? `${plural(left, 'more later prompt')} changed these lines.` : '', end].filter(Boolean).join(' '))}</p>` : ''}</section>`;
+    });
+    const chips = (title, list) => {
+      const shown = cut(list);
+      hidden += shown.more;
+      return list.length ? `<div class="net-chain-quiet"><p class="insight-quiet">${title}</p>${shown.rows.map((c) => changeToggle(i, c.file, { label: escapeHtml(base(c.file)) })).join('')}</div>` : '';
+    };
+    const placed = quiet.filter((c) => c.state === 'placed' && !c.lost && !c.elsewhere);
+    const html = `<section class="net-steps net-changes"><h3 class="net-column-title">What it changed, and what became of it</h3>
+      ${items.length ? `<p class="insight-quiet">Prompts that changed the same lines, file by file, from the first to the last. What you changed by hand is not recorded.</p>${items.join('')}` : ''}
+      ${chips(`No other prompt is recorded to have changed these lines${items.length ? ' in' : ''}:`, placed)}
+      ${chips('Which lines were changed, by this prompt or after it, is not recorded in full here:', quiet.filter((c) => !placed.includes(c)))}</section>`;
+    return { hidden, html: all.length ? html : '' };
+  }
+
+  /** The skills a prompt used, each leading to where else it was used. */
+  const skillsOfHtml = (p) => {
+    const used = (p.skills || []).filter((s) => s.uses);
+    return used.length ? `<div class="net-used-skills"><span class="net-meta">${used.length === 1 ? 'Skill' : 'Skills'} it used</span>${used.map((s) => `<button type="button" class="word-chip net-hub" data-skill="${net.skills.findIndex((x) => x.name === s.name)}" title="${escapeHtml(useNote(s))}">${escapeHtml(s.name)}</button>`).join('')}</div>` : '';
+  };
+
   function promptHtml(i) {
     const n = promptNeighbours(net, i);
     const read = cut(n.read);
@@ -713,13 +813,11 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const way = pathHtml(p);
     const work = workHtml(i);
     const about = [severalApps() ? net.apps[p.app].name : '', p.unread && !p.timed ? '' : day(p.time), p.project].filter(Boolean).join(' · ');
-    const head = `<div class="net-asked"><p class="net-cell-text">${p.unread ? `${escapeHtml(net.apps[p.app].name)} worked here. What you asked it is not shown.` : escapeHtml(p.text)}</p><p class="net-meta">${escapeHtml(about)}</p>${contextText(p) ? `<p class="net-meta net-context">${escapeHtml(contextText(p))}</p>` : ''}</div>`;
+    const head = `<div class="net-asked"><p class="net-cell-text">${p.unread ? `${escapeHtml(net.apps[p.app].name)} worked here. What you asked it is not shown.` : escapeHtml(p.text)}</p><p class="net-meta">${escapeHtml(about)}</p>${contextText(p) ? `<p class="net-meta net-context">${escapeHtml(contextText(p))}</p>` : ''}${skillsOfHtml(p)}</div>`;
     const on = continueHtml(p, i);
     if (!n.read.length && !n.changed.length) return `${head}${way.html}${showAll(way.hidden + work.hidden)}${on}${work.html}`;
-    const opened = n.changed.length && loadChange && !p.unread
-      ? `<section class="net-steps net-changes"><h3 class="net-column-title">What it changed, line by line</h3>${changed.rows.map((l) => changeToggle(i, l.file, { label: escapeHtml(splitName(net.files[l.file].name).base) })).join('')}</section>`
-      : '';
-    return `${head}${way.html}${opened}${on}${work.html}
+    const chain = chainHtml(i);
+    return `${head}${chain.html}${way.html}${on}${work.html}
       <h3 class="net-column-title net-files-title">All its files</h3>
       <div class="net-stage net-focus" data-stage="focus">
         <svg class="net-links" aria-hidden="true"></svg>
@@ -727,7 +825,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
         <div class="net-column net-center"><div class="net-cell"><p class="net-cell-name">${p.unread ? 'This work' : 'This prompt'}</p></div></div>
         ${column('Changed', changed.rows.map((l) => fileRow(l.file, linkNote(l), 'is-changed')), 0, 'It changed no file.')}
       </div>
-      ${showAll(read.more + changed.more + way.hidden + work.hidden)}${legendHtml(false)}
+      ${showAll(read.more + changed.more + way.hidden + work.hidden + chain.hidden)}${legendHtml(false)}
       ${stepList('It built on', n.before, 'from')}${stepList('Later prompts that came back to its files', n.after, 'to')}`;
   }
 
@@ -758,6 +856,23 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       <div class="net-line-strip${lines.length === null ? ' is-open' : ''}" data-lines="${i}" data-total="${total}" role="img" aria-label="${escapeHtml(`The file from its first line to its last. ${plural(order.length, 'prompt')} changed the lines that are known; each says which below.`)}">${parts.join('')}</div>
       <div class="net-legend">${keys}${lines.known !== lines.length ? '<span><i class="net-line-key is-unknown"></i>Older, or not recorded</span>' : ''}</div>
       <div class="net-line-said"><p class="insight-quiet">Choose a part to see its prompt.</p></div></section>`;
+  }
+
+  /** Places in the file more than one prompt changed: each opens on its prompts, oldest first. */
+  function placesHtml(i) {
+    const { chain, gone, folderGone } = net.files[i];
+    const all = gone || folderGone ? [] : (chain?.places || []).filter((x) => x.prompts.length > 1).sort((a, b) => b.prompts.length - a.prompts.length || a.from - b.from);
+    if (!all.length) return { html: '', hidden: 0 };
+    const rows = whole ? all : all.slice(0, PLACE_ROWS);
+    const item = (x) => {
+      const where = rangeText([[x.from, x.to]]);
+      const own = [...x.prompts].sort((a, b) => a - b);
+      return `<details class="net-looks"><summary>${escapeHtml(`${where[0].toUpperCase()}${where.slice(1)} · ${plural(own.length + x.more, own.some((k) => net.prompts[k].unread) ? 'time' : 'prompt')}`)}</summary>${own.map((k) => `<div class="net-place-step">${promptRow(k)}${changeToggle(k, i)}</div>`).join('')}</details>`;
+    };
+    return {
+      hidden: all.length - rows.length,
+      html: `<section class="net-steps net-places"><h3 class="net-column-title">Places more than one prompt changed</h3><p class="insight-quiet">Lines that were replaced by others at the same spot, where they stood after the last recorded change.</p>${rows.map(item).join('')}${all.length > rows.length ? `<p class="net-more">${plural(all.length - rows.length, 'more place')}</p>` : ''}</section>`
+    };
   }
 
   /** The part of the file under the pointer: its lines, its prompt, and where else that one is. */
@@ -861,6 +976,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const story = fileStory(net, i);
     const read = fileNeighbours(net, i).read.reverse();
     const head = fileHead(i);
+    const places = placesHtml(i);
     const looks = read.length
       ? `<details class="net-looks"><summary>${plural(read.length, 'prompt')} only looked at it</summary>${read.map((l) => promptRow(l.prompt, { note: linkNote(l) || 'looked at', cls: l.likely ? 'is-likely' : '' })).join('')}</details>`
       : '';
@@ -889,8 +1005,8 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const sum = story.several
       ? `${andList(counts.map(([name, n]) => `${name} changed it ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}`))}.${passed > 0 && !story.undated.length ? ` It passed from one app to another ${passed === 1 ? 'once' : passed === 2 ? 'twice' : `${passed} times`}.` : ''}`
       : total ? `${plural(total, 'prompt')} changed it.` : 'No prompt changed it.';
-    return `${head}<p class="net-summary">${escapeHtml(sum)}</p>${total && loadChange ? `<button type="button" class="chip-btn net-all" data-history="${i}">Step Through Its Changes</button>` : ''}${linesHtml(i)}
-      ${hidden ? `<button type="button" class="chip-btn net-all" data-all>Show ${hidden.toLocaleString('en-US')} Earlier</button>` : ''}
+    return `${head}<p class="net-summary">${escapeHtml(sum)}</p>${total && loadChange ? `<button type="button" class="chip-btn net-all" data-history="${i}">Step Through Its Changes</button>` : ''}${linesHtml(i)}${places.html}
+      ${hidden ? `<button type="button" class="chip-btn net-all" data-all>Show ${hidden.toLocaleString('en-US')} Earlier</button>` : showAll(places.hidden)}
       <div class="net-story">${story.several ? riverHtml(lanes, chapters) : chapters.join('')}</div>
       ${story.undated.length ? `<section class="net-chapter"><h3 class="net-column-title">When is not recorded</h3><ol class="net-parts">${story.undated.map((e) => row(e, true).replace('<li class="net-part', '<li class="net-part is-undated')).join('')}</ol></section>` : ''}
       ${f.gone ? '<p class="net-more">The file is not there any more.</p>' : ''}
@@ -1023,10 +1139,10 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   function render({ focusRow = null } = {}) {
     if (!net) return;
     history.leave();
-    const up = focus?.from ? (focus.from.kind === 'history' ? 'File History' : 'Its Story') : query ? 'Results' : { latest: 'Latest', story: 'Between Apps', history: 'Files' }[view] || 'Links and Numbers';
+    const up = focus?.from ? { history: 'File History', skill: 'Skill', prompt: 'Prompt' }[focus.from.kind] || 'Its Story' : query ? 'Results' : { latest: 'Latest', story: 'Between Apps', history: 'Files', skills: 'Skills' }[view] || 'Links and Numbers';
     const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${up}</button></nav>` : query ? '' : viewsHtml();
-    const opened = () => (focus.kind === 'prompt' ? promptHtml(focus.index) : focus.kind === 'history' ? history.html(net, focus.index, fileStory(net, focus.index), focus.at || 0) : fileHtml(focus.index));
-    root.innerHTML = back + (focus ? opened() : query ? resultsHtml() : { latest: latestHtml, story: storyHtml, history: () => history.filesHtml(net) }[view]?.() ?? figuresHtml() + overviewHtml());
+    const opened = () => (focus.kind === 'prompt' ? promptHtml(focus.index) : focus.kind === 'skill' ? skillHtml(focus.index) : focus.kind === 'history' ? history.html(net, focus.index, fileStory(net, focus.index), focus.at || 0) : fileHtml(focus.index));
+    root.innerHTML = back + (focus ? opened() : query ? resultsHtml() : { latest: latestHtml, story: storyHtml, skills: skillsHtml, history: () => history.filesHtml(net) }[view]?.() ?? figuresHtml() + overviewHtml());
     history.settle();
     // The step the user came for is shown at once
     if (focus?.kind === 'history') history.go(history.at());
@@ -1041,7 +1157,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     panel.release();
     if (!focus) stood = stage()?.scrollTop || 0;
     // Into a file's history, and from one of its steps to a prompt: back leads where it was opened
-    if (focus && (focus.kind === 'history' || next.kind === 'history')) next.from = { ...focus, at: history.at(), stood: stage()?.scrollTop || 0 };
+    if (focus && [focus.kind, next.kind].some((k) => k === 'history' || k === 'skill')) next.from = { ...focus, at: history.at(), stood: stage()?.scrollTop || 0 };
     focus = next;
     whole = false;
     render({ focusRow: '[data-back]' });
@@ -1065,10 +1181,10 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     if (el.dataset.change !== undefined) return;
     if (el.dataset.found !== undefined) {
       allFound.add(el.dataset.found);
-      const list = el.dataset.found === 'files' ? '.net-file' : '.net-prompt';
-      const shown = root.querySelectorAll(`.net-results ${list}`).length;
+      const list = { files: '.net-file', skills: '.net-skill' }[el.dataset.found] || '.net-prompt';
+      const shown = root.querySelectorAll(list).length;
       render();
-      root.querySelectorAll(`.net-results ${list}`)[shown]?.focus();
+      root.querySelectorAll(list)[shown]?.focus();
     } else if (el.dataset.allProjects !== undefined) onAllProjects();
     else if (el.dataset.step !== undefined) history.go(Number(el.dataset.step));
     else if (el.dataset.stepBy !== undefined) history.go(history.at() + Number(el.dataset.stepBy));
@@ -1111,7 +1227,8 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     else if (el.dataset.page !== undefined) {
       page = Number(el.dataset.page);
       render();
-    } else if (el.dataset.prompt !== undefined) open({ kind: 'prompt', index: Number(el.dataset.prompt) });
+    } else if (el.dataset.skill !== undefined) open({ kind: 'skill', index: Number(el.dataset.skill) });
+    else if (el.dataset.prompt !== undefined) open({ kind: 'prompt', index: Number(el.dataset.prompt) });
     else if (el.dataset.file !== undefined) open({ kind: 'file', index: Number(el.dataset.file) });
   });
   preview.addEventListener('click', (e) => {
@@ -1184,6 +1301,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       page = 0;
       focus = null;
       story = next.meetings.length ? projectStory(next) : null;
+      allFound = new Set();
       view = 'latest';
       latestRows = LATEST_ROWS;
       openOnly = false;
@@ -1206,6 +1324,13 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     /** From the box to the first thing found. */
     enterResults() {
       root.querySelector('.net-results .net-row')?.focus();
+    },
+    /** The skills the prompts used; false when none is recorded. */
+    openSkills() {
+      if (!net || !usedSkills().length) return false;
+      view = 'skills';
+      render({ focusRow: '.net-skill' });
+      return true;
     },
     /** The story of one file, by the key the network gave it; false when it is not in it. */
     openFile(key) {

@@ -4098,8 +4098,9 @@ function bindWrappedActions(body) {
   if (body.dataset.bound) return;
   body.dataset.bound = '1';
   body.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-extension],[data-wrapped-add],[data-wrapped-clear],[data-wrapped-jump]');
+    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-extension],[data-wrapped-add],[data-wrapped-clear],[data-wrapped-jump],[data-wrapped-skills]');
     if (!el || el.disabled) return;
+    if (el.dataset.wrappedSkills !== undefined) return void showSkillPrompts();
     if (el.dataset.wrappedRange) {
       const [from, to] = el.dataset.wrappedRange.split(':').map(Number);
       const same = uiState.wrappedRange && uiState.wrappedRange.from === from;
@@ -4422,6 +4423,13 @@ function howText(counts, hows) {
     .join(' · ');
 }
 
+/* The projects a skill was used in, by name: "garden-shop 3×, docs 1×" */
+function skillPlaces(u) {
+  const places = (u.places || []).filter((p) => p.name);
+  const shown = places.slice(0, 3).map((p) => `${p.name}${places.length > 1 ? ` ${p.calls}×` : ''}`);
+  return `${shown.join(', ')}${places.length > shown.length ? ` and ${pluralize(places.length - shown.length, 'more project')}` : ''}`;
+}
+
 function wrappedSkillsHtml(w) {
   const sources = w.skillSources || [];
   const used = w.skills || [];
@@ -4440,7 +4448,7 @@ function wrappedSkillsHtml(w) {
     figure: `${u.calls}×`,
     note: howText(u.via, SKILL_HOW),
     sub: escapeHtml(
-      [`in ${pluralize(u.sessions || 1, 'session')}`, howText(u.via, SKILL_HOW), u.subagent ? `${formatCount(u.subagent)} by subagents` : ''].filter(Boolean).join(' · ')
+      [`in ${pluralize(u.sessions || 1, 'session')}`, skillPlaces(u), howText(u.via, SKILL_HOW), u.subagent ? `${formatCount(u.subagent)} by subagents` : ''].filter(Boolean).join(' · ')
     )
   }));
   const how = howParts(w.skillsByHow, SKILL_HOW);
@@ -4465,12 +4473,13 @@ function wrappedSkillsHtml(w) {
   return insightCard(
     'Skills',
     `${how.length ? `<div class="insight-subtitle">How they were started</div>${segmentedBarHtml(how, { label: `Skill uses by how they started: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'uses' })}` : ''}
-     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}` : '<p class="insight-quiet">No skill was used in this period.</p>'}
+     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}<button type="button" class="chip-btn wrapped-to-skills" data-wrapped-skills>Show Their Prompts in Network</button>` : '<p class="insight-quiet">No skill was used in this period.</p>'}
      ${sources.length ? `<div class="insight-subtitle">Where they came from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
+     ${(w.skillsLooked || []).length ? `<p class="insight-quiet">Only the SKILL.md was read, which is no use of it: ${escapeHtml(w.skillsLooked.slice(0, 8).join(', '))}${w.skillsLooked.length > 8 ? ` and ${w.skillsLooked.length - 8} more` : ''}.</p>` : ''}
      ${unusedHtml}
      ${vizTableHtml(['Skill', 'Uses', 'Sessions', ...SKILL_HOW.map(([, name]) => name)], used.map((u) => [u.name, u.calls, u.sessions || 1, ...SKILL_HOW.map(([key]) => u.via?.[key] || 0)]), 'Show uses as a table')}
      ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table', { logos: sources.map((s) => logoFor('forSkillSource', s)) })}
-     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command (or chosen with $ in Codex and ChatGPT), or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address, the path the app loaded a skill from, and a project's own skills folder (.claude/skills, or .agents/skills for Codex) when project folders are scanned; nothing is fetched.</p>`
+     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command (or chosen with $ in Codex and ChatGPT), or, in apps that start skills that way, its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Claude Code has the Skill tool, so a SKILL.md read there is not a use, nor is one read in a session that wrote it. Sources come from the app's plugin lists, each skill folder's Git address, the path the app loaded a skill from, and a project's own skills folder (.claude/skills, or .agents/skills for Codex) when project folders are scanned; nothing is fetched.</p>`
   );
 }
 
@@ -4703,6 +4712,9 @@ async function renderNetworkView() {
   // Opened from a file on the map: its whole story, in the project it is in
   const wanted = uiState.networkFile || null;
   uiState.networkFile = null;
+  // Opened from Wrapped's skills
+  const wantSkills = uiState.networkSkills;
+  uiState.networkSkills = false;
   if (wanted) params.set('file', wanted);
   const ticket = (uiState.networkTicket = (uiState.networkTicket || 0) + 1);
   if (!networkView) {
@@ -4783,9 +4795,22 @@ async function renderNetworkView() {
     return;
   }
   networkView.show(net);
+  if (wantSkills && !networkView.openSkills()) showToast('The prompts listed here used no skill.');
   if (!wanted) return;
   uiState.networkProject = net.projectId || 'all';
   if (!net.openFile || !networkView.openFile(net.openFile)) showToast('The records name no prompt that changed this file.');
+}
+
+/* The prompts that used skills, in the Network view, from Wrapped's Skills: the same project and,
+   where it is one of Network's own, the same period */
+function showSkillPrompts() {
+  uiState.networkSkills = true;
+  uiState.networkFile = null;
+  uiState.networkDays = uiState.wrappedRange ? null : uiState.wrappedDays;
+  uiState.networkProject = uiState.wrappedProject || 'all';
+  document.getElementById('network-search').value = '';
+  networkView?.search('');
+  uiState.switchTab('network');
 }
 
 /* A file's story in the Network view, from its details on the map */

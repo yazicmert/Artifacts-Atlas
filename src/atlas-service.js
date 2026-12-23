@@ -1520,6 +1520,7 @@ export class ArtifactAtlasService {
       return path.basename(p);
     };
     for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
+    for (const s of wrapped.numbers.skills) s.places = s.places.map((x) => ({ name: workspaces.get(x.workspaceId)?.name || null, calls: x.calls })).sort((a, b) => b.calls - a.calls);
     if (network) {
       // Several apps in one network: the scanned one, or each extension of an editor, and those
       // the user added (peer-links.js). What a recognised record names as written is likely

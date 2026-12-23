@@ -208,7 +208,7 @@ test('the Wrapped endpoint: languages, Markdown and skill sources of the sample'
     assert.ok(wrapped.markdown.headings.some((h) => h.text === 'Overview' && h.files === 2));
     const market = wrapped.skillSources.find((s) => s.label === 'example-org/agent-plugins');
     assert.deepEqual([market.skills, market.plugins, market.calls], [3, 2, 2]);
-    assert.deepEqual(wrapped.skills[0], { name: 'search-tools:bench-report', calls: 2, sessions: 2, via: { tool: 2, typed: 0, read: 0, shell: 0 }, subagent: 0 });
+    assert.deepEqual(wrapped.skills[0], { name: 'search-tools:bench-report', calls: 2, sessions: 2, via: { tool: 2, typed: 0, read: 0, shell: 0 }, subagent: 0, places: [{ name: 'neural-search-engine', calls: 2 }] });
     const notes = wrapped.skills.find((k) => k.name === 'release-notes');
     assert.deepEqual([notes.calls, notes.via.tool, notes.via.typed], [2, 1, 1], 'a typed slash command counts as a use');
     const docs = Object.fromEntries(wrapped.docs.files.map((d) => [d.name.split('/').slice(1).join('/'), d]));
@@ -290,7 +290,7 @@ test('typed slash commands, loaded instructions, reads, compaction lists and sub
     const skills = Object.fromEntries(flow.numbers.skills.map((k) => [k.name, k]));
     assert.deepEqual(skills['release-notes'].via, { tool: 0, typed: 1, read: 0, shell: 0 });
     assert.deepEqual([skills.dataviz.calls, skills.dataviz.via.typed, skills.dataviz.via.tool, skills.dataviz.where], [2, 1, 1, 'bundled']);
-    assert.deepEqual([skills.pdf.calls, skills.pdf.via.read, skills.pdf.subagent], [2, 1, 1], 'a SKILL.md read twice for one prompt is one use; the subagent adds one');
+    assert.deepEqual([skills.pdf.calls, skills.pdf.via.read, skills.pdf.looked, skills.pdf.subagent], [1, 0, 1, 1], 'Claude Code has the Skill tool: a SKILL.md it only reads is no use; the subagent used it');
     assert.equal(skills['team-style'].where, path.join(project, '.claude', 'skills', 'team-style', 'SKILL.md'));
     assert.equal(skills.model, undefined);
     const docs = Object.fromEntries(flow.numbers.docs.map((d) => [path.relative(project, d.path), d]));

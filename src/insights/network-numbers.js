@@ -1,6 +1,7 @@
 /**
  * The Network view's numbers: which files prompts came back to, how long until a changed file
- * was changed again, and how many files a prompt changes. Over the whole period, also the
+ * was changed again, how many files a prompt changes, which places in a file several prompts
+ * changed, and how many prompts a piece of work had. Over the whole period, also the
  * prompts too early to be drawn. (Passes between apps are counted from the story the window
  * tells, so the two cannot differ: projectStory in src/ui/public/prompt-network.js.)
  *
@@ -16,6 +17,8 @@ export const MIN_TYPICAL = 5;
 const MAX_FILES = 24;
 const MAX_WIDEST = 5;
 const MAX_LONGEST = 5;
+const MAX_PLACES = 12;
+const MAX_WORKS = 8;
 
 const middle = (values) => {
   const v = [...values].sort((a, b) => a - b);
@@ -104,4 +107,58 @@ export function networkNumbers(prompts, { isHere = () => true, folderOf = () => 
     .filter((w) => !seen.has(w.file) && seen.add(w.file))
     .slice(0, MAX_LONGEST);
   return { files, again, reach };
+}
+
+/**
+ * The places in files more than one prompt changed: lines that were replaced, by different
+ * prompts, where they stand now. Lower bounds: a change whose lines are not recorded is not in it.
+ * @param {Map<string, {places: Array<object>, by: Map}>} chains by file, as lineChain gives them
+ * @param {Array<object>} prompts @param {Map<string, number>} promptOf a change's id → its prompt
+ */
+export function placeNumbers(chains, prompts, promptOf) {
+  const out = { total: 0, two: 0, three: 0, more: 0, files: 0, unplaced: 0, top: [] };
+  const top = [];
+  for (const [file, { places, by }] of chains) {
+    // A stretch of work without its prompts can be several of them: nothing is counted there
+    const known = places
+      .filter(({ ids }) => !ids.some((id) => prompts[promptOf.get(id)]?.unread))
+      .map(({ from, to, ids }) => ({ file, from, to, prompts: ids.filter((id) => promptOf.has(id)).length }))
+      .filter((p) => p.prompts > 1);
+    if ([...by].some(([id, b]) => b.unplaced && promptOf.has(id))) out.unplaced += 1;
+    if (known.length) out.files += 1;
+    for (const p of known) {
+      out.total += 1;
+      out[p.prompts === 2 ? 'two' : p.prompts === 3 ? 'three' : 'more'] += 1;
+    }
+    top.push(...known);
+  }
+  out.top = top.sort((a, b) => b.prompts - a.prompts || b.to - b.from - (a.to - a.from) || a.file.localeCompare(b.file) || a.from - b.from).slice(0, MAX_PLACES);
+  return out;
+}
+
+/**
+ * How many prompts each piece of work that changed a file had. Which prompts belong together is
+ * an estimate (groupSteps in prompt-flow.js), and many prompts can simply be a bigger piece of
+ * work: it is a count, never a grade.
+ */
+export function workNumbers(prompts) {
+  const works = new Map();
+  prompts.forEach((p, i) => {
+    if (!p.unread) (works.get(p.work) || works.set(p.work, []).get(p.work)).push(i);
+  });
+  const out = { total: 0, one: 0, few: 0, more: 0, longest: [] };
+  const longest = [];
+  for (const list of works.values()) {
+    if (!list.some((i) => [...prompts[i].files.values()].some((e) => e.changed))) continue;
+    const n = list.length;
+    out.total += 1;
+    out[n === 1 ? 'one' : n <= 3 ? 'few' : 'more'] += 1;
+    if (n === 1) continue;
+    const timed = list.every((i) => prompts[i].timed);
+    // The last test, build or code check of the whole piece of work
+    const run = list.flatMap((i) => prompts[i].way?.parts || []).findLast((x) => ['test', 'build', 'check'].includes(x.kind)) || null;
+    longest.push({ prompt: list[0], prompts: n, corrections: list.slice(1).filter((i) => prompts[i].correction).length, ms: timed ? Math.max(0, prompts[list.at(-1)].time - prompts[list[0]].time) : null, run: run ? { kind: run.kind, failed: run.failed > 0 } : null });
+  }
+  out.longest = longest.sort((a, b) => b.prompts - a.prompts || b.prompt - a.prompt).slice(0, MAX_WORKS);
+  return out;
 }
