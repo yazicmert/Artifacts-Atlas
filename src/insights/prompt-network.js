@@ -112,9 +112,10 @@ const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep)
  * @param {{from?: number|null, to?: number|null, nameOf?: (p: string) => string, statusOf?: (p: string) => string|null, isHere?: (p: string) => boolean, maxPrompts?: number}} options
  *   `isHere`: whether what is shown knows everyone who changed this file, so apps can meet in it;
  *   `nameOf` gives the name a file is shown by, `statusOf` whether a changed file is still there,
- *   `savedAt` when it was last saved (null when not known)
+ *   `savedAt` when it was last saved (null when not known), `keyOf` the name a changed file is
+ *   asked for by when the user opens a change of it
  */
-export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, savedAt = () => null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
+export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, savedAt = () => null, keyOf = null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
   const prompts = [];
   // A file a command only names is taken when it is in the session's project, or when a record
   // names it too: a word that merely looks like a file name stays out
@@ -259,7 +260,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     if (!fileAt.has(p)) {
       fileAt.set(p, files.length);
       const status = changedBy.has(p) ? statusOf(p) : null;
-      files.push({ name: nameOf(p), hub: hubs.has(p), changedBy: changedBy.get(p) || 0, readBy: 0, apps: [...(appsOfFile.get(p) || [])].sort((a, b) => a - b), gone: status === 'gone', folderGone: status === 'folder-gone' });
+      files.push({ name: nameOf(p), hub: hubs.has(p), changedBy: changedBy.get(p) || 0, readBy: 0, apps: [...(appsOfFile.get(p) || [])].sort((a, b) => a - b), gone: status === 'gone', folderGone: status === 'folder-gone', ...(keyOf && changedBy.has(p) ? { key: keyOf(p) } : {}) });
     }
     return fileAt.get(p);
   };
@@ -280,6 +281,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       return {
         time: p.time,
         sessionId: p.sessionId,
+        // Which prompt of its session it is, to ask for one of its changes
+        turn: p.order,
         project: p.project,
         app: p.app,
         unread: p.unread,

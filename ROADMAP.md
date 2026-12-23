@@ -59,6 +59,7 @@
 - [x] The story of files several apps changed, told down the page: who took over what from whom, with which prompt, and what came of it.
 - [x] Several apps in the Network view: the files they both changed, a file's story across them, and another app's prompts when the user allows them.
 - [x] Which prompt changed which lines of a file last, from line numbers in Claude Code's and Codex's records, with the lines it cannot tell shown as unknown.
+- [x] One change opened as it was made, before and after, also when the file is different today: read from the record at that click and kept nowhere.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.

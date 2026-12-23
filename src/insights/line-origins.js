@@ -55,9 +55,9 @@ export function placeOfHunks(hunks, { context = 0, counts = null } = {}) {
   return { hunks: places, context };
 }
 
-/** The same from a unified diff written as text (Codex). */
-export function placeOfDiff(diff) {
-  if (typeof diff !== 'string') return null;
+/** The parts of a unified diff written as text (Codex), as hunks. */
+export function hunksOfDiff(diff) {
+  if (typeof diff !== 'string') return [];
   const hunks = [];
   let left = null;
   for (const line of diff.replace(/\n$/, '').split('\n')) {
@@ -70,13 +70,16 @@ export function placeOfDiff(diff) {
       // An unchanged empty line may have lost its space
       const mark = line[0] || ' ';
       if (mark === '\\') continue;
-      hunks.at(-1).lines.push(mark);
+      hunks.at(-1).lines.push(line || mark);
       if (mark !== '+') left.old -= 1;
       if (mark !== '-') left.new -= 1;
     }
   }
-  return placeOfHunks(hunks);
+  return hunks;
 }
+
+/** The place of a change from such a diff. */
+export const placeOfDiff = (diff) => placeOfHunks(hunksOfDiff(diff));
 
 /** Unchanged lines at the end of a change, fewer than the app keeps: the file ended there. */
 const endsFile = (place) => {

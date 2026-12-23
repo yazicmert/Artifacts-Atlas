@@ -4621,7 +4621,7 @@ async function renderNetworkView() {
   if (uiState.networkProject) params.set('project', uiState.networkProject);
   const ticket = (uiState.networkTicket = (uiState.networkTicket || 0) + 1);
   if (!networkView) {
-    networkView = createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark });
+    networkView = createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark, loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change });
     // A mark's own icon replaces the logo once it has loaded, and goes when there is none
     body.addEventListener('load', (e) => {
       const mark = e.target.closest?.('.net-app-mark');

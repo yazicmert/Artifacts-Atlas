@@ -9,7 +9,7 @@ import { ApplicationDiscovery } from './discovery/application-discovery.js';
 import { Scanner } from './scanner/scanner.js';
 import { ArtifactIndexer } from './indexer/artifact-indexer.js';
 import { ProvenanceEngine } from './provenance/provenance-engine.js';
-import { ClassificationEngine } from './classification/classification-engine.js';
+import { ClassificationEngine, holdsSecrets } from './classification/classification-engine.js';
 import { GraphEngine } from './graph/graph-engine.js';
 import {
   CleanupEngine,
@@ -45,6 +45,7 @@ import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
 import { buildPromptNetwork, withoutWorktree } from './insights/prompt-network.js';
+import { previewOfText } from './insights/change-text.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { workResults } from './insights/work-results.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
@@ -1481,7 +1482,11 @@ export class ArtifactAtlasService {
         const touched = flow.links.filter((l) => matcher.projectOf(l.path));
         Object.assign(flow, { ...appOf(flow.sessionId), project: { name: folders[0].name, path: folders[0].canonicalPath }, onlyTurns: new Set(touched.map((l) => l.turn)), links: flow.links.filter((l) => !matcher.elsewhere(l.path)) });
       }
-      const others = [...visits, ...(await this.peerNetworkFlows({ matcher, withPrompts: peerPrompts, from, to, signal }))];
+      // Where each session shown was read from, and the files by the key the window knows them by:
+      // for reading one change when the user opens it (promptChange). Paths only, for this scan
+      const opened = { state: this.activeState, sessions: new Map(), files: new Map(), keyOf };
+      for (const s of readable) opened.sessions.set(s.id, { source: sourceOf(s), peer: null });
+      const others = [...visits, ...(await this.peerNetworkFlows({ matcher, withPrompts: peerPrompts, from, to, signal, opened: opened.sessions }))];
       wrapped.network = {
         ...buildPromptNetwork([...wrapped.sessions, ...others].map(matcher.spelled), {
           from,
@@ -1490,6 +1495,11 @@ export class ArtifactAtlasService {
           // In one project the names start inside it
           nameOf: (p) => (projectKey ? withoutProject(shownName(p), workspaces.get(projectKey)?.name) : shownName(p)),
           statusOf: (p) => fileStatus(p, null, this.platformServices, { missingFolders }),
+          keyOf: (p) => {
+            const key = crypto.createHash('sha256').update(p).digest('hex').slice(0, 20);
+            opened.files.set(key, p);
+            return key;
+          },
           savedAt: (p) => {
             try {
               return fs.lstatSync(p).mtimeMs;
@@ -1502,8 +1512,10 @@ export class ArtifactAtlasService {
         projectId: projectKey,
         // For an empty project: where files are recorded, and whether only its prompts are left
         filledProject: filled && filled.id !== projectKey ? { id: filled.id, name: filled.name } : null,
-        onlyFromHistory: wrapped.sessions.length > 0 && wrapped.sessions.every((s) => s.fromPromptHistory)
+        onlyFromHistory: wrapped.sessions.length > 0 && wrapped.sessions.every((s) => s.fromPromptHistory),
+        retention: wrapped.retention ? { defaultDays: wrapped.retention.defaultDays, setting: wrapped.retention.setting } : null
       };
+      this.openedNetwork = opened;
     }
     // A project's own skills: only in project folders this scan walked (the project-folders
     // permission), in the folder the app reads them from
@@ -1532,6 +1544,30 @@ export class ArtifactAtlasService {
    */
   async promptNetwork(options = {}) {
     return (await this.wrappedView({ ...options, network: true })).network;
+  }
+
+  /**
+   * What one prompt changed in one file, as its record has it (change-text.js): read now, from
+   * the one session, because the user opened that change, and kept nowhere (AGENTS.md rule 6).
+   * Session, prompt and file are names from the network the window shows, never a path. Another
+   * app's only while the user allows its prompts (`peerPrompts`); never of a file for keys,
+   * passwords or sign-ins, nor of a protected place.
+   */
+  async promptChange({ sessionId, turn, file, peerPrompts = [] } = {}) {
+    const opened = this.openedNetwork;
+    if (!opened || opened.state !== this.activeState) throw new Error('NETWORK_NOT_OPEN');
+    const session = opened.sessions.get(sessionId);
+    const target = opened.files.get(file);
+    if (!session || !target || !Number.isSafeInteger(turn) || turn < 0) throw new Error('UNKNOWN_CHANGE');
+    if (session.peer && !(peerPrompts.includes(session.peer) && (this.activeState.peers || []).some((p) => p.key === session.peer))) throw new Error('UNKNOWN_CHANGE');
+    if (holdsSecrets(target) || this.platformServices.isProtectedSystemPath(target)) return { withheld: true, changes: [] };
+    const key = opened.keyOf(target);
+    const { sessions } = await buildWrapped([session.source], { platformServices: this.platformServices, withLinks: true, textOf: (p) => opened.keyOf(p) === key });
+    const changes = (sessions[0]?.links || []).filter((l) => l.kind === 'changed' && l.turn === turn && opened.keyOf(l.path) === key);
+    return {
+      withheld: false,
+      changes: changes.map((l) => ({ at: l.time, by: l.how, subagent: Boolean(l.subagent), copy: withoutWorktree(l.path) !== l.path, text: l.text ? previewOfText(l.text) : null }))
+    };
   }
 
   /**
@@ -1626,7 +1662,7 @@ export class ArtifactAtlasService {
    * scan's own, now and in memory; else, and for a session whose prompts cannot be read, only when
    * it wrote which files is told, as kept with the scan. Nothing of it is added to the scan.
    */
-  async peerNetworkFlows({ matcher, withPrompts = [], from = null, to = null, signal = null }) {
+  async peerNetworkFlows({ matcher, withPrompts = [], from = null, to = null, signal = null, opened = null }) {
     const { innermost, projectOf, projectOfFolder, elsewhere } = matcher;
     const shown = (w) => (w ? { name: w.name, path: w.canonicalPath } : null);
     const flows = [];
@@ -1668,6 +1704,7 @@ export class ArtifactAtlasService {
           const project = home || projectOf(flow.links.find((l) => projectOf(l.path))?.path);
           if (!project) continue;
           read.add(s.id);
+          opened?.set(`${peer.key}:${s.id}`, { source: sources.find((x) => x.id === s.id), peer: peer.key });
           // A session of another folder: only its prompts that touched these projects
           const kept = home ? null : new Set(flow.links.filter((l) => projectOf(l.path)).map((l) => l.turn));
           flows.push({ ...flow, links: flow.links.filter((l) => !elsewhere(l.path)), app, sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });

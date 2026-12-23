@@ -23,6 +23,25 @@ const CREDENTIAL_PATTERNS = [
   /^oauth[_-]?(creds|credentials|tokens?)(\.json)?$/i
 ];
 
+// More names of such files, for never showing their text; they change no label
+const SECRET_PATTERNS = [
+  /^\.claude\.json/i,
+  // MCP servers are often set up with their keys written in
+  /^\.?(mcp|mcp_config|claude_desktop_config)\.json$/i,
+  /^\.(git-credentials|pgpass|htpasswd|pypirc|dockercfg)$/i,
+  /^(credentials|secrets?)(\.[a-z0-9]+)?$/i,
+  /\.(tfvars|env|kdbx|ovpn|asc|gpg)$/i,
+  /^id_[a-z0-9]+$/i,
+  /service[_-]?account.*\.json$/i
+];
+
+/** Whether a file's name or folder says it holds keys, passwords or sign-ins. */
+export function holdsSecrets(filePath) {
+  const key = String(filePath || '').replace(/\\/g, '/');
+  const name = key.split('/').pop();
+  return [...CREDENTIAL_PATTERNS, ...SECRET_PATTERNS].some((rx) => rx.test(name)) || key.toLowerCase().includes('/.ssh/');
+}
+
 const CONFIG_FILENAMES = new Set([
   // AI tools' own settings and sign-in state
   '.claude.json',
