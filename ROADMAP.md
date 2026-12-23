@@ -67,6 +67,7 @@
 - [x] Network opens on the newest prompts by day, each with the files it changed and whether its last test, build or check ended with an error.
 - [x] A Preview beside the Network view in place of the details: click a file, or rest the pointer on it, to see the lines a prompt changed in it, as they were then.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
+- [x] Going on from a prompt in the Network view: work that seems unfinished, the command that opens a chat again in its own app, and what that app's undo likely leaves.
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.

@@ -45,6 +45,8 @@ import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
 import { buildPromptNetwork, withoutWorktree } from './insights/prompt-network.js';
+import { UNDO } from './insights/undo-reach.js';
+import { resumeCommand, toolOfSession } from './provenance/resume-command.js';
 import { previewOfText } from './insights/change-text.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { workResults } from './insights/work-results.js';
@@ -1499,7 +1501,7 @@ export class ArtifactAtlasService {
       const ownKey = peerAppOf(this.activeState.application)?.key || 'own';
       const appOf = (id) => {
         const ext = extensions.length ? extensionOfSession(sessionById.get(id)) : null;
-        return { app: ext ? { key: ext.key, name: ext.name } : { key: ownKey, name: this.activeState.application?.name || 'This app' }, likely: recognised.has(id) };
+        return { app: ext ? { key: ext.key, name: ext.name } : { key: ownKey, name: this.activeState.application?.name || 'This app' }, likely: recognised.has(id), tool: toolOfSession(sessionById.get(id)) };
       };
       for (const flow of wrapped.sessions) Object.assign(flow, appOf(flow.sessionId));
       const folders = (projectKey ? [workspaces.get(projectKey)] : networkProjects.map((p) => workspaces.get(p.id))).filter((w) => w?.canonicalPath);
@@ -1550,6 +1552,13 @@ export class ArtifactAtlasService {
         onlyFromHistory: wrapped.sessions.length > 0 && wrapped.sessions.every((s) => s.fromPromptHistory),
         retention: wrapped.retention ? { defaultDays: wrapped.retention.defaultDays, setting: wrapped.retention.setting } : null
       };
+      // How to open each session shown again in its own tool, and what that tool's undo reaches
+      wrapped.network.sessions = {};
+      for (const { sessionId, unread } of wrapped.network.prompts) {
+        if (unread || wrapped.network.sessions[sessionId] || !opened.sessions.has(sessionId)) continue;
+        const { source } = opened.sessions.get(sessionId);
+        wrapped.network.sessions[sessionId] = { resume: resumeCommand(source, { platform: this.platformServices.platform }), undo: UNDO[toolOfSession(source)] || null };
+      }
       wrapped.network.openFile = storyOf ? [...opened.files].find(([, p]) => keyOf(p) === keyOf(storyOf))?.[0] || null : null;
       this.openedNetwork = opened;
     }
@@ -1723,7 +1732,7 @@ export class ArtifactAtlasService {
           .filter((s) => allowed(s.record.sourcePath))
           .map((s) => {
             const r = s.record;
-            const session = { id: s.id, externalSessionId: r.externalSessionId, sourcePath: r.sourcePath, recordSource: r.recordSource, startedAt: s.startedAt, endedAt: s.endedAt };
+            const session = { id: s.id, externalSessionId: r.externalSessionId, sourcePath: r.sourcePath, adapterId: r.adapterId, recordSource: r.recordSource, startedAt: s.startedAt, endedAt: s.endedAt };
             if (r.adapterId === 'cursor-ide') {
               const db = cursorGlobalDbFor(r.sourcePath);
               const transcript = [r.sourcePath, r.transcriptPath].find((p) => p && isCursorAgentTranscript(p) && allowed(p)) || null;
@@ -1743,7 +1752,7 @@ export class ArtifactAtlasService {
           opened?.set(`${peer.key}:${s.id}`, { source: sources.find((x) => x.id === s.id), peer: peer.key });
           // A session of another folder: only its prompts that touched these projects
           const kept = home ? null : new Set(flow.links.filter((l) => projectOf(l.path)).map((l) => l.turn));
-          flows.push({ ...flow, links: flow.links.filter((l) => !elsewhere(l.path)), app, sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });
+          flows.push({ ...flow, links: flow.links.filter((l) => !elsewhere(l.path)), app, tool: toolOfSession(sources.find((x) => x.id === s.id)), sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });
         }
       }
       for (const s of here) {

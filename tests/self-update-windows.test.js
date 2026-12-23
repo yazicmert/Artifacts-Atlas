@@ -65,6 +65,8 @@ test('WU2. Windows swap helper: only the app\'s own entries, the previous ones k
     assert.ok(/^Remove-Item -LiteralPath (\$Previous|\$Target|\(Join-Path \$Staging '[^']+'\)) /.test(line), line);
   }
   assert.match(script, /update finished with status/);
+  // A log another program holds for a moment never stops the helper halfway
+  assert.match(script, /function Write-Log[\s\S]*?for \(\$try = 0;[\s\S]*?try \{ Add-Content [^\n]*-ErrorAction Stop; return \} catch \{ Start-Sleep/);
 });
 
 // Line endings as Git checked them out (CRLF on Windows) do not matter here

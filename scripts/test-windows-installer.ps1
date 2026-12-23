@@ -30,7 +30,11 @@ Write-Host "PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition
 function Read-LogText([string]$Path) {
   for ($try = 0; $try -lt 20; $try++) {
     if (-not (Test-Path -LiteralPath $Path)) { return '' }
-    try { return [System.IO.File]::ReadAllText($Path) } catch { Start-Sleep -Milliseconds 100 }
+    try {
+      # Shared for writing: reading it must not stand in the helper's way
+      $Stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+      try { return (New-Object System.IO.StreamReader($Stream, [System.Text.Encoding]::UTF8)).ReadToEnd() } finally { $Stream.Dispose() }
+    } catch { Start-Sleep -Milliseconds 100 }
   }
   return ''
 }
@@ -116,6 +120,12 @@ await launchWindowsSwap({ installDir: target.targetPath, stagedDir: staged, appP
   Start-Sleep -Milliseconds 300
   $LogText = Read-LogText $Log
   if ($LogText) { Write-Host $LogText }
+  if (-not $Done) {
+    # Where it stopped: whether the helper still runs, what it printed, and what stands where
+    Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | ForEach-Object { Write-Host "  running: $($_.ProcessId) $($_.CommandLine)" }
+    foreach ($Place in $Staging, (Join-Path $Staging 'previous'), $Install) { Write-Host "  in ${Place}: $((Get-ChildItem -LiteralPath $Place -Force -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', ')" }
+    Write-Host (Read-LogText (Join-Path $Staging 'helper-output.txt'))
+  }
   if (-not $Done -or -not $LogText.Contains('update finished with status 0')) { throw 'the update helper did not finish with status 0' }
   if (Test-Path -LiteralPath (Join-Path $Install 'app\OLD_COPY_MARKER')) { throw 'the old copy is still installed' }
   if (-not (Test-Path -LiteralPath (Join-Path $Install 'unins000.exe'))) { throw 'the update removed the uninstaller' }
