@@ -85,7 +85,7 @@ jobs:
     name: Test, Build & Verify ArtifactAtlas for Windows (.zip & Setup.exe)
     runs-on: windows-latest
     env:
-      APP_VERSION: "0.46.2"
+      APP_VERSION: "0.47.0"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -147,7 +147,7 @@ jobs:
     runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     env:
       TARGET_ARCH: ${{ inputs.target_arch || 'arm64' }}
-      APP_VERSION: "0.46.2"
+      APP_VERSION: "0.47.0"
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Checkout Repository
@@ -198,6 +198,21 @@ jobs:
 
       - name: Verify In-Place Update (Stage, Check, Swap)
         run: ./scripts/test-self-update-macos.sh
+
+      # The build above has no certificate and must be refused as an update; what installed
+      # copies really get, the published release, must be accepted by the same check
+      - name: Check That the Published Release Is Accepted as an Update
+        run: |
+          RELEASES="https://github.com/yazicmert/Artifacts-Atlas/releases"
+          TAG="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$RELEASES/latest")"
+          mkdir "$RUNNER_TEMP/published"
+          curl -fsSL -o "$RUNNER_TEMP/published/app.zip" "$RELEASES/download/${TAG##*/}/ArtifactAtlas-macOS.zip"
+          node --input-type=module -e "
+            import { stageVerifiedBundle } from './src/platform/self-update.js';
+            const [dir, version] = process.argv.slice(1);
+            stageVerifiedBundle({ zipPath: dir + '/app.zip', stagingDir: dir, expectedVersion: version });
+            console.log('version ' + version + ' is accepted');
+          " "$RUNNER_TEMP/published" "${TAG##*/v}"
 
       - name: Upload ArtifactAtlas-macOS.dmg Artifact
         uses: actions/upload-artifact@v4

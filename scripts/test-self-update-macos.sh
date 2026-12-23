@@ -19,6 +19,16 @@ touch "$WORK/Applications/ArtifactAtlas.app/Contents/OLD_COPY_MARKER"
 BUNDLE_INODE="$(stat -f %i "$WORK/Applications/ArtifactAtlas.app")"
 cp "$DIST_DIR/ArtifactAtlas-macOS.zip" "$WORK/staging/ArtifactAtlas-macOS.zip"
 
+# A release is signed with the project's Developer ID and must pass the app's own check; a build
+# without the certificate must be refused by it, and only then is tested without it
+TEAM="$(sed -n "s/^export const RELEASE_TEAM_ID = '\([A-Z0-9]*\)';$/\1/p" "$ROOT_DIR/src/platform/self-update.js")"
+SIGNED=0
+SIGNER="$(/usr/bin/codesign --display --verbose=2 "$DIST_DIR/ArtifactAtlas.app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+if [ "$SIGNER" = "$TEAM" ]; then SIGNED=1; fi
+[ -n "$TEAM" ] || { echo "ERROR: no release team in self-update.js"; exit 1; }
+if [ "$(cat "$DIST_DIR/.signing" 2>/dev/null)" = "notarized" ] && [ "$SIGNED" -ne 1 ]; then echo "ERROR: signed by another team than the app expects ($TEAM)"; exit 1; fi
+export SIGNED
+
 sleep 300 &
 FAKE_APP_PID=$!
 
@@ -30,7 +40,15 @@ echo "==> [Update 2/5] Staging the ZIP and checking identifier, version and sign
   try { stageVerifiedBundle({ zipPath: staging + '/ArtifactAtlas-macOS.zip', stagingDir: staging, expectedVersion: '99.0.0' }); }
   catch (err) { refused = /UPDATE_VERSION_MISMATCH/.test(err.message); }
   if (!refused) { console.error('a wrong version was not refused'); process.exit(1); }
-  const staged = stageVerifiedBundle({ zipPath: staging + '/ArtifactAtlas-macOS.zip', stagingDir: staging, expectedVersion: version });
+  const request = { zipPath: staging + '/ArtifactAtlas-macOS.zip', stagingDir: staging, expectedVersion: version };
+  const signed = process.env.SIGNED === '1';
+  if (!signed) {
+    let reason = null;
+    try { stageVerifiedBundle(request); } catch (err) { reason = err.message; }
+    if (reason !== 'UPDATE_SIGNED_BY_SOMEONE_ELSE') { console.error('a build the project did not sign was not refused:', reason); process.exit(1); }
+  }
+  console.log(signed ? '    signed by the project, accepted by the installed app' : '    not signed by the project, refused by the installed app');
+  const staged = stageVerifiedBundle({ ...request, ...(signed ? {} : { requirement: null }) });
   launchSwap({ appBundlePath: app, stagedBundle: staged, appPid: Number(pid), stagingDir: staging, relaunch: false });
 " "$WORK/staging" "$WORK/Applications/ArtifactAtlas.app" "$FAKE_APP_PID" "$VERSION" )
 
@@ -72,7 +90,7 @@ FAKE_APP_PID=$!
   const [staging, appsDir, pid, version] = process.argv.slice(1);
   const target = resolveInstallTarget({ appBundlePath: '/Volumes/Artifact Atlas/ArtifactAtlas.app', platform: 'darwin', systemApplicationsDir: appsDir });
   if (!target.ok || !target.relocates || target.targetPath !== appsDir + '/ArtifactAtlas.app') { console.error('unexpected install target', target); process.exit(1); }
-  const staged = stageVerifiedBundle({ zipPath: staging + '/ArtifactAtlas-macOS.zip', stagingDir: staging, expectedVersion: version });
+  const staged = stageVerifiedBundle({ zipPath: staging + '/ArtifactAtlas-macOS.zip', stagingDir: staging, expectedVersion: version, ...(process.env.SIGNED === '1' ? {} : { requirement: null }) });
   launchSwap({ appBundlePath: target.targetPath, runningBundlePath: '/Volumes/Artifact Atlas/ArtifactAtlas.app', stagedBundle: staged, appPid: Number(pid), stagingDir: staging, relaunch: false });
 " "$WORK/staging2" "$WORK/fresh/Applications" "$FAKE_APP_PID" "$VERSION" )
 for _ in $(seq 1 300); do

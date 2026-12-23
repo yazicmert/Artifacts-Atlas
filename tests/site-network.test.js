@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fileStory, laterText, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
+import { fileStory, laterText, networkFigures, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.join(here, '..', 'site');
@@ -38,7 +38,12 @@ test('the story on the Network page is what the app says of the same project', (
   const story = projectStory(net);
   checkStory(scenesOf(html.slice(html.indexOf('id="story"'), html.indexOf('id="one-file"'))), story.scenes);
   checkStory(scenesOf(home.slice(home.indexOf('id="network"'), home.indexOf('</figure>', home.indexOf('id="network"')))), story.scenes.slice(0, 3));
-  assert.ok(words(html).includes(`${story.count} files here were changed by more than one app. The work passed between them ${story.passes} times, and ${base(story.files[0].file)} the most, ${story.files[0].passes} times.`));
+  assert.ok(words(html).includes(`${story.count} files here were changed by more than one app. Files passed between them ${story.passes} times, ${base(story.files[0].file)} the most, ${story.files[0].passes} times.`));
+});
+
+test('the numbers on the page are the app\'s own for the same project', () => {
+  const shown = [...html.matchAll(/<div data-figure="(\w+)">\s*<dt>([\s\S]*?)<\/dt>/g)].map((m) => [m[1], words(m[2])]);
+  assert.deepEqual(shown, networkFigures(net, projectStory(net)).map((f) => [f.key, `${f.value} ${f.label}`]));
 });
 
 test('the story of each file on the page is what the app says of it', () => {

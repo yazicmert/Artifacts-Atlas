@@ -36,6 +36,14 @@
   .nf-pick:has(#nf2:checked) .nf-story2 { display: block; }
 }
 
+/* In numbers: the app's own figures for the example, and what each opens */
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px 40px; margin: 0; }
+.figures > div { padding-top: 16px; border-top: 1px solid var(--line-strong); }
+.figures dt { font-size: 15px; font-weight: 500; line-height: 1.5; }
+.figures b { display: block; margin-bottom: 4px; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.figures dd { margin: 10px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--ink-2); }
+.figures-note { margin-top: 28px; font-size: 14px; color: var(--ink-2); }
+
 /* Who is in it: the questions in their order, and what each answer shows */
 .asks { list-style: none; counter-reset: ask; margin: 32px 0 0; padding: 0; }
 .asks li { counter-increment: ask; position: relative; padding: 0 0 22px 34px; }
@@ -56,10 +64,12 @@
   .how { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: column; grid-template-rows: repeat(4, auto); gap: 0 32px; padding-top: 28px; border-top: 1px solid var(--line-strong); }
   .nf-pick { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .nf-story { grid-column: 1; }
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
   .network-page .part-first { padding-top: 40px; }
   .how { display: block; }
+  .figures { gap: 24px; }
   .ba { padding: 20px 16px 18px; }
   .before-after { padding-top: 0; }
 }
@@ -161,3 +171,4 @@
   .net-m { font-size: 11.5px; }
 }
 @media (forced-colors: active) { .net-way li::before { forced-color-adjust: none; } }
+@media (max-width: 480px) { .figures { grid-template-columns: minmax(0, 1fr); } }

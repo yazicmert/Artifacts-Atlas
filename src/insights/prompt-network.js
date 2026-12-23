@@ -23,6 +23,7 @@
  * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */
 import path from 'node:path';
+import { networkNumbers } from './network-numbers.js';
 import { promptExcerpt } from '../provenance/session-prompt.js';
 import { isMarkdownPath } from './written-content.js';
 
@@ -241,6 +242,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   const readBy = new Map();
   for (const p of prompts) for (const [file, e] of p.files) if (e.read) readBy.set(file, (readBy.get(file) || 0) + 1);
 
+  // The numbers count every prompt; a row leads to its prompt or file where that is shown
+  const stats = networkNumbers(prompts, { isHere, folderOf: (p) => path.dirname(p) });
   const view = {
     apps,
     prompts: shown.map((i) => {
@@ -296,5 +299,11 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     }
   };
   for (const [p, i] of fileAt) files[i].readBy = readBy.get(p) || 0;
+  const placed = (rows) => rows.map(({ file, ...row }) => ({ ...row, name: nameOf(file), file: fileAt.get(file) ?? null }));
+  view.stats = {
+    files: { ...stats.files, top: placed(stats.files.top) },
+    again: { ...stats.again, longest: placed(stats.again.longest) },
+    reach: { ...stats.reach, widest: stats.reach.widest.filter((w) => shownAt.has(w.prompt)).map((w) => ({ ...w, prompt: shownAt.get(w.prompt) })) }
+  };
   return view;
 }
