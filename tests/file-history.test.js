@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changesWithin, createFileHistory, createStepReader, historyFiles, historySteps } from '../src/ui/public/file-history.js';
+import { changesWithin, createFileHistory, createStepReader, historyFiles, historySteps, placeOfStep } from '../src/ui/public/file-history.js';
 import { fileStory } from '../src/ui/public/prompt-network.js';
 
 /* The Network view's File History: a file change by change, one change read at a time. */
@@ -70,9 +70,9 @@ test('drawing the view reads nothing; opening a step asks for that one change', 
   const asked = [];
   const boxes = new Map();
   const box = (sel) => boxes.get(sel) || boxes.set(sel, { innerHTML: '' }).get(sel);
-  const words = { day: String, said: (p) => p.text, fileRow: () => '', promptRow: () => 'ROW', appMark: () => '', head: () => 'HEAD', note: () => '', changes: (got) => `LINES ${got.changes.length}` };
+  const words = { day: String, said: (p) => p.text, fileRow: () => '', promptRow: () => 'ROW', appMark: () => '', head: () => 'HEAD', note: () => '', range: String, changes: (el, got) => { el.innerHTML = `LINES ${got.changes.length}`; } };
   const history = createFileHistory({
-    root: { querySelector: (sel) => (sel === '.net-history' ? null : box(sel)) },
+    root: { querySelector: (sel) => (['.net-history', '.net-where'].includes(sel) ? null : box(sel)) },
     loadChange: async (a) => { asked.push(a); return { withheld: false, changes: [{ at: 21 }, { at: 99 }] }; },
     escapeHtml: String, plural: (n, w) => `${n} ${w}`, words
   });
@@ -93,4 +93,18 @@ test('drawing the view reads nothing; opening a step asks for that one change', 
   assert.match(box('.net-history-detail').innerHTML, /What Codex changed here is not shown/);
   history.go(3);
   assert.equal(history.at(), 2);
+});
+
+test('where a step was comes from its own moment, and is not said when it is not recorded', () => {
+  const moments = [
+    { prompt: 0, at: 11, length: 100, spans: [[1, 100]], cuts: [] },
+    { prompt: 1, at: 21, length: 120, spans: [[40, 59]], cuts: [] },
+    { prompt: 0, at: 31, length: null, spans: [[7, 9]], cuts: [] }
+  ];
+  const net = netOf([prompt(0, 10, [change(0, 11, { turns: [[11, 12], [31, 33]] })]), prompt(1, 20, [change(0, 21)]), prompt(1, 40, [change(0, 41)]), prompt(1, 50, [], { tried: [{ file: 0, n: 1 }] })], [file('cart.ts', 3, { apps: [0, 1], moments })]);
+  const { steps } = stepsOf(net);
+  const places = steps.map((s) => placeOfStep(net, 0, s));
+  assert.deepEqual(places.map((p) => p && [p.spans, p.length, p.longest]), [[[[1, 100]], 100, 120], [[[40, 59]], 120, 120], [[[7, 9]], null, 120], null, null]);
+  delete net.files[0].moments;
+  assert.equal(placeOfStep(net, 0, steps[0]), null);
 });

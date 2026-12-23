@@ -34,6 +34,20 @@ export function historySteps(net, file, story) {
   return { steps, missing: Math.max(0, net.files[file].changedBy - told) };
 }
 
+/**
+ * Where a step changed the file, from the line numbers the network already says (its `moments`):
+ * the file as it was after the step, its prompt's lines in it, and how long the file was at most,
+ * so one step can be held against another. Null when the records do not say where.
+ */
+export function placeOfStep(net, file, step) {
+  const moments = net.files[file].moments || [];
+  if (step.why === 'tried' || !moments.length) return null;
+  const m = moments.findLast((x) => x.prompt === step.prompt && (step.until === undefined || (x.at >= step.at && x.at <= step.until)));
+  if (!m) return null;
+  const reach = (x) => x.length ?? Math.max(1, ...x.spans.map((s) => s[1]), ...x.cuts) * 1.08;
+  return { ...m, total: reach(m), longest: Math.max(...moments.map(reach)) };
+}
+
 /** Of a prompt told in parts, only the changes of this part; one without a time belongs to each. */
 export function changesWithin(changes, from, until) {
   return from === null || from === undefined ? changes : changes.filter((c) => c.at === null || (c.at >= from && c.at <= until));
@@ -97,6 +111,17 @@ export function createFileHistory({ root, loadChange, escapeHtml, plural, words 
     return `${words.promptRow(s.prompt, { note: words.note(s) })}<div class="net-history-change">${why || (now.open ? quiet('Reading the record…') : `<button type="button" class="chip-btn" data-step="${now.at}">Show Change</button>`)}</div>`;
   }
 
+  /** The file as a strip, first line to last, and where this step's lines are in it. */
+  function whereHtml(net) {
+    const m = placeOfStep(net, now.file, now.steps[now.at]);
+    if (!m) return `<p class="net-meta">${now.steps[now.at].why === 'tried' ? 'This try changed no line.' : 'Where in the file this was is not recorded.'}</p>`;
+    const at = (line) => `${((line - 1) / m.total) * 100}%`;
+    const of = m.length === null ? '' : ` of ${m.length.toLocaleString('en-US')}`;
+    const range = words.range(m.spans.length ? m.spans : m.cuts.map((c) => [c, c]));
+    const said = `${m.spans.length ? `${range[0].toUpperCase()}${range.slice(1)}${of} ${range.startsWith('line ') ? 'was' : 'were'} this prompt's after this step.` : `It only took lines out, at ${range}${of}.`}${m.length === null ? ' How long the file was is not recorded.' : ''}`;
+    return `<div class="net-where-track" aria-hidden="true"><div class="net-where-file${m.length === null ? ' is-open' : ''}" style="width:${(m.total / m.longest) * 100}%">${m.spans.map(([a, b]) => `<i style="left:${at(a)};width:${((b - a + 1) / m.total) * 100}%"></i>`).join('')}${m.cuts.map((c) => `<i class="is-cut" style="left:${at(c)}"></i>`).join('')}</div></div><p class="net-meta">${escapeHtml(said)}</p>`;
+  }
+
   function html(net, file, story, at) {
     now = { net, file, ...historySteps(net, file, story), at: 0, open: false };
     now.at = Math.min(Math.max(0, at), now.steps.length - 1);
@@ -109,6 +134,7 @@ export function createFileHistory({ root, loadChange, escapeHtml, plural, words 
     return `${words.head(file)}${notes ? `<p class="net-more">${notes}</p>` : ''}
       <div class="net-history">
         <div class="net-history-bar" role="group" aria-label="Steps"><button type="button" class="chip-btn" data-step-by="-1">‹ Previous</button><span class="net-meta" data-step-count aria-live="polite"></span><button type="button" class="chip-btn" data-step-by="1">Next ›</button></div>
+        ${net.files[file].moments ? `<div class="net-where">${whereHtml(net)}</div>` : ''}
         <ol class="net-history-steps" aria-label="Changes, first to last">${now.steps.map((s, k) => rowHtml(net, s, k)).join('')}</ol>
         <div class="net-history-detail">${detailHtml(net)}</div>
       </div>
@@ -147,15 +173,27 @@ export function createFileHistory({ root, loadChange, escapeHtml, plural, words 
     now.open = true;
     reader.leave();
     root.querySelector('.net-history-detail').innerHTML = detailHtml(net);
+    const strip = root.querySelector('.net-where');
+    if (strip) {
+      const [was, next] = [strip.querySelector('.net-where-file')?.style.width, whereHtml(net)];
+      strip.innerHTML = next;
+      const drawn = strip.querySelector('.net-where-file');
+      if (was && drawn) {
+        // The file grows or shrinks from how it was drawn before
+        const to = drawn.style.width;
+        drawn.style.width = was;
+        drawn.getBoundingClientRect();
+        drawn.style.width = to;
+      }
+    }
     settle(options);
     if (s.why) return;
     const p = net.prompts[s.prompt];
     reader.open({ sessionId: p.sessionId, turn: p.turn, file: net.files[file].key }, (got) => {
       const box = root.querySelector('.net-history-change');
       if (!box) return;
-      box.innerHTML = got
-        ? words.changes({ ...got, changes: changesWithin(got.changes, s.until === undefined ? null : s.at, s.until) }, file)
-        : quiet('The change could not be read. Open Network again to try once more.');
+      if (got) words.changes(box, { ...got, changes: changesWithin(got.changes, s.until === undefined ? null : s.at, s.until) }, file);
+      else box.innerHTML = quiet('The change could not be read. Open Network again to try once more.');
     });
   }
 

@@ -135,26 +135,56 @@ function applied(runs, place, id) {
   return out;
 }
 
+/** The lines known after one more change. */
+function after(runs, place, id) {
+  if (!place) return open();
+  if (place.hunks) {
+    // Something between two changes is not recorded: only this change's own lines are sure
+    const known = fits(runs, place) ? runs : open();
+    return fits(known, place) ? applied(known, place, id) : open();
+  }
+  const out = [];
+  push(out, place.whole, id);
+  return out;
+}
+
+const measured = (runs) => {
+  const length = lengthOf(runs);
+  return length === Infinity ? { runs: runs.filter((r) => r.n !== Infinity), length: null } : { runs, length };
+};
+
 /**
  * The lines of a file after its recorded changes, oldest first: [{ id, place }].
  * @returns {{runs: Array<{n: number, id: *}>, length: number|null}} top to bottom, without the
  *   endless rest; `length` is null when how long the file was is not recorded
  */
 export function lineOrigins(changes) {
+  return measured(changes.reduce((runs, { id, place }) => after(runs, place, id), open()));
+}
+
+/**
+ * The file as it was after each stretch of changes by one id, oldest first: [{ id, at, length,
+ * spans, cuts }]. `spans` are the lines [from, to] that are this id's at that moment; `cuts`, for
+ * a change that only took lines out, the line each part was taken from. A change whose place is
+ * not recorded gives neither, and no length.
+ */
+export function lineMoments(changes) {
+  const moments = [];
   let runs = open();
-  for (const { id, place } of changes) {
-    if (!place) runs = open();
-    else if (place.hunks) {
-      // Something between two changes is not recorded: only this change's own lines are sure
-      if (!fits(runs, place)) runs = open();
-      runs = fits(runs, place) ? applied(runs, place, id) : open();
-    } else {
-      runs = [];
-      push(runs, place.whole, id);
+  changes.forEach(({ id, at, place }, k) => {
+    runs = after(runs, place, id);
+    if (id === null || changes[k + 1]?.id === id) return;
+    const { length } = measured(runs);
+    const spans = [];
+    let line = 1;
+    for (const r of runs) {
+      if (r.id === id) spans.push([line, line + r.n - 1]);
+      line += r.n;
     }
-  }
-  const length = lengthOf(runs);
-  return length === Infinity ? { runs: runs.filter((r) => r.n !== Infinity), length: null } : { runs, length };
+    const cuts = spans.length || !place?.hunks ? [] : place.hunks.filter((h) => h.marks.includes('-')).map((h) => Math.max(1, (h.newLines ? h.newStart : h.newStart + 1) + h.marks.slice(0, h.marks.indexOf('-')).replace(/-/g, '').length));
+    moments.push({ id, at, length, spans, cuts });
+  });
+  return moments;
 }
 
 const WORKTREE = /^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+(?=[\\/])/;

@@ -62,6 +62,7 @@
 - [x] Which prompt changed which lines of a file last, from line numbers in Claude Code's and Codex's records, with the lines it cannot tell shown as unknown.
 - [x] One change opened as it was made, before and after, also when the file is different today: read from the record at that click and kept nowhere.
 - [x] File History in the Network view: one file change by change, from the first recorded to the last, each step read only when it is opened.
+- [x] The opened change easier to read: the words that changed, before and after side by side, where in the file each step was, and a copy of either side.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.

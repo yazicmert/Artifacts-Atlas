@@ -23,7 +23,7 @@
  * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */
 import path from 'node:path';
-import { lineOrigins, withoutWorktree } from './line-origins.js';
+import { lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
 import { networkNumbers } from './network-numbers.js';
 import { promptExcerpt } from '../provenance/session-prompt.js';
 import { isMarkdownPath } from './written-content.js';
@@ -86,8 +86,16 @@ const SAVED_LATER_MS = 2 * 60 * 1000;
  * `length` null when how long the file was is not recorded; `at` the last recorded change, and
  * `later` whether the file was saved after it, so its lines may be elsewhere now.
  */
-function linesOf(changes, shownOf, savedAt) {
-  // Without a time, what came first is not known
+function linesOf(once, shownOf, savedAt) {
+  if (!once) return null;
+  const { runs, length } = lineOrigins(once.map((c) => ({ id: shownOf.get(c.of) ?? null, place: c.place })));
+  const known = runs.reduce((n, r) => n + (r.id === null ? 0 : r.n), 0);
+  const at = once.at(-1).at;
+  return known ? { runs: runs.map((r) => ({ n: r.n, prompt: r.id })), known, length, at, later: savedAt !== null && savedAt > at + SAVED_LATER_MS } : null;
+}
+
+/** A file's changes, each once and in their order; null when one has no time, as what came first is not known. */
+function inOrder(changes) {
   if (changes.some((c) => c.at === null)) return null;
   const seen = new Set();
   const once = changes.filter((c) => {
@@ -95,11 +103,15 @@ function linesOf(changes, shownOf, savedAt) {
     const key = c.call ? `${c.call}|${c.at}` : null;
     return !key || (!seen.has(key) && seen.add(key));
   });
-  once.sort((a, b) => a.at - b.at);
-  const { runs, length } = lineOrigins(once.map((c) => ({ id: shownOf.get(c.of) ?? null, place: c.place })));
-  const known = runs.reduce((n, r) => n + (r.id === null ? 0 : r.n), 0);
-  const at = once.at(-1).at;
-  return known ? { runs: runs.map((r) => ({ n: r.n, prompt: r.id })), known, length, at, later: savedAt !== null && savedAt > at + SAVED_LATER_MS } : null;
+  return once.sort((a, b) => a.at - b.at);
+}
+
+/** Where each shown prompt changed a file, and how long the file was then (lineMoments): numbers only. */
+function momentsOf(once, shownOf) {
+  if (!once) return [];
+  return lineMoments(once.map((c) => ({ id: shownOf.get(c.of) ?? null, at: c.at, place: c.place })))
+    .filter((m) => m.spans.length || m.cuts.length)
+    .map(({ id, ...m }) => ({ prompt: id, ...m }));
 }
 
 const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
@@ -330,8 +342,11 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   };
   for (const [p, i] of fileAt) {
     files[i].readBy = readBy.get(p) || 0;
-    const lines = changesOf.has(p) && isHere(p) && !files[i].gone && !files[i].folderGone ? linesOf(changesOf.get(p), shownOf, savedAt(p)) : null;
+    const once = changesOf.has(p) && isHere(p) ? inOrder(changesOf.get(p)) : null;
+    const lines = !files[i].gone && !files[i].folderGone ? linesOf(once, shownOf, savedAt(p)) : null;
     if (lines) files[i].lines = lines;
+    const moments = momentsOf(once, shownOf);
+    if (moments.length) files[i].moments = moments;
   }
   const placed = (rows) => rows.map(({ file, ...row }) => ({ ...row, name: nameOf(file), file: fileAt.get(file) ?? null }));
   view.stats = {
