@@ -20,6 +20,8 @@ public struct ShellRequest: Codable, Equatable, Sendable {
 public enum MenuSummaryTarget: Equatable, Sendable {
     case window
     case app(name: String, bundleId: String?)
+    /// The same scan, then the list of its new files
+    case newFiles(name: String, bundleId: String?)
     case quarantine
     case update
 
@@ -28,6 +30,7 @@ public enum MenuSummaryTarget: Equatable, Sendable {
         switch self {
         case .window: return nil
         case .app(let name, let bundleId): return ShellRequest("scan-app", name: name, bundleId: bundleId)
+        case .newFiles(let name, let bundleId): return ShellRequest("new-files", name: name, bundleId: bundleId)
         case .quarantine: return ShellRequest("quarantine")
         case .update: return ShellRequest("update")
         }

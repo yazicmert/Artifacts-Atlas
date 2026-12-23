@@ -138,6 +138,44 @@ internal sealed class Backend
     }
 }
 
+/// <summary>
+/// Scans the apps in the summary once more while no window is open and writes their new numbers
+/// (`check` in src/cli.js, src/monitoring/background-check.js). It opens no port and ends by itself.
+/// </summary>
+internal sealed class NumbersCheck
+{
+    internal delegate void DoneHandler(NumbersCheck from);
+    private readonly Process process = new Process();
+
+    internal NumbersCheck(string node, string cli, string dataDir, DoneHandler onDone)
+    {
+        ProcessStartInfo info = new ProcessStartInfo();
+        info.FileName = node;
+        info.Arguments = "--max-old-space-size=8192 " + Backend.Quote(cli) + " check --data-dir " + Backend.Quote(dataDir)
+            + " --parent-pid " + Process.GetCurrentProcess().Id + " --watch-stdin";
+        info.WorkingDirectory = Path.GetDirectoryName(node);
+        info.UseShellExecute = false;
+        info.CreateNoWindow = true;
+        info.RedirectStandardInput = true;
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        process.StartInfo = info;
+        process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) { };
+        process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { };
+        process.EnableRaisingEvents = true;
+        process.Exited += delegate { onDone(this); };
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+    }
+
+    /// <summary>It ends within a moment and keeps nothing of the scan it was in.</summary>
+    internal void Stop()
+    {
+        try { process.StandardInput.Close(); } catch (Exception) { }
+    }
+}
+
 /// <summary>What the menus have to offer, as the backend says it: names and yes or no, nothing else.</summary>
 internal sealed class ShellState
 {
@@ -173,7 +211,7 @@ internal sealed class ShellState
 /// <summary>Something chosen in a menu; the window does it. The backend knows the same few names.</summary>
 internal sealed class ShellAction
 {
-    private static readonly string[] Known = new string[] { "scan", "scan-app", "wrapped", "quarantine", "settings", "update" };
+    private static readonly string[] Known = new string[] { "scan", "scan-app", "new-files", "wrapped", "quarantine", "settings", "update" };
     internal readonly string Action;
     internal readonly string Name;
 

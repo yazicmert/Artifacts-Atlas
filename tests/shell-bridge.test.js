@@ -222,7 +222,9 @@ test('SB8. An app\'s row asks for a scan of that app on both systems, and one ch
   assert.match(request, /case \.app\(let name, let bundleId\): return ShellRequest\("scan-app", name: name, bundleId: bundleId\)/);
   assert.match(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'MenuSummaryView.swift'), /onOpen\(\.app\(name: app\.name, bundleId: app\.bundleId\)\)/);
   assert.match(repoFile('Sources', 'ArtifactAtlasApp', 'MenuBarSummary.swift'), /open\(\)\s+if let request = target\.request \{ dockMenu\.ask\(request\) \}/);
-  assert.match(repoFile('packaging', 'windows', 'Tray.cs'), /"Scan Again", false, delegate \{ Ask\(new ShellAction\("scan-app", name\)\)/);
+  // With new files the button leads to their list, in the window
+  assert.match(request, /case \.newFiles\(let name, let bundleId\): return ShellRequest\("new-files", name: name, bundleId: bundleId\)/);
+  assert.match(repoFile('packaging', 'windows', 'Tray.cs'), /some \? "Show New Files" : "Scan Again", false, delegate \{ Ask\(new ShellAction\(some \? "new-files" : "scan-app", name\)\)/);
 
   // Windows: the line is read before the window has connected
   const bridge = createShellBridge({ write: () => {} });

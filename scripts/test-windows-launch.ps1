@@ -44,7 +44,7 @@ Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $Any = [System.Reflection.BindingFlags]'NonPublic,Public,Static,Instance'
 $Program = [System.Reflection.Assembly]::LoadFrom($Exe)
 $Logos = Join-Path $App 'app\src\ui\public\logos'
-$Json = '{"version":1,"apps":[{"name":"Cline","icon":null,"logo":"cline","scannedAt":"2026-01-10T10:00:00.000Z","bytes":2147483648,"leftoverBytes":1610612736,"week":{"deltaBytes":-1048576000,"since":"2026-01-03T10:00:00.000Z","cleanedUp":true},"deltaBytes":1073741824,"since":"2026-01-01T10:00:00.000Z","cleanedUp":false,"uncompared":null,"removableBytes":1048576,"parts":[{"id":"sessions","bytes":1610612736},{"id":"temp","bytes":536870912}],"grew":{"id":"temp","bytes":268435456,"since":"2026-01-01T10:00:00.000Z"},"history":[{"bytes":1073741824},{"bytes":2147483648}]}],"moreApps":0,"removable":{"bytes":1048576,"apps":1,"onlyApp":"Cline","unknownApps":0},"quarantine":{"heldBytes":5,"readyBytes":0,"scheduledBytes":0,"nextDueAt":null,"waitingBytes":5,"nextReadyAt":"2026-02-02T10:00:00.000Z"}}'
+$Json = '{"version":1,"check":{"everyMinutes":60,"at":"2026-01-10T10:00:00.000Z","needWindow":["ChatGPT"]},"apps":[{"name":"Cline","icon":null,"logo":"cline","scannedAt":"2026-01-10T10:00:00.000Z","bytes":2147483648,"leftoverBytes":1610612736,"week":{"deltaBytes":-1048576000,"since":"2026-01-03T10:00:00.000Z","cleanedUp":true},"deltaBytes":1073741824,"since":"2026-01-01T10:00:00.000Z","cleanedUp":false,"uncompared":null,"changed":{"since":"2026-01-01T10:00:00.000Z","files":400,"newFiles":340,"newBytes":1048576},"removableBytes":1048576,"parts":[{"id":"sessions","bytes":1610612736},{"id":"temp","bytes":536870912}],"grew":{"id":"temp","bytes":268435456,"since":"2026-01-01T10:00:00.000Z"},"history":[{"bytes":1073741824},{"bytes":2147483648}]}],"moreApps":0,"removable":{"bytes":1048576,"apps":1,"onlyApp":"Cline","unknownApps":0},"quarantine":{"heldBytes":5,"readyBytes":0,"scheduledBytes":0,"nextDueAt":null,"waitingBytes":5,"nextReadyAt":"2026-02-02T10:00:00.000Z"}}'
 $Summary = $Program.GetType('MenuSummary').GetMethod('Parse', $Any).Invoke($null, @($Json))
 if (-not $Summary) { throw 'the summary was not understood' }
 foreach ($Logo in Get-ChildItem $Logos -Filter *.svg) {
@@ -80,6 +80,12 @@ foreach ($Dark in $true, $false) {
   if ($Panel.Height -lt $Closed + 80 -or -not $Panel.AccessibleDescription.Contains('Session records 1')) { throw 'the row did not open' }
   $null = $Toggle.Invoke($Panel, $Row)
   if ($Panel.Height -ne $Closed) { throw 'the row did not close' }
+  # Refresh and what a check left to the window are there only while no window is open
+  $ShowRefresh = $Program.GetType('SummaryPanel').GetMethod('ShowRefresh', $Any)
+  $null = $ShowRefresh.Invoke($Panel, @($true, $false))
+  if ($Panel.Height -le $Closed) { throw 'the summary does not say what needs the window' }
+  $null = $ShowRefresh.Invoke($Panel, @($true, $true))
+  if ($Panel.AccessibleDescription -ne 'Refreshing') { throw 'the summary does not say that it is refreshing' }
   $Panel.Dispose()
 }
 
@@ -198,6 +204,10 @@ Start-Sleep -Seconds 2
 if ($Launcher.HasExited) { throw 'the icon beside the clock did not stay' }
 if (Test-Path $UrlFile) { throw 'window-url.txt was left behind' }
 Write-Host '  the icon stays and the backend stopped'
+# The process Refresh starts: once, without a window, a port or a question
+& $Node (Join-Path $App 'app\src\cli.js') check --data-dir $DataDir
+Write-Host "  a check without a window ended with $LASTEXITCODE"
+if ($LASTEXITCODE -notin 0, 3) { throw 'the check without a window failed' }
 $Again = Start-Process -FilePath $Exe -PassThru
 $Url = $null
 for ($i = 0; $i -lt 600 -and -not $Url; $i++) {
