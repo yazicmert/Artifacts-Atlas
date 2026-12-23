@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hunkPlace, lineOrigins, placeOfDiff, placeOfHunks } from '../src/insights/line-origins.js';
+import { hunkPlace, lineMoments, lineOrigins, placeOfDiff, placeOfHunks } from '../src/insights/line-origins.js';
 import { buildWrapped } from '../src/insights/prompt-flow.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { lineRanges, linesSummary, rangeText, storyNote, fileStory } from '../src/ui/public/prompt-network.js';
@@ -241,4 +241,23 @@ test('the lines in words', () => {
   assert.equal(linesSummary({ known: 12, length: 30, later: false }, '1 Nov'), 'The last prompt to change it is known for 12 of 30 lines.');
   assert.equal(linesSummary({ known: 30, length: 30, later: false }, '1 Nov'), 'The last prompt to change it is known for all 30 lines.');
   assert.equal(linesSummary({ known: 1, length: null, later: true }, '1 Nov'), 'The last prompt to change it is known for 1 line. How long the file is was not recorded. This is how the file was after its last change here, 1 Nov. It was saved again later, so lines may have moved.');
+});
+
+test('the file after each step: how long it was, and which lines were that step\'s', () => {
+  const at = (oldStart, oldLines, newStart, newLines, marks) => ({ hunks: [{ oldStart, oldLines, newStart, newLines, marks }], context: 3 });
+  const moments = lineMoments([
+    { id: 1, at: 1, place: { whole: 30 } },
+    { id: 2, at: 2, place: at(10, 6, 10, 8, '   ++   ') },
+    { id: 2, at: 3, place: at(1, 3, 1, 4, '+   ') },
+    { id: 3, at: 4, place: at(20, 8, 20, 6, '   --   ') },
+    { id: 4, at: 5, place: null },
+    { id: null, at: 6, place: { whole: 9 } }
+  ]);
+  assert.deepEqual(moments, [
+    { id: 1, at: 1, length: 30, spans: [[1, 30]], cuts: [] },
+    // Two changes of one prompt are one step, and its first lines moved down
+    { id: 2, at: 3, length: 33, spans: [[1, 1], [14, 15]], cuts: [] },
+    { id: 3, at: 4, length: 31, spans: [], cuts: [23] },
+    { id: 4, at: 5, length: null, spans: [], cuts: [] }
+  ]);
 });

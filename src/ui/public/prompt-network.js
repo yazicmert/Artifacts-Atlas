@@ -8,6 +8,7 @@
  * the files they meet in. A file opened is one story from top to bottom: which app changed it
  * with which prompt, what did not work, and where another app took over.
  */
+import { createChangeView } from './change-view.js';
 import { changesWithin, createFileHistory, historyFiles } from './file-history.js';
 import { RESULT_ROWS, matchRanges, searchNetwork, wordsOf } from './network-search.js';
 
@@ -263,31 +264,6 @@ export function linesSummary(lines, day) {
   return `${share}${lines.later ? ` This is how the file was after its last change here, ${day}. It was saved again later, so lines may have moved.` : ''}`;
 }
 
-/** The lines of one part of a change with their numbers before and after it: [{ mark, text, from, to }]. */
-export function numberedLines({ oldStart, newStart, lines }) {
-  let from = oldStart;
-  let to = newStart;
-  return lines.map((line) => {
-    const mark = line[0];
-    const row = { mark, text: line.slice(1), from: mark === '+' || from === null ? null : from, to: mark === '-' || to === null ? null : to };
-    if (mark !== '+' && from !== null) from += 1;
-    if (mark !== '-' && to !== null) to += 1;
-    return row;
-  });
-}
-
-/** What is to say about a change besides its lines, in words. */
-export function changeNote(change, { time = '' } = {}) {
-  const t = change.text;
-  return [
-    time,
-    change.subagent ? 'by a subagent' : change.by === 'command' ? 'by a command it ran' : '',
-    change.copy ? 'in a copy of the project (a worktree)' : '',
-    !t ? 'the record does not say what the lines were' : t.before === 'new' ? 'it made the file' : t.before === 'unknown' ? 'only the new text is recorded, not what was there before' : '',
-    t && t.hunks.length && t.hunks.every((h) => h.oldStart === null) ? 'where in the file is not recorded' : ''
-  ].filter(Boolean).join(' · ');
-}
-
 /** What a prompt did to the file, in words. */
 export function storyNote(net, e) {
   const p = net.prompts[e.prompt];
@@ -419,24 +395,8 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     loadChange && net.files[file].key && !net.prompts[prompt].unread
       ? `<div class="net-change"><button type="button" class="chip-btn net-change-btn" aria-expanded="false" data-change="${prompt}" data-change-file="${file}"${from === null ? '' : ` data-from="${from}" data-until="${until}"`}>${label}</button><div class="net-change-body" hidden></div></div>`
       : '';
-  const MARKS = { ' ': ['', ''], '+': ['is-added', 'Added'], '-': ['is-removed', 'Removed'] };
-  const MARK_SIGNS = { ' ': ' ', '+': '+', '-': '−' };
-  const hunkHtml = (h) =>
-    numberedLines(h)
-      .map((l) => `<div class="net-code-line ${MARKS[l.mark]?.[0] || ''}"><span class="net-code-no">${l.from ?? ''}</span><span class="net-code-no">${l.to ?? ''}</span><span class="net-code-mark" aria-hidden="true">${MARK_SIGNS[l.mark] ?? ' '}</span><span class="net-code-text">${MARKS[l.mark]?.[1] ? `<span class="sr-only">${MARKS[l.mark][1]}: </span>` : ''}${l.mark === '-' ? l.text.replace(/^(\s*)([^]*)$/, (_, space, said) => `${space}<del>${escapeHtml(said)}</del>`) : escapeHtml(l.text)}</span></div>`)
-      .join('');
   const clock = (t) => (t === null ? '' : new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
-  function changesHtml({ withheld, changes }, name) {
-    if (withheld) return '<p class="insight-quiet">Not shown: a file like this can hold keys or passwords.</p>';
-    if (!changes.length) return '<p class="insight-quiet">The record of this change could not be found any more.</p>';
-    return changes
-      .map((c) => `<section class="net-code-part"><p class="net-meta">${escapeHtml(changeNote(c, { time: clock(c.at) }))}</p>${
-        c.text && c.text.hunks.length
-          ? `<div class="net-code${c.text.before === 'new' ? ' is-new' : ''}" tabindex="0" role="group" aria-label="${escapeHtml(`${name}, as it was changed then`)}"><div class="net-code-lines">${c.text.hunks.map(hunkHtml).join('<div class="net-code-gap" aria-hidden="true">⋯</div>')}</div></div>${c.text.cut ? `<p class="net-more">${plural(c.text.cut, 'more line')} not shown</p>` : ''}`
-          : ''
-      }</section>`)
-      .join('') + '<p class="insight-quiet">How it was then. The file may read differently now.</p>';
-  }
+  const changeView = createChangeView({ root, escapeHtml, plural });
   async function toggleChange(button) {
     const body = button.nextElementSibling;
     const show = button.getAttribute('aria-expanded') !== 'true';
@@ -450,7 +410,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
         const got = await loadChange({ sessionId: prompt.sessionId, turn: prompt.turn, file: file.key });
         // One prompt told in parts: only the changes of this part
         const from = button.dataset.from === undefined ? null : Number(button.dataset.from);
-        body.innerHTML = changesHtml({ ...got, changes: changesWithin(got.changes, from, Number(button.dataset.until)) }, splitName(file.name).base);
+        changeView.show(body, { ...got, changes: changesWithin(got.changes, from, Number(button.dataset.until)) }, splitName(file.name).base, clock);
       } catch {
         body.innerHTML = '';
         body.append(Object.assign(document.createElement('p'), { className: 'insight-quiet', textContent: 'The change could not be read. Open Network again to try once more.' }));
@@ -803,7 +763,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   /** One file, change by change (file-history.js), in the rows and words of this view. */
   const history = createFileHistory({
     root, loadChange, escapeHtml, plural,
-    words: { day: (t) => day(t), said, fileRow, promptRow, appMark, head: fileHead, note: (e) => storyNote(net, e), changes: (got, i) => changesHtml(got, base(i)) }
+    words: { day: (t) => day(t), range: rangeText, said, fileRow, promptRow, appMark, head: fileHead, note: (e) => storyNote(net, e), changes: (box, got, i) => changeView.show(box, got, base(i), clock) }
   });
 
   /** A file's story, top to bottom: who changed it with which prompt, and what did not work. */
@@ -1003,7 +963,8 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   root.addEventListener('click', (e) => {
     const el = e.target.closest('button');
     if (!el || !net) return;
-    if (el.dataset.change !== undefined) toggleChange(el);
+    if (el.closest('[data-changes]')) changeView.press(el).then(drawLinks);
+    else if (el.dataset.change !== undefined) toggleChange(el);
     else if (el.dataset.found !== undefined) {
       allFound.add(el.dataset.found);
       const list = el.dataset.found === 'files' ? '.net-file' : '.net-prompt';
