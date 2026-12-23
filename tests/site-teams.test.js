@@ -58,8 +58,9 @@ test('the page sends, keeps and loads nothing, and says what it is', () => {
   for (const tag of html.match(/<(?:script|img|source|iframe|link rel="(?:stylesheet|icon)")[^>]*>/g)) assert.doesNotMatch(tag, /(?:src|href)="(?:https?:)?\/\//, tag);
   assert.ok(html.includes('an idea, not a product yet'));
   assert.match(html, /Never in it<\/strong>Prompts, replies or code, and no ranking of people/);
-  // An address of its own for this, or none while the page is not published
-  assert.match(html, /data-to="(?:[a-z0-9.-]+@[a-z0-9.-]+\.[a-z]+)?"/);
+  // An address made for this page, on the site's own domain, never a private one
+  assert.match(html, /data-to="teams@muzaffermertyazici\.engineer"/);
+  assert.deepEqual([...(html + js).matchAll(/[\w.+-]+@[\w-]+\.[\w.]+/g)].map((m) => m[0]), ['teams@muzaffermertyazici.engineer']);
   assert.ok(read(site, 'legal', 'privacy', 'index.html').includes('id="website"'));
 });
 
