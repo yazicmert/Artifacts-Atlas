@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -17,7 +18,19 @@ internal sealed class Backend
     private readonly ManualResetEvent ready = new ManualResetEvent(false);
     private readonly Process process = new Process();
     private readonly object input = new object();
+    // The interface opens only with this key, made anew for every start
+    private readonly string key = NewKey();
     internal string Url;
+
+    /// <summary>The address the app's own window opens.</summary>
+    internal string PageUrl { get { return Url + "/?token=" + key; } }
+
+    private static string NewKey()
+    {
+        byte[] bytes = new byte[32];
+        using (RandomNumberGenerator random = RandomNumberGenerator.Create()) { random.GetBytes(bytes); }
+        return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+    }
 
     internal Backend(string node, string cli, string dataDir, StateHandler onState)
     {
@@ -35,6 +48,7 @@ internal sealed class Backend
         info.RedirectStandardError = true;
         info.StandardOutputEncoding = Encoding.UTF8;
         info.EnvironmentVariables["ATLAS_WINDOWS_SHELL"] = "1";
+        info.EnvironmentVariables["ATLAS_API_TOKEN"] = key;
         process.StartInfo = info;
         process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
         {

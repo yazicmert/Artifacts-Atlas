@@ -90,6 +90,10 @@ jobs:
           codesign --display --verbose=2 dist/ArtifactAtlas.app 2>&1 | grep -E "^(Authority|TeamIdentifier|Timestamp|Runtime)" || true
           echo "Signed with the Developer ID, notarized by Apple and accepted by Gatekeeper. Nothing was published."
 
+      # An installed copy takes only updates signed by the team it knows; this signed build must pass
+      - name: Check That an Installed Copy Accepts This Signature as an Update
+        run: ./scripts/test-self-update-macos.sh
+
       - name: Remove Temporary Signing Keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/release-signing.keychain-db" || true

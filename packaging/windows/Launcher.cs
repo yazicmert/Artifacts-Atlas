@@ -243,7 +243,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
     private void OpenWindow()
     {
         windowOpenedAt = DateTime.UtcNow;
-        window = Browser.Open(backend.Url, dataDir);
+        window = Browser.Open(backend.PageUrl, dataDir);
         if (window == null)
         {
             OpenInBrowser();
@@ -298,7 +298,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
         if (window == null || window.HasExited)
         {
             // Shown in the default browser: a page there again
-            try { Process.Start(backend.Url + "/"); } catch (Exception) { }
+            try { Process.Start(backend.PageUrl); } catch (Exception) { }
             return;
         }
         foreach (IntPtr hwnd in Taskbar.WindowsOf(window.Id))
@@ -424,7 +424,7 @@ internal static class Browser
             {
                 ProcessStartInfo info = new ProcessStartInfo();
                 info.FileName = browser;
-                info.Arguments = "--app=" + url + "/"
+                info.Arguments = "--app=" + url
                     + " --user-data-dir=" + Backend.Quote(Path.Combine(dataDir, "window"))
                     + " --no-first-run --no-default-browser-check --disable-background-mode"
                     + " --window-size=1360,880";
@@ -433,7 +433,7 @@ internal static class Browser
             }
             catch (Exception) { }
         }
-        try { Process.Start(url + "/"); } catch (Exception) { }
+        try { Process.Start(url); } catch (Exception) { }
         return null;
     }
 

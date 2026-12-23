@@ -12,7 +12,8 @@ import { parseVersion } from './update-check.js';
  *   1. Download SHA256SUMS.txt and the release ZIP from the project's GitHub release.
  *   2. Check the ZIP against the published SHA-256 digest.
  *   3. Unpack it into a private staging folder and check that it is this application
- *      (bundle identifier), the expected version, and that its code signature is intact.
+ *      (bundle identifier), the expected version, that its code signature is intact, and that
+ *      it was signed by the same developer as every release (RELEASE_TEAM_ID).
  *   4. Hand over to a small helper that waits for the app to quit, swaps the bundle,
  *      and starts the new version. If the swap fails, the old bundle is put back.
  *
@@ -22,6 +23,18 @@ import { parseVersion } from './update-check.js';
  */
 
 export const APP_BUNDLE_ID = 'com.artifactatlas.desktop';
+// The Apple developer team every release is signed by. The digest comes from the same place as the
+// ZIP, so whoever could replace one could replace both; this signature they could not make.
+// Changing it locks every installed copy out of updates: such a release needs a new download.
+export const RELEASE_TEAM_ID = 'DU73MY9K45';
+/** Apple's own requirement for an app signed with a Developer ID, for this app and this team. */
+export const RELEASE_REQUIREMENT = [
+  'anchor apple generic',
+  `identifier "${APP_BUNDLE_ID}"`,
+  'certificate 1[field.1.2.840.113635.100.6.2.6] exists',
+  'certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
+  `certificate leaf[subject.OU] = "${RELEASE_TEAM_ID}"`
+].join(' and ');
 export const ZIP_ASSET_NAME = 'ArtifactAtlas-macOS.zip';
 export const SUMS_ASSET_NAME = 'SHA256SUMS.txt';
 const RELEASE_DOWNLOAD_PREFIX = 'https://github.com/yazicmert/Artifacts-Atlas/releases/download/';
@@ -298,13 +311,15 @@ function plistString(xml, key) {
 
 /**
  * Unpacks a verified ZIP and checks that it holds this application at the expected version
- * with an intact code signature. Returns the staged bundle path. macOS only.
+ * with an intact code signature made by the developer of every release. Returns the staged
+ * bundle path. macOS only. `requirement` is null only in scripts/test-self-update-macos.sh, whose
+ * builds have no certificate; the app never passes it.
  */
-export function stageVerifiedBundle({ zipPath, stagingDir, expectedVersion }) {
+export function stageVerifiedBundle({ zipPath, stagingDir, expectedVersion, requirement = RELEASE_REQUIREMENT, run = execFileSync }) {
   const unpackDir = path.join(stagingDir, 'unpacked');
   fs.rmSync(unpackDir, { recursive: true, force: true });
   fs.mkdirSync(unpackDir, { recursive: true, mode: 0o700 });
-  execFileSync('/usr/bin/ditto', ['-x', '-k', zipPath, unpackDir], { stdio: 'ignore' });
+  run('/usr/bin/ditto', ['-x', '-k', zipPath, unpackDir], { stdio: 'ignore' });
 
   const stagedBundle = path.join(unpackDir, 'ArtifactAtlas.app');
   const stat = fs.lstatSync(stagedBundle, { throwIfNoEntry: false });
@@ -321,7 +336,16 @@ export function stageVerifiedBundle({ zipPath, stagingDir, expectedVersion }) {
     throw new Error('UPDATE_VERSION_MISMATCH');
   }
   // Fails if any file in the bundle was altered after it was signed
-  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', stagedBundle], { stdio: 'ignore' });
+  const codesign = (args, reason) => {
+    try {
+      run('/usr/bin/codesign', ['--verify', ...args, stagedBundle], { stdio: 'ignore' });
+    } catch {
+      throw new Error(reason);
+    }
+  };
+  codesign(['--deep', '--strict'], 'UPDATE_SIGNATURE_BROKEN');
+  // And unless the same developer signed it: anyone can make a signature that is intact
+  if (requirement !== null) codesign(['--strict', `-R=${requirement}`], 'UPDATE_SIGNED_BY_SOMEONE_ELSE');
   return stagedBundle;
 }
 

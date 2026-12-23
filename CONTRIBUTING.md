@@ -11,7 +11,7 @@ Thank you for helping. Artifact Atlas decides what may be removed from people's 
 
 ```bash
 npm test       # must pass on Linux, macOS and Windows
-npm start      # try it in the interface, on the built-in sample data
+npm start      # open the whole address it prints; the built-in sample data is shown
 ```
 
 - Keep changes small and focused, with a test for the behaviour you add or fix.

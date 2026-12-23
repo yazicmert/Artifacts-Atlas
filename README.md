@@ -78,7 +78,7 @@ The skill only looks; cleanup stays in the app, through the Quarantine. It reads
 
 **Windows** 10 or 11. Run `ArtifactAtlas-Windows-Setup.exe` from the [latest release](https://github.com/yazicmert/Artifacts-Atlas/releases/latest): it installs the app for your account only (no administrator rights) in `%LOCALAPPDATA%\Programs\ArtifactAtlas`, with a Start Menu shortcut, and removes it again from *Settings → Apps*, leaving your data and Quarantine alone. Or extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start `ArtifactAtlas.exe`; nothing is installed. At *Windows protected your PC*, choose **More info**, then **Run anyway**.
 
-The Mac app is signed with a Developer ID and notarized by Apple; the first time, macOS still asks once whether to open an app downloaded from the internet, saying Apple checked it. The Windows app is not yet signed with a certificate, which is why Windows asks once. Every release lists the SHA-256 of its downloads, and the app updates itself in place when you click its update button, installed or not.
+The Mac app is signed with a Developer ID and notarized by Apple; the first time, macOS still asks once whether to open an app downloaded from the internet, saying Apple checked it. The Windows app is not yet signed with a certificate, which is why Windows asks once. Every release lists the SHA-256 of its downloads, and the app updates itself in place when you click its update button, installed or not. On a Mac it installs only an update signed by the same developer.
 
 ## Run from source
 
@@ -86,7 +86,7 @@ Node.js 22.13 or newer, no dependencies.
 
 ```bash
 git clone https://github.com/yazicmert/Artifacts-Atlas.git && cd Artifacts-Atlas
-npm start    # the interface on http://127.0.0.1:4310
+npm start    # prints the address to open; it holds a key made for this run
 npm test     # runs on Linux, macOS and Windows
 ```
 

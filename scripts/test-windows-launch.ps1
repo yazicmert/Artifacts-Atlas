@@ -93,6 +93,21 @@ $Dot = $Mark.GetMethod('Alone', $Any).Invoke($null, @(16))
 if ($Dot.GetPixel(8, 8).R -lt 200 -or $Dot.GetPixel(0, 0).A -ne 0) { throw 'the dot is not drawn' }
 $DotIcon = $Mark.GetMethod('IconOf', $Any).Invoke($null, @($Dot.PSObject.BaseObject))
 
+# The key is only in the address the app opened its own window with
+function Get-Key($Window) {
+  $Key = [regex]::Match($Window.CommandLine, '--app=http://127\.0\.0\.1:\d+/\?token=([0-9a-f]{64})(?:\s|"|$)').Groups[1].Value
+  if (-not $Key) { throw 'the window was not opened with a key' }
+  $Key
+}
+function Find-Window {
+  for ($i = 0; $i -lt 300; $i++) {
+    $Found = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('--app=') -and $_.CommandLine.Contains($WindowProfile) } | Select-Object -First 1
+    if ($Found) { return $Found }
+    Start-Sleep -Milliseconds 100
+  }
+  throw 'no app window was opened'
+}
+
 Write-Host '==> [Launch 4/7] Starting ArtifactAtlas.exe as a user would'
 Remove-Item -LiteralPath $UrlFile -Force -ErrorAction SilentlyContinue
 $Launcher = Start-Process -FilePath $Exe -PassThru
@@ -104,15 +119,19 @@ for ($i = 0; $i -lt 600 -and -not $Url; $i++) {
 if (-not $Url) { throw 'the launcher did not start the backend' }
 $Health = Invoke-RestMethod -Uri "$Url/api/health"
 Write-Host "  backend at $Url, status $($Health.status)"
-$Window = $null
-for ($i = 0; $i -lt 300 -and -not $Window; $i++) {
-  $Window = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('--app=') -and $_.CommandLine.Contains($WindowProfile) } | Select-Object -First 1
-  if (-not $Window) { Start-Sleep -Milliseconds 100 }
-}
-if (-not $Window) { throw 'no app window was opened' }
+$Window = Find-Window
 Write-Host "  window: $($Window.Name) (pid $($Window.ProcessId))"
 $Backend = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.ExecutablePath -eq $Node } | Select-Object -First 1
 if (-not $Backend) { throw 'the backend process was not found' }
+$Token = Get-Key $Window
+if ($Backend.CommandLine.Contains($Token)) { throw 'the key is an argument of the backend' }
+if ((Get-Content $UrlFile -Raw).Contains($Token)) { throw 'window-url.txt holds the key' }
+# Any other program that asks for the page gets neither the page nor the key
+$Status = 0
+try { Invoke-WebRequest -Uri "$Url/" -UseBasicParsing | Out-Null } catch { $Status = [int]$_.Exception.Response.StatusCode }
+if ($Status -ne 401) { throw "the page opened without the key (status $Status)" }
+if (-not (Invoke-WebRequest -Uri "$Url/?token=$Token" -UseBasicParsing).Content.Contains('atlas-api-token')) { throw 'the page did not open with the key' }
+Write-Host '  the page opens with the key of the app''s own window only'
 
 # [Taskbar] below is the program's own class, loaded with it above
 Write-Host '==> [Launch 5/7] The window is the app''s own in the taskbar, with a list of its own'
@@ -148,9 +167,6 @@ try {
 } catch { Write-Host "  the taskbar did not take the dot for a new version: $($_.Exception.Message)" }
 
 Write-Host '==> [Launch 6/7] A second start hands its action to the open window'
-$Page = (Invoke-WebRequest -Uri "$Url/" -UseBasicParsing).Content
-$Token = [regex]::Match($Page, 'name="atlas-api-token" content="([^"]+)"').Groups[1].Value
-if (-not $Token) { throw 'the page holds no session token' }
 function Ask([string]$Route, [string]$Body) {
   Invoke-RestMethod -Method Post -Uri "$Url$Route" -Headers @{ 'X-Atlas-Token' = $Token } -ContentType 'application/json' -Body $Body
 }
@@ -189,8 +205,9 @@ for ($i = 0; $i -lt 600 -and -not $Url; $i++) {
 }
 if (-not $Url) { throw 'starting it again did not open the app' }
 if (-not $Again.WaitForExit(15000)) { throw 'the second copy kept running' }
-$Page = (Invoke-WebRequest -Uri "$Url/" -UseBasicParsing).Content
-$Token = [regex]::Match($Page, 'name="atlas-api-token" content="([^"]+)"').Groups[1].Value
+$Before = $Token
+$Token = Get-Key (Find-Window)
+if ($Token -eq $Before) { throw 'the key of the last start was used again' }
 Ask '/api/settings/menu-bar' '{"on":false}' | Out-Null
 $Backend = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.ExecutablePath -eq $Node } | Select-Object -First 1
 Close-Window

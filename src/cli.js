@@ -30,7 +30,6 @@ const VALUE_FLAGS = new Set([
   '--home',
   '--platform',
   '--data-dir',
-  '--api-token',
   '--parent-pid',
   '--app',
   '--workspace',
@@ -77,7 +76,10 @@ async function runServe() {
   const port = Number(rawPort);
   const homeDir = parseFlagValue('--home', null);
   const dataDir = parseFlagValue('--data-dir', process.env.ATLAS_DATA_DIR || null);
-  const apiToken = parseFlagValue('--api-token', process.env.ATLAS_API_TOKEN || null);
+  // From the environment only: every user of a computer can read a program's arguments. Taken out
+  // of it at once, so nothing started from here gets it.
+  const apiToken = process.env.ATLAS_API_TOKEN || null;
+  delete process.env.ATLAS_API_TOKEN;
   const parentPid = Number(parseFlagValue('--parent-pid', process.env.ATLAS_PARENT_PID || 0));
   const watchStdin = hasFlag('--watch-stdin');
 
@@ -143,7 +145,8 @@ async function runServe() {
     console.log('===================================================================');
     console.log('  Artifact Atlas — AI Artifact Provenance & Cleanup Explorer');
     console.log('===================================================================');
-    console.log(`  Local Desktop UI:   http://127.0.0.1:${actualPort}`);
+    // Whoever gave the key has it; one made here is part of the address the user opens
+    console.log(`  Local Desktop UI:   http://127.0.0.1:${actualPort}/${apiToken ? '' : `?token=${sessionToken}`}`);
     console.log(`  Sandbox Workspace:  ${demoEnv.workspaceDir}`);
     console.log(`  Loopback Auth:      Active (Token Protected)`);
     console.log(`  Available .apps:    Claude.app, Cursor.app, Codex.app, NebulaSketch.app`);

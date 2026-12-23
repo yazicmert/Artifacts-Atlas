@@ -165,12 +165,12 @@ public final class BackendProcessManager {
             "serve",
             "--port", "0",
             "--data-dir", dataDirectoryURL.path,
-            "--api-token", apiToken,
             "--parent-pid", "\(parentPid)",
             "--watch-stdin"
         ]
 
         var env = ProcessInfo.processInfo.environment
+        // Not an argument: every user of this Mac can read those
         env["ATLAS_API_TOKEN"] = apiToken
         env["ATLAS_DATA_DIR"] = dataDirectoryURL.path
         env["NO_UPDATE_NOTIFIER"] = "1"

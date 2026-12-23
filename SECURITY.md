@@ -10,8 +10,8 @@ Please report privately through [GitHub's security advisories](https://github.co
 
 - Anything that makes the app read outside the folders it was allowed to, follow a link outside them, or start a program it scanned.
 - Anything that moves or deletes a file without the Quarantine and the confirmations described in [AGENTS.md](AGENTS.md).
-- Anything that lets another program or web page use the app's local interface.
-- Anything that sends data off the computer, or installs an update that was not checked.
+- Anything that lets a web page, another user of the computer or a program without access to your files use the app's local interface. The interface answers only to a key made at every start, which the app gives to its own window. A program that runs as you and can already read your files is outside what that key can keep out.
+- Anything that sends data off the computer, or installs an update that was not checked. On a Mac an update must be signed by the same developer as every release; the Windows app has no certificate yet, so there the published SHA-256 is the check.
 
 ## Supported versions
 

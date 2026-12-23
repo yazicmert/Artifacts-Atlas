@@ -45,7 +45,7 @@ test('The page is marked at the first start of a new version only, and once', as
     const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sb'), dataDir: root, platform: 'darwin', liveHomeDir: path.join(root, 'home'), applicationDirs: [], appVersion: '0.44.0', appBundlePath: null, updateFetch: async () => { throw new Error('offline'); } });
     await new Promise((done) => atlas.server.listen(0, '127.0.0.1', done));
     try {
-      const page = async () => (await (await fetch(`http://127.0.0.1:${atlas.server.address().port}/`)).text()).match(/<html[^>]*>/)[0];
+      const page = async () => (await (await fetch(`http://127.0.0.1:${atlas.server.address().port}/?token=${atlas.sessionToken}`)).text()).match(/<html[^>]*>/)[0];
       return [await page(), await page()];
     } finally {
       await atlas.shutdown();

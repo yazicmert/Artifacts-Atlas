@@ -17,7 +17,7 @@ test('HTTP Desktop UI Server & REST API end-to-end integration test', async () =
 
   try {
     // 1. Verify UI HTML serves cleanly and injects atlas-api-token meta tag
-    const htmlRes = await fetch(`${baseUrl}/`);
+    const htmlRes = await fetch(`${baseUrl}/?token=${sessionToken}`);
     assert.equal(htmlRes.status, 200);
     const htmlText = await htmlRes.text();
     assert.ok(htmlText.includes('Drop an app to see what it left behind.'));
@@ -193,13 +193,109 @@ test('Local API protection: enforces X-Atlas-Token authentication and blocks cro
   }
 });
 
+test('The page gives the key only to a window that was opened with it', async () => {
+  const sandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-page-key-'));
+  const { server, sessionToken, shutdown } = createAtlasServer({ sandboxRoot, dataDir: sandboxRoot });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const stale = 'a'.repeat(64);
+    const without = [
+      ['/', {}],
+      ['/index.html', {}],
+      ['//index.html', {}],
+      ['/./index.html', {}],
+      ['/x/../index.html', {}],
+      ['/%2e/index.html', {}],
+      ['/index.html/', {}],
+      ['/INDEX.HTML', {}],
+      ['/?token=', {}],
+      [`/?token=${stale}`, {}],
+      ['/', { Cookie: `atlas_token=${stale}` }],
+      ['/', { Cookie: 'atlas_token=' }]
+    ];
+    for (const [address, headers] of without) {
+      const res = await fetch(baseUrl + address, { headers });
+      const text = await res.text();
+      assert.notEqual(res.status, 200, address);
+      assert.equal(res.headers.get('set-cookie'), null, address);
+      assert.ok(!text.includes(sessionToken) && !text.includes('atlas-api-token'), address);
+    }
+    const locked = await fetch(`${baseUrl}/`);
+    assert.equal(locked.status, 401);
+    assert.match(await locked.text(), /Open Artifact Atlas from the app/);
+
+    // Opened by the app, also in a browser that still has the cookie of an earlier start
+    const opened = await fetch(`${baseUrl}/?token=${sessionToken}`, { headers: { Cookie: `atlas_token=${stale}` } });
+    assert.equal(opened.status, 200);
+    assert.equal(opened.headers.get('referrer-policy'), 'no-referrer');
+    const cookie = opened.headers.get('set-cookie');
+    assert.match(cookie, /HttpOnly; SameSite=Strict/);
+    // Loaded again without the key in its address
+    const again = await fetch(`${baseUrl}/`, { headers: { Cookie: cookie.split(';')[0] } });
+    assert.equal(again.status, 200);
+    assert.ok((await again.text()).includes(`content="${sessionToken}"`));
+    // An address opens the page and nothing else
+    assert.equal((await fetch(`${baseUrl}/api/bootstrap?token=${sessionToken}`)).status, 401);
+  } finally {
+    await shutdown();
+    fs.rmSync(sandboxRoot, { recursive: true, force: true });
+  }
+});
+
+test('The key reaches the backend in its environment only, and its output does not repeat it', async () => {
+  for (const given of ['spawn_key_123', null]) {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-key-'));
+    const env = { ...process.env };
+    delete env.ATLAS_API_TOKEN;
+    if (given) env.ATLAS_API_TOKEN = given;
+    const child = spawn(process.execPath, [path.resolve('src/cli.js'), 'serve', '--port', '0', '--data-dir', dataDir, '--watch-stdin'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env
+    });
+    try {
+      const output = await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('not ready')), 15000);
+        let buffer = '';
+        child.stdout.on('data', (chunk) => {
+          buffer += chunk.toString('utf8');
+          if (!buffer.includes('Available .apps')) return;
+          clearTimeout(timeout);
+          resolve(buffer);
+        });
+        child.on('error', reject);
+      });
+      const { url } = JSON.parse(/ATLAS_SERVER_READY:(.*)/.exec(output)[1]);
+      const page = /Local Desktop UI:\s+(\S+)/.exec(output)[1];
+      if (given) {
+        assert.ok(!output.includes(given));
+        assert.equal((await fetch(`${url}/?token=${given}`)).status, 200);
+        assert.equal((await fetch(page)).status, 401);
+      } else {
+        assert.match(page, /\/\?token=[0-9a-f]{64}$/, 'the address to open is the whole one');
+        assert.equal((await fetch(page)).status, 200);
+      }
+    } finally {
+      const gone = new Promise((resolve) => child.on('exit', resolve));
+      child.stdin.end();
+      await gone;
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  }
+  // Every user of a computer can read a program's arguments
+  for (const file of ['src/cli.js', 'Sources/ArtifactAtlasCore/Services/BackendProcessManager.swift', 'packaging/windows/Backend.cs']) {
+    assert.doesNotMatch(fs.readFileSync(path.resolve(file), 'utf8'), /--api-token/, file);
+  }
+  assert.match(fs.readFileSync(path.resolve('src/cli.js'), 'utf8'), /delete process\.env\.ATLAS_API_TOKEN/);
+});
+
 test('Spawned backend lifecycle: starts on loopback port 0 and shuts down cleanly when stdin closes', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-spawn-test-'));
   const cliPath = path.resolve('src/cli.js');
 
   const child = spawn(
     process.execPath,
-    [cliPath, 'serve', '--port', '0', '--data-dir', dataDir, '--api-token', 'spawn_tok_123', '--watch-stdin'],
+    [cliPath, 'serve', '--port', '0', '--data-dir', dataDir, '--watch-stdin'],
     { stdio: ['pipe', 'pipe', 'pipe'] }
   );
 

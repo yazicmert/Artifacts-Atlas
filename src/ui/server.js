@@ -108,6 +108,27 @@ const MIME_TYPES = {
   '.icns': 'application/octet-stream'
 };
 
+/** What the interface's address shows to anyone who did not get it from the app. */
+const LOCKED_PAGE = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Artifact Atlas</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 34em; margin: 18vh auto 0; padding: 0 24px; }
+    h1 { font-size: 20px; }
+  </style>
+</head>
+<body>
+  <h1>Open Artifact Atlas from the app</h1>
+  <p>This page opens only in the app's own window, so other programs on this computer cannot use it.</p>
+  <p>Started from the command line? Use the whole address it printed. It is a new one at every start.</p>
+</body>
+</html>
+`;
+
 function parseCookies(cookieHeader = '') {
   const out = {};
   if (!cookieHeader) return out;
@@ -159,8 +180,9 @@ export function createAtlasServer(options = {}) {
     options.quarantineRoot || path.join(defaultBaseDir, 'quarantine-vault');
 
   // Local API security token (Requirement 8). Every /api/* route except /api/health always
-  // requires it: a caller-supplied token (packaged app) or a random per-process token that the
-  // UI receives via the HttpOnly cookie + meta tag served with index.html.
+  // requires it: a caller-supplied token (packaged app) or a random per-process token. The page
+  // hands it to the UI (HttpOnly cookie + meta tag) only when it was opened with the token:
+  // any program and any user of this computer can reach a loopback port.
   const explicitToken = options.apiToken || process.env.ATLAS_API_TOKEN || null;
   const sessionToken = explicitToken || crypto.randomBytes(32).toString('hex');
   const sessionTokenDigest = crypto.createHash('sha256').update(sessionToken).digest();
@@ -1255,9 +1277,7 @@ export function createAtlasServer(options = {}) {
     if (url.pathname.startsWith('/api/') && url.pathname !== '/api/health') {
       const headerToken = req.headers['x-atlas-token'];
       const cookies = parseCookies(req.headers.cookie);
-      const cookieToken = cookies.atlas_token;
-      const queryToken = url.searchParams.get('token');
-      const providedToken = headerToken || cookieToken || queryToken;
+      const providedToken = headerToken || cookies.atlas_token;
 
       if (!isValidToken(providedToken)) {
         return {
@@ -2256,6 +2276,19 @@ export function createAtlasServer(options = {}) {
 
       // Serve static files from src/ui/public
       let relPath = url.pathname === '/' ? '/index.html' : url.pathname;
+      if (relPath === '/index.html') {
+        // The address the app opens its window with, or the cookie when that window loads again
+        const opened = [url.searchParams.get('token'), parseCookies(req.headers.cookie).atlas_token];
+        if (!opened.some(isValidToken)) {
+          res.writeHead(401, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff'
+          });
+          res.end(LOCKED_PAGE);
+          return;
+        }
+      }
       const safePath = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
       const filePath = path.join(PUBLIC_DIR, safePath);
 
@@ -2267,8 +2300,9 @@ export function createAtlasServer(options = {}) {
           'X-Content-Type-Options': 'nosniff'
         };
 
-        // Inject session token cookie and meta tag into index.html
+        // Inject session token cookie and meta tag into index.html (opened with the token, above)
         if (relPath === '/index.html') {
+          headers['Referrer-Policy'] = 'no-referrer';
           headers['Set-Cookie'] = `atlas_token=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`;
           const rawHtml = fs.readFileSync(filePath, 'utf8');
           let injectedHtml = rawHtml.replace(

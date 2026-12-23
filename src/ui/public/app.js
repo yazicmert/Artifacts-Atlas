@@ -269,13 +269,11 @@ function appNameFromPath(appPath) {
   return listed ? listed.name : baseName(appPath).replace(/\.(app|lnk|exe)$/i, '');
 }
 
+// The key the window was opened with does not stay in its address; loading again uses the cookie
+if (new URLSearchParams(window.location.search).has('token')) window.history.replaceState(null, '', window.location.pathname);
+
 function getLocalApiToken() {
-  const meta = document.querySelector('meta[name="atlas-api-token"]');
-  if (meta && meta.content) {
-    return meta.content;
-  }
-  const params = new URLSearchParams(window.location.search);
-  return params.get('token') || '';
+  return document.querySelector('meta[name="atlas-api-token"]')?.content || '';
 }
 
 async function apiRequest(path, method = 'GET', body = null) {
@@ -6830,6 +6828,19 @@ const UPDATE_BLOCKED_REASONS = {
   NOT_PACKAGED_WINDOWS: null
 };
 
+// A download that is not what the project published. The download page has the same file, so
+// the window never leads there after one of these.
+const UPDATE_REFUSED_REASONS = {
+  UPDATE_SIGNED_BY_SOMEONE_ELSE: 'it was not signed by the developer of Artifact Atlas',
+  UPDATE_SIGNATURE_BROKEN: 'its signature does not match its files',
+  UPDATE_DIGEST_MISMATCH: 'it is not the file its release lists',
+  UPDATE_BUNDLE_ID_MISMATCH: 'it is not Artifact Atlas',
+  UPDATE_VERSION_MISMATCH: 'it is not the version its release names'
+};
+const updateRefused = (install) => (install?.phase === 'failed' && UPDATE_REFUSED_REASONS[install.error]) || null;
+const refusedText = (why) =>
+  `The update was refused: ${why}. Nothing was changed. Please do not install it by hand, and tell the project under Settings, Help.`;
+
 // Shows a button in the title bar when a newer version has been released.
 function renderUpdatePill() {
   const pill = document.getElementById('update-available-btn');
@@ -6850,11 +6861,15 @@ function renderUpdatePill() {
           : phase === 'restarting'
             ? 'Restarting…'
             : phase === 'failed'
-              ? 'Update failed. Open download page'
+              ? updateRefused(update.install)
+                ? 'Update refused'
+                : 'Update failed. Open download page'
               : uiState.updateArmed
                 ? `Install ${update.latestVersion}${where} and restart?`
                 : `Update available: ${update.latestVersion}`;
-    pill.title = canInstall
+    pill.title = updateRefused(update.install)
+      ? refusedText(updateRefused(update.install))
+      : canInstall
       ? `You have ${update.currentVersion}. Click to download, check and install the new version${where}.`
       : `You have ${update.currentVersion}. Open the download page.`;
     pill.classList.toggle('armed', Boolean(uiState.updateArmed));
@@ -6870,6 +6885,10 @@ function renderUpdatePill() {
 // says why first.
 async function installOrOpenUpdate() {
   const update = uiState.update;
+  if (updateRefused(update?.install)) {
+    showToast(refusedText(updateRefused(update.install)), 15000);
+    return;
+  }
   if (update?.install?.phase === 'failed') {
     openSystemTarget('update:latest');
     return;
@@ -6924,10 +6943,12 @@ async function installOrOpenUpdate() {
     clearInterval(poll);
     wall?.close();
     uiState.updateInstalling = false;
-    uiState.update = { ...update, install: { ...update.install, phase: 'failed' } };
+    uiState.update = { ...update, install: { ...update.install, phase: 'failed', error: err.message } };
     renderUpdatePill();
-    // The reason stays on screen; the button now leads to the download page
-    showToast(`The update could not be installed (${err.message}). Nothing was changed.`, 12000);
+    const refused = updateRefused(uiState.update.install);
+    // The reason stays on screen; the button now leads to the download page, unless it was refused
+    if (refused) showToast(refusedText(refused), 15000);
+    else showToast(`The update could not be installed (${err.message}). Nothing was changed.`, 12000);
   }
 }
 

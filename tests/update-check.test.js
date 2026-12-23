@@ -659,3 +659,56 @@ test('reopen: only this app\'s own bundle is opened, after it quits, and only fr
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('A Mac update is installed only when the developer of every release signed it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-signer-'));
+  const plist = `<plist><dict><key>CFBundleIdentifier</key><string>${selfUpdate.APP_BUNDLE_ID}</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string></dict></plist>`;
+  // ditto and codesign exist on a Mac only; what they are asked, and what a refusal does, is checked here
+  const staged = (codesign, extra = {}) => {
+    const calls = [];
+    const run = (tool, args) => {
+      if (tool === '/usr/bin/ditto') {
+        const contents = path.join(args.at(-1), 'ArtifactAtlas.app', 'Contents');
+        fs.mkdirSync(contents, { recursive: true });
+        fs.writeFileSync(path.join(contents, 'Info.plist'), plist);
+        return;
+      }
+      assert.equal(tool, '/usr/bin/codesign');
+      calls.push(args);
+      codesign(args);
+    };
+    const bundle = selfUpdate.stageVerifiedBundle({ zipPath: 'x.zip', stagingDir: root, expectedVersion: '0.6.0', run, ...extra });
+    return { bundle, calls };
+  };
+  const signer = (args) => args.find((a) => a.startsWith('-R='));
+  try {
+    const { bundle, calls } = staged(() => {});
+    assert.ok(bundle.endsWith('ArtifactAtlas.app'));
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].includes('--deep') && calls[0].includes('--strict'));
+    assert.equal(signer(calls[1]), `-R=${selfUpdate.RELEASE_REQUIREMENT}`);
+    assert.ok(calls.every((args) => args.at(-1) === bundle));
+
+    assert.throws(() => staged(() => { throw new Error('altered'); }), /UPDATE_SIGNATURE_BROKEN/);
+    assert.throws(() => staged((args) => { if (signer(args)) throw new Error('another team'); }), /UPDATE_SIGNED_BY_SOMEONE_ELSE/);
+    assert.throws(() => staged((args) => { if (signer(args)) throw new Error(); }, { requirement: undefined }), /UPDATE_SIGNED_BY_SOMEONE_ELSE/, 'a missing value is the default');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  assert.match(selfUpdate.RELEASE_REQUIREMENT, /^anchor apple generic and identifier "com\.artifactatlas\.desktop" and /);
+  assert.match(selfUpdate.RELEASE_REQUIREMENT, /certificate leaf\[subject\.OU\] = "[A-Z0-9]{10}"$/);
+  // The app itself never asks for less
+  const server = fs.readFileSync(new URL('../src/ui/server.js', import.meta.url), 'utf8');
+  assert.match(server, /stageVerifiedBundle\(\{ zipPath, stagingDir, expectedVersion: status\.latestVersion \}\)/);
+});
+
+test('An update that was refused never leads to the download page', () => {
+  const app = fs.readFileSync(new URL('../src/ui/public/app.js', import.meta.url), 'utf8');
+  const listed = /const UPDATE_REFUSED_REASONS = \{([\s\S]*?)\};/.exec(app)[1];
+  for (const code of ['UPDATE_SIGNED_BY_SOMEONE_ELSE', 'UPDATE_SIGNATURE_BROKEN', 'UPDATE_DIGEST_MISMATCH', 'UPDATE_BUNDLE_ID_MISMATCH', 'UPDATE_VERSION_MISMATCH']) {
+    assert.ok(listed.includes(`${code}:`), code);
+  }
+  const click = app.slice(app.indexOf('async function installOrOpenUpdate()'));
+  assert.ok(click.indexOf('if (updateRefused(') < click.indexOf("openSystemTarget('update:latest')"), 'the refusal is looked at first');
+});
