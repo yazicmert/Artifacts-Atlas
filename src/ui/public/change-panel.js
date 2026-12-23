@@ -56,7 +56,7 @@ export function createChangePanel({ root, loadChange, changeView, escapeHtml, wo
       return;
     }
     const { net, file, step } = now;
-    const more = net.files[file].changedBy > 1 && step.prompt !== null ? '<button type="button" class="chip-btn" data-history>File History</button>' : '';
+    const more = `<span class="net-code-tools"><button type="button" class="chip-btn" data-file="${file}">Its Story</button>${net.files[file].changedBy > 1 && step.prompt !== null ? '<button type="button" class="chip-btn" data-history>File History</button>' : ''}</span>`;
     root.innerHTML = `<div class="net-preview-head"><h3 class="inspector-title">Preview</h3><span class="net-code-tools"><button type="button" class="chip-btn" data-keep aria-pressed="${kept}" title="The pointer changes nothing here while it is kept">Keep Open</button><button type="button" class="chip-btn net-wider" data-wider aria-pressed="${wide}">Wider</button></span></div>
       <div class="net-preview-file">${words.head(file)}${more}</div>${step.prompt === null ? '' : words.promptRow(step.prompt, { note: words.note(step) })}${whereHtml(now)}
       <div class="net-preview-change">${step.why ? quiet(WHY[step.why](step.why === 'not-allowed' ? words.appName(net, step) : '')) : quiet('Reading the record…')}</div><p class="sr-only" role="status"></p>`;
