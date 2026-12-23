@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://artifactatlas.muzaffermertyazici.engineer/</loc></url>
   <url><loc>https://artifactatlas.muzaffermertyazici.engineer/wrapped/</loc></url>
+  <url><loc>https://artifactatlas.muzaffermertyazici.engineer/network/</loc></url>
   <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/</loc></url>
   <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/</loc></url>
   <url><loc>https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/</loc></url>

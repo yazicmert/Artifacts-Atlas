@@ -164,7 +164,7 @@ pre .c {
 .topbar.is-compact .topbar-inner {
   pointer-events: auto;
   transform: translateY(8px);
-  max-width: 780px;
+  max-width: 860px;
   min-height: 44px;
   padding-inline: 14px 6px;
   border-radius: 999px;
@@ -3061,7 +3061,7 @@ button.demo-netrow:hover {
 .menu-btn {
   display: none;
 }
-@media (max-width: 960px) {
+@media (max-width: 1010px) {
   .topnav a.optional {
     display: none;
   }
