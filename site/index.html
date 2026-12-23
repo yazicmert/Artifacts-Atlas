@@ -23,7 +23,8 @@
 <link rel="icon" href="favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-<link rel="stylesheet" href="style.css?v=32" />
+<link rel="stylesheet" href="style.css?v=33" />
+<link rel="stylesheet" href="network/river.css?v=1" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -76,6 +77,7 @@
       <a class="optional" href="#how-links-are-known">How it works</a>
       <a class="optional" href="#insights">Insights</a>
       <a class="optional" href="wrapped/">Wrapped</a>
+      <a class="optional" href="network/">Network</a>
       <a class="optional" href="#in-your-chat">In your AI</a>
       <a class="optional" href="#supported">Supported apps</a>
       <a class="optional" href="#install">Download</a>
@@ -285,13 +287,42 @@
           <p>The requests that took the most rounds, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.</p></div>
         <div><h3>What became of the files</h3>
           <p>Still as it was left, rewritten in a later session or by another app, changed while no session ran, or gone.</p></div>
-        <div><h3>Every prompt and its files</h3>
-          <p>In the Network tab: which files a prompt looked at and changed, step by step. Open a file to see which app changed it with which prompt, and what did not work.</p></div>
+        <div><h3>Skills and notes</h3>
+          <p>Which skills and Markdown files your sessions used, where the skills came from, and which installed ones no session called.</p></div>
         <div><h3>Results that hold up</h3>
           <p>How a change was asked for, set against files written again and failed tool calls. A difference is shown only when it is unlikely to be chance, and never as a cause.</p></div>
       </div>
       <p class="note">Your prompts are read in memory when you open the view and shown only in the window. None of their text is stored.</p>
       <p><a class="btn" href="wrapped/">See what Wrapped shows</a></p>
+    </div>
+  </section>
+
+  <section class="spec" id="network">
+    <h2>What each prompt changed <small>The Network tab</small></h2>
+    <div class="spec-body">
+      <p>Which files a prompt looked at and changed, and where one app took over from another. Several apps that worked on one project are told as one story.</p>
+      <figure class="net-fig">
+          <div class="river" style="--lanes:3">
+          <svg class="river-svg" aria-hidden="true"></svg>
+          <ol>
+            <li class="rv-scene" data-app="0" style="--lane:0;--lane-ink:var(--rv-1)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/claudecode.svg);mask-image:url(logos/claudecode.svg)" aria-hidden="true"></i></span>
+            <h3 class="rv-app">Claude Code <span>7 Dec</span></h3><p class="rv-what">Began with <b>cart.ts</b>, <b>CartPage.tsx</b> and <b>cart.css</b>.</p><p class="rv-quote">Build the cart page with a running total and a remove button.</p><details class="rv-more"><summary>1 more prompt</summary><p>The total is wrong when I remove an item, fix it.<span>7 Dec · 1 changed</span></p></details><p class="rv-note">256 lines changed · 1 prompt seems a correction · ran tests at the end</p></li>
+            <li class="rv-scene" data-app="1" data-took="0:1" style="--lane:1;--lane-ink:var(--rv-2)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/codex.svg);mask-image:url(logos/codex.svg)" aria-hidden="true"></i></span>
+            <h3 class="rv-app">Codex <span>7 Dec</span></h3><p class="rv-what">Took over <b>cart.ts</b> from Claude Code, 5 hours later.</p><p class="rv-quote">Split the cart into smaller functions and keep how it works.</p><details class="rv-more"><summary>1 more prompt</summary><p>Tests fail, still broken. Fix the import.<span>7 Dec · 1 changed</span></p></details><p class="rv-note">49 lines changed · 1 prompt seems a correction · ran tests at the end</p></li>
+            <li class="rv-scene" data-app="2" data-took="0:2" style="--lane:2;--lane-ink:var(--rv-3)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/antigravity.svg);mask-image:url(logos/antigravity.svg)" aria-hidden="true"></i></span>
+            <h3 class="rv-app">Antigravity <span>8 Dec</span></h3><p class="rv-what">Took over <b>CartPage.tsx</b> and <b>cart.css</b> from Claude Code.</p><p class="rv-quote">Make the cart look right on a phone.</p><p class="rv-note">58 lines changed · likely</p></li>
+          </ol>
+          </div>
+        <figcaption>Each app has a lane. A band shows files passing from one to another; the more files, the wider. Example with an invented project.</figcaption>
+      </figure>
+      <div class="principles">
+        <div><h3>One prompt, step by step</h3>
+          <p>What the app looked at, what it changed, when it ran tests or a build, and what ended with an error.</p></div>
+        <div><h3>One file, from first to last</h3>
+          <p>Every prompt that changed it, in order, with the app that did it and the tries that failed.</p></div>
+      </div>
+      <p class="note">Another app joins the story only when you add it, and its prompts show only if you allow that too. The steps are what the records say; what the AI wrote or thought is not read.</p>
+      <p><a class="btn" href="network/">See what Network shows</a></p>
     </div>
   </section>
 
@@ -460,7 +491,7 @@ What have you left on my disk?</pre>
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="wrapped/">Wrapped</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="wrapped/">Wrapped</a><a href="network/">Network</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="legal/privacy/">Privacy</a><a href="legal/terms/">Terms</a><a href="legal/notices/">Notices</a></nav>
   </div>
@@ -469,6 +500,7 @@ What have you left on my disk?</pre>
 <script src="icons.js?v=26" defer></script>
 <script src="demo.js?v=32" defer></script>
 <script src="story.js?v=25" defer></script>
+<script src="network/river.js?v=1" defer></script>
 <script src="motion.js?v=25" defer></script>
 <script src="header.js?v=26" defer></script>
 <link rel="stylesheet" href="download-hold.css?v=1" />

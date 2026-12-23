@@ -269,7 +269,7 @@ button.key[aria-pressed="true"] { color: var(--ink); border-color: var(--line-st
 .ranks-docs .rk-name { font-size: 13px; }
 .foot { margin-top: 20px; font-size: 13.5px; line-height: 1.6; color: var(--ink-3); }
 
-/* ---------- Network ---------- */
+/* ---------- A section on a darker ground ---------- */
 
 .band { position: relative; margin-top: 112px; padding-block: 88px; }
 .band::before {
@@ -281,90 +281,6 @@ button.key[aria-pressed="true"] { color: var(--ink); border-color: var(--line-st
   border-block: 1px solid var(--line);
 }
 .band .part-head { margin-bottom: 28px; }
-.net-line { font-size: 15px; margin-bottom: 36px; }
-.net { display: grid; grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr); gap: 0 44px; }
-.net-stage { position: relative; display: grid; grid-template: 100% / 34px minmax(0, 1.5fr) minmax(48px, 0.55fr) minmax(0, 1fr); margin-top: 32px; height: 540px; }
-.net-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.net-svg path { fill: none; stroke-width: 1.25px; vector-effect: non-scaling-stroke; stroke: var(--ink-3); opacity: 0.55; transition: opacity 0.2s ease; }
-.net-svg .c { stroke: var(--s1); stroke-width: 1.75px; opacity: 0.8; }
-.net-svg .k { stroke-dasharray: 5 4; }
-.net-svg .b { stroke: var(--s1); stroke-width: 1.75px; stroke-dasharray: 1.5 4; stroke-linecap: round; opacity: 0.9; }
-.net-ps, .net-fs { display: grid; grid-auto-rows: minmax(0, 1fr); margin: 0; padding: 0; border: 0; min-width: 0; }
-.net-ps legend, .net-fs .net-head { position: absolute; top: -32px; padding: 0; }
-.net-ps legend, .net-head { font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
-.net-p, .net-f {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  margin-block: 4px;
-  padding: 4px 13px;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-raised);
-}
-.net-f { border-radius: 14px; }
-.net-p { cursor: pointer; }
-.net-p:hover { border-color: var(--ink-3); }
-.net-p input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.net-p:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
-.net-t { font-size: 14.5px; line-height: 1.32; }
-.net-n { font-size: 14px; line-height: 1.35; font-weight: 550; overflow-wrap: anywhere; }
-.net-m { font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
-.net-ways { padding-left: 32px; border-left: 1px solid var(--line-strong); }
-.net-way + .net-way { margin-top: 36px; }
-.net-asked { margin-top: 12px; font-size: 19px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.35; text-wrap: balance; }
-.net-sum { margin-top: 4px; font-size: 13.5px; color: var(--ink-3); }
-.net-way ol { list-style: none; padding: 0; margin: 20px 0 0; }
-.net-way li { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; padding: 0 0 18px 26px; font-size: 15px; line-height: 1.5; }
-.net-way li::before { content: ""; position: absolute; left: 0; top: 6px; width: 11px; height: 11px; border-radius: 50%; background: var(--ink-3); }
-.net-way li::after { content: ""; position: absolute; left: 5px; top: 21px; bottom: -2px; width: 1px; background: var(--line-strong); }
-.net-way li:last-child::after { display: none; }
-.net-way .is-look::before { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
-.net-way .is-change::before { background: var(--s1); }
-.net-way .is-test::before, .net-way .is-build::before, .net-way .is-check::before { border-radius: 3px; }
-.net-way em { font-style: normal; color: var(--ink-3); }
-.net-way .has-failed::before { background: none; box-shadow: inset 0 0 0 2px var(--ink); }
-.net-way code { font-family: var(--font-sans); font-size: 13px; padding: 1px 9px; border-radius: 999px; background: var(--surface-raised); }
-.net-way small { color: var(--ink-3); }
-.net-note { margin-top: 4px; font-size: 14px; color: var(--ink-2); }
-.net-legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 26px; font-size: 13.5px; color: var(--ink-2); }
-.net-legend span { display: inline-flex; align-items: center; gap: 8px; }
-.net-legend i { width: 22px; border-top: 1.5px solid var(--ink-3); }
-.net-legend .c { border-top: 2px solid var(--s1); }
-.net-legend .k { border-top-style: dashed; }
-.net-legend .b { border-top: 2px dotted var(--s1); }
-.band-note { margin-top: 14px; font-size: 14px; color: var(--ink-3); max-width: 76ch; }
-@supports selector(:has(*)) {
-  .net-way { display: none; }
-  .net-way + .net-way { margin-top: 0; }
-  .net-svg path[class] { opacity: 0.12; }
-  .net-f { background: none; border-style: dashed; color: var(--ink-3); }
-  .net-p:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-  .net:has(#np0:checked) .p0,
-.net:has(#np1:checked) .p1,
-.net:has(#np2:checked) .p2,
-.net:has(#np3:checked) .p3,
-.net:has(#np4:checked) .p4,
-.net:has(#np5:checked) .p5,
-.net:has(#np6:checked) .p6 { opacity: 1; }
-  .net:has(#np0:checked) .net-f.p0,
-.net:has(#np1:checked) .net-f.p1,
-.net:has(#np2:checked) .net-f.p2,
-.net:has(#np3:checked) .net-f.p3,
-.net:has(#np4:checked) .net-f.p4,
-.net:has(#np5:checked) .net-f.p5,
-.net:has(#np6:checked) .net-f.p6 { background: var(--surface-raised); border: 1px solid var(--line-strong); color: var(--ink); }
-  .net:has(#np0:checked) .way0,
-.net:has(#np1:checked) .way1,
-.net:has(#np2:checked) .way2,
-.net:has(#np3:checked) .way3,
-.net:has(#np4:checked) .way4,
-.net:has(#np5:checked) .way5,
-.net:has(#np6:checked) .way6 { display: block; }
-}
-
 /* ---------- VS Code, apps, prompts ---------- */
 
 .part-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 32px 72px; align-items: start; }
@@ -406,8 +322,6 @@ button.key[aria-pressed="true"] { color: var(--ink); border-color: var(--line-st
 
 @media (max-width: 960px) {
   .fates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .net { grid-template-columns: minmax(0, 1fr); gap: 36px; }
-  .net-ways { padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--line-strong); }
 }
 @media (max-width: 760px) {
   .wrapped-page .hero { padding-block: 48px 32px; }
@@ -441,11 +355,6 @@ button.key[aria-pressed="true"] { color: var(--ink); border-color: var(--line-st
   .three { grid-template-columns: minmax(0, 1fr); }
   .three > div, .three > div:first-child, .three > div:last-child { padding: 22px 0; border-left: 0; }
   .three > div + div { border-top: 1px solid var(--line); }
-  .net-stage { grid-template-columns: 18px minmax(0, 1.45fr) minmax(30px, 0.4fr) minmax(0, 1fr); height: 640px; }
-  .net-p, .net-f { padding: 3px 9px; }
-  .net-t { font-size: 13.5px; }
-  .net-n { font-size: 12.5px; }
-  .net-m { font-size: 11.5px; }
   /* Tables become one block a row, so nothing scrolls sideways */
   .ledger, .ledger tbody, .ledger tr, .ledger th, .ledger td, .ledger caption { display: block; }
   .ledger thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -471,20 +380,5 @@ button.key[aria-pressed="true"] { color: var(--ink); border-color: var(--line-st
   .tale-story.is-new > * { animation: none; }
 }
 @media (forced-colors: active) {
-  .wrapped-page i, .net-way li::before { forced-color-adjust: none; }
+  .wrapped-page i { forced-color-adjust: none; }
 }
-
-/* A file's story in the Network section: chapters by app */
-.file-story { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 0 56px; margin-top: 72px; }
-.file-story-head h3 { font-size: 24px; letter-spacing: -0.02em; }
-.file-story-head p { margin-top: 14px; }
-.file-story-head .mono { display: block; margin-bottom: 4px; }
-.file-story h4 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
-.file-story ol { list-style: none; margin: 0 0 22px; padding: 0; }
-.file-story li { position: relative; padding: 0 0 16px 26px; }
-.file-story li:last-child { padding-bottom: 0; }
-.file-story li::before { content: ""; position: absolute; left: 0; top: 5px; width: 11px; height: 11px; border-radius: 50%; background: var(--s1); }
-.file-story li:not(:last-child)::after { content: ""; position: absolute; left: 5px; top: 21px; bottom: -2px; width: 1px; background: var(--line-strong); }
-.file-story .is-tried::before { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
-.file-story .net-t, .file-story .net-m { display: block; }
-@media (max-width: 860px) { .file-story { grid-template-columns: minmax(0, 1fr); gap: 32px; margin-top: 56px; } }
