@@ -1,6 +1,7 @@
 import { sharedProjects } from './peer-links.js';
 import { formatArtifactTypeLabel } from '../classification/classification-engine.js';
 import { madeWithTotals } from './graph-engine.js';
+import { currentTotals } from './scan-totals.js';
 
 /**
  * A report of one scan, as a page and as a CSV, written to the app's data folder when the
@@ -39,6 +40,7 @@ export function sessionLabel(session) {
 export function reportData(state, { leftovers = null, copies = null } = {}) {
   const live = (state.artifacts || []).filter((a) => !a.quarantined);
   const scan = state.scan || {};
+  const totals = currentTotals(state);
   const kinds = new Map();
   const risks = new Map();
   for (const a of live) {
@@ -73,9 +75,10 @@ export function reportData(state, { leftovers = null, copies = null } = {}) {
   return {
     application: state.application?.name || 'Application',
     scannedAt: scan.completedAt || scan.startedAt || '',
-    listedBytes: scan.totalPhysicalBytes || 0,
-    measuredBytes: scan.measuredPhysicalBytes || 0,
-    fileCount: live.length,
+    listedBytes: totals.listedBytes,
+    measuredBytes: totals.measuredBytes,
+    fileCount: totals.fileCount,
+    movedCount: totals.movedCount,
     madeWith: madeWithTotals(live, scan.bulkFolders || []),
     sharedProjects: sharedProjectRows(state),
     truncated: Boolean(scan.truncated),
@@ -183,7 +186,7 @@ footer { margin-top: 56px; color: var(--ink-2); font-size: 12px; }
 <p class="kicker">Artifact Atlas report</p>
 <h1>${escapeHtml(data.application)}</h1>
 <p class="total">${formatBytes(total)}</p>
-<p class="meta">${data.fileCount.toLocaleString('en-US')} files listed${data.measuredBytes ? `, ${formatBytes(data.measuredBytes)} more measured` : ''} · scanned ${escapeHtml(date)}${data.growth ? ` · ${data.growth.deltaBytes >= 0 ? '+' : '−'}${formatBytes(Math.abs(data.growth.deltaBytes))} since the scan of ${escapeHtml(new Date(data.growth.since).toLocaleDateString('en-US', { dateStyle: 'medium' }))}` : ''}</p>
+<p class="meta">${data.fileCount.toLocaleString('en-US')} files listed${data.measuredBytes ? `, ${formatBytes(data.measuredBytes)} more measured` : ''} · scanned ${escapeHtml(date)}${data.movedCount ? `, without ${data.movedCount.toLocaleString('en-US')} ${data.movedCount === 1 ? 'file' : 'files'} moved to the Quarantine since` : ''}${data.growth ? ` · ${data.growth.deltaBytes >= 0 ? '+' : '−'}${formatBytes(Math.abs(data.growth.deltaBytes))} since the scan of ${escapeHtml(new Date(data.growth.since).toLocaleDateString('en-US', { dateStyle: 'medium' }))}` : ''}</p>
 ${section(
   'Made with the app',
   table(['Where it came from', 'Files', 'Size'], madeWithRows(data).filter((m) => m.count > 0).map((m) => [`${escapeHtml(m.label)}<span class="path">${escapeHtml(m.detail)}</span>`, m.count.toLocaleString('en-US'), formatBytes(m.bytes)])),

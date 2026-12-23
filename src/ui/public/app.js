@@ -1504,7 +1504,6 @@ function transitionToExplorerView() {
     : null;
   fillAppIcon(document.getElementById('active-app-icon'), appBundle);
   loadGraphAppIcon(appBundle);
-  document.getElementById('active-app-meta').textContent = scanTotalsLine(state.scan);
 
   renderScanNoticesBanner(state);
   renderExtensionHomesOffer(state);
@@ -1513,7 +1512,7 @@ function transitionToExplorerView() {
   runScanSearch();
   // VS Code's own kinds of files say little about its AI: its map opens by extension
   loadMapLevel(state.isEditor && state.aiExtensions ? 'root:extension' : 'root');
-  renderGlobalInspectorSummary();
+  renderScanTotals();
   renderTreemapView();
   renderQuarantineVaultView();
   updateContextualToolbar();
@@ -2612,7 +2611,7 @@ function clearNodeSelection() {
    ========================================================================= */
 
 // Totals for the finished scan. Sizes are physical (hardlinked data counted once) and come
-// from the server; counts are taken from the files on the map.
+// from the server.
 /* Everything the scan found: listed files plus folders and files that were measured as a
    whole (dependency and Git folders, and files past the file limit). */
 function scanTotalBytes(scan) {
@@ -2620,32 +2619,45 @@ function scanTotalBytes(scan) {
 }
 
 /* Listed files and their size, then what measured folders add. The header and the map's
-   root mark both read this way, so their numbers match. */
+   root mark both read this way, from the same totals (graph/scan-totals.js), so they match. */
 function totalsLine(fileCount, listedBytes, measuredBytes) {
   return `${pluralize(Number(fileCount || 0), 'file')} · ${formatBytes(listedBytes || 0)}${
     measuredBytes > 0 ? ` + ${formatBytes(measuredBytes)} measured` : ''
   }`;
 }
 
-function scanTotalsLine(scan) {
-  return totalsLine(scan?.discoveredArtifactCount, scan?.totalPhysicalBytes, scan?.measuredPhysicalBytes);
+/* The totals beside the app's name and the summary of the scan, drawn together after a scan, a
+   move to the Quarantine and a file put back. */
+function renderScanTotals() {
+  const totals = uiState.activeState?.totals;
+  document.getElementById('active-app-meta').textContent = totalsLine(totals?.fileCount, totals?.listedBytes, totals?.measuredBytes);
+  renderGlobalInspectorSummary();
+}
+
+/* Once files were moved, the totals are no longer what the scan found: say both. */
+function movedSinceScanNote(scan, totals) {
+  if (!totals.movedCount) return '';
+  const found = totalsLine(scan?.discoveredArtifactCount, scan?.totalPhysicalBytes, scan?.measuredPhysicalBytes);
+  return `<div class="inspector-note">Without the ${pluralize(totals.movedCount, 'file')} you moved to the Quarantine since. The scan found ${escapeHtml(found)}.</div>`;
 }
 
 function summarizeScan() {
   const g = uiState.activeState?.graph;
   if (!g) return null;
   const tm = g.treemap || {};
+  const totals = uiState.activeState.totals || {};
   // Counts cover every file in the scan, including files that have no mark on the map.
   const countByRisk = { LOW: 0, REVIEW: 0, HIGH: 0, PROTECTED: 0, ...(g.stats.riskCounts || {}) };
   const largest = g.stats.largestArtifact
     ? { label: g.stats.largestArtifact.name, sizeBytes: g.stats.largestArtifact.sizeBytes }
     : null;
   return {
-    fileCount: g.stats.artifactCount,
+    fileCount: totals.fileCount || 0,
     // The risk bar covers listed files; measured folders have no risk of their own
-    totalBytes: uiState.activeState.scan?.totalPhysicalBytes || 0,
-    allBytes: scanTotalBytes(uiState.activeState.scan),
-    measuredFileCount: uiState.activeState.scan?.measuredFileCount || 0,
+    totalBytes: totals.listedBytes || 0,
+    allBytes: (totals.listedBytes || 0) + (totals.measuredBytes || 0),
+    measuredFileCount: totals.measuredFileCount || 0,
+    movedNote: movedSinceScanNote(uiState.activeState.scan, totals),
     risks: [
       { key: 'LOW', count: countByRisk.LOW, bytes: tm.reclaimablePhysicalBytes || 0 },
       { key: 'REVIEW', count: countByRisk.REVIEW, bytes: tm.reviewPhysicalBytes || 0 },
@@ -2799,6 +2811,7 @@ function renderGlobalInspectorSummary() {
         <span class="dot-review" style="width:${share(sum.risks[1].bytes)}%"></span>
         <span class="dot-high" style="width:${share(sum.risks[2].bytes)}%"></span>
       </div>
+      ${sum.movedNote}
     </div>
     ${
       g.stats.madeWith
@@ -5177,7 +5190,7 @@ async function confirmUnusedCleanup() {
     uiState.quarantine = res.quarantine || null;
     document.getElementById('unused-modal').classList.add('hidden');
     reloadMapLevel();
-    renderGlobalInspectorSummary();
+    renderScanTotals();
     updateQuarantineCountPill();
     renderInsightsView();
     showToast(
@@ -5797,7 +5810,7 @@ function renderQuarantineVaultView() {
         uiState.activeState = res.activeState;
         uiState.quarantine = res.quarantine || null;
         reloadMapLevel();
-        renderGlobalInspectorSummary();
+        renderScanTotals();
         renderQuarantineVaultView();
         updateQuarantineCountPill();
         showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again.` : ''}`);
@@ -5820,7 +5833,7 @@ function renderQuarantineVaultView() {
         uiState.activeState = res.activeState;
         uiState.quarantine = res.quarantine || null;
         reloadMapLevel();
-        renderGlobalInspectorSummary();
+        renderScanTotals();
         renderQuarantineVaultView();
         renderTreemapView();
         updateQuarantineCountPill();
@@ -6286,7 +6299,7 @@ function bindModalEvents() {
       uiState.quarantine = res.quarantine || null;
       clearNodeSelection();
       reloadMapLevel();
-      renderGlobalInspectorSummary();
+      renderScanTotals();
       renderTreemapView();
       renderQuarantineVaultView();
       updateQuarantineCountPill();

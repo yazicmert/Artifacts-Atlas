@@ -354,6 +354,8 @@ export class Scanner {
         physicalInodeKey: inodeKey,
         hardlinkCount: Math.max(check.hardlinkCount, isDuplicatePhysicalInode ? 2 : 1),
         isDuplicatePhysicalInode,
+        // A measured folder holds another link to this file, and its bytes are counted there
+        countedInMeasured: measuredInodes.has(inodeKey),
         primaryInodePath: seenInodes.get(inodeKey) || check.canonicalPath,
         mode: lstat.mode,
         // A stat's own dates round its millisecond times; these give the same text

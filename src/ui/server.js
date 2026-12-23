@@ -24,6 +24,7 @@ import { chooseRevealTarget } from '../graph/reveal-target.js';
 import { summarizeProjectLeftovers, projectBuildOutputIds } from '../graph/project-leftovers.js';
 import { findIdenticalFiles, copiesToSelect } from '../graph/identical-files.js';
 import { reportData, reportHtml, reportCsv } from '../graph/report.js';
+import { currentTotals } from '../graph/scan-totals.js';
 import { buildDiagnostics } from '../discovery/diagnostics.js';
 import { fromPathKey } from '../platform/path-keys.js';
 import { KNOWN_APP_PREFIX, parseMacOSBinaryPlist, parseMacOSPlistXml } from '../discovery/application-discovery.js';
@@ -819,6 +820,8 @@ export function createAtlasServer(options = {}) {
             permissionLimitations: (state.scan.permissionLimitations || []).slice(0, 200)
           }
         : state.scan,
+      // What is still in place, for the header and the summary; `scan` stays what the scan found
+      totals: state.scan ? currentTotals(state) : null,
       graph,
       isDemoEnvironment: state.isDemoEnvironment,
       promptCosts: state.promptCosts || null,
