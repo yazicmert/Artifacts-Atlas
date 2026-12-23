@@ -2,6 +2,7 @@ import { placeMarks, shortLabel } from '/map-layout.js';
 import { createPromptNetworkView } from '/prompt-network.js';
 import { helpPanelHtml, wireHelpPanel } from '/help.js';
 import { mountShareCard, shareCardHtml } from '/share-card.js';
+import { createFollow } from '/follow.js';
 import { finishWall, startWall } from '/update-wall.js';
 
 const uiState = {
@@ -1510,6 +1511,7 @@ function transitionToExplorerView() {
   renderScanNoticesBanner(state);
   renderExtensionHomesOffer(state);
   renderPeerAppsOffer(state);
+  followChanges().scanned();
   uiState.sessionLabels = null;
   runScanSearch();
   // VS Code's own kinds of files say little about its AI: its map opens by extension
@@ -1523,6 +1525,58 @@ function transitionToExplorerView() {
   uiState.wrappedExtension = null;
   uiState.wrappedProject = null;
   uiState.wrappedRange = null;
+  if (uiState.activeTab === 'wrapped') renderWrappedView();
+  if (uiState.activeTab === 'network') renderNetworkView();
+  if (uiState.activeTab === 'insights') renderInsightsView();
+}
+
+/* Following changes (follow.js): what is new since the scan, and the scan made again by itself
+   when nobody is working in the window */
+let followView = null;
+function followChanges() {
+  followView ||= createFollow({
+    line: document.getElementById('follow-line'),
+    panel: document.getElementById('changed-files'),
+    api: apiRequest,
+    escapeHtml,
+    formatBytes,
+    formatTime: (iso) => new Date(iso).toLocaleString(undefined, new Date(iso).toDateString() === new Date().toDateString() ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' }),
+    formatDate,
+    shortPath,
+    showToast,
+    isBusy: () =>
+      Boolean(uiState.scanningName) ||
+      uiState.selectedArtifactIds.size > 0 ||
+      Boolean(uiState.selectedNodeId) ||
+      // Both work on the scan they were opened with
+      ['wrapped', 'network'].includes(uiState.activeTab) ||
+      scanSearchActive() ||
+      followView.isListOpen() ||
+      Boolean(document.querySelector('.modal-backdrop:not(.hidden)')),
+    offersShown: () => ['extension-homes-offer', 'peer-apps-offer'].some((id) => !document.getElementById(id).classList.contains('hidden')),
+    openMap: () => {
+      if (uiState.activeTab !== 'graph') uiState.switchTab('graph');
+    },
+    openFile: (node) => selectNodeInGraph(node),
+    showState: showRefreshedState
+  });
+  return followView;
+}
+
+/* The same scan, brought up to date: the user stays where they are */
+function showRefreshedState(res) {
+  uiState.activeState = res.state;
+  uiState.quarantine = res.quarantine || uiState.quarantine;
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(res.state.scan);
+  renderScanNoticesBanner(res.state);
+  uiState.sessionLabels = null;
+  runScanSearch();
+  reloadMapLevel();
+  renderGlobalInspectorSummary();
+  renderTreemapView();
+  renderQuarantineVaultView();
+  updateContextualToolbar();
+  updateQuarantineCountPill();
   if (uiState.activeTab === 'wrapped') renderWrappedView();
   if (uiState.activeTab === 'network') renderNetworkView();
   if (uiState.activeTab === 'insights') renderInsightsView();
@@ -6689,6 +6743,30 @@ function listenForShellActions() {
   };
 }
 
+const isLive = () => uiState.bootstrap?.mode === 'live';
+
+async function bindFollowSetting() {
+  const box = document.getElementById('settings-follow');
+  if (!box) return;
+  box.addEventListener('change', async () => {
+    try {
+      box.checked = await followChanges().set(box.checked);
+    } catch (err) {
+      box.checked = !box.checked;
+      showToast(`Could not change that: ${err.message}`);
+    }
+  });
+  try {
+    const { follow } = await apiRequest('/api/follow');
+    box.checked = follow.on;
+    box.disabled = false;
+    const left = follow.changes?.notFollowed || [];
+    if (left.length) document.getElementById('settings-follow-note').append(` Not followed, because the system does not report changes there: ${left.map(shortPath).join(', ')}.`);
+  } catch {
+    // Stays as it is; opening Settings again asks again
+  }
+}
+
 async function bindMenuBarSetting() {
   const box = document.getElementById('settings-menu-bar');
   if (!box) return;
@@ -6753,6 +6831,14 @@ function openSettingsModal() {
       </div>
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
+    ${isLive() ? `<div class="inspector-section">
+      <div class="inspector-section-title">Following changes</div>
+      <label class="settings-check">
+        <input type="checkbox" id="settings-follow" disabled />
+        <span>Notice new and changed files while the window is open</span>
+      </label>
+      <p class="inspector-note" id="settings-follow-note">Only in the folders of the app you scanned last, not in your projects. Names and sizes are looked at, no prompt is read for it and nothing is removed. Once things are quiet for two minutes and you are not working in the window, the scan is made again with the permissions it had.</p>
+    </div>` : ''}
     ${menuBarBridge() ? `<div class="inspector-section">
       <div class="inspector-section-title">${isWindows() ? 'Notification area' : 'Menu bar'}</div>
       <label class="settings-check">
@@ -6835,6 +6921,7 @@ function openSettingsModal() {
   uiState.reportDraft ||= {};
   wireHelpPanel({ root: document.getElementById('settings-panel-help'), draft: uiState.reportDraft, apiRequest, showToast, openTarget: openSystemTarget, windows: isWindows() });
 
+  bindFollowSetting();
   bindMenuBarSetting();
   const checkbox = document.getElementById('settings-update-check');
   const showUpdate = (update) => {

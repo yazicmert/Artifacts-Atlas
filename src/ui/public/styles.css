@@ -573,6 +573,51 @@ button {
   align-items: center;
   gap: 12px;
 }
+/* What changed since the scan, and the question asked once */
+.follow-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.follow-line.is-offer {
+  gap: 10px 20px;
+  padding: 12px 16px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-size: 13px;
+}
+.follow-line.hidden {
+  display: none;
+}
+.follow-text {
+  flex: 0 1 auto;
+}
+.follow-when {
+  color: var(--ink-3);
+}
+.follow-head {
+  margin-top: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+#changed-files .search-row {
+  grid-template-columns: 0 1fr auto;
+  column-gap: 0;
+}
+#changed-files .search-row-size {
+  margin-left: 10px;
+}
+div.search-row.follow-row {
+  cursor: default;
+}
+div.search-row.follow-row:hover {
+  background: none;
+}
 /* Insights: a project several AI apps worked in, opened for its parts */
 .shared-projects {
   margin: 12px 0;

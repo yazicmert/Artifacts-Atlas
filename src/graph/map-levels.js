@@ -223,7 +223,7 @@ function containsEdge(childId, parentId, confidence = ProvenanceConfidence.VERIF
   };
 }
 
-function fileNode(art) {
+export function fileNode(art) {
   return {
     id: art.id,
     nodeType: NodeType.ARTIFACT,

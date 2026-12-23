@@ -628,6 +628,10 @@ export class SQLiteStore {
       .run({ app: summary.applicationId });
   }
 
+  deleteScanSummary(scanId) {
+    this.db.prepare('DELETE FROM scan_history WHERE scan_id = ?').run(scanId);
+  }
+
   /** The applications with kept scan summaries, most recently scanned first. */
   listScannedApplications(limit = 20) {
     return this.db
