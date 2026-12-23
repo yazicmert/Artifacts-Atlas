@@ -23,8 +23,8 @@
  * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */
 import path from 'node:path';
-import { lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
-import { networkNumbers } from './network-numbers.js';
+import { lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
+import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
 import { UNDO, leftByRewind } from './undo-reach.js';
 import { unfinishedWork } from './unfinished.js';
 import { promptExcerpt } from '../provenance/session-prompt.js';
@@ -114,6 +114,24 @@ function momentsOf(once, shownOf) {
   return lineMoments(once.map((c) => ({ id: shownOf.get(c.of) ?? null, at: c.at, place: c.place })))
     .filter((m) => m.spans.length || m.cuts.length)
     .map(({ id, ...m }) => ({ prompt: id, ...m }));
+}
+
+/**
+ * What became of each shown prompt's lines in a file, for its chain: `links` from the prompt whose
+ * lines (or what stood in their place) were taken out to the one that did it, and by prompt
+ * (`of`) what is not recorded about it. A prompt that is not shown is left out and counted
+ * (`elsewhere`). `places`: lines more than one prompt changed, top to bottom.
+ */
+function chainOf(chain, shownOf) {
+  const shown = (id) => shownOf.get(id) ?? null;
+  const links = chain.links.map((l) => ({ ...l, from: shown(l.from), to: shown(l.to) }));
+  const elsewhere = new Map();
+  for (const l of links) for (const [one, other] of [[l.from, l.to], [l.to, l.from]]) if (one !== null && other === null) elsewhere.set(one, (elsewhere.get(one) || 0) + 1);
+  return {
+    links: links.filter((l) => l.from !== null && l.to !== null),
+    of: [...chain.by].filter(([id]) => shown(id) !== null).map(([id, b]) => ({ ...b, prompt: shown(id), lost: b.lost !== null, lostBy: b.lost === null ? null : shown(b.lost), elsewhere: elsewhere.get(shown(id)) || 0 })),
+    places: chain.places.map(({ from, to, ids }) => ({ from, to, prompts: ids.map(shown).filter((x) => x !== null), more: ids.filter((id) => shown(id) === null).length }))
+  };
 }
 
 const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
@@ -359,17 +377,31 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       return { ...u, prompt: shownAt.get(u.prompt), savedLater: [...changed].some((file) => (savedAt(file) ?? 0) > lastChange.get(file) + SAVED_LATER_MS) };
     })
     .reverse();
+  // Each file apps or prompts are known to have changed, once: its changes in their order, and
+  // who changed whose lines
+  const chains = new Map();
+  for (const [file, changes] of changesOf) {
+    const once = isHere(file) ? inOrder(changes) : null;
+    if (once?.length) chains.set(file, { once, chain: lineChain(once.map((c) => ({ id: c.of, place: c.place }))) });
+  }
   for (const [p, i] of fileAt) {
     files[i].readBy = readBy.get(p) || 0;
-    const once = changesOf.has(p) && isHere(p) ? inOrder(changesOf.get(p)) : null;
+    const { once = null, chain = null } = chains.get(p) || {};
     const lines = !files[i].gone && !files[i].folderGone ? linesOf(once, shownOf, savedAt(p)) : null;
     if (lines) files[i].lines = lines;
     const moments = momentsOf(once, shownOf);
     if (moments.length) files[i].moments = moments;
+    if (chain) files[i].chain = chainOf(chain, shownOf);
   }
+  // In numbers: places several prompts changed, and how many prompts a piece of work had
+  const promptOf = new Map(prompts.map((p, i) => [p.of, i]));
+  const spots = placeNumbers(new Map([...chains].map(([file, c]) => [file, c.chain])), prompts, promptOf);
+  const work = workNumbers(prompts);
   const placed = (rows) => rows.map(({ file, ...row }) => ({ ...row, name: nameOf(file), file: fileAt.get(file) ?? null }));
   view.stats = {
     files: { ...stats.files, top: placed(stats.files.top) },
+    places: { ...spots, top: placed(spots.top) },
+    work: { ...work, longest: work.longest.filter((w) => shownAt.has(w.prompt)).map((w) => ({ ...w, prompt: shownAt.get(w.prompt) })) },
     again: { ...stats.again, longest: placed(stats.again.longest) },
     reach: { ...stats.reach, widest: stats.reach.widest.filter((w) => shownAt.has(w.prompt)).map((w) => ({ ...w, prompt: shownAt.get(w.prompt) })) }
   };

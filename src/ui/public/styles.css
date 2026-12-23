@@ -3460,6 +3460,7 @@ button.viz-ranked-row {
 .net-figures { margin-bottom: 26px; }
 .net-figure-row { display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--line); }
 .net-figure { display: flex; flex: 1 1 190px; flex-direction: column; gap: 3px; padding: 12px 14px; border: 0; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.net-figure-row.is-many .net-figure { flex-basis: max(190px, 30%); }
 .net-figure:hover { background: linear-gradient(var(--hover), var(--hover)), var(--surface); }
 .net-figure[aria-expanded="true"] { box-shadow: inset 0 -2px 0 var(--ink); }
 .net-figure:focus-visible { outline: 2px solid var(--series-1); outline-offset: -3px; border-radius: 9px; }
@@ -3553,6 +3554,25 @@ button.viz-ranked-row {
 /* One change as it was made: the lines before it and after it */
 .net-change { align-self: stretch; width: 100%; margin: 4px 0 6px; }
 .net-changes .net-change { margin: 0; }
+/* The chain of a prompt: who had these lines before it, and who changed them since */
+.net-chain { margin: 12px 0 10px; }
+.net-chain-file { margin: 0 0 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.net-chain .net-parts { max-width: 640px; padding-left: 4px; }
+.net-chain .net-part-body,
+.net-place-step { display: flex; flex: 1 1 auto; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.net-chain .net-change,
+.net-place-step .net-change { flex: none; align-self: center; width: auto; margin: 0; }
+.net-chain .net-part:not(.is-here) > .net-dot { border-color: var(--ink-3); background: var(--surface); }
+.net-chain .net-part-title { font-weight: 600; }
+.net-chain .net-row,
+.net-place-step .net-row { flex: 1 1 0; width: auto; min-width: 0; }
+.net-chain .net-row .net-meta,
+.net-place-step .net-row .net-meta { white-space: normal; }
+.net-chain > .insight-quiet { margin: 6px 0 0 28px; }
+.net-chain-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.net-chain-quiet > .insight-quiet { width: 100%; margin: 0; }
+.net-chain-quiet .net-change { width: auto; max-width: 100%; }
+.net-place-step { max-width: 640px; margin-bottom: 6px; }
 .net-change-btn[aria-pressed="true"],
 .net-preview .chip-btn[aria-pressed="true"] { background: var(--line); color: var(--ink); }
 .net-code-part { margin-bottom: 12px; }
