@@ -1419,6 +1419,7 @@ async function executeScan({ bundlePath, workspacePath }) {
     uiState.scanCancelled = false;
     uiState.scanningName = null;
     uiState.tabAfterScan = null;
+    uiState.filesAfterScan = false;
     scanViz.stop();
     syncShellMenu();
   }
@@ -1511,7 +1512,9 @@ function transitionToExplorerView() {
   renderScanNoticesBanner(state);
   renderExtensionHomesOffer(state);
   renderPeerAppsOffer(state);
-  followChanges().scanned();
+  // Asked for in the summary outside the window: what is new opens with the scan
+  const showNew = uiState.filesAfterScan;
+  followChanges().scanned().then(() => showNew && followChanges().showFiles());
   uiState.sessionLabels = null;
   runScanSearch();
   // VS Code's own kinds of files say little about its AI: its map opens by extension
@@ -3387,6 +3390,7 @@ function growthCardHtml(growth) {
          <div class="insight-figure">${signedBytes(growth.deltaBytes)}</div>
          <div class="insight-meta">since ${escapeHtml(formatDate(growth.previousScannedAt))}${growth.deltaFiles === null ? '' : ` · ${growth.deltaFiles >= 0 ? '+' : '−'}${Math.abs(growth.deltaFiles).toLocaleString('en-US')} files`}</div>
          ${sparklineSvg(growth.history)}
+         <button type="button" class="link-btn" data-changed-files>Show New and Changed Files</button>
        </div>
        <div>
          ${kinds ? `<div class="insight-subtitle">By kind</div>${kinds}` : ''}
@@ -5269,6 +5273,7 @@ function bindUnusedEvents() {
 }
 
 function bindInsightsActions(box) {
+  box.querySelector('[data-changed-files]')?.addEventListener('click', () => followChanges().showFiles());
   box.querySelector('#unused-clean-btn')?.addEventListener('click', openUnusedCleanup);
   box.querySelector('#suggestion-clean-btn')?.addEventListener('click', openSuggestedCleanup);
   box.querySelectorAll('[data-review-move]').forEach((btn) =>
@@ -6661,7 +6666,8 @@ async function handleShellAction({ action, name = '', bundleId = null } = {}) {
   await uiState.ready;
   // Asked before anything else, so nothing below waits and a second click finds the first one's scan
   let app = null;
-  if (action === 'scan-app') {
+  const ofApp = action === 'scan-app' || action === 'new-files';
+  if (ofApp) {
     try {
       app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId })).app;
     } catch (err) {
@@ -6683,9 +6689,10 @@ async function handleShellAction({ action, name = '', bundleId = null } = {}) {
     return;
   }
   if (action === 'scan') return openAppPickerModal();
-  if (action === 'scan-app') {
+  if (ofApp) {
     // What was asked last counts, not a Wrapped that waited for another app
     uiState.tabAfterScan = null;
+    uiState.filesAfterScan = action === 'new-files' && Boolean(app);
     if (app) {
       uiState.menuApp = app;
       return handleDroppedOrSelectedBundle(app.bundlePath);
@@ -6767,13 +6774,30 @@ async function bindFollowSetting() {
   }
 }
 
+const CHECK_EVERY = [[0, 'Only when I press Refresh'], [60, 'Every hour'], [180, 'Every 3 hours'], [360, 'Every 6 hours'], [1440, 'Once a day']];
+
 async function bindMenuBarSetting() {
   const box = document.getElementById('settings-menu-bar');
   if (!box) return;
+  const every = document.getElementById('settings-check-every');
+  const showEvery = () => {
+    every.value = String(uiState.bootstrap?.checkEveryMinutes || 0);
+    // The summary is where it is shown, and what keeps the app running
+    every.disabled = !box.checked || !isLive();
+  };
+  every.addEventListener('change', async () => {
+    try {
+      uiState.bootstrap.checkEveryMinutes = (await apiRequest('/api/settings/background-check', 'POST', { everyMinutes: Number(every.value) })).everyMinutes;
+    } catch (err) {
+      showToast(`Could not change that: ${err.message}`);
+    }
+    showEvery();
+  });
   const ask = async (value) => {
     try {
       box.checked = await syncMenuBar(value);
       box.disabled = false;
+      showEvery();
     } catch (err) {
       showToast(`Could not change the summary: ${err?.message || err}`);
     }
@@ -6845,7 +6869,12 @@ function openSettingsModal() {
         <input type="checkbox" id="settings-menu-bar" disabled />
         <span>Show a summary in the ${isWindows() ? 'notification area, next to the clock' : 'menu bar'}</span>
       </label>
-      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It scans and deletes nothing. While it is on, Artifact Atlas stays ${isWindows() ? 'there after you close its window. Windows may keep new icons behind the arrow; drag it out to keep it in sight.' : 'in the menu bar after you close its window.'}</p>
+      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It deletes nothing, and it scans only when you press Refresh there or choose a time below. While it is on, Artifact Atlas stays ${isWindows() ? 'there after you close its window. Windows may keep new icons behind the arrow; drag it out to keep it in sight.' : 'in the menu bar after you close its window.'}</p>
+      <label class="settings-row" for="settings-check-every">
+        <span>Look for new files while the window is closed</span>
+        <select id="settings-check-every" class="filter-select" disabled>${CHECK_EVERY.map(([minutes, label]) => `<option value="${minutes}">${label}</option>`).join('')}</select>
+      </label>
+      <p class="inspector-note" id="settings-check-note">Scans the apps in the summary again with the permissions you gave, shows there how many files are new, and removes nothing. ${isWindows() ? 'An app with a Linux (WSL) home is left to the window, because reading it starts Linux.' : 'Without Full Disk Access, an app whose folders macOS would ask about is left to the window.'} It works only while Artifact Atlas is in the ${isWindows() ? 'notification area' : 'menu bar'}; it does not start by itself when you sign in.</p>
     </div>` : ''}
     </div>
     <div class="settings-panel" id="settings-panel-permissions" role="tabpanel" aria-labelledby="settings-tab-permissions"${tab === 'permissions' ? '' : ' hidden'}></div>

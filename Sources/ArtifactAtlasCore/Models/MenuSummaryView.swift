@@ -9,8 +9,11 @@ public struct MenuSummaryView: View {
     private let summary: MenuSummary?
     private let now: Date
     private let update: String?
+    /// Nil while a window is open, which has buttons of its own
+    private let isRefreshing: Bool?
     private let icon: (MenuSummary.ScannedApp) -> NSImage?
     private let onOpen: (MenuSummaryTarget) -> Void
+    private let onRefresh: () -> Void
     private let onQuit: () -> Void
     /// The app whose row is open, one at a time
     @State private var opened: String?
@@ -23,16 +26,20 @@ public struct MenuSummaryView: View {
         summary: MenuSummary?,
         now: Date = Date(),
         update: String? = nil,
+        isRefreshing: Bool? = nil,
         opened: String? = nil,
         icon: @escaping (MenuSummary.ScannedApp) -> NSImage? = { _ in nil },
         onOpen: @escaping (MenuSummaryTarget) -> Void,
+        onRefresh: @escaping () -> Void = {},
         onQuit: @escaping () -> Void
     ) {
         self.summary = summary
         self.now = now
         self.update = update
+        self.isRefreshing = isRefreshing
         self.icon = icon
         self.onOpen = onOpen
+        self.onRefresh = onRefresh
         self.onQuit = onQuit
         _opened = State(initialValue: opened)
     }
@@ -63,6 +70,14 @@ public struct MenuSummaryView: View {
                     .padding(6)
             }
             rule
+            if isRefreshing == false, let need = summary.flatMap(MenuSummaryText.needWindow) {
+                Text(need)
+                    .font(.system(size: 11))
+                    .foregroundColor(colors.ink2)
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+            }
             footer
         }
         .frame(width: MenuSummaryView.width)
@@ -232,9 +247,16 @@ public struct MenuSummaryView: View {
                     }
                 }
             }
-            PanelButton(title: "Scan Again", isPrimary: false, isSmall: true, colors: colors, action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) })
-                .accessibilityLabel("Scan \(app.name) again")
-                .padding(.top, 8)
+            // The files themselves are shown in the window, never here
+            if MenuSummaryText.newFiles(app) != nil {
+                PanelButton(title: "Show New Files", isPrimary: false, isSmall: true, colors: colors, action: { onOpen(.newFiles(name: app.name, bundleId: app.bundleId)) })
+                    .accessibilityLabel("Show the new files of \(app.name)")
+                    .padding(.top, 8)
+            } else {
+                PanelButton(title: "Scan Again", isPrimary: false, isSmall: true, colors: colors, action: { onOpen(.app(name: app.name, bundleId: app.bundleId)) })
+                    .accessibilityLabel("Scan \(app.name) again")
+                    .padding(.top, 8)
+            }
         }
         .font(.system(size: 11))
         .monospacedDigit()
@@ -296,6 +318,11 @@ public struct MenuSummaryView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             PanelButton(title: "Open Artifact Atlas", isPrimary: true, colors: colors, action: { onOpen(.window) })
+            if let isRefreshing, summary?.apps.isEmpty == false {
+                PanelButton(title: isRefreshing ? "Refreshing\u{2026}" : "Refresh", isPrimary: false, colors: colors, action: onRefresh)
+                    .disabled(isRefreshing)
+                    .accessibilityHint("Scans the apps in this list again without opening the window")
+            }
             PanelButton(title: "Quit", isPrimary: false, colors: colors, action: onQuit)
                 .accessibilityLabel("Quit Artifact Atlas")
         }

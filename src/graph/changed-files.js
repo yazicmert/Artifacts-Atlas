@@ -16,9 +16,10 @@ function first(list, compare, limit) {
 export function changedSince(state, { limit = 100 } = {}) {
   const since = state?.growth?.previousScannedAt || null;
   const from = since ? Date.parse(since) : NaN;
-  if (!Number.isFinite(from)) return { since: null, total: 0, newFiles: 0, bytes: 0, results: [] };
+  if (!Number.isFinite(from)) return { since: null, total: 0, newFiles: 0, newBytes: 0, bytes: 0, results: [] };
   const found = [];
   let newFiles = 0;
+  let newBytes = 0;
   let bytes = 0;
   for (const a of state.artifacts || []) {
     if (a.quarantined) continue;
@@ -27,7 +28,10 @@ export function changedSince(state, { limit = 100 } = {}) {
     const at = Math.max(born, changed);
     if (at <= from) continue;
     const isNew = born > from;
-    if (isNew) newFiles += 1;
+    if (isNew) {
+      newFiles += 1;
+      newBytes += a.sizeBytes || 0;
+    }
     bytes += a.sizeBytes || 0;
     found.push({ artifact: a, at, sizeBytes: a.sizeBytes || 0, isNew });
   }
@@ -35,6 +39,7 @@ export function changedSince(state, { limit = 100 } = {}) {
     since,
     total: found.length,
     newFiles,
+    newBytes,
     bytes,
     results: first(found, newestFirst, limit).map(({ artifact, at, isNew }) => ({ ...fileNode(artifact), changedAt: new Date(at).toISOString(), isNew }))
   };

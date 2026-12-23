@@ -34,6 +34,7 @@ import { normalizeScanScope } from './platform/permissions.js';
 import { readSessionFirstPrompt, promptExcerpt } from './provenance/session-prompt.js';
 import { computePromptCosts } from './graph/prompt-costs.js';
 import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
+import { changedSince } from './graph/changed-files.js';
 import { folderTrends } from './graph/folder-history.js';
 import { belongings } from './graph/belongs-to.js';
 import { fileFacts } from './graph/file-facts.js';
@@ -202,7 +203,9 @@ export class ArtifactAtlasService {
     onPermissionNeeded = null,
     // The scan now shown, made again by itself (monitoring/folder-follow.js): it asks nothing and
     // leaves what is shown untouched until it is done
-    refresh = false
+    refresh = false,
+    // A refresh with no window open (monitoring/background-check.js): only its numbers are kept
+    background = false
   }) {
     const scope = normalizeScanScope(scanScope);
     if (this.currentScanAbortController) {
@@ -474,7 +477,6 @@ export class ArtifactAtlasService {
       this.lastProgress = { ...(this.lastProgress || {}), phase, currentPath: null };
       await new Promise((resolve) => setImmediate(resolve));
       // Up to the end, so a refresh never replaces what the user has begun to work on
-      if (signal.aborted) throw new Error('SCAN_CANCELLED');
       // Cancelled: stop here and keep what was shown before; a half scan is never analysed
       if (signal.aborted) throw new Error('SCAN_CANCELLED');
     };
@@ -551,7 +553,7 @@ export class ArtifactAtlasService {
     await enterPhase('saving');
 
     // Persist snapshot in SQLite (the per-file index follows in the background, below)
-    this.sqliteStore.saveSnapshot({
+    if (!background) this.sqliteStore.saveSnapshot({
       application,
       workspaces,
       sessions: parsedRecords.sessions,
@@ -565,7 +567,7 @@ export class ArtifactAtlasService {
     });
 
     this.scanDefinitions = definitions;
-    const refreshed = refresh ? { growth: this.activeState.growth, scan: this.activeState.scan } : null;
+    const refreshed = refresh && !background ? { growth: this.activeState.growth, scan: this.activeState.scan } : null;
     this.activeState = {
       application,
       workspaces,
@@ -599,6 +601,11 @@ export class ArtifactAtlasService {
     const earlier = refreshed ? all.filter((s) => since && s.scannedAt <= since) : all.some((s) => !s.refresh) ? all.filter((s) => !s.refresh) : all;
     const previous = earlier.find((s) => s.scope === summary.scope) || earlier[0] || null;
     this.activeState.growth = { ...compareScans(previous, summary), history: [] };
+    if (background) {
+      // What the panel says is new, since the last scan the user started
+      const { since: from, total, newFiles, newBytes } = changedSince(this.activeState, { limit: 0 });
+      if (from) summary.changed = { since: from, files: total, newFiles, newBytes };
+    }
     // Names for the sessions that grew: their stored title, or their ID (never prompt text)
     const sessionById = new Map((this.activeState.sessions || []).map((s) => [s.id, s]));
     for (const s of this.activeState.growth.sessions || []) {
@@ -608,8 +615,11 @@ export class ArtifactAtlasService {
     if (scan.status !== 'CANCELLED') {
       this.sqliteStore.saveScanSummary(summary);
       // Of a day's refreshes the last one is kept
-      const before = refreshed?.scan && all.find((s) => s.scanId === refreshed.scan.id);
-      if (before?.refresh && before.scannedAt.slice(0, 10) === summary.scannedAt.slice(0, 10)) this.sqliteStore.deleteScanSummary(before.scanId);
+      // (with what was moved to the Quarantine since, which the summary of that scan holds)
+      const replaced = background ? all : all.filter((s) => s.scanId === refreshed?.scan?.id);
+      for (const s of replaced) {
+        if (s.refresh && !s.movedBytes && s.scannedAt.slice(0, 10) === summary.scannedAt.slice(0, 10)) this.sqliteStore.deleteScanSummary(s.scanId);
+      }
     }
     this.activeState.growth.history = this.sqliteStore
       .listScanSummaries(summary.applicationId, 12)
@@ -1126,12 +1136,12 @@ export class ArtifactAtlasService {
   }
 
   /** The numbers of the summary in the menu bar and beside the clock (graph/menu-summary.js). */
-  menuSummary({ now = Date.now(), picture = null, update = null } = {}) {
+  menuSummary({ now = Date.now(), picture = null, update = null, check = null } = {}) {
     const apps = this.sqliteStore
       .listScannedApplications()
       .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id, 100) }));
     const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
-    return buildMenuSummary(apps, quarantine, { now, picture, update });
+    return buildMenuSummary(apps, quarantine, { now, picture, update, check });
   }
 
   /** What a file is, why it has its label and whether it is suggested, for the details pane; null for anything but a file. */

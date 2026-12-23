@@ -11,7 +11,7 @@
  */
 export const SHELL_STATE_PREFIX = 'ATLAS_SHELL:';
 export const SHELL_ACTION_PREFIX = 'ATLAS_SHELL_ACTION:';
-export const SHELL_ACTIONS = Object.freeze(['scan', 'scan-app', 'wrapped', 'quarantine', 'settings', 'update']);
+export const SHELL_ACTIONS = Object.freeze(['scan', 'scan-app', 'new-files', 'wrapped', 'quarantine', 'settings', 'update']);
 export const MAX_RECENT_APPS = 3;
 // An action waits this long for a window that is still opening
 const WAIT_MS = 60_000;
@@ -30,8 +30,9 @@ export function parseShellAction(line) {
     return null;
   }
   if (!raw || !SHELL_ACTIONS.includes(raw.action)) return null;
-  const name = raw.action === 'scan-app' ? nameOf(raw.name) : '';
-  return raw.action === 'scan-app' && !name ? null : { action: raw.action, name };
+  const ofApp = raw.action === 'scan-app' || raw.action === 'new-files';
+  const name = ofApp ? nameOf(raw.name) : '';
+  return ofApp && !name ? null : { action: raw.action, name };
 }
 
 /** The state as the menus get it: known fields only, whatever the window sent. */

@@ -1769,6 +1769,17 @@ div.search-row.follow-row:hover {
   font-size: 13px;
   cursor: pointer;
 }
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+.settings-row + .inspector-note {
+  margin-top: 8px;
+}
 /* Only where the button stands under the checkbox: beside it the margin would push it off the middle */
 .inspector-section > .settings-check + .secondary-btn {
   margin-top: 10px;

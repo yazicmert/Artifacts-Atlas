@@ -323,6 +323,8 @@ export class SQLiteStore {
       fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
+    // The background check writes its numbers beside an open window (monitoring/background-check.js)
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA journal_mode = WAL;');
     // With WAL, NORMAL keeps the database consistent after a crash; only the last commit can be
     // lost, and every scan is written again by the next one. The Quarantine's safety rests on
@@ -636,7 +638,8 @@ export class SQLiteStore {
   listScannedApplications(limit = 20) {
     return this.db
       .prepare(
-        `SELECT h.application_id AS id, a.name AS name, a.bundle_id AS bundleId, a.bundle_path AS bundlePath, MAX(h.scanned_at) AS lastAt
+        `SELECT h.application_id AS id, a.name AS name, a.bundle_id AS bundleId, a.bundle_path AS bundlePath,
+                a.known_data_directories_json AS dataDirectories, MAX(h.scanned_at) AS lastAt
            FROM scan_history h JOIN applications a ON a.id = h.application_id
           GROUP BY h.application_id ORDER BY lastAt DESC LIMIT ?`
       )

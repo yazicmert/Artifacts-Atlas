@@ -111,6 +111,39 @@ public enum AppTranslocation {
     }
 }
 
+/// Scans the apps in the summary once more while no window is open and writes their new numbers
+/// (`check` in src/cli.js, src/monitoring/background-check.js). It opens no port, asks nothing and
+/// ends by itself.
+public final class NumbersCheck {
+    private let process = Process()
+    private let input = Pipe()
+
+    /// `onEnd` is called on another thread, also when it was stopped.
+    public init(dataDirectoryURL: URL, onEnd: @escaping @Sendable () -> Void) throws {
+        let resolver = try BundledRuntimeResolver()
+        process.executableURL = resolver.nodeExecutableURL
+        process.currentDirectoryURL = resolver.cliScriptURL.deletingLastPathComponent().deletingLastPathComponent()
+        process.arguments = [
+            "--max-old-space-size=8192",
+            resolver.cliScriptURL.path,
+            "check",
+            "--data-dir", dataDirectoryURL.path,
+            "--parent-pid", "\(ProcessInfo.processInfo.processIdentifier)",
+            "--watch-stdin"
+        ]
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { _ in onEnd() }
+        try DatalessFiles.withoutDownloads { try process.run() }
+    }
+
+    /// It ends within a moment and keeps nothing of the scan it was in.
+    public func stop() {
+        try? input.fileHandleForWriting.close()
+    }
+}
+
 /// Launches, monitors, authenticates, and cleanly terminates the local loopback backend process.
 public final class BackendProcessManager {
     private var process: Process?
