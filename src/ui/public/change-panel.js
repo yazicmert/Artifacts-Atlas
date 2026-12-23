@@ -22,7 +22,8 @@ const keyOf = ({ file, step }) => `${file}|${step.prompt}|${step.until === undef
 
 /**
  * @param {object} words what it shares with the view: `promptRow(prompt, options)`, `note(step)`,
- *   `head(file)`, `range(ranges)`, `clock(time)`, `name(file)`, `appName(net, step)`
+ *   `head(file)`, `range(ranges)`, `clock(time)`, `name(file)`, `appName(net, step)`,
+ *   `on(net, step)`: what stands under the change
  * @param {Function} onShown called with what is shown now ({ net, file, step } or null)
  * @param {Function} onWider called with whether the user wants the place wider
  */
@@ -59,7 +60,7 @@ export function createChangePanel({ root, loadChange, changeView, escapeHtml, wo
     const more = `<span class="net-code-tools"><button type="button" class="chip-btn" data-file="${file}">Its Story</button>${net.files[file].changedBy > 1 && step.prompt !== null ? '<button type="button" class="chip-btn" data-history>File History</button>' : ''}</span>`;
     root.innerHTML = `<div class="net-preview-head"><h3 class="inspector-title">Preview</h3><span class="net-code-tools"><button type="button" class="chip-btn" data-keep aria-pressed="${kept}" title="The pointer changes nothing here while it is kept">Keep Open</button><button type="button" class="chip-btn net-wider" data-wider aria-pressed="${wide}">Wider</button></span></div>
       <div class="net-preview-file">${words.head(file)}${more}</div>${step.prompt === null ? '' : words.promptRow(step.prompt, { note: words.note(step) })}${whereHtml(now)}
-      <div class="net-preview-change">${step.why ? quiet(WHY[step.why](step.why === 'not-allowed' ? words.appName(net, step) : '')) : quiet('Reading the record…')}</div><p class="sr-only" role="status"></p>`;
+      <div class="net-preview-change">${step.why ? quiet(WHY[step.why](step.why === 'not-allowed' ? words.appName(net, step) : '')) : quiet('Reading the record…')}</div>${words.on?.(net, step) || ''}<p class="sr-only" role="status"></p>`;
   }
 
   /** Shows a change: { net, file, step }, a step as historySteps gives it. */
