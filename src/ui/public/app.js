@@ -1,6 +1,7 @@
 import { placeMarks, shortLabel } from '/map-layout.js';
 import { createPromptNetworkView } from '/prompt-network.js';
 import { helpPanelHtml, wireHelpPanel } from '/help.js';
+import { mountShareCard, shareCardHtml } from '/share-card.js';
 import { finishWall, startWall } from '/update-wall.js';
 
 const uiState = {
@@ -3886,7 +3887,8 @@ function wrappedSummaryHtml(w) {
      ${overall ? `<p class="wrapped-lede">${escapeHtml(overall.text)}</p>` : ''}
      ${wrappedTimelineHtml(w)}
      ${glossary ? `<details class="wrapped-details"><summary>What the words mean</summary><dl class="wrapped-glossary">${glossary}</dl></details>` : ''}
-     <details class="wrapped-details"><summary>All the numbers</summary>${wrappedAllNumbersHtml(w)}</details>`,
+     <details class="wrapped-details"><summary>All the numbers</summary>${wrappedAllNumbersHtml(w)}</details>
+     ${w.card && !w.card.reason ? '<button type="button" class="link-btn" data-wrapped-jump="wrapped-share">Make a picture to share ↓</button>' : ''}`,
     { wide: true }
   );
 }
@@ -4502,6 +4504,12 @@ function fillWrappedFilters(w) {
     .join('');
 }
 
+/** Saves the picture Wrapped drew and says where it is. */
+async function saveSharePicture(png) {
+  const res = await apiRequest('/api/share-card', 'POST', { png });
+  return `Saved${res.shown ? ` and shown in ${fileManagerName()}` : ''}: ${shortPath(res.path)}`;
+}
+
 async function renderWrappedView() {
   const body = document.getElementById('wrapped-body');
   if (!body || !uiState.activeState?.scan) return;
@@ -4535,9 +4543,11 @@ async function renderWrappedView() {
   if (ticket !== uiState.wrappedTicket) return;
   fillWrappedFilters(w);
   ensureVizTooltip();
+  const share = shareCardHtml(w.card, { escapeHtml });
   if (!w.numbers.sessionCount && w.activity) {
     bindWrappedActions(body);
-    body.innerHTML = wrappedActivityHtml(w) + wrappedExtensionsHtml(w);
+    body.innerHTML = wrappedActivityHtml(w) + wrappedExtensionsHtml(w) + share;
+    mountShareCard(body, w.card, { save: saveSharePicture });
     return;
   }
   if (!w.numbers.sessionCount) {
@@ -4546,7 +4556,8 @@ async function renderWrappedView() {
       `Nothing in ${wrappedPeriodLabel(w)}`,
       `${wrappedFilterBarHtml(w)}<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor, Gemini CLI and the other apps whose records it recognises).</p>${wrappedTimelineHtml(w)}`,
       { wide: true }
-    ) + wrappedExtensionsHtml(w);
+    ) + wrappedExtensionsHtml(w) + share;
+    mountShareCard(body, w.card, { save: saveSharePicture });
     return;
   }
   const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w), wrappedDocsHtml(w)].filter(Boolean);
@@ -4562,10 +4573,12 @@ async function renderWrappedView() {
     wrappedWordsHtml(w),
     wrappedProjectsHtml(w),
     wrappedSessionsHtml(w),
-    w.activity ? wrappedActivityHtml(w, { withTop: false }) : ''
+    w.activity ? wrappedActivityHtml(w, { withTop: false }) : '',
+    share
   ]
     .filter(Boolean)
     .join('');
+  mountShareCard(body, w.card, { save: saveSharePicture });
   animateWrappedFigures(body);
 }
 

@@ -25,12 +25,15 @@ const scopeKey = (scope = {}) => `${scope.projectFolders ? 'P' : '-'}${scope.dep
 
 const TEMP_KINDS = new Set(['REGENERABLE_CACHE', 'TEMP_FILE', 'LOG']);
 
+/** The part of a scan's size a file is in. */
+export const sizePartOf = (a) => (a.workspaceId ? 'projects' : a.artifactType === 'SESSION_HISTORY' ? 'sessions' : TEMP_KINDS.has(a.artifactType) ? 'temp' : a.artifactType === 'MODEL_DATA' ? 'models' : 'other');
+
 /**
  * What the size of a scan consists of, for the summary in the menu bar: every byte of the total
  * is in one part, each physical file counted once. Null past the file limit, where the files that
  * were only measured have no kind.
  */
-function sizeParts(state) {
+export function sizeParts(state) {
   const scan = state.scan || {};
   if (scan.truncated) return null;
   const parts = { sessions: 0, projects: 0, temp: 0, models: 0, other: 0 };
@@ -40,8 +43,7 @@ function sizeParts(state) {
     const inode = a.physicalInodeKey || a.canonicalPath;
     if (a.quarantined || seen.has(inode)) continue;
     seen.add(inode);
-    const part = a.workspaceId ? 'projects' : a.artifactType === 'SESSION_HISTORY' ? 'sessions' : TEMP_KINDS.has(a.artifactType) ? 'temp' : a.artifactType === 'MODEL_DATA' ? 'models' : 'other';
-    parts[part] += a.sizeBytes || 0;
+    parts[sizePartOf(a)] += a.sizeBytes || 0;
     listed += a.sizeBytes || 0;
   }
   // Without a file limit only dependency and Git folders in project folders are measured

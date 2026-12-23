@@ -60,7 +60,7 @@ function answersHtml({ windows, device, waits }) {
     ),
     answer(
       'What each tab shows',
-      '<strong>Map</strong> and <strong>Sizes</strong>: what the app left, where it came from and how much space it takes. <strong>Insights</strong>: what changed since the last scan and what can be cleaned up. <strong>Wrapped</strong>: how the work in your sessions went.',
+      '<strong>Map</strong> and <strong>Sizes</strong>: what the app left, where it came from and how much space it takes. <strong>Insights</strong>: what changed since the last scan and what can be cleaned up. <strong>Wrapped</strong>: how the work in your sessions went, with a picture to share at the end: numbers only, and Atlas sends it nowhere.',
       '<strong>Network</strong>: your newest prompts by day, with the files each changed and whether its last test, build or check ended with an error. Between Apps tells which files passed from one app to another, and Links and Numbers which later prompt came back to a file. Open a prompt for its steps in order, such as edits, commands and tests, or a file for its story: which prompt changed it, what ended with an error, and where another app took over. Click a file, or rest the pointer on it, and the Preview at the side shows the lines a prompt changed in it, before and after, as they were then, as long as the app still has the session’s record. File History goes through a file’s recorded changes one at a time. The box above finds a file or a prompt by a word. Other apps are part of it once you add them there; their prompts show only if you say so. They come from the app’s own records, so what was not recorded is not there.'
     ),
     answer(
