@@ -11,10 +11,13 @@
     var add = function (label, value) { if (value) lines.push(label + ': ' + value); };
     add('Why I tried it', a.why.join(', '));
     add('AI tools I use', a.tools.join(', '));
+    add('How much it found', a.size);
     add('What helped most', a.best);
     add('Would I open it again next month', a.again);
     if (a.stopped) lines.push('', 'What stopped me or felt unsafe:', a.stopped);
     if (a.expected) lines.push('', 'What I expected but did not find:', a.expected);
+    // Said only by the box: without this line the answers are counted in nothing that is published
+    if (a.publish) lines.push('', 'You may count my choices in totals you publish, without my name.');
     return lines.join('\n') + '\n';
   }
 
@@ -40,7 +43,7 @@
   function written(id) { return document.getElementById(id).value.trim(); }
   function drawText() {
     // Words the visitor changed in the text are theirs: later choices leave them alone
-    if (!touched) text.value = answerText({ why: picked('why'), tools: picked('tools'), best: picked('best')[0], again: picked('again')[0], stopped: written('fb-stopped'), expected: written('fb-expected') });
+    if (!touched) text.value = answerText({ why: picked('why'), tools: picked('tools'), size: picked('size')[0], best: picked('best')[0], again: picked('again')[0], stopped: written('fb-stopped'), expected: written('fb-expected'), publish: document.getElementById('fb-publish').checked });
     said.textContent = '';
   }
   form.addEventListener('input', function (event) {
