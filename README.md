@@ -23,7 +23,7 @@
 <p align="center"><sub>Free and open source. macOS 14 or later on Apple silicon (not Intel Macs), Windows 10 or 11.</sub></p>
 
 <p align="center">
-  <img src=".github/assets/demo.webp" width="860" alt="A 22-second tour on sample data: a map of the 16 GB Claude Code left, the prompt that started one session and what it cost, a suggested cleanup that can be put back for 7 days, and the story of files Claude Code, Codex and Antigravity changed in one project." />
+  <img src=".github/assets/demo.webp" width="860" alt="A 26-second tour on sample data: six prompts leave 203 files and 16 GB behind, the files gather into a map, one file leads back to its prompt, a cleanup that can be undone for 7 days, and the story of files Claude Code, Codex and Antigravity changed in one project." />
 </p>
 
 AI coding tools leave far more on disk than the code you asked for: caches, logs, screenshots, old versions, worktrees and a record of every session. Nothing tells you which conversation made what, or what you can delete. Artifact Atlas does.
