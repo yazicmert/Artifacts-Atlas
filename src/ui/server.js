@@ -2275,8 +2275,12 @@ export function createAtlasServer(options = {}) {
       }
 
       // Serve static files from src/ui/public
-      let relPath = url.pathname === '/' ? '/index.html' : url.pathname;
-      if (relPath === '/index.html') {
+      const relPath = url.pathname === '/' ? '/index.html' : url.pathname;
+      const safePath = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
+      const filePath = path.join(PUBLIC_DIR, safePath);
+      // Found by the file it is, however the address spells it (a Mac's disk ignores case)
+      const isPage = path.resolve(filePath).toLowerCase() === path.join(PUBLIC_DIR, 'index.html').toLowerCase();
+      if (isPage) {
         // The address the app opens its window with, or the cookie when that window loads again
         const opened = [url.searchParams.get('token'), parseCookies(req.headers.cookie).atlas_token];
         if (!opened.some(isValidToken)) {
@@ -2289,8 +2293,6 @@ export function createAtlasServer(options = {}) {
           return;
         }
       }
-      const safePath = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
-      const filePath = path.join(PUBLIC_DIR, safePath);
 
       if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
         const ext = path.extname(filePath).toLowerCase();
@@ -2301,7 +2303,7 @@ export function createAtlasServer(options = {}) {
         };
 
         // Inject session token cookie and meta tag into index.html (opened with the token, above)
-        if (relPath === '/index.html') {
+        if (isPage) {
           headers['Referrer-Policy'] = 'no-referrer';
           headers['Set-Cookie'] = `atlas_token=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`;
           const rawHtml = fs.readFileSync(filePath, 'utf8');

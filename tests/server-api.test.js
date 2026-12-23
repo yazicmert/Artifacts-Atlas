@@ -217,7 +217,7 @@ test('The page gives the key only to a window that was opened with it', async ()
     for (const [address, headers] of without) {
       const res = await fetch(baseUrl + address, { headers });
       const text = await res.text();
-      assert.notEqual(res.status, 200, address);
+      assert.ok([401, 404].includes(res.status), `${address}: ${res.status}`);
       assert.equal(res.headers.get('set-cookie'), null, address);
       assert.ok(!text.includes(sessionToken) && !text.includes('atlas-api-token'), address);
     }
