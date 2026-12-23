@@ -3618,7 +3618,7 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
 .net-latest { max-width: 760px; }
 .net-latest-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; }
 .net-latest-head .net-summary { margin: 0; }
-.net-only-failed[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+.net-only-open[aria-pressed="true"] { background: var(--line); color: var(--ink); }
 .net-latest section { margin-top: 22px; }
 .net-latest ul { list-style: none; display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; }
 .net-latest-files { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0 0 9px; }
@@ -3627,6 +3627,18 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
 .net-latest-files .net-meta { margin: 0 4px; white-space: normal; }
 .net-latest-notes { margin: 5px 0 0 9px; font-size: 12px; font-weight: 600; }
 .net-latest .net-story-note { margin-top: 22px; }
+
+/* A chat's command, to copy into a terminal, and what the app's undo would leave */
+.net-latest .net-resume { margin: 4px 0 0; }
+.net-continue .net-resume,
+.net-preview-resume { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; }
+.net-preview-resume .chip-btn { margin-left: -10px; }
+.net-resume-said { min-width: 0; }
+.net-latest .net-resume-said:not(:empty) { margin: 4px 0 0 9px; }
+.net-resume-code { display: block; width: fit-content; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-raised); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.net-resume-said .net-meta { display: block; margin-top: 5px; white-space: normal; }
+.net-undo { margin: 10px 0 0; max-width: 68ch; }
+.net-preview .net-undo { margin: 0; white-space: normal; }
 
 /* Preview: beside Network, in place of the details, the lines of the one change that is shown */
 .net-preview { display: none; }
