@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>For teams: what AI coding apps leave on your computers — Artifact Atlas</title>
+<meta name="description" content="See an example report on what AI coding apps leave on a team’s computers, choose what it should hold, and tell us whether you would use it." />
+<link rel="canonical" href="https://artifactatlas.muzaffermertyazici.engineer/teams/" />
+<meta name="robots" content="max-image-preview:large" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Artifact Atlas" />
+<meta property="og:title" content="For teams: what AI coding apps leave on your computers" />
+<meta property="og:description" content="An idea we are testing: one report on the AI coding apps of a team, with numbers and never a prompt or code. Tell us if you would use it." />
+<meta property="og:url" content="https://artifactatlas.muzaffermertyazici.engineer/teams/" />
+<meta property="og:image" content="https://artifactatlas.muzaffermertyazici.engineer/teams/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Artifact Atlas for teams: an example report with computers, apps, space and the age of the oldest records." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="For teams: what AI coding apps leave on your computers" />
+<meta name="twitter:description" content="An idea we are testing: one report on the AI coding apps of a team, with numbers and never a prompt or code. Tell us if you would use it." />
+<meta name="twitter:image" content="https://artifactatlas.muzaffermertyazici.engineer/teams/og.png" />
+<link rel="icon" href="../favicon.ico" sizes="48x48" />
+<link rel="icon" href="../favicon-192.png" sizes="192x192" type="image/png" />
+<link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="../favicon-96.png" sizes="96x96" type="image/png" />
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+<link rel="stylesheet" href="../style.css?v=33" />
+<link rel="stylesheet" href="../wrapped/wrapped.css?v=4" />
+<link rel="stylesheet" href="teams.css?v=1" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Artifact Atlas",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "For teams",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/teams/"
+    }
+  ]
+}
+</script>
+</head>
+<body class="wrapped-page teams-page">
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="wordmark" href="../" aria-label="Artifact Atlas home">
+      <svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor">
+        <path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" />
+        <circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" />
+      </svg>
+      <span class="wordmark-name">Artifact Atlas</span>
+    </a>
+    <nav class="topnav" aria-label="Site">
+      <a class="optional" href="../#insights">Insights</a>
+      <a class="optional" href="../wrapped/">Wrapped</a>
+      <a class="optional" href="../network/">Network</a>
+      <a href="./" aria-current="page">For teams</a>
+      <a class="optional" href="../#supported">Supported apps</a>
+      <a class="optional" href="../#install">Download</a>
+      <a href="../permissions/">Permissions</a>
+      <a class="optional" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+    </nav>
+  </div>
+</div>
+
+<main>
+  <header class="hero">
+    <p class="eyebrow">For teams · an idea, not a product yet</p>
+    <h1>What do AI apps leave on your team’s computers?</h1>
+    <p class="lead">Coding apps keep session records, caches and copies of project files on every computer they run on. Artifact Atlas already shows one person what is on theirs. We are thinking about one report for a whole team, and want to hear from you before we build it.</p>
+    <div class="actions">
+      <a class="btn primary" href="#try">Try the example report</a>
+      <a class="btn" href="#tell">Tell us what you think</a>
+    </div>
+  </header>
+
+  <section class="part part-first" id="try">
+    <div class="part-head">
+      <h2>Build the report you would want</h2>
+      <p>Turn parts on and off and the example changes with you. The team, its projects and all numbers are invented.</p>
+    </div>
+    <div class="tm-try">
+      <div>
+        <fieldset class="tm-parts" id="tm-parts">
+          <legend>In the report</legend>
+          <label class="tm-choice"><input type="checkbox" id="tm-space" checked />Space it takes</label>
+          <label class="tm-choice"><input type="checkbox" id="tm-oldest" checked />Age of the oldest record</label>
+          <label class="tm-choice"><input type="checkbox" id="tm-limit" checked />Records older than a limit</label>
+          <p class="tm-limit"><label for="tm-limit-days">Limit</label><select id="tm-limit-days"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option></select></p>
+          <label class="tm-choice"><input type="checkbox" id="tm-projects" />Project names</label>
+          <label class="tm-choice"><input type="checkbox" id="tm-computers" />Which computer</label>
+        </fieldset>
+        <p class="tm-never"><strong>Never in it</strong>Prompts, replies or code, and no ranking of people.</p>
+      </div>
+      <div class="tm-card">
+        <p class="tm-card-head"><strong>AI apps on our computers</strong><span>Example</span></p>
+        <div id="tm-report"><dl class="tm-figures"><div><dt>computers</dt><dd>8</dd></div><div><dt>AI apps in use</dt><dd>4</dd></div><div><dt>kept on them</dt><dd>65.5 GB</dd></div><div><dt>computers with records older than 90 days</dt><dd>6</dd></div></dl><div class="tm-table" tabindex="0" role="group" aria-label="The example report as a table"><table><thead><tr><th scope="col">App</th><th scope="col" class="num">Computers</th><th scope="col" class="num">Space</th><th scope="col" class="num">Oldest record</th><th scope="col" class="num">Over 90 days</th></tr></thead><tbody><tr><th scope="row"><i class="app-logo" style="-webkit-mask-image:url(../logos/claudecode.svg);mask-image:url(../logos/claudecode.svg)" aria-hidden="true"></i>Claude Code</th><td class="num">4</td><td class="num">20.2 GB</td><td class="num">30 days</td><td class="num">0 of 4</td></tr><tr><th scope="row"><i class="app-logo" style="-webkit-mask-image:url(../logos/codex.svg);mask-image:url(../logos/codex.svg)" aria-hidden="true"></i>Codex</th><td class="num">3</td><td class="num">27.2 GB</td><td class="num">203 days</td><td class="num">2 of 3</td></tr><tr><th scope="row"><i class="app-logo" style="-webkit-mask-image:url(../logos/cursor.svg);mask-image:url(../logos/cursor.svg)" aria-hidden="true"></i>Cursor</th><td class="num">4</td><td class="num">17.1 GB</td><td class="num">341 days</td><td class="num">3 of 4</td></tr><tr><th scope="row"><i class="app-logo" style="-webkit-mask-image:url(../logos/githubcopilot.svg);mask-image:url(../logos/githubcopilot.svg)" aria-hidden="true"></i>GitHub Copilot</th><td class="num">2</td><td class="num">1.0 GB</td><td class="num">95 days</td><td class="num">1 of 2</td></tr></tbody></table></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="how">
+    <div class="part-head">
+      <h2>How it could work</h2>
+      <p>Nothing would leave a computer by itself, just as in the app today.</p>
+    </div>
+    <ol class="tm-steps">
+      <li><strong>Each person scans</strong><span>They run Artifact Atlas on their own computer, after allowing it.</span></li>
+      <li><strong>They read their summary</strong><span>Every line that would go into the file is shown first. If they do not agree, no file is made.</span></li>
+      <li><strong>They hand it over</strong><span>The file is saved on their disk, and they give it to whoever puts the report together.</span></li>
+      <li><strong>One report</strong><span>The files are opened together in Artifact Atlas. No server, no account.</span></li>
+    </ol>
+    <p class="tm-note">Even numbers can say something about a person when it is known whose computer they came from. Tell your team what you collect and why, and check the rules that apply to you.</p>
+  </section>
+
+  <section class="part" id="tell">
+    <div class="part-head">
+      <h2>Would you use it?</h2>
+      <p>Answer what you like. Your answers become an email that you read, change and send yourself; this page collects nothing.</p>
+    </div>
+    <p class="tm-nojs">The questions need JavaScript.</p>
+    <form class="tm-form" id="tm-form">
+      <div class="tm-qs">
+        <fieldset class="tm-q">
+          <legend>How many people code with AI tools?</legend>
+          <div class="tm-options"><label class="tm-pill"><input type="radio" name="size" value="1–9" /><span>1–9</span></label><label class="tm-pill"><input type="radio" name="size" value="10–49" /><span>10–49</span></label><label class="tm-pill"><input type="radio" name="size" value="50–199" /><span>50–199</span></label><label class="tm-pill"><input type="radio" name="size" value="200 or more" /><span>200 or more</span></label></div>
+        </fieldset>
+        <fieldset class="tm-q">
+          <legend>Which tools do they use?</legend>
+          <div class="tm-options"><label class="tm-pill"><input type="checkbox" name="tools" value="Claude Code" /><span>Claude Code</span></label><label class="tm-pill"><input type="checkbox" name="tools" value="Codex" /><span>Codex</span></label><label class="tm-pill"><input type="checkbox" name="tools" value="Cursor" /><span>Cursor</span></label><label class="tm-pill"><input type="checkbox" name="tools" value="GitHub Copilot" /><span>GitHub Copilot</span></label><label class="tm-pill"><input type="checkbox" name="tools" value="Antigravity" /><span>Antigravity</span></label><label class="tm-pill"><input type="checkbox" name="tools" value="Others" /><span>Others</span></label><label class="tm-pill"><input type="checkbox" name="tools" value="Not sure" /><span>Not sure</span></label></div>
+        </fieldset>
+        <fieldset class="tm-q">
+          <legend>How do you keep track of them today?</legend>
+          <div class="tm-options"><label class="tm-pill"><input type="radio" name="today" value="We do not" /><span>We do not</span></label><label class="tm-pill"><input type="radio" name="today" value="A list by hand" /><span>A list by hand</span></label><label class="tm-pill"><input type="radio" name="today" value="A tool we have" /><span>A tool we have</span></label><label class="tm-pill"><input type="radio" name="today" value="Not sure" /><span>Not sure</span></label></div>
+        </fieldset>
+        <fieldset class="tm-q">
+          <legend>Would you pay for a report like this?</legend>
+          <div class="tm-options"><label class="tm-pill"><input type="radio" name="pay" value="Yes" /><span>Yes</span></label><label class="tm-pill"><input type="radio" name="pay" value="After trying it" /><span>After trying it</span></label><label class="tm-pill"><input type="radio" name="pay" value="No" /><span>No</span></label><label class="tm-pill"><input type="radio" name="pay" value="Not my decision" /><span>Not my decision</span></label></div>
+        </fieldset>
+        <div class="tm-q">
+          <label class="tm-label" for="tm-missing">What is missing, or would stop you?</label>
+          <textarea id="tm-missing" rows="4" maxlength="600"></textarea>
+        </div>
+      </div>
+      <div class="tm-mail">
+        <label class="tm-label" for="tm-text">Your email</label>
+        <textarea id="tm-text" rows="13" spellcheck="true"></textarea>
+        <p class="note">Your address reaches us with it. We use it only to answer you. <a href="../legal/privacy/#website">Privacy</a></p>
+        <div class="actions">
+          <button type="button" class="btn primary" id="tm-send">Open in My Mail App</button>
+          <button type="button" class="btn" id="tm-copy">Copy Text</button>
+          <button type="button" class="btn quiet" id="tm-again">Write It Again</button>
+        </div>
+        <p id="tm-said" role="status"></p>
+      </div>
+    </form>
+  </section>
+
+  <section class="closing">
+    <h2>One computer is free.</h2>
+    <p>The app for your own computer is free and open source, for macOS and Windows, and stays that way.</p>
+    <div class="actions">
+      <a class="btn primary" href="../#install">Get Artifact Atlas</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="footer-inner footer-rich">
+    <div class="footer-brand">
+      <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
+      <p>Know which AI session made a file before you delete it.</p>
+    </div>
+    <nav aria-label="Product"><h3>Product</h3><a href="../#install">Download</a><a href="../#insights">Insights</a><a href="../wrapped/">Wrapped</a><a href="../network/">Network</a><a href="../#editor-ai">AI in VS Code</a><a href="../#supported">Supported apps</a><a href="../permissions/">Permissions</a><a href="./" aria-current="page">For teams</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a></nav>
+    <nav aria-label="Legal"><h3>Legal</h3><a href="../legal/privacy/">Privacy</a><a href="../legal/terms/">Terms</a><a href="../legal/notices/">Notices</a></nav>
+  </div>
+  <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans. Logos are trademarks of their owners.</span></div>
+</footer>
+<script src="teams.js?v=2" defer></script>
+<script src="../motion.js?v=25" defer></script>
+<script src="../header.js?v=26" defer></script>
+</body>
+</html>
