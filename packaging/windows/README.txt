@@ -50,4 +50,4 @@ Data
   delete them.
 
 More
-  https://yazicmert.github.io/Artifacts-Atlas/
+  https://artifactatlas.muzaffermertyazici.engineer/
