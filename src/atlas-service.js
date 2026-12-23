@@ -1122,8 +1122,39 @@ export class ArtifactAtlasService {
     const history = this.cleanupHistory(choices);
     return {
       ...explainDecision(artifact, { state: this.activeState, history, now }),
-      ...fileFacts(artifact, { belongs: this.belongs(), trends: this.folderTrends(history), keyOf: history.keyOf, now })
+      ...fileFacts(artifact, { belongs: this.belongs(), trends: this.folderTrends(history), keyOf: history.keyOf, now }),
+      hasStory: this.changedFiles().has(this.platformServices.pathKey(artifact.canonicalPath))
     };
+  }
+
+  /**
+   * The files a record of this scan says a session changed, with those that did: the ones the
+   * Network view has a story of. From the paths the scan kept; no record is read.
+   * @returns {Map<string, string[]>} by the file's key, the projects of the sessions, the last one last
+   */
+  changedFiles() {
+    if (this.changedFilesOf?.state === this.activeState) return this.changedFilesOf.files;
+    const files = new Map();
+    const add = (p, workspaceId) => {
+      const key = this.platformServices.pathKey(withoutWorktree(p));
+      (files.get(key) || files.set(key, []).get(key)).push(workspaceId || null);
+    };
+    const projectOf = new Map((this.activeState.sessions || []).map((s) => [s.id, s.workspaceId]));
+    const readable = (op) => op.targetPath && CHANGE_OPERATION_TYPES.has(op.operationType) && projectOf.has(op.sessionId);
+    for (const op of (this.activeState.operations || []).filter(readable).sort((a, b) => Date.parse(a.timestamp || 0) - Date.parse(b.timestamp || 0))) add(op.targetPath, projectOf.get(op.sessionId));
+    this.changedFilesOf = { state: this.activeState, files };
+    return files;
+  }
+
+  /** The project to tell a file's story in: the innermost it is in, else the one of the session that changed it last. */
+  storyProject(file, projects) {
+    const known = projects.filter((w) => w?.canonicalPath);
+    const inside = known
+      .filter((w) => this.platformServices.isWithinAuthorizedRoots(file, [w.canonicalPath]))
+      .sort((a, b) => b.canonicalPath.length - a.canonicalPath.length)[0];
+    if (inside) return inside.id;
+    const by = this.changedFiles().get(this.platformServices.pathKey(file)) || [];
+    return by.findLast((id) => known.some((w) => w.id === id)) || null;
   }
 
   /** Suggested cleanups for the Insights card: folders of the app's own files left untouched. */
@@ -1271,7 +1302,7 @@ export class ArtifactAtlasService {
    * `from` / `to` are times in ms; `projectPath` keeps the sessions of one project, and
    * `extensionKey` those of one AI extension of a scanned editor (VS Code).
    */
-  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, extensionKey = null, signal = null, network = false, peerPrompts = [] } = {}) {
+  async wrappedView({ from = null, to = null, projectPath = null, projectKey = null, extensionKey = null, signal = null, network = false, peerPrompts = [], artifactId = null } = {}) {
     const roots = this.activeState.authorizedRoots || [];
     const workspaces = new Map((this.activeState.workspaces || []).map((w) => [w.id, w]));
     const scanned = (this.activeState.sessions || []).filter((s) => s.sourcePath && this.platformServices.isWithinAuthorizedRoots(s.sourcePath, roots));
@@ -1324,7 +1355,9 @@ export class ArtifactAtlasService {
     if (network) for (const op of this.activeState.operations || []) if (op.targetPath && FILE_OPERATION_TYPES.has(op.operationType)) withFiles.add(op.sessionId);
     const networkProjects = network ? projectsByLastSession(readable, workspaces, withFiles) : [];
     const filled = networkProjects.filter((p) => p.lastFiles !== null && (from === null || p.lastFiles >= from)).sort((a, b) => b.lastFiles - a.lastFiles)[0] || null;
-    if (network && projectKey === 'latest') projectKey = (filled || networkProjects[0])?.id || null;
+    const storyOf = network && artifactId ? (this.activeState.artifacts || []).find((a) => a.id === artifactId)?.canonicalPath || null : null;
+    if (storyOf) projectKey = this.storyProject(storyOf, networkProjects.map((p) => workspaces.get(p.id)));
+    else if (network && projectKey === 'latest') projectKey = (filled || networkProjects[0])?.id || null;
     const sessions = readable.filter((s) => {
       if (projectKey) return s.workspaceId === projectKey;
       if (!projectPath) return true;
@@ -1492,6 +1525,8 @@ export class ArtifactAtlasService {
           from,
           to,
           isHere: (p) => !matcher.elsewhere(p),
+          // Asked for by name: its prompts are shown however old they are
+          wanted: storyOf ? (p) => keyOf(p) === keyOf(storyOf) : null,
           // In one project the names start inside it
           nameOf: (p) => (projectKey ? withoutProject(shownName(p), workspaces.get(projectKey)?.name) : shownName(p)),
           statusOf: (p) => fileStatus(p, null, this.platformServices, { missingFolders }),
@@ -1515,6 +1550,7 @@ export class ArtifactAtlasService {
         onlyFromHistory: wrapped.sessions.length > 0 && wrapped.sessions.every((s) => s.fromPromptHistory),
         retention: wrapped.retention ? { defaultDays: wrapped.retention.defaultDays, setting: wrapped.retention.setting } : null
       };
+      wrapped.network.openFile = storyOf ? [...opened.files].find(([, p]) => keyOf(p) === keyOf(storyOf))?.[0] || null : null;
       this.openedNetwork = opened;
     }
     // A project's own skills: only in project folders this scan walked (the project-folders

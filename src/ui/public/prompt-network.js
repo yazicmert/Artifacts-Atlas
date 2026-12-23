@@ -8,8 +8,12 @@
  * the files they meet in. A file opened is one story from top to bottom: which app changed it
  * with which prompt, what did not work, and where another app took over.
  */
+import { RESULT_ROWS, matchRanges, searchNetwork, wordsOf } from './network-search.js';
+
 export const PROMPTS_PER_PAGE = 16;
 export const FILES_PER_PAGE = 22;
+/** As much of a prompt as the window gets (EXCERPT_CHARS in src/insights/prompt-network.js). */
+const EXCERPT_CHARS = 280;
 const SIDE_ROWS = 10;
 const PATH_ROWS = 14;
 const PATH_FILES = 6;
@@ -363,7 +367,7 @@ export function contextText(p) {
   return out.join(' ');
 }
 
-export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark = () => '', loadChange = null }) {
+export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark = () => '', loadChange = null, onAllProjects = null }) {
   let net = null;
   let page = 0;
   let focus = null;
@@ -379,14 +383,29 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   let allTop = false;
   // Where the page stood when a row was opened, to come back to
   let stood = 0;
+  // What is looked for, and which of its lists are shown whole
+  let query = '';
+  let allFound = new Set();
   const plural = pluralize;
+  const crumb = () => (query ? 'Results' : view === 'story' ? 'Story' : 'All Prompts');
   const day = (t) => (t === null ? '' : new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
   const many = () => new Set(net.prompts.map((p) => p.project)).size > 1;
 
   const severalApps = () => net.apps.length > 1;
   const appNames = (list) => list.map((a) => net.apps[a].name).join(' + ');
   const andList = (words) => (words.length > 2 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join(' and '));
-  const said = (p) => (p.unread ? `<span class="net-text is-unread">${escapeHtml(net.apps[p.app].name)} worked here</span>` : `<span class="net-text">${escapeHtml(p.text)}</span>`);
+  /** A text with what was looked for marked in it. */
+  const marked = (text) => {
+    if (!query) return escapeHtml(text);
+    let out = '';
+    let last = 0;
+    for (const [from, to] of matchRanges(text, wordsOf(query))) {
+      out += `${escapeHtml(text.slice(last, from))}<mark class="net-found">${escapeHtml(text.slice(from, to))}</mark>`;
+      last = to;
+    }
+    return out + escapeHtml(text.slice(last));
+  };
+  const said = (p) => (p.unread ? `<span class="net-text is-unread">${escapeHtml(net.apps[p.app].name)} worked here</span>` : `<span class="net-text">${focus ? escapeHtml(p.text) : marked(p.text)}</span>`);
 
   const promptRow = (i, { note = '', cls = '', app = severalApps(), when = true } = {}) => {
     const p = net.prompts[i];
@@ -501,6 +520,28 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   const days = (from, to) => (day(from) === day(to) ? day(from) : `${day(from)} – ${day(to)}`);
 
   const viewsHtml = () => `<div class="net-views" role="group" aria-label="What to show">${[['story', 'Story'], ['prompts', 'Every Prompt']].map(([k, label]) => `<button type="button" data-view="${k}" aria-pressed="${view === k}">${label}</button>`).join('')}</div>`;
+
+  /** What was found, instead of the story or the prompts until the box is empty again. */
+  function resultsHtml() {
+    const { files, prompts } = searchNetwork(net, query);
+    const list = (key, all, row) => {
+      const shown = allFound.has(key) ? all : all.slice(0, RESULT_ROWS);
+      return `${shown.map(row).join('')}${all.length > shown.length ? `<button type="button" class="chip-btn net-all" data-found="${key}">Show ${(all.length - shown.length).toLocaleString('en-US')} More</button>` : ''}`;
+    };
+    const fileFound = (i) => {
+      const f = net.files[i];
+      const { base: name, folder } = splitName(f.name);
+      const note = [!f.changedBy ? 'only looked at' : f.apps.some((a) => net.apps[a].unread) ? 'changed' : `changed by ${plural(f.changedBy, 'prompt')}`, f.gone ? 'not there any more' : f.folderGone ? 'its project folder is elsewhere' : ''].filter(Boolean).join(' · ');
+      return `<button type="button" class="net-row net-file" data-file="${i}" title="${escapeHtml(f.name)}"><span class="net-name">${marked(name)}</span><span class="net-meta">${folder ? `${marked(folder)} · ` : ''}${escapeHtml(note)}</span></button>`;
+    };
+    const elsewhere = net.projectId && (net.projects || []).length > 1 && onAllProjects ? '<button type="button" class="chip-btn" data-all-projects>Search All Projects</button>' : '';
+    const count = [files.length ? plural(files.length, 'file') : '', prompts.length ? plural(prompts.length, 'prompt') : ''].filter(Boolean).join(' and ');
+    const older = net.numbers.notShown ? ` ${plural(net.numbers.notShown, 'older prompt')} with files ${net.numbers.notShown === 1 ? 'is' : 'are'} not in it.` : '';
+    return `<div class="net-results"><p class="net-summary" role="status">${count ? `${count} found.` : `Nothing here has “${escapeHtml(query)}”.`}</p>
+      ${files.length ? `<section><h3 class="net-column-title">Files</h3>${list('files', files, fileFound)}</section>` : ''}
+      ${prompts.length ? `<section><h3 class="net-column-title">Prompts, newest first</h3>${list('prompts', prompts, (i) => promptRow(i))}</section>` : ''}
+      <p class="insight-quiet">Looks in file names and the first ${EXCERPT_CHARS} letters of each prompt${net.days ? ` of the last ${net.days} days` : ''}${net.projectId ? ', in this project' : ''}.${older}</p>${elsewhere}</div>`;
+  }
 
   /** Counts as bars on one scale; each says its number, so no color has to be read. */
   const barsHtml = (rows) => {
@@ -921,8 +962,8 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
 
   function render({ focusRow = null } = {}) {
     if (!net) return;
-    const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${view === 'story' ? 'Story' : 'All Prompts'}</button></nav>` : story ? viewsHtml() : '';
-    root.innerHTML = back + (focus ? (focus.kind === 'prompt' ? promptHtml(focus.index) : fileHtml(focus.index)) : figuresHtml() + (view === 'story' ? storyHtml() : overviewHtml()));
+    const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${crumb()}</button></nav>` : story && !query ? viewsHtml() : '';
+    root.innerHTML = back + (focus ? (focus.kind === 'prompt' ? promptHtml(focus.index) : fileHtml(focus.index)) : query ? resultsHtml() : figuresHtml() + (view === 'story' ? storyHtml() : overviewHtml()));
     drawLinks();
     // Back to the row it was opened from, or the first when that one is on another page
     if (focusRow) (root.querySelector(focusRow) || root.querySelector('.net-row'))?.focus();
@@ -947,6 +988,13 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     const el = e.target.closest('button');
     if (!el || !net) return;
     if (el.dataset.change !== undefined) toggleChange(el);
+    else if (el.dataset.found !== undefined) {
+      allFound.add(el.dataset.found);
+      const list = el.dataset.found === 'files' ? '.net-file' : '.net-prompt';
+      const shown = root.querySelectorAll(`.net-results ${list}`).length;
+      render();
+      root.querySelectorAll(`.net-results ${list}`)[shown]?.focus();
+    } else if (el.dataset.allProjects !== undefined) onAllProjects();
     else if (el.dataset.back !== undefined) goBack();
     else if (el.dataset.view !== undefined) {
       view = el.dataset.view;
@@ -1019,6 +1067,26 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
       figure = null;
       allTop = false;
       render();
+    },
+    /** What the box has now; an opened prompt or file gives way to what is found. */
+    search(text) {
+      const next = text.trim();
+      if (next === query) return;
+      query = next;
+      allFound = new Set();
+      focus = null;
+      render();
+    },
+    /** From the box to the first thing found. */
+    enterResults() {
+      root.querySelector('.net-results .net-row')?.focus();
+    },
+    /** The story of one file, by the key the network gave it; false when it is not in it. */
+    openFile(key) {
+      const index = net ? net.files.findIndex((f) => f.key === key) : -1;
+      if (index < 0) return false;
+      open({ kind: 'file', index });
+      return true;
     },
     clear() {
       net = null;

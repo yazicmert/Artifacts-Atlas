@@ -3473,6 +3473,14 @@ button.viz-ranked-row {
 .net-turn-marks { display: inline-flex; align-items: center; gap: 3px; }
 .net-turn-marks > span:not(.net-meta) { display: inline-flex; border-bottom: 2px solid var(--lane-ink); }
 .net-meet-none { margin-bottom: 12px; }
+.net-wrap .wrapped-filters { flex-wrap: wrap; }
+.net-results { max-width: 720px; }
+.net-results section { margin-bottom: 20px; }
+.net-results .net-row { margin-bottom: 4px; }
+.net-results .net-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; white-space: normal; }
+.net-results .net-meta { white-space: normal; }
+.net-results .net-summary { overflow-wrap: anywhere; }
+.net-found { background: none; color: inherit; font-weight: 650; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: var(--ink-3); }
 .net-text.is-unread { color: var(--ink-2); }
 .net-link.is-other { stroke: var(--series-2); }
 .net-key-other { border-top: 2px dotted var(--series-2); }

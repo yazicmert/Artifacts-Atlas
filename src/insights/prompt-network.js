@@ -115,7 +115,7 @@ const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep)
  *   `savedAt` when it was last saved (null when not known), `keyOf` the name a changed file is
  *   asked for by when the user opens a change of it
  */
-export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, savedAt = () => null, keyOf = null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
+export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, savedAt = () => null, keyOf = null, wanted = null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
   const prompts = [];
   // A file a command only names is taken when it is in the session's project, or when a record
   // names it too: a word that merely looks like a file name stays out
@@ -245,7 +245,9 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   };
   // The story of a file apps meet in is told whole, also where it began earlier
   const atMeeting = withFiles.filter((i) => [...prompts[i].files].some(([file, e]) => e.changed && met.has(file))).slice(-maxPrompts);
-  const latest = [...new Set([...withFiles.slice(-maxPrompts), ...atMeeting])];
+  // So is the one the window asked for
+  const ofWanted = wanted ? withFiles.filter((i) => [...prompts[i].files.keys()].some(wanted)).slice(-maxPrompts) : [];
+  const latest = [...new Set([...withFiles.slice(-maxPrompts), ...atMeeting, ...ofWanted])];
   const trying = prompts.map((p, i) => i).filter((i) => !prompts[i].files.size && triedBy(prompts[i]).size).slice(-maxPrompts);
   // The other prompts of a piece of work belong to its line, also those that named no file
   const works = new Map();
