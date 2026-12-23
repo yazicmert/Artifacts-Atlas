@@ -30,12 +30,74 @@ final class MenuBarBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
+/// Has the numbers looked at again while no window is open: when the user presses Refresh, and as
+/// often as they chose in Settings (never, until they do).
+@MainActor
+final class SummaryRefresh: ObservableObject {
+    @Published private(set) var isRunning = false
+    /// No window and no backend: a window has buttons of its own
+    @Published private(set) var isOffered = false
+    private let dataDirectory: URL
+    private var check: NumbersCheck?
+    private var startedAt: Date?
+    private var timer: Timer?
+
+    init(dataDirectory: URL) {
+        self.dataDirectory = dataDirectory
+    }
+
+    func windowsAreGone() {
+        isOffered = true
+        timer?.invalidate()
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.startIfDue() }
+        }
+        timer.tolerance = 20
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// The window scans for itself.
+    func stop() {
+        isOffered = false
+        timer?.invalidate()
+        timer = nil
+        check?.stop()
+        check = nil
+        isRunning = false
+    }
+
+    private func startIfDue() {
+        guard let due = MenuSummary.load(from: dataDirectory)?.check, due.isDue(startedAt: startedAt, now: Date()) else { return }
+        start()
+    }
+
+    func start() {
+        guard isOffered, check == nil, MenuBarSetting.isOn else { return }
+        let started = Date()
+        startedAt = started
+        // The summary keeps its numbers when it cannot be started
+        check = try? NumbersCheck(dataDirectoryURL: dataDirectory) { [weak self] in
+            Task { @MainActor in self?.ended(started) }
+        }
+        isRunning = check != nil
+    }
+
+    private func ended(_ started: Date) {
+        // One that was stopped may end after the next has begun
+        guard started == startedAt, check != nil else { return }
+        check = nil
+        isRunning = false
+    }
+}
+
 /// The content of the menu bar item. It reads the numbers each time it is opened.
 @MainActor
 struct MenuBarSummaryContent: View {
     let dataDirectory: URL
     let dockMenu: DockMenuController
     @ObservedObject var updateMark: UpdateMark
+    @ObservedObject var refresh: SummaryRefresh
     @Environment(\.openWindow) private var openWindow
     @State private var summary: MenuSummary?
     @State private var readAt = Date()
@@ -45,14 +107,17 @@ struct MenuBarSummaryContent: View {
             summary: summary,
             now: readAt,
             update: updateMark.version,
+            isRefreshing: refresh.isOffered ? refresh.isRunning : nil,
             icon: { MenuSummaryPicture.image(for: $0, dataDirectory: dataDirectory) },
             onOpen: { target in
                 open()
                 if let request = target.request { dockMenu.ask(request) }
             },
+            onRefresh: { refresh.start() },
             onQuit: { NSApp.terminate(nil) }
         )
         .onAppear(perform: read)
+        .onReceive(refresh.$isRunning.dropFirst()) { _ in read() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in read() }
     }
 

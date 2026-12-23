@@ -23,6 +23,7 @@ final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     /// after the last one closed waits for the old backend to be gone.
     let backendQueue = DispatchQueue(label: "ArtifactAtlas.backend", qos: .userInitiated)
     let dockMenu = DockMenuController()
+    private(set) lazy var summaryRefresh = SummaryRefresh(dataDirectory: backendManager.dataDirectoryURL)
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         // Without a window there is nothing to take an action; clicking the icon opens one
@@ -34,6 +35,7 @@ final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
         for window in NSApp.windows {
             window.orderOut(nil)
         }
+        summaryRefresh.stop()
         backendManager.stop()
     }
 
@@ -50,7 +52,8 @@ final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// With the menu bar summary on, closing the last window leaves only the menu bar item: no
-    /// Dock icon and no backend, so nothing is scanned, checked or deleted meanwhile.
+    /// Dock icon and no backend, so nothing is deleted meanwhile, and nothing scanned unless the
+    /// user presses Refresh there or chose a time for it.
     @objc private func windowClosed() {
         // The window that is closing still counts as open until the next turn
         DispatchQueue.main.async {
@@ -61,6 +64,7 @@ final class AtlasAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
             let manager = self.backendManager
             self.backendQueue.async { manager.stop() }
+            self.summaryRefresh.windowsAreGone()
         }
     }
 
@@ -102,7 +106,8 @@ struct ArtifactAtlasDesktopApp: App {
             MenuBarSummaryContent(
                 dataDirectory: appDelegate.backendManager.dataDirectoryURL,
                 dockMenu: appDelegate.dockMenu,
-                updateMark: appDelegate.dockMenu.updateMark
+                updateMark: appDelegate.dockMenu.updateMark,
+                refresh: appDelegate.summaryRefresh
             )
         } label: {
             MenuBarLabel(updateMark: appDelegate.dockMenu.updateMark)
@@ -297,6 +302,7 @@ struct ArtifactAtlasRootView: View {
         .onAppear {
             // Back in the Dock when it was only in the menu bar
             NSApp.setActivationPolicy(.regular)
+            appDelegate.summaryRefresh.stop()
             launchBackend()
         }
         .onReceive(NotificationCenter.default.publisher(for: .atlasChooseApplication)) { _ in

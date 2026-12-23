@@ -2,8 +2,9 @@
 // the Mac app's in the menu bar (Sources/ArtifactAtlasCore/Models/MenuSummaryView.swift).
 //
 // It reads the numbers the backend writes to menu-summary.json (src/graph/menu-summary.js), the
-// icons it copied beside them and the logos that ship with the app, and nothing else. It scans
-// and deletes nothing; what is chosen is done in the app's window.
+// icons it copied beside them and the logos that ship with the app, and nothing else. It deletes
+// nothing; Refresh has the numbers looked at again (NumbersCheck in Backend.cs), and whatever else
+// is chosen is done in the app's window.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -21,6 +22,9 @@ internal interface ITrayOwner
 {
     void Start(ShellAction action);
     void Quit();
+    bool CanRefresh { get; }
+    bool IsRefreshing { get; }
+    void RefreshNumbers();
 }
 
 internal sealed class Tray : IDisposable
@@ -111,10 +115,25 @@ internal sealed class Tray : IDisposable
         panel = new SummaryPanel(MenuSummary.Load(dataDir), dataDir, logosDir, DateTime.UtcNow, SummaryColors.ForSystem(), update);
         panel.Opened += delegate(ShellAction action) { panel.Close(); owner.Start(action); };
         panel.QuitAsked += delegate { panel.Close(); owner.Quit(); };
+        panel.RefreshAsked += delegate { owner.RefreshNumbers(); ShowRefresh(); };
+        ShowRefresh();
         panel.FormClosed += delegate { closedAt = DateTime.UtcNow; };
         panel.PlaceNear(Cursor.Position);
         panel.Show();
         panel.Activate();
+    }
+
+    private void ShowRefresh()
+    {
+        panel.ShowRefresh(owner.CanRefresh, owner.IsRefreshing);
+    }
+
+    /// <summary>The check is done: a panel that is open shows what it found.</summary>
+    internal void NumbersChanged()
+    {
+        if (panel == null || panel.IsDisposed) { return; }
+        panel.Reload(MenuSummary.Load(dataDir));
+        ShowRefresh();
     }
 
     public void Dispose()
@@ -221,6 +240,10 @@ internal sealed class MenuSummary
         internal long? WeekDelta;
         internal DateTime? WeekSince;
         internal bool WeekCleanedUp;
+        /// <summary>Files new since the last scan the user started, after a check without a window; else 0.</summary>
+        internal long NewFiles;
+        internal long NewBytes;
+        internal DateTime? NewSince;
         internal string Uncompared;
         internal long? Removable;
         internal List<long> History = new List<long>();
@@ -242,6 +265,18 @@ internal sealed class MenuSummary
     internal DateTime? NextDueAt;
     internal long WaitingBytes;
     internal DateTime? NextReadyAt;
+    /// <summary>How often the apps are looked at without a window, in minutes; 0 only when asked.</summary>
+    internal long CheckEvery;
+    internal DateTime? CheckedAt;
+    /// <summary>Apps the last check left to the window.</summary>
+    internal List<string> NeedWindow = new List<string>();
+
+    /// <summary>A check that did not finish is tried again after the same time, not at once.</summary>
+    internal bool IsCheckDue(DateTime startedAt, DateTime now)
+    {
+        DateTime last = CheckedAt.HasValue && CheckedAt.Value > startedAt ? CheckedAt.Value : startedAt;
+        return CheckEvery > 0 && (now - last).TotalMinutes >= CheckEvery;
+    }
 
     internal static MenuSummary Load(string dataDir)
     {
@@ -273,6 +308,10 @@ internal sealed class MenuSummary
             app.WeekDelta = Json.Number(week, "deltaBytes");
             app.WeekSince = Date(Json.Text(week, "since"));
             app.WeekCleanedUp = Flag(week, "cleanedUp");
+            Dictionary<string, object> changed = Json.Object(from, "changed");
+            app.NewFiles = Json.Number(changed, "newFiles") ?? 0;
+            app.NewBytes = Json.Number(changed, "newBytes") ?? 0;
+            app.NewSince = Date(Json.Text(changed, "since"));
             app.Uncompared = Json.Text(from, "uncompared");
             app.Removable = Json.Number(from, "removableBytes");
             foreach (object point in Json.List(from, "history"))
@@ -305,6 +344,14 @@ internal sealed class MenuSummary
         summary.NextDueAt = Date(Json.Text(quarantine, "nextDueAt"));
         summary.WaitingBytes = Json.Number(quarantine, "waitingBytes") ?? 0;
         summary.NextReadyAt = Date(Json.Text(quarantine, "nextReadyAt"));
+        Dictionary<string, object> check = Json.Object(raw, "check");
+        summary.CheckEvery = Json.Number(check, "everyMinutes") ?? 0;
+        summary.CheckedAt = Date(Json.Text(check, "at"));
+        foreach (object entry in Json.List(check, "needWindow"))
+        {
+            string name = entry as string;
+            if (!string.IsNullOrEmpty(name)) { summary.NeedWindow.Add(name); }
+        }
         return summary;
     }
 
@@ -366,12 +413,28 @@ internal static class SummaryText
     internal static List<KeyValuePair<string, string>> Leftovers(MenuSummary.App app)
     {
         List<KeyValuePair<string, string>> lines = new List<KeyValuePair<string, string>>();
+        if (app.NewFiles > 0 && app.NewSince.HasValue)
+        {
+            lines.Add(new KeyValuePair<string, string>("New since " + app.NewSince.Value.ToLocalTime().ToString("MMM d", English), Files(app.NewFiles) + ", " + Size(app.NewBytes)));
+        }
         if (!app.Leftovers.HasValue) { return lines; }
         if (app.Leftovers.Value < app.Bytes) { lines.Add(new KeyValuePair<string, string>("Without project folders", Size(app.Leftovers.Value))); }
         AddChange(lines, app, app.WeekDelta, app.WeekSince, app.WeekCleanedUp);
         AddChange(lines, app, app.Delta, app.Since, app.CleanedUp);
         if (!app.Delta.HasValue) { lines.Add(new KeyValuePair<string, string>("Change", "after next scan")); }
         return lines;
+    }
+
+    private static string Files(long count)
+    {
+        return count == 1 ? "1 file" : count.ToString("#,0", CultureInfo.CurrentCulture) + " files";
+    }
+
+    /// <summary>What the last check left to the window, or null.</summary>
+    internal static string NeedWindow(MenuSummary s)
+    {
+        if (s == null || s.NeedWindow.Count == 0) { return null; }
+        return "Open the window to refresh " + (s.NeedWindow.Count == 1 ? s.NeedWindow[0] : s.NeedWindow.Count + " apps");
     }
 
     private static void AddChange(List<KeyValuePair<string, string>> lines, MenuSummary.App app, long? delta, DateTime? since, bool cleanedUp)
@@ -443,7 +506,8 @@ internal static class SummaryText
     /// <summary>The line under an app's name.</summary>
     internal static string Detail(MenuSummary.App app, DateTime now)
     {
-        string change = Change(app);
+        // New files say more than the change in size, which the opened row still has
+        string change = app.NewFiles > 0 ? (app.NewFiles == 1 ? "1 new file" : app.NewFiles.ToString("#,0", CultureInfo.CurrentCulture) + " new files") : Change(app);
         return Ago(app.ScannedAt, now) + (change == null ? "" : " \u00B7 " + change);
     }
 
@@ -575,6 +639,7 @@ internal sealed class SummaryPanel : Form
     internal delegate void ActionHandler(ShellAction action);
     internal event ActionHandler Opened;
     internal event EventHandler QuitAsked;
+    internal event EventHandler RefreshAsked;
 
     private const int PanelWidth = 392;
     private const int RowHeight = 46;
@@ -587,8 +652,12 @@ internal sealed class SummaryPanel : Form
         internal MenuSummary.App App;
     }
 
-    private readonly MenuSummary summary;
-    private readonly DateTime now;
+    private MenuSummary summary;
+    private DateTime now;
+    private readonly string dataDir;
+    private readonly string logosDir;
+    private bool refreshOffered;
+    private bool refreshing;
     private readonly SummaryColors colors;
     private readonly string update;
     private readonly float scale;
@@ -604,6 +673,8 @@ internal sealed class SummaryPanel : Form
     internal SummaryPanel(MenuSummary summary, string dataDir, string logosDir, DateTime now, SummaryColors colors, string update)
     {
         this.update = update;
+        this.dataDir = dataDir;
+        this.logosDir = logosDir;
         this.summary = summary;
         this.now = now;
         this.colors = colors;
@@ -617,7 +688,7 @@ internal sealed class SummaryPanel : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = colors.Surface;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        if (summary != null) { LoadPictures(dataDir, logosDir); }
+        if (summary != null) { LoadPictures(); }
         Measure();
         AccessibleName = Text;
         AccessibleDescription = Spoken();
@@ -632,6 +703,46 @@ internal sealed class SummaryPanel : Form
             g.ScaleTransform(scale, scale);
             ClientSize = new Size((int)Math.Ceiling(PanelWidth * scale), (int)Math.Ceiling(Draw(g) * scale));
         }
+    }
+
+    /// <summary>Whether Refresh is there, and whether it is at work.</summary>
+    internal void ShowRefresh(bool offered, bool running)
+    {
+        refreshOffered = offered;
+        refreshing = running;
+        Remeasure();
+        if (running) { AccessibleDescription = "Refreshing"; }
+    }
+
+    /// <summary>The new numbers in place of the old ones; the row that was open stays open.</summary>
+    internal void Reload(MenuSummary next)
+    {
+        if (next == null) { return; }
+        string open = opened == null ? null : opened.Name;
+        FreePictures();
+        summary = next;
+        now = DateTime.UtcNow;
+        opened = next.Apps.Find(delegate(MenuSummary.App app) { return app.Name == open; });
+        LoadPictures();
+        Remeasure();
+        AccessibleDescription = Spoken();
+    }
+
+    private void Remeasure()
+    {
+        Measure();
+        if (click.HasValue) { PlaceNear(click.Value); }
+        focused = Math.Min(focused, targets.Count - 1);
+        hovered = Visible ? At(PointToClient(Cursor.Position)) : -1;
+        Invalidate();
+    }
+
+    private void FreePictures()
+    {
+        foreach (Image image in icons.Values) { image.Dispose(); }
+        foreach (GraphicsPath path in logos.Values) { path.Dispose(); }
+        icons.Clear();
+        logos.Clear();
     }
 
     /// <summary>Opens or closes an app's row in place.</summary>
@@ -658,7 +769,7 @@ internal sealed class SummaryPanel : Form
         return string.Join(". ", said.ToArray());
     }
 
-    private void LoadPictures(string dataDir, string logosDir)
+    private void LoadPictures()
     {
         foreach (MenuSummary.App app in summary.Apps)
         {
@@ -840,6 +951,12 @@ internal sealed class SummaryPanel : Form
             y = UpdateRow(g, y) + 6;
         }
         y = Rule(g, y);
+        string need = SummaryText.NeedWindow(summary);
+        if (need != null && refreshOffered && !refreshing)
+        {
+            Write(g, need, 11, false, colors.Ink2, 16, y + 10, 360, false);
+            y += 17;
+        }
         return Footer(g, y);
     }
 
@@ -926,8 +1043,10 @@ internal sealed class SummaryPanel : Form
                 y += 16;
             }
         }
-        Button(g, new RectangleF(56, y + 8, 88, 24), "Scan Again", false, delegate { Ask(new ShellAction("scan-app", name)); });
-        targets[targets.Count - 1].Label = "Scan " + name + " again";
+        bool some = app.NewFiles > 0;
+        // The files themselves are shown in the window, never here
+        Button(g, new RectangleF(56, y + 8, some ? 124 : 88, 24), some ? "Show New Files" : "Scan Again", false, delegate { Ask(new ShellAction(some ? "new-files" : "scan-app", name)); });
+        targets[targets.Count - 1].Label = some ? "Show the new files of " + name : "Scan " + name + " again";
         return y + 8 + 24 + 10;
     }
 
@@ -972,9 +1091,14 @@ internal sealed class SummaryPanel : Form
     private float Footer(Graphics g, float y)
     {
         y += 12;
-        RectangleF open = new RectangleF(16, y, 296, 30);
+        bool offered = refreshOffered && summary != null && summary.Apps.Count > 0;
+        RectangleF open = new RectangleF(16, y, offered ? 188 : 296, 30);
         RectangleF quit = new RectangleF(320, y, 56, 30);
         Button(g, open, "Open Artifact Atlas", true, delegate { Ask(null); });
+        if (offered)
+        {
+            Button(g, new RectangleF(212, y, 100, 30), refreshing ? "Refreshing\u2026" : "Refresh", false, refreshing ? null : (MethodInvoker)delegate { if (RefreshAsked != null) { RefreshAsked(this, EventArgs.Empty); } });
+        }
         Button(g, quit, "Quit", false, delegate { if (QuitAsked != null) { QuitAsked(this, EventArgs.Empty); } });
         return y + 30 + 14;
     }
@@ -1003,7 +1127,8 @@ internal sealed class SummaryPanel : Form
 
     private void Button(Graphics g, RectangleF area, string text, bool primary, MethodInvoker action)
     {
-        bool lit = Add(area, text, action);
+        // Without an action it only says something
+        bool lit = action != null && Add(area, text, action);
         if (primary) { FillRound(g, area, 8, lit ? colors.PrimaryHover : colors.Ink); }
         else
         {
@@ -1013,7 +1138,7 @@ internal sealed class SummaryPanel : Form
             using (Pen pen = new Pen(colors.Line, 1)) { g.DrawPath(pen, shape); }
         }
         using (Font font = FontOf(13, false, true))
-        using (Brush brush = new SolidBrush(primary ? colors.Surface : colors.Ink))
+        using (Brush brush = new SolidBrush(primary ? colors.Surface : action == null ? colors.Ink2 : colors.Ink))
         using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
         {
             format.Alignment = StringAlignment.Center;
@@ -1170,8 +1295,7 @@ internal sealed class SummaryPanel : Form
     {
         if (disposing)
         {
-            foreach (Image image in icons.Values) { image.Dispose(); }
-            foreach (GraphicsPath path in logos.Values) { path.Dispose(); }
+            FreePictures();
         }
         base.Dispose(disposing);
     }
