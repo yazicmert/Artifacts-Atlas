@@ -63,6 +63,7 @@
 - [x] One change opened as it was made, before and after, also when the file is different today: read from the record at that click and kept nowhere.
 - [x] File History in the Network view: one file change by change, from the first recorded to the last, each step read only when it is opened.
 - [x] The opened change easier to read: the words that changed, before and after side by side, where in the file each step was, and a copy of either side.
+- [x] A picture to share in Wrapped: Artifact Atlas's mark as a figure carrying what an app keeps, numbers only, saved on this computer and sent nowhere.
 - [x] Network opens on the newest prompts by day, each with the files it changed and whether its last test, build or check ended with an error.
 - [x] A Preview beside the Network view in place of the details: click a file, or rest the pointer on it, to see the lines a prompt changed in it, as they were then.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
