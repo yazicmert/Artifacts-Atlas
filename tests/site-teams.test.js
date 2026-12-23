@@ -45,21 +45,20 @@ test('the email holds only what was chosen or written, and opens only the visito
   const text = answerText({ parts: ['Space it takes'], size: '10–49', tools: [], missing: '' });
   assert.match(text, /We would want in it: Space it takes\nPeople who code with AI tools: 10–49\n$/);
   assert.doesNotMatch(text, /undefined|Tools in use|What is missing/);
-  const address = mailAddress('a@b.c', 'one & two\nthree');
-  assert.ok(address.startsWith('mailto:a@b.c?subject=') && address.endsWith('&body=one%20%26%20two%0D%0Athree'));
-  assert.equal(mailAddress('a@b.c', 'ş'.repeat(400)), null, 'too long: said so, never cut');
-  assert.equal(mailAddress('', 'x'), null);
+  const address = mailAddress('one & two\nthree');
+  assert.ok(address.startsWith('mailto:teams@muzaffermertyazici.engineer?subject=') && address.endsWith('&body=one%20%26%20two%0D%0Athree'));
+  assert.equal(mailAddress('ş'.repeat(400)), null, 'too long: said so, never cut');
+  assert.match(mailAddress('?to=x@y.z&\r\nbcc: x@y.z'), /&body=%3Fto%3Dx%40y\.z%26%0D%0D%0Abcc%3A%20x%40y\.z$/, 'what is written can add no one to the email');
 });
 
 test('the page sends, keeps and loads nothing, and says what it is', () => {
   assert.doesNotMatch(js, /fetch\(|XMLHttpRequest|sendBeacon|https?:\/\/|Storage|cookie/);
   assert.doesNotMatch(html, /<form[^>]*\saction=/);
   assert.doesNotMatch(css, /@import|url\(/);
-  for (const tag of html.match(/<(?:script|img|source|iframe|link rel="(?:stylesheet|icon)")[^>]*>/g)) assert.doesNotMatch(tag, /(?:src|href)="(?:https?:)?\/\//, tag);
+  for (const tag of html.match(/<(?:script|img|source|iframe|link rel="(?:stylesheet|icon)")[^>]*>/gi)) assert.doesNotMatch(tag, /(?:src|href)="(?:https?:)?\/\//, tag);
   assert.ok(html.includes('an idea, not a product yet'));
   assert.match(html, /Never in it<\/strong>Prompts, replies or code, and no ranking of people/);
   // An address made for this page, on the site's own domain, never a private one
-  assert.match(html, /data-to="teams@muzaffermertyazici\.engineer"/);
   assert.deepEqual([...(html + js).matchAll(/[\w.+-]+@[\w-]+\.[\w.]+/g)].map((m) => m[0]), ['teams@muzaffermertyazici.engineer']);
   assert.ok(read(site, 'legal', 'privacy', 'index.html').includes('id="website"'));
 });

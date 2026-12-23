@@ -28,6 +28,8 @@
   ];
   var LIMITS = [30, 90, 180];
   var MAX_ADDRESS = 1900;
+  // Written here and never read from the page: what opens is always an email to this address
+  var TO = 'teams@muzaffermertyazici.engineer';
 
   function gb(n) { return (Math.round(n * 10) / 10).toFixed(1) + ' GB'; }
   function days(n) { return n + ' days'; }
@@ -95,9 +97,9 @@
   }
 
   /** The address that opens the visitor's own mail app, or null when the text is too long for one. */
-  function mailAddress(to, text) {
-    var address = 'mailto:' + to + '?subject=' + encodeURIComponent('Artifact Atlas for teams') + '&body=' + encodeURIComponent(text.replace(/\n/g, '\r\n'));
-    return to && address.length <= MAX_ADDRESS ? address : null;
+  function mailAddress(text) {
+    var address = 'mailto:' + TO + '?subject=' + encodeURIComponent('Artifact Atlas for teams') + '&body=' + encodeURIComponent(text.replace(/\n/g, '\r\n'));
+    return address.length <= MAX_ADDRESS ? address : null;
   }
 
   var defaults = {};
@@ -113,10 +115,7 @@
   var send = document.getElementById('tm-send');
   var copy = document.getElementById('tm-copy');
   var said = document.getElementById('tm-said');
-  var to = form.getAttribute('data-to');
-  var where = to ? ' to ' + to : '';
   var touched = false;
-  send.hidden = !to;
 
   function chosen() {
     var on = {};
@@ -154,16 +153,16 @@
   form.addEventListener('submit', function (event) { event.preventDefault(); });
   document.getElementById('tm-again').addEventListener('click', function () { touched = false; drawText(); text.focus(); });
   send.addEventListener('click', function () {
-    var address = mailAddress(to, text.value);
+    var address = mailAddress(text.value);
     if (!address) {
-      said.textContent = 'This is too long to hand to a mail app. Copy the text and paste it into an email' + where + '.';
+      said.textContent = 'This is too long to hand to a mail app. Copy the text and paste it into an email to ' + TO + '.';
       return;
     }
     window.location.href = address;
-    said.textContent = 'Your mail app should open with this text. If it does not, copy the text and write to ' + to + '.';
+    said.textContent = 'Your mail app should open with this text. If it does not, copy the text and write to ' + TO + '.';
   });
   copy.addEventListener('click', function () {
-    var done = function () { said.textContent = 'Copied. Paste it into an email' + where + '.'; };
+    var done = function () { said.textContent = 'Copied. Paste it into an email to ' + TO + '.'; };
     var failed = function () { text.focus(); text.select(); said.textContent = 'Could not copy. The text is selected: copy it yourself.'; };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(done, failed);
     else failed();
