@@ -31,6 +31,8 @@ import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
 import { codexChosenSkill, codexCompletedItem, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
+import { hunksOfDiff, placeOfDiff, placeOfHunks, withoutWorktree } from './line-origins.js';
+import { textOfCall, textOfHunks, textOfNewFile, textOfRemovedFile } from './change-text.js';
 
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
 const MAX_PARSED_LINE = 4 * 1024 * 1024;
@@ -39,6 +41,8 @@ const ACTIVE_GAP_MS = 5 * 60 * 1000;
 /** A written file whose time is this much later than the session's last write was changed later. */
 const CHANGED_LATER_SLACK_MS = 2 * 60 * 1000;
 const EXCERPT_CHARS = 280;
+/** Unchanged lines Claude Code keeps on each side of a change it records. */
+const DIFF_CONTEXT = 3;
 
 const WRITE_TOOLS = new Set(['write', 'create_file', 'write_to_file']);
 const EDIT_TOOLS = new Set(['edit', 'multiedit', 'str_replace_editor', 'notebookedit', 'apply_patch']);
@@ -322,8 +326,11 @@ function subagentFiles(transcriptPath) {
  * `skillPaths` maps a skill to where the app loaded it from (`bundled` for one built into the
  * app), from the list the app re-adds after a compaction; it is not counted as a use.
  * Subagent transcripts add their events and writes, never prompts, tool counts or tokens.
+ *
+ * `textOf` (with `withLinks`) says for which file the changes carry their text too (change-text.js):
+ * only for the one change the user opened, for display. Without it no text of a file leaves here.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -460,19 +467,49 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (id && turnOfPrompt.has(id)) subagentTurn = turnOfPrompt.get(id);
     at = record.isSidechain && !inSubagentFile ? current : subagentTurn || turnBefore(time);
   };
-  const addLink = (p, kind, how, id, time, subagent, lines = null, turn = at) => {
-    if (turn && p) linked.push({ turn, path: p, kind, how, id: id || null, time, subagent, lines });
+  // `change` says where a change was in the file (line-origins.js) and when it was done; a change
+  // to a file in a worktree is made to another copy of it, and says nothing about this one
+  const addLink = (p, kind, how, id, time, subagent, lines = null, turn = at, place = null) => {
+    if (!turn || !p) return;
+    const change = kind === 'changed' ? { change: withoutWorktree(p) === p ? { place, at: time, call: id || null } : null } : {};
+    const link = { turn, path: p, kind, how, id: how === 'command' && kind === 'changed' ? null : id || null, time, subagent, lines, ...change };
+    linked.push(link);
+    return link;
   };
-  /** The files a finished command changed, as the app lists them: paths and line counts only. */
+  const setText = (link, read) => {
+    if (textOf && link && textOf(link.path)) link.text = read() || link.text || null;
+  };
+  /** Where a finished write or edit call was, told by the app after it. */
+  const addPlace = (id, time, placeOf, file = null) => {
+    if (!id) return;
+    const own = linked.filter((l) => l.id === id && l.change && (file === null || l.path === file));
+    if (own.length !== 1) return;
+    own[0].change.place = placeOf(own[0]);
+    own[0].change.at = time ?? own[0].change.at;
+  };
+  const addEditPlace = (result, id, time) => {
+    if (!result || typeof result !== 'object' || !Array.isArray(result.structuredPatch)) return;
+    // A new file has no lines before the call: all of them are its own
+    addPlace(id, time, (l) => (result.type === 'create' && l.lines !== null ? { whole: l.lines } : placeOfHunks(result.structuredPatch, { context: DIFF_CONTEXT })));
+    if (textOf) for (const l of linked) if (l.id === id && l.kind === 'changed') setText(l, () => (result.type === 'create' && typeof result.content === 'string' ? textOfNewFile(result.content) : textOfHunks(result.structuredPatch)));
+  };
+  /** The files a finished command changed, as the app lists them: paths, line counts and places only. */
   const addChangedFiles = (result, id, time, subagent) => {
     const diff = result && typeof result === 'object' ? result.bashEditDiff : null;
     if (!diff || !Array.isArray(diff.changedFiles)) return;
+    const hunksOf = new Map((Array.isArray(diff.files) ? diff.files : []).map((f) => [f?.filePath, f?.hunks]));
+    const made = new Set(Array.isArray(diff.createdFiles) ? diff.createdFiles : []);
     diff.changedFiles.forEach((p, i) => {
       if (typeof p !== 'string' || !p) return;
       const n = Array.isArray(diff.changedLines) ? diff.changedLines[i] : null;
       const lines = n && Number.isFinite(n.added) && Number.isFinite(n.removed) ? n.added + n.removed : null;
       const target = resolveTarget(local(p), cwd);
-      addLink(target, 'changed', 'command', null, time, subagent, lines, callTurn.get(id) || at);
+      const place = lines === null ? null : made.has(p) ? { whole: n.added } : placeOfHunks(hunksOf.get(p), { context: DIFF_CONTEXT, counts: n });
+      const link = addLink(target, 'changed', 'command', id, time, subagent, lines, callTurn.get(id) || at, place);
+      setText(link, () => {
+        const text = textOfHunks(hunksOf.get(p));
+        return text && made.has(p) ? { ...text, before: 'new' } : text;
+      });
       if (target) callById.get(id)?.changed.push(target);
     });
   };
@@ -484,7 +521,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (id) callTurn.set(id, at);
     if (kind === 'write' || kind === 'edit') {
       const lines = new Map(writtenContentOf(name, input, tool.targets).map((w) => [w.path, w.lines]));
-      for (const t of tool.targets) addLink(t, 'changed', 'tool', id, time, subagent, lines.get(t) ?? null);
+      for (const t of tool.targets) setText(addLink(t, 'changed', 'tool', id, time, subagent, lines.get(t) ?? null), () => textOfCall(input, (named) => t === named || t.endsWith(path.sep + path.normalize(named))));
     } else if (kind === 'read') {
       for (const t of tool.targets) addLink(t, 'read', 'tool', id, time, subagent);
     } else if (kind === 'shell' && !fromLinux) {
@@ -540,11 +577,21 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       addTool(patch ? 'apply_patch' : 'exec', patch ? { input: s.script } : {}, id, s.time, false);
     }
   };
+  const addItemPlaces = (item, time) => {
+    if (!withLinks) return;
+    // A file moved while it was changed was at its old name before: its place is left out
+    for (const c of item.changes) {
+      const file = resolveTarget(local(c.movedTo || c.path), cwd);
+      if (textOf) for (const l of linked) if (l.id === item.id && l.kind === 'changed' && l.path === file) setText(l, () => (c.type === 'update' ? textOfHunks(hunksOfDiff(c.text)) : c.type === 'add' ? textOfNewFile(c.text) : textOfRemovedFile(c.text)));
+      if (!c.movedTo) addPlace(item.id, time, (l) => (c.type === 'update' ? placeOfDiff(c.text) : { whole: c.type === 'add' ? l.lines : 0 }), file);
+    }
+  };
   const addCompletedItem = (item, time) => {
     // A call of its own already counted: only whether it failed
     const known = item.id ? toolById.get(item.id) : null;
     if (known) {
       if (item.failed) known.isError = true;
+      else if (item.kind === 'files') addItemPlaces(item, time);
       return;
     }
     for (const s of scripts.values()) s.recorded = true;
@@ -554,7 +601,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       const patch = patchOfChanges(item.changes.map((c) => ({ ...c, path: local(c.path), movedTo: c.movedTo ? local(c.movedTo) : null })));
       // A change that failed wrote nothing
       if (item.failed) addTool('apply_patch', {}, item.id, time, false);
-      else addTool('apply_patch', { input: patch }, item.id, time, false);
+      else {
+        addTool('apply_patch', { input: patch }, item.id, time, false);
+        addItemPlaces(item, time);
+      }
     }
     if (item.failed && item.id && toolById.has(item.id)) toolById.get(item.id).isError = true;
   };
@@ -637,6 +687,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         if (withLinks && block.type === 'tool_result' && block.tool_use_id) {
           if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
+          addEditPlace(record.toolUseResult, block.tool_use_id, time);
         }
         if (!subagent && block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
           const tool = toolById.get(block.tool_use_id);
@@ -1020,8 +1071,8 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf });
   const grouped = groupSteps(read.turns);
   // For the network also by the files commands changed, which the app lists itself
   const workOf = new Map();
@@ -1246,7 +1297,7 @@ function withSessionDates(flow, session) {
   if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
 }
 
-export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false } = {}) {
+export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false, textOf = null } = {}) {
   const flows = [];
   let agentSessions = 0;
   // Cursor's chats share one database: opened read-only once, closed at the end
@@ -1260,7 +1311,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, ...(fileOutcome ? { fileOutcome } : {}) };
+      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript

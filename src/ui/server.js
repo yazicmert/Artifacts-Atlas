@@ -1998,6 +1998,26 @@ export function createAtlasServer(options = {}) {
         }
       }
 
+      // One change of the network the window shows, read from its record because the user opened it
+      if (url.pathname === '/api/prompt-network/change' && req.method === 'POST') {
+        const service = activeService();
+        const body = await readJsonBody(req);
+        try {
+          const change = await service.promptChange({
+            sessionId: body.sessionId,
+            turn: body.turn,
+            file: body.file,
+            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.prompts
+          });
+          return sendJson(res, 200, { ok: true, change });
+        } catch (err) {
+          const code = String(err && err.message);
+          if (code === 'NETWORK_NOT_OPEN') return sendJson(res, 409, { ok: false, error: code });
+          if (code === 'UNKNOWN_CHANGE') return sendJson(res, 404, { ok: false, error: code });
+          throw err;
+        }
+      }
+
       // The network of prompts and files, under Wrapped's rules: read now, for this window only
       if (url.pathname === '/api/prompt-network' && req.method === 'GET') {
         const service = activeService();
