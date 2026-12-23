@@ -1,6 +1,6 @@
 /**
- * Finding a file or a prompt in the Network view, over what the window already shows: the names of
- * the files and the start of each prompt. Nothing is asked of the backend and nothing is kept.
+ * Finding a file, a prompt or a skill in the Network view, over what the window already shows: the
+ * names of the files and skills and the start of each prompt. Nothing is asked of the backend and nothing is kept.
  */
 export const RESULT_ROWS = 12;
 
@@ -46,14 +46,14 @@ export function matchRanges(text, words) {
 }
 
 /**
- * The files and prompts every word of the query is in. Files by name: those whose own name begins
+ * The files, prompts and skills every word of the query is in. Files by name: those whose own name begins
  * with a word, then those that have one in it, then those only their folder fits, then the ones most prompts changed. Prompts newest first.
  * Work shown without its prompts has no text to look in.
- * @returns {{files: number[], prompts: number[]}}
+ * @returns {{files: number[], prompts: number[], skills: number[]}}
  */
 export function searchNetwork(net, query) {
   const words = wordsOf(query);
-  if (!words.length) return { files: [], prompts: [] };
+  if (!words.length) return { files: [], prompts: [], skills: [] };
   const holds = (text) => words.every((w) => text.includes(w));
   const files = [];
   net.files.forEach((f, i) => {
@@ -64,5 +64,6 @@ export function searchNetwork(net, query) {
   });
   files.sort((a, b) => a.rank - b.rank || net.files[b.i].changedBy - net.files[a.i].changedBy || a.i - b.i);
   const prompts = net.prompts.map((p, i) => i).filter((i) => !net.prompts[i].unread && holds(foldText(net.prompts[i].text || '').text)).reverse();
-  return { files: files.map((f) => f.i), prompts };
+  const skills = (net.skills || []).map((s, i) => i).filter((i) => net.skills[i].uses && holds(foldText(net.skills[i].name).text));
+  return { files: files.map((f) => f.i), prompts, skills };
 }

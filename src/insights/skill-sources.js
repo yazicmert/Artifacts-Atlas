@@ -319,6 +319,7 @@ export function skillUseBySource(skillCalls, { sources, sourceOfSkill }, { proje
     }
   };
   for (const { name, calls, where = null } of skillCalls) {
+    if (!(calls > 0)) continue;
     // Codex unpacks the skills it comes with into skills/.system
     if (where === 'bundled' || (typeof where === 'string' && /[\\/]skills[\\/]\.system[\\/]/.test(where))) {
       addTo(extraSource('builtin', 'builtin', 'Built into the app'), name, calls);

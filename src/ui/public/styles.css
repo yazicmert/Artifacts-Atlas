@@ -3417,6 +3417,15 @@ button.viz-ranked-row {
 .net-asked { max-width: 640px; }
 .net-asked .net-meta { margin: 0; }
 .net-asked .net-context { margin-top: 6px; white-space: normal; }
+.net-used-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.net-used-skills .net-meta { margin-right: 2px; }
+.net-skills { max-width: 760px; }
+.net-skills .net-counts { display: flex; flex-direction: column; gap: 8px; }
+.net-skills .insight-quiet { margin-top: 14px; }
+.net-skill-prompts + .net-story-note,
+.net-skill-prompts ~ .net-story-note { margin-top: 20px; }
+.wrapped-to-skills { align-self: flex-start; margin: 4px 0 0 -10px; }
+.net-skill-prompts { margin-top: 22px; }
 .net-files-title { margin-top: 26px; }
 /* What a prompt did, in order: a line of steps, with curves back to a file it changed again */
 .net-path-section { margin-top: 22px; }

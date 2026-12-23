@@ -69,6 +69,7 @@
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
 - [x] Going on from a prompt in the Network view: work that seems unfinished, the command that opens a chat again in its own app, and what that app's undo likely leaves.
 - [x] The chain of a prompt in the Network view: whose lines it changed and which later prompts changed its lines, places several prompts changed, and how many prompts a piece of work had.
+- [x] Skills in the Network view: in which prompts and projects each was used, how it was started, and which files changed after it; Wrapped names the projects.
 - [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.

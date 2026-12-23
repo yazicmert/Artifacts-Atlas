@@ -153,7 +153,10 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       headings: (wrapped.display.markdownHeadings || []).slice(0, 20)
     },
     // Skills by how often they were used, with how each use started (never where from: a path)
-    skills: (n.skills || []).slice(0, 15).map((k) => ({ name: k.name, calls: k.calls, sessions: k.sessions, via: k.via, subagent: k.subagent })),
+    // and in which projects, by their names
+    skills: (n.skills || []).filter((k) => k.calls > 0).slice(0, 15).map((k) => ({ name: k.name, calls: k.calls, sessions: k.sessions, via: k.via, subagent: k.subagent, places: (k.places || []).map((p) => ({ name: p.name || null, calls: p.calls })) })),
+    // Skills whose file was only read, which is no use of them
+    skillsLooked: (n.skills || []).filter((k) => !k.calls && k.looked > 0).map((k) => k.name),
     skillsByHow: (n.skills || []).reduce((acc, k) => {
       for (const [v, c] of Object.entries(k.via || {})) acc[v] = (acc[v] || 0) + c;
       return acc;

@@ -25,6 +25,7 @@
 import path from 'node:path';
 import { lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
 import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
+import { skillsOfPrompt, skillsOver } from './network-skills.js';
 import { UNDO, leftByRewind } from './undo-reach.js';
 import { unfinishedWork } from './unfinished.js';
 import { promptExcerpt } from '../provenance/session-prompt.js';
@@ -189,6 +190,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       if (l.time !== null && (e[when] === null || l.time < e[when])) e[when] = l.time;
       if (l.time !== null && l.kind === 'changed') e.times.push(l.time);
     }
+    const ofTurn = (list, i) => (list || []).filter((x) => x.turn === i);
     const callsByTurn = new Map();
     for (const c of flow.calls || []) (callsByTurn.get(c.turn) || callsByTurn.set(c.turn, []).get(c.turn)).push(c);
     (flow.prompts || []).forEach((p, i) => {
@@ -196,7 +198,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
       apps[app][flow.unread ? 'unread' : 'prompts'] += 1;
-      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, place: flow.project?.path || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
+      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, place: flow.project?.path || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], skills: flow.skillUses?.some((u) => u.turn === i) ? skillsOfPrompt(ofTurn(flow.skillUses, i), ofTurn(flow.links, i)) : [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
     });
   }
   // Oldest first; without times, in the order of their session
@@ -291,8 +293,10 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   const works = new Map();
   prompts.forEach((p, i) => (works.get(p.work) || works.set(p.work, []).get(p.work)).push(i));
   const open = unfinished.map((u) => u.prompt);
-  const shownWorks = new Set([...latest, ...trying, ...open].map((i) => prompts[i].work));
-  const shown = [...new Set([...latest, ...trying, ...open, ...[...shownWorks].flatMap((w) => works.get(w))])].sort((a, b) => a - b);
+  // And those that used a skill, also when they changed nothing
+  const skilled = prompts.map((p, i) => i).filter((i) => prompts[i].skills.some((s) => s.uses)).slice(-maxPrompts);
+  const shownWorks = new Set([...latest, ...trying, ...open, ...skilled].map((i) => prompts[i].work));
+  const shown = [...new Set([...latest, ...trying, ...open, ...skilled, ...[...shownWorks].flatMap((w) => works.get(w))])].sort((a, b) => a - b);
   const workIds = new Map([...shownWorks].map((w, i) => [w, i]));
   const shownAt = new Map(shown.map((i, n) => [i, n]));
   const fileAt = new Map();
@@ -331,6 +335,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         text: p.unread ? null : promptExcerpt(p.text, EXCERPT_CHARS),
         files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.turns ? { turns: e.turns } : {}), ...(e.left ? { left: e.left } : {}) })),
         tried: [...triedBy(p)].map(([file, n]) => ({ file: indexOf(file), n })),
+        // The skills it used, with the files that changed after each (network-skills.js)
+        skills: p.skills.map((s) => ({ ...s, files: s.files.map(indexOf) })),
         work: works.get(p.work).length > 1 ? workIds.get(p.work) : null,
         correction: p.correction,
         interrupted: p.interrupted,
@@ -393,6 +399,10 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     if (moments.length) files[i].moments = moments;
     if (chain) files[i].chain = chainOf(chain, shownOf);
   }
+  view.skills = skillsOver(prompts).map((s) => {
+    const own = s.prompts.filter((i) => shownAt.has(i));
+    return { ...s, promptCount: s.prompts.length, prompts: own.map((i) => shownAt.get(i)) };
+  });
   // In numbers: places several prompts changed, and how many prompts a piece of work had
   const promptOf = new Map(prompts.map((p, i) => [p.of, i]));
   const spots = placeNumbers(new Map([...chains].map(([file, c]) => [file, c.chain])), prompts, promptOf);
