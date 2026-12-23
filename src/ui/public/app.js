@@ -2565,6 +2565,7 @@ function initGraphCanvas() {
 }
 
 async function selectNodeInGraph(node, multiSelect = false) {
+  showDetailsInNetwork(true);
   uiState.selectedNodeId = node.id;
 
   if (node.nodeType === 'ARTIFACT') {
@@ -4614,6 +4615,12 @@ function renderNetworkPeers(net) {
   }
 }
 
+/* Beside Network the side panel holds its Preview; a file found with the search shows its details
+   there until something in Network is looked at again */
+function showDetailsInNetwork(on) {
+  document.getElementById('explorer-view').classList.toggle('details-asked', on);
+}
+
 /* The network of prompts and files (prompt-network.js), read when the view opens */
 let networkView = null;
 async function renderNetworkView() {
@@ -4645,7 +4652,12 @@ async function renderNetworkView() {
       box.focus();
       renderNetworkView();
     };
-    networkView = createPromptNetworkView({ root: body, escapeHtml, pluralize, appMark, onAllProjects, loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change });
+    networkView = createPromptNetworkView({
+      root: body, preview: document.getElementById('network-preview'), escapeHtml, pluralize, appMark, onAllProjects,
+      onPreview: (shown) => shown && showDetailsInNetwork(false),
+      onWider: (wide) => document.getElementById('explorer-view').classList.toggle('preview-wide', wide),
+      loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change
+    });
     // A mark's own icon replaces the logo once it has loaded, and goes when there is none
     body.addEventListener('load', (e) => {
       const mark = e.target.closest?.('.net-app-mark');
@@ -5453,6 +5465,13 @@ function bindExplorerControls() {
     document.getElementById('panel-wrapped').classList.toggle('hidden', tab !== 'wrapped');
     document.getElementById('panel-treemap').classList.toggle('hidden', tab !== 'treemap');
     document.getElementById('panel-quarantine').classList.toggle('hidden', tab !== 'quarantine');
+
+    // In Network the side panel shows the change of a file (Preview) in place of the details
+    document.getElementById('explorer-view').classList.toggle('on-network', tab === 'network');
+    document.getElementById('provenance-inspector').setAttribute('aria-label', tab === 'network' ? 'Preview' : 'Details');
+    showDetailsInNetwork(false);
+    // A change that was read is gone when the view is left
+    if (tab !== 'network') networkView?.clear();
 
     if (tab === 'graph') resizeCanvas();
     if (tab === 'treemap') renderTreemapView();

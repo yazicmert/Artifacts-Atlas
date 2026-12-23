@@ -66,33 +66,37 @@ test('only the step the user stays on is read, once, and a late answer of a step
   assert.equal(shown.at(-1), null);
 });
 
-test('drawing the view reads nothing; opening a step asks for that one change', async () => {
+test('while one record is read, only the last of those chosen meanwhile is read after it', async () => {
   const asked = [];
-  const boxes = new Map();
-  const box = (sel) => boxes.get(sel) || boxes.set(sel, { innerHTML: '' }).get(sel);
-  const words = { day: String, said: (p) => p.text, fileRow: () => '', promptRow: () => 'ROW', appMark: () => '', head: () => 'HEAD', note: () => '', range: String, changes: (el, got) => { el.innerHTML = `LINES ${got.changes.length}`; } };
-  const history = createFileHistory({
-    root: { querySelector: (sel) => (['.net-history', '.net-where'].includes(sel) ? null : box(sel)) },
-    loadChange: async (a) => { asked.push(a); return { withheld: false, changes: [{ at: 21 }, { at: 99 }] }; },
-    escapeHtml: String, plural: (n, w) => `${n} ${w}`, words
-  });
-  const net = netOf([prompt(0, 10, [change(0, 11)]), prompt(0, 20, [change(0, 21)], { turn: 7 }), prompt(1, 30, [change(0, 31)], { unread: true })], [file('cart.ts', 3)]);
-  const html = history.html(net, 0, fileStory(net, 0), 0);
-  assert.match(html, /Show Change/);
+  const shown = [];
+  const free = [];
+  const reader = createStepReader((a) => { asked.push(a); return new Promise((r) => free.push(() => r(a))); }, { wait: 0 });
+  for (const step of [1, 2, 3]) {
+    reader.open(step, (got) => shown.push(got));
+    await wait(10);
+  }
+  assert.deepEqual(asked, [1]);
+  free.shift()();
+  await wait(10);
+  assert.deepEqual([asked, shown], [[1, 3], []]);
+  free.shift()();
+  await wait(5);
+  assert.deepEqual(shown, [3]);
+});
+
+test('each step the user goes to is opened once, and none by drawing the list', () => {
+  const opened = [];
+  const words = { day: String, said: (p) => p.text, fileRow: () => '', appMark: () => '', head: () => 'HEAD' };
+  const history = createFileHistory({ root: { querySelector: () => null }, openStep: (of, i, s) => opened.push([i, s.prompt]), escapeHtml: String, plural: (n, w) => `${n} ${w}`, words });
+  const net = netOf([prompt(0, 10, [change(0, 11)]), prompt(0, 20, [change(0, 21)]), prompt(1, 30, [change(0, 31)])], [file('cart.ts', 3)]);
+  const html = history.html(net, 0, fileStory(net, 0), 1);
   assert.match(html, /What you or another program changed in between is not in them/);
-  await wait(200);
-  assert.deepEqual(asked, []);
+  assert.deepEqual(opened, []);
+  history.go(history.at());
   history.go(1);
-  history.go(1);
-  await wait(200);
-  assert.deepEqual(asked, [{ sessionId: 's0', turn: 7, file: 'k-cart.ts' }]);
-  assert.equal(box('.net-history-change').innerHTML, 'LINES 2');
   history.go(2);
-  await wait(200);
-  assert.equal(asked.length, 1, 'an app whose prompts are not allowed is not asked');
-  assert.match(box('.net-history-detail').innerHTML, /What Codex changed here is not shown/);
   history.go(3);
-  assert.equal(history.at(), 2);
+  assert.deepEqual([opened, history.at()], [[[0, 1], [0, 2]], 2]);
 });
 
 test('where a step was comes from its own moment, and is not said when it is not recorded', () => {
