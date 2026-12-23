@@ -17,6 +17,7 @@ const WORK_ROWS = 8;
 const STORY_ROWS = 24;
 const STORY_SCENES = 12;
 const STORY_FILES = 6;
+const TOP_FILES = 6;
 /** Behind another app's stretch, an app goes on with its own only this soon. */
 const STRETCH_GAP = 6 * 3600000;
 /** Lanes with a color of their own; the icon and the name say which app it is. */
@@ -140,6 +141,7 @@ export function projectStory(net) {
   const scenes = [];
   const changes = new Map();
   const passes = new Map();
+  const ways = new Map();
   for (const [n, e] of entries.entries()) {
     const files = [...e.links.map((l) => l.file), ...e.tried.map((t) => t.file)];
     const project = net.prompts[e.prompt].project;
@@ -160,6 +162,10 @@ export function projectStory(net) {
         took.files.push(l.file);
         scene.gap ??= Math.max(0, l.at - last.until);
         passes.set(l.file, (passes.get(l.file) || 0) + 1);
+        const key = `${last.app}-${e.app}`;
+        const way = ways.get(key) || ways.set(key, { from: last.app, to: e.app, count: 0, soonest: Infinity, latest: 0 }).get(key);
+        const wait = Math.max(0, l.at - last.until);
+        Object.assign(way, { count: way.count + 1, soonest: Math.min(way.soonest, wait), latest: Math.max(way.latest, wait) });
       }
       before.push({ app: e.app, scene: k, n, until: l.until });
       if (!scene.files.includes(l.file)) scene.files.push(l.file);
@@ -169,7 +175,9 @@ export function projectStory(net) {
   const files = [...shared]
     .map((file) => ({ file, passes: passes.get(file) || 0, turns: (changes.get(file) || []).map((c) => c.app).filter((a, i, all) => a !== all[i - 1]) }))
     .sort((a, b) => b.passes - a.passes || a.file - b.file);
-  return { scenes, undated, files, count: net.meetings.reduce((sum, m) => sum + m.count, 0), passes: scenes.filter((x) => x.took.length).length };
+  // From which app to which, how often a file passed and how soon
+  const handovers = [...ways.values()].sort((a, b) => b.count - a.count || a.from - b.from || a.to - b.to);
+  return { scenes, undated, files, handovers, count: net.meetings.reduce((sum, m) => sum + m.count, 0), passes: handovers.reduce((n, h) => n + h.count, 0) };
 }
 
 /** What a stretch of work came to, in words. */
@@ -199,6 +207,27 @@ export function laterText(ms) {
   const min = Math.round(ms / 60000);
   const [n, unit] = min < 60 ? [min, 'minute'] : min < 60 * 36 ? [Math.round(min / 60), 'hour'] : [Math.round(min / 1440), 'day'];
   return n < 1 ? 'right after' : `${n} ${unit}${n === 1 ? '' : 's'} later`;
+}
+
+/** A length of time by itself, in words. */
+export const spanText = (ms) => (ms < 30000 ? 'under a minute' : laterText(ms).replace(/ later$/, ''));
+
+const percent = (n, of) => (n === of ? '100%' : n / of > 0.99 ? 'over 99%' : n && n / of < 0.01 ? 'under 1%' : `${Math.round((n / of) * 100)}%`);
+
+/**
+ * The view's numbers as they are shown: a figure, what it counts, and what opens under it.
+ * One without anything to say is left out; fewer than two are not shown at all.
+ */
+export function networkFigures(net, story) {
+  const { files, again, reach } = net.stats;
+  const num = (n) => n.toLocaleString('en-US');
+  const out = [];
+  if (files.again) out.push({ key: 'files', value: `${num(files.again)} of ${num(files.total)}`, label: 'files were changed by more than one prompt' });
+  if (again.typicalMs !== null) out.push({ key: 'again', value: again.typicalMs < 30000 ? 'Right after' : spanText(again.typicalMs), label: 'typically between one change of a file and the next' });
+  if (reach.prompts) out.push({ key: 'reach', value: `${num(reach.typical)} ${reach.typical === 1 ? 'file' : 'files'}`, label: 'changed by a typical prompt that changed any' });
+  const passed = story?.passes || 0;
+  if (passed) out.push({ key: 'apps', value: passed === 1 ? 'Once' : passed === 2 ? 'Twice' : `${num(passed)} times`, label: 'a file passed from one app to another' });
+  return out.length > 1 ? out : [];
 }
 
 /** What a prompt did to the file, in words. */
@@ -289,6 +318,9 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   let view = 'prompts';
   let allScenes = false;
   let allFiles = false;
+  // The number whose details are open, and whether all its files are listed
+  let figure = null;
+  let allTop = false;
   // Where the page stood when a row was opened, to come back to
   let stood = 0;
   const plural = pluralize;
@@ -369,6 +401,56 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
 
   const viewsHtml = () => `<div class="net-views" role="group" aria-label="What to show">${[['story', 'Story'], ['prompts', 'Every Prompt']].map(([k, label]) => `<button type="button" data-view="${k}" aria-pressed="${view === k}">${label}</button>`).join('')}</div>`;
 
+  /** Counts as bars on one scale; each says its number, so no color has to be read. */
+  const barsHtml = (rows) => {
+    const max = Math.max(1, ...rows.map((r) => r.n));
+    const all = rows.reduce((n, r) => n + r.n, 0);
+    return `<ul class="net-bars">${rows.map((r) => `<li><span>${r.label}</span><span class="net-bar-track"><i style="width:${(r.n / max) * 100}%"></i></span><span class="net-meta">${r.n.toLocaleString('en-US')}${r.n ? ` · ${percent(r.n, all)}` : ''}</span></li>`).join('')}</ul>`;
+  };
+  const numberRow = (r, note) =>
+    r.file === null
+      ? `<div class="net-row net-count is-plain"><span class="net-name">${escapeHtml(r.name)}</span><span class="net-meta">${escapeHtml(note)}</span></div>`
+      : `<button type="button" class="net-row net-count" data-file="${r.file}" title="${escapeHtml(r.name)}"><span class="net-name">${escapeHtml(base(r.file))}</span><span class="net-meta">${escapeHtml(note)}</span></button>`;
+
+  function figureHtml(key) {
+    const { files, again, reach } = net.stats;
+    if (key === 'files') {
+      const rows = allTop ? files.top : files.top.slice(0, TOP_FILES);
+      const list = rows.map((r) => {
+        const by = [r.prompts ? plural(r.prompts, 'prompt') : '', r.stretches ? plural(r.stretches, 'stretch', 'stretches') + ' of work' : ''].filter(Boolean).join(' and ');
+        return numberRow(r, [by, r.days === null ? '' : `on ${plural(r.days, 'day')}${r.days > 1 ? `, ${days(r.from, r.to)}` : ''}`, severalApps() ? andList(r.apps.map((a) => net.apps[a].name)) : ''].filter(Boolean).join(' · '));
+      });
+      const more = files.top.length - rows.length;
+      const left = files.again - files.top.length;
+      return `<h3 class="net-column-title">Files prompts came back to the most</h3><div class="net-counts">${list.join('')}</div>${more ? `<button type="button" class="chip-btn net-all" data-top>Show ${more} More</button>` : left ? `<p class="net-more">${plural(left, 'more file')} not listed</p>` : ''}
+        <p class="insight-quiet">Often changed can mean it was hard to get right, or simply that the work was there.${files.elsewhere ? ` ${plural(files.elsewhere, 'file')} outside the ${many() ? 'projects' : 'project'} ${files.elsewhere === 1 ? 'is' : 'are'} not counted: who else changed ${files.elsewhere === 1 ? 'it' : 'them'} is not looked up.` : ''}</p>`;
+    }
+    if (key === 'again') {
+      const once = files.total - files.again;
+      return `<h3 class="net-column-title">From one change of a file to the next</h3>${barsHtml([{ label: 'Within an hour', n: again.hour }, { label: '1 hour to a day', n: again.day }, { label: '1 to 7 days', n: again.week }, { label: 'After a week', n: again.later }])}
+        ${once ? `<p class="insight-quiet">${plural(once, 'file')} ${once === 1 ? 'was' : 'were'} changed by one prompt and not again so far.</p>` : ''}
+        ${again.longest.length ? `<h3 class="net-column-title">Longest wait before a file was changed again</h3><div class="net-counts">${again.longest.map((r) => numberRow(r, `after ${spanText(r.ms)}`)).join('')}</div>` : ''}
+        <p class="insight-quiet">All that one prompt did to a file is one change.${again.untimed ? ` ${plural(again.untimed, 'file')} ${again.untimed === 1 ? 'is' : 'are'} left out: the time of a change is not recorded.` : ''}</p>`;
+    }
+    if (key === 'reach') {
+      return `<h3 class="net-column-title">Files one prompt changed</h3>${barsHtml([{ label: '1 file', n: reach.one }, { label: '2 to 5 files', n: reach.few }, { label: '6 or more', n: reach.many }])}
+        ${reach.widest.length ? `<h3 class="net-column-title">Prompts that changed the most files</h3>${reach.widest.map((w) => promptRow(w.prompt, { note: `${w.files} files in ${plural(w.folders, 'folder')}` })).join('')}` : ''}
+        <p class="insight-quiet">Files it only looked at are not counted: apps record those differently.</p>`;
+    }
+    return `<h3 class="net-column-title">Who took a file over from whom</h3><ul class="net-ways">${story.handovers.map((h) => `<li><span class="net-turn-marks" aria-hidden="true">${[h.from, h.to].map((a) => `<span style="--lane-ink:${appInk(a)}">${appMark(net.apps[a])}</span>`).join('')}</span><span>${escapeHtml(net.apps[h.to].name)} from ${escapeHtml(net.apps[h.from].name)}</span><span class="net-meta">${h.count === 1 ? 'once' : h.count === 2 ? 'twice' : `${h.count} times`} · ${wait(h)}</span></li>`).join('')}</ul>
+      <p class="insight-quiet">Counted file by file, only between changes whose times both apps recorded.</p>`;
+  }
+  const wait = ({ soonest, latest }) => {
+    const [a, b] = [soonest, latest].map(spanText);
+    return a === b ? (soonest < 30000 ? 'right after' : `after ${a}`) : `after ${a} to ${b}`;
+  };
+  /** The numbers above the story: closed until one is chosen, one at a time. */
+  function figuresHtml() {
+    const list = networkFigures(net, story);
+    if (!list.length) return '';
+    return `<section class="net-figures" aria-label="In numbers"><div class="net-figure-row">${list.map((f) => `<button type="button" class="net-figure" data-figure="${f.key}" aria-expanded="${figure === f.key}"${figure === f.key ? ' aria-controls="net-figure-details"' : ''}><span class="net-figure-value">${f.value}</span><span class="net-figure-label">${f.label}</span></button>`).join('')}</div>${figure ? `<div class="net-figure-details" id="net-figure-details">${figureHtml(figure)}</div>` : ''}</section>`;
+  }
+
   /** The files several apps changed, told from the first change to the last. */
   function storyHtml() {
     const { scenes, undated, files, count, passes } = story;
@@ -401,7 +483,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     const lead = [
       `${plural(count, 'file')} here ${count === 1 ? 'was' : 'were'} changed by more than one app.`,
       absent.length ? `${absent.length === 1 ? `${absent[0]} did not change` : `Neither ${absent.join(' nor ')} changed`} ${count === 1 ? 'it' : 'any of them'}.` : '',
-      passes ? `The work passed between them ${passes === 1 ? 'once' : passes === 2 ? 'twice' : `${passes} times`}${most.passes > 2 && files.length > 1 ? `, and ${fileLink(most.file)} the most, ${most.passes} times` : ''}.` : ''
+      passes ? `${passes === 1 ? 'A file' : count === 1 ? 'It' : 'Files'} passed between them ${passes === 1 ? 'once' : passes === 2 ? 'twice' : `${passes} times`}${most.passes > 2 && files.length > 1 ? `, ${fileLink(most.file)} the most, ${most.passes} times` : ''}.` : ''
     ].filter(Boolean).join(' ');
     const rows = allFiles ? files : files.slice(0, STORY_FILES);
     return `<p class="net-summary">${lead}</p>
@@ -680,7 +762,7 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
   function render({ focusRow = null } = {}) {
     if (!net) return;
     const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${view === 'story' ? 'Story' : 'All Prompts'}</button></nav>` : story ? viewsHtml() : '';
-    root.innerHTML = back + (focus ? (focus.kind === 'prompt' ? promptHtml(focus.index) : fileHtml(focus.index)) : view === 'story' ? storyHtml() : overviewHtml());
+    root.innerHTML = back + (focus ? (focus.kind === 'prompt' ? promptHtml(focus.index) : fileHtml(focus.index)) : figuresHtml() + (view === 'story' ? storyHtml() : overviewHtml()));
     drawLinks();
     // Back to the row it was opened from, or the first when that one is on another page
     if (focusRow) (root.querySelector(focusRow) || root.querySelector('.net-row'))?.focus();
@@ -708,6 +790,13 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
     else if (el.dataset.view !== undefined) {
       view = el.dataset.view;
       render({ focusRow: `[data-view="${view}"]` });
+    } else if (el.dataset.figure !== undefined) {
+      figure = figure === el.dataset.figure ? null : el.dataset.figure;
+      allTop = false;
+      render({ focusRow: `[data-figure="${el.dataset.figure}"]` });
+    } else if (el.dataset.top !== undefined) {
+      allTop = true;
+      render({ focusRow: `.net-count:nth-of-type(${TOP_FILES + 1})` });
     } else if (el.dataset.scenes !== undefined) {
       allScenes = true;
       render({ focusRow: '.net-quote' });
@@ -748,6 +837,8 @@ export function createPromptNetworkView({ root, escapeHtml, pluralize, appMark =
       view = story ? 'story' : 'prompts';
       allScenes = false;
       allFiles = false;
+      figure = null;
+      allTop = false;
       render();
     },
     clear() {

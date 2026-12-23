@@ -3393,6 +3393,28 @@ button.viz-ranked-row {
 .net-views button { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer; }
 .net-views button:hover { color: var(--ink); }
 .net-views button[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+/* The view's numbers: a quiet row, and under it the details of the one chosen */
+.net-figures { margin-bottom: 26px; }
+.net-figure-row { display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--line); }
+.net-figure { display: flex; flex: 1 1 190px; flex-direction: column; gap: 3px; padding: 12px 14px; border: 0; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.net-figure:hover { background: linear-gradient(var(--hover), var(--hover)), var(--surface); }
+.net-figure[aria-expanded="true"] { box-shadow: inset 0 -2px 0 var(--ink); }
+.net-figure:focus-visible { outline: 2px solid var(--series-1); outline-offset: -3px; border-radius: 9px; }
+.net-figure-value { font-size: 19px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.net-figure-label { font-size: 12px; line-height: 1.4; color: var(--ink-2); }
+.net-figure-details { max-width: 640px; padding: 18px 0 0; }
+.net-figure-details > .net-column-title:not(:first-child) { margin-top: 18px; }
+.net-figure-details > .insight-quiet { margin-top: 12px; }
+.net-bars,
+.net-ways { list-style: none; margin: 0; padding: 0; }
+.net-bars li { display: grid; grid-template-columns: 116px minmax(0, 1fr) 92px; align-items: center; gap: 12px; padding: 4px 0; font-size: 12.5px; }
+.net-bar-track { height: 10px; }
+.net-bar-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--series-1); }
+.net-bars .net-meta { font-variant-numeric: tabular-nums; }
+.net-figure-details .net-row { width: 100%; margin-top: 4px; }
+.net-figure-details .net-row .net-meta { white-space: normal; }
+.net-row.is-plain { cursor: default; }
+.net-ways li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 5px 0; font-size: 12.5px; }
 .net-river { --step: 40px; position: relative; margin-top: 22px; }
 .net-river ol { list-style: none; margin: 0; padding: 0; }
 .net-river.is-cut { margin-top: 64px; }
