@@ -54,7 +54,11 @@ await launchWindowsSwap({ installDir: install, stagedDir: staged, appPid: Number
   function Read-UpdateLog {
     for ($try = 0; $try -lt 20; $try++) {
       if (-not (Test-Path -LiteralPath $Log)) { return $null }
-      try { return [System.IO.File]::ReadAllText($Log) } catch { Start-Sleep -Milliseconds 100 }
+      try {
+        # Shared for writing: reading it must not stand in the helper's way
+        $Stream = New-Object System.IO.FileStream($Log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+        try { return (New-Object System.IO.StreamReader($Stream, [System.Text.Encoding]::UTF8)).ReadToEnd() } finally { $Stream.Dispose() }
+      } catch { Start-Sleep -Milliseconds 100 }
     }
     return $null
   }
