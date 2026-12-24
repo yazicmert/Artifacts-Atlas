@@ -175,13 +175,10 @@ export class ArtifactAtlasService {
     this.lastProgress = null;
     this.scanInProgress = true;
     const run = (this.scanRun = {});
-    // A cancelled scan leaves the app as it was, including which application it showed
-    const shownApplication = this.activeState.application;
+    // Until it is done the scan changes nothing of what is shown, also not which application it is:
+    // cancelled or failed, everything is as it was
     try {
       return await this.runScanAndAnalyze(params);
-    } catch (err) {
-      if (err.message === 'SCAN_CANCELLED' && !params.refresh) this.activeState.application = shownApplication;
-      throw err;
     } finally {
       // A refresh that gave way to a scan the user started does not end that one
       if (this.scanRun === run) this.scanInProgress = false;
@@ -201,6 +198,8 @@ export class ArtifactAtlasService {
     peerApps = [],
     // The same for a scan of an editor, which the user is asked about apart
     editorPeerApps = [],
+    // Only the folders given, without an application: else the one shown (or identified before) is scanned
+    folderOnly = false,
     // Asked with the folders that could not be read: resolves to 'retry', 'skip' or 'skip-all'.
     // Only the window passes it; without it unreadable folders are recorded and skipped.
     onPermissionNeeded = null,
@@ -217,9 +216,9 @@ export class ArtifactAtlasService {
     this.currentScanAbortController = new AbortController();
     const signal = this.currentScanAbortController.signal;
 
-    let application = this.activeState.application;
+    let application = folderOnly ? null : this.activeState.application;
     if (bundlePath) {
-      application = refresh ? this.applicationDiscovery.identifyApplication(bundlePath) : this.identifyApplication(bundlePath);
+      application = this.applicationDiscovery.identifyApplication(bundlePath);
     }
     // A folder that could not be read waits for the user: allowed and tried again, or skipped
     let skipAllDenied = typeof onPermissionNeeded !== 'function';
@@ -236,7 +235,7 @@ export class ArtifactAtlasService {
     };
     while (bundlePath && application && (application.unreadableContainers || []).length > 0 && !skipAllDenied) {
       if ((await askPermission(application.unreadableContainers)) !== 'retry') break;
-      application = this.identifyApplication(bundlePath);
+      application = this.applicationDiscovery.identifyApplication(bundlePath);
     }
 
     // The folders some of an editor's AI extensions keep their sessions in, when the user added

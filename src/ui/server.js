@@ -52,7 +52,7 @@ import { isBroadUserFolder } from '../platform/broad-folders.js';
 import { recordMatcher } from '../monitoring/record-paths.js';
 import { CHECK_EVERY_CHOICES, checkApps, needsWindow, normalizeCheckEvery } from '../monitoring/background-check.js';
 import { changedSince } from '../graph/changed-files.js';
-import { buildMapLevel, levelArtifactIds, searchFiles } from '../graph/map-levels.js';
+import { buildMapLevel, fileNode, levelArtifactIds, levelMatches, searchFiles } from '../graph/map-levels.js';
 import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
 import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
@@ -927,6 +927,7 @@ export function createAtlasServer(options = {}) {
   // A scan started by the window runs in the background; it may wait for the user to allow a
   // folder it could not read (the permission request below)
   let scanJob = null;
+  let scanJobCount = 0;
   let permissionRequest = null;
   const clearPermissionRequest = (decision) => {
     const pending = permissionRequest;
@@ -1048,6 +1049,8 @@ export function createAtlasServer(options = {}) {
   };
   const scanArgsFor = ({ bundlePath, workspacePaths, artificialDelayMs = 0 }) => ({
     bundlePath,
+    // A folder scanned by itself does not take the app of the scan before along
+    folderOnly: !bundlePath && workspacePaths.length > 0,
     additionalWorkspacePaths: workspacePaths,
     artificialDelayMs,
     scanScope: settings.scanScope,
@@ -1581,7 +1584,8 @@ export function createAtlasServer(options = {}) {
         if (!body.bundlePath) {
           return sendJson(res, 400, { ok: false, error: 'bundlePath is required' });
         }
-        const application = activeService().identifyApplication(body.bundlePath);
+        // Only looked at: the scan that is shown keeps its own application
+        const application = activeService().applicationDiscovery.identifyApplication(body.bundlePath);
         // How its sessions are read: traced by an adapter, recognised or only counted by a
         // definition, or looked for by the shape of its records
         const records = application.isSupportedAIApp ? [] : definitionsForApplication(application, activeService().appDefinitions().definitions).flatMap((d) => d.records);
@@ -1613,7 +1617,7 @@ export function createAtlasServer(options = {}) {
         // folder (in System Settings) without the request running into a time limit
         if (body.background) {
           clearPermissionRequest('skip');
-          scanJob = { status: 'running', outcome: null };
+          scanJob = { id: (scanJobCount += 1), status: 'running', outcome: null };
           const job = scanJob;
           service
             .scanAndAnalyze({ ...scanArgs, onPermissionNeeded: askScanPermission })
@@ -1628,9 +1632,10 @@ export function createAtlasServer(options = {}) {
             })
             .finally(() => {
               job.status = 'done';
-              clearPermissionRequest('skip');
+              // A newer scan may be asking by now
+              if (!scanJob || scanJob === job) clearPermissionRequest('skip');
             });
-          return sendJson(res, 202, { ok: true, started: true });
+          return sendJson(res, 202, { ok: true, started: true, job: job.id });
         }
         let state;
         try {
@@ -1699,6 +1704,9 @@ export function createAtlasServer(options = {}) {
       }
       if (url.pathname === '/api/scan/result' && req.method === 'GET') {
         if (!scanJob) return sendJson(res, 404, { ok: false, error: 'NO_SCAN' });
+        // A newer scan took the place of the one asked for, which was cancelled by it
+        const asked = url.searchParams.get('job');
+        if (asked && Number(asked) !== scanJob.id) return sendJson(res, 409, { ok: false, error: 'SCAN_CANCELLED' });
         if (scanJob.status !== 'done') return sendJson(res, 202, { ok: true, pending: true });
         const { outcome } = scanJob;
         scanJob = null;
@@ -1951,7 +1959,9 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 404, { ok: false, error: 'Node not found in active graph' });
         }
         const decision = activeService().explainFile(body.nodeId, { choices: cleanupChoicesOf(activeService().activeState), now: clock() });
-        return sendJson(res, 200, { ok: true, trace, decision });
+        const artifact = (activeService().activeState.artifacts || []).find((a) => a.id === body.nodeId);
+        // The file as a mark, for one that is not on the open level of the map
+        return sendJson(res, 200, { ok: true, trace, decision, node: artifact ? fileNode(artifact) : null });
       }
 
       // First prompt of the session(s) behind a node, read from the transcript for display.
@@ -2394,12 +2404,15 @@ export function createAtlasServer(options = {}) {
       // Search over every listed file of the scan, not only the marks of the open level
       if (url.pathname === '/api/search' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        const { total, bytes, results } = searchFiles(activeService().activeState, {
+        const state = activeService().activeState;
+        const { total, bytes, results, ids } = searchFiles(state, {
           query: body.query,
           risk: body.risk,
           origin: body.origin
         });
-        return sendJson(res, 200, { ok: true, total, bytes, results });
+        // Which marks of the open level hold the matches
+        const matches = typeof body.levelId === 'string' ? levelMatches(state, buildMapLevel(state, body.levelId), ids) : null;
+        return sendJson(res, 200, { ok: true, total, bytes, results, matches });
       }
 
       if (url.pathname === '/api/map/level' && req.method === 'POST') {
@@ -2410,6 +2423,11 @@ export function createAtlasServer(options = {}) {
         );
         if (!level) {
           return sendJson(res, 404, { ok: false, error: 'UNKNOWN_MAP_LEVEL' });
+        }
+        // Opened while searching or filtering: which of its marks hold the matches
+        if (body.filter) {
+          const state = activeService().activeState;
+          level.matches = levelMatches(state, level, searchFiles(state, { query: body.filter.query, risk: body.filter.risk, origin: body.filter.origin }).ids);
         }
         return sendJson(res, 200, { ok: true, level });
       }

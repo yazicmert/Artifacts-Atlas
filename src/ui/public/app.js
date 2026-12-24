@@ -3,6 +3,7 @@ import { createPromptNetworkView } from '/prompt-network.js';
 import { helpPanelHtml, wireHelpPanel } from '/help.js';
 import { mountShareCard, shareCardHtml } from '/share-card.js';
 import { createFollow } from '/follow.js';
+import { foldText, wordsOf } from '/network-search.js';
 import { finishWall, startWall } from '/update-wall.js';
 
 const uiState = {
@@ -15,7 +16,6 @@ const uiState = {
   activeTrace: null,
   focusMode: false,
   searchQuery: '',
-  filterNodeType: 'ALL',
   filterConfidence: 'ALL',
   filterRisk: 'ALL',
   activeTab: 'graph', // 'graph' | 'treemap' | 'quarantine'
@@ -207,6 +207,8 @@ function themeColors() {
 }
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   cachedThemeColors = null;
+  // The app's logo in the middle of the map is tinted in the theme's color
+  loadGraphAppIcon(uiState.graphIconApp || null);
 });
 
 function showToast(message, durationMs = 3800) {
@@ -1149,10 +1151,14 @@ const SESSION_RECORD_LABELS = {
   searched: 'Listed if its records are recognised'
 };
 
+let previewRequest = 0;
 async function previewIdentifiedBundleInModal(bundlePath) {
   const previewEl = document.getElementById('identified-app-preview');
+  const request = ++previewRequest;
   try {
     const res = await apiRequest('/api/app/identify', 'POST', { bundlePath });
+    // Another app was picked meanwhile
+    if (request !== previewRequest) return;
     const app = res.application;
     uiState.pendingBundlePath = app.bundlePath;
     previewEl.classList.remove('hidden');
@@ -1166,6 +1172,7 @@ async function previewIdentifiedBundleInModal(bundlePath) {
       </div>
     `;
   } catch (err) {
+    if (request !== previewRequest) return;
     previewEl.classList.remove('hidden');
     previewEl.innerHTML = `<div>${escapeHtml(err.message)}</div>`;
   }
@@ -1320,7 +1327,11 @@ const scanViz = {
   }
 };
 
+// The scan the window shows. One that was cancelled may still be stopping when the next one is
+// started: it leaves the window, and the new scan's result, alone
+let scanRun = 0;
 async function executeScan({ bundlePath, workspacePath }) {
+  const run = ++scanRun;
   document.getElementById('app-picker-modal').classList.add('hidden');
   document.getElementById('empty-workspace-view').classList.add('hidden');
   document.getElementById('explorer-view').classList.add('hidden');
@@ -1340,15 +1351,14 @@ async function executeScan({ bundlePath, workspacePath }) {
   document.getElementById('scan-metric-bytes').textContent = '0 B';
 
   // Live progress: show the folder being scanned right now and running totals
-  let pollingProgress = true;
   const pollProgress = async () => {
-    while (pollingProgress) {
+    while (run === scanRun) {
       try {
         const res = await apiRequest('/api/scan/progress');
         // A scan can ask before it reports any progress (an app folder it cannot read is found
         // first), so the question is shown whatever the progress says
-        if (pollingProgress) showScanPermission(res.permission || null);
-        if (pollingProgress && res.progress) {
+        if (run === scanRun) showScanPermission(res.permission || null);
+        if (run === scanRun && res.progress) {
           const prog = res.progress;
           const title = document.getElementById('scan-status-title');
           if (prog.waiting) {
@@ -1391,29 +1401,31 @@ async function executeScan({ bundlePath, workspacePath }) {
   pollProgress();
 
   try {
-    uiState.scanCancelled = false;
     // The scan runs in the background (it may wait for the user to allow a folder); the window
     // takes its result when it is done
-    await apiRequest('/api/scan/start', 'POST', {
+    const { job } = await apiRequest('/api/scan/start', 'POST', {
       bundlePath,
       workspacePaths: workspacePath ? [workspacePath] : [],
       background: true
     });
+    // Cancelled before the backend had begun
+    if (run === uiState.cancelledRun && !uiState.scanningName) await apiRequest('/api/scan/cancel', 'POST');
     let res = null;
     while (!res) {
       await new Promise((r) => setTimeout(r, 300));
-      const r = await apiRequest('/api/scan/result', 'GET');
+      const r = await apiRequest(`/api/scan/result?job=${job}`, 'GET');
       if (!r.pending) res = r;
     }
+    if (run !== scanRun) {
+      // Cancelled just as it finished: the backend has it as its scan now, so the window shows it
+      if (uiState.scanningName || run !== uiState.cancelledRun) return;
+      showToast('The scan was already done when you cancelled it.');
+    }
     showScanPermission(null);
-    // Cancelled just as it finished: the window has already gone back
-    if (uiState.scanCancelled) return;
 
     uiState.activeState = res.state;
     uiState.quarantine = res.quarantine || null;
-    uiState.selectedNodeId = null;
-    uiState.selectedArtifactIds.clear();
-    uiState.activeTrace = null;
+    clearNodeSelection();
 
     document.getElementById('scan-metric-roots').textContent =
       Number(res.state.scan.scannedLocationsCount || 0).toLocaleString('en-US');
@@ -1425,19 +1437,22 @@ async function executeScan({ bundlePath, workspacePath }) {
 
     transitionToExplorerView();
   } catch (err) {
+    if (run !== scanRun) return;
     leaveScanningView();
-    if (!/SCAN_CANCELLED/.test(err.message || '') && !uiState.scanCancelled) {
-      showToast(`Scan failed: ${err.message}`);
-    }
+    if (!/SCAN_CANCELLED/.test(err.message || '')) showToast(`Scan failed: ${err.message}`);
   } finally {
-    pollingProgress = false;
-    uiState.scanCancelled = false;
-    uiState.scanningName = null;
-    uiState.tabAfterScan = null;
-    uiState.filesAfterScan = false;
-    scanViz.stop();
-    syncShellMenu();
+    if (run === scanRun) endScanRun();
   }
+}
+
+/* The window is not scanning any more: what was meant for that scan is forgotten. */
+function endScanRun() {
+  scanRun += 1;
+  uiState.scanningName = null;
+  uiState.tabAfterScan = null;
+  uiState.filesAfterScan = false;
+  scanViz.stop();
+  syncShellMenu();
 }
 
 /* A scan waiting to be allowed to read folders: which ones, and the user's answer. */
@@ -1499,12 +1514,16 @@ function bindScanPermissionEvents() {
 /* Back to what was on screen before the scan: the last scan's map, or the start. */
 function leaveScanningView() {
   document.getElementById('scanning-view').classList.add('hidden');
+  // The icon in the middle of the map is the shown app's again
+  loadGraphAppIcon(appOnMap(uiState.activeState));
   if (uiState.activeState?.scan) {
     document.getElementById('explorer-view').classList.remove('hidden');
   } else {
     document.getElementById('empty-workspace-view').classList.remove('hidden');
   }
 }
+
+const appOnMap = (state) => (state?.application ? { ...state.application, isDemoFixture: Boolean(state.isDemoEnvironment) } : null);
 
 function transitionToExplorerView() {
   document.getElementById('scanning-view').classList.add('hidden');
@@ -1517,9 +1536,7 @@ function transitionToExplorerView() {
   const app = state.application;
 
   document.getElementById('active-app-name').textContent = app ? app.name : 'Project folder';
-  const appBundle = app
-    ? { ...app, isDemoFixture: Boolean(state.isDemoEnvironment) }
-    : null;
+  const appBundle = appOnMap(state);
   fillAppIcon(document.getElementById('active-app-icon'), appBundle);
   loadGraphAppIcon(appBundle);
   document.getElementById('active-app-meta').textContent = scanTotalsLine(state.scan);
@@ -1531,6 +1548,7 @@ function transitionToExplorerView() {
   const showNew = uiState.filesAfterScan;
   followChanges().scanned().then(() => showNew && followChanges().showFiles());
   uiState.sessionLabels = null;
+  sessionLabelsAsked = null;
   runScanSearch();
   // VS Code's own kinds of files say little about its AI: its map opens by extension
   loadMapLevel(state.isEditor && state.aiExtensions ? 'root:extension' : 'root');
@@ -1588,6 +1606,7 @@ function showRefreshedState(res) {
   document.getElementById('active-app-meta').textContent = scanTotalsLine(res.state.scan);
   renderScanNoticesBanner(res.state);
   uiState.sessionLabels = null;
+  sessionLabelsAsked = null;
   runScanSearch();
   reloadMapLevel();
   renderGlobalInspectorSummary();
@@ -1846,11 +1865,22 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// Only the level asked for last is shown: an answer that comes late (a slow level, or one of the
+// scan before) is left aside
+let mapLevelRequest = 0;
 async function loadMapLevel(levelId) {
+  const request = ++mapLevelRequest;
+  const filter = scanSearchActive() ? scanSearchDescription() : null;
   try {
-    const res = await apiRequest('/api/map/level', 'POST', { levelId });
+    const res = await apiRequest('/api/map/level', 'POST', { levelId, filter });
+    if (request !== mapLevelRequest) return;
+    uiState.mapMatches = filter ? { levelId: res.level.id, key: JSON.stringify(filter), counts: res.level.matches || {} } : null;
     showMapLevel(res.level);
+    renderMapSearchNote();
+    // The search changed while the level was loading
+    if (scanSearchActive() && uiState.mapMatches?.key !== JSON.stringify(scanSearchDescription())) scheduleScanSearch();
   } catch (err) {
+    if (request !== mapLevelRequest) return;
     if (levelId !== 'root') {
       // The level may have emptied (for example after a cleanup): fall back to the top
       await loadMapLevel('root');
@@ -1866,6 +1896,7 @@ function reloadMapLevel() {
 
 function showMapLevel(level) {
   uiState.mapLevel = level;
+  detailsRequest += 1;
   uiState.selectedNodeId = null;
   uiState.activeTrace = null;
   uiState.hoveredNode = null;
@@ -1929,6 +1960,7 @@ function loadGraphFromState(graphData) {
   uiState.edges = graphData.edges.map((e) => ({ ...e }));
   uiState.levelLayout = null;
   uiState.marksMoved = false;
+  uiState.lastDrawnSignature = null;
   // A level arrives already laid out. Its marks grow out of the middle one, then rest.
   const origin = uiState.nodes.find((n) => n.pinned) || { x: 0, y: 0 };
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1943,18 +1975,14 @@ function loadGraphFromState(graphData) {
       n.y = origin.y;
     }
   });
-  uiState.enterUntil = reduceMotion ? 0 : now + 60 + 30 * 14 + ENTER_MS;
+  resizeCanvas();
   fitCameraToGraph();
   uiState.fitCameraAtTick = null;
-
-  const canvas = document.getElementById('knowledge-graph-canvas');
-  if (canvas) {
-    resizeCanvas();
-  }
 }
 
 // The application's own icon for its node on the map, when the bundle has a readable one.
 function loadGraphAppIcon(app) {
+  uiState.graphIconApp = app;
   uiState.appIconImage = null;
   uiState.appLogoImage = null;
   if (!app) return;
@@ -1963,6 +1991,7 @@ function loadGraphAppIcon(app) {
   if (logo) {
     const logoImg = new Image();
     logoImg.addEventListener('load', () => {
+      if (uiState.graphIconApp !== app) return;
       const tinted = document.createElement('canvas');
       tinted.width = 128;
       tinted.height = 128;
@@ -1979,7 +2008,9 @@ function loadGraphAppIcon(app) {
   if (!app.bundlePath || app.isDemoFixture) return;
   const img = new Image();
   img.addEventListener('load', () => {
+    if (uiState.graphIconApp !== app) return;
     uiState.appIconImage = img;
+    uiState.lastDrawnSignature = null;
   });
   img.src = appIconUrl(app.bundlePath);
 }
@@ -2064,29 +2095,15 @@ function isNodeVisibleByFilter(node) {
     }
   }
 
-  if (uiState.filterNodeType !== 'ALL' && node.nodeType !== uiState.filterNodeType) {
-    return false;
-  }
-
-  if (uiState.filterConfidence !== 'ALL' && node.confidence !== uiState.filterConfidence) {
-    return false;
-  }
-
-  if (uiState.filterRisk !== 'ALL' && node.riskCategory !== uiState.filterRisk) {
-    return false;
-  }
-
-  if (uiState.searchQuery) {
-    const q = uiState.searchQuery.toLowerCase();
-    const matchLabel = String(node.label || '').toLowerCase().includes(q);
-    const matchSub = String(node.subtitle || '').toLowerCase().includes(q);
-    const matchPath = String(node.metadata?.canonicalPath || '').toLowerCase().includes(q);
-    if (!matchLabel && !matchSub && !matchPath) {
-      return false;
-    }
-  }
-
-  return true;
+  if (!scanSearchActive() || node.pinned) return true;
+  // A mark stays while a file it stands for matches; the backend counts them for the open level.
+  // Until its answer is there the level is shown as it is
+  const found = uiState.mapMatches;
+  if (!found || found.levelId !== uiState.mapLevel?.id || found.counts[node.id]) return true;
+  // Searched by name alone, a kind, folder or session of that name stays too
+  if (uiState.filterRisk !== 'ALL' || uiState.filterConfidence !== 'ALL') return false;
+  const name = foldText(node.label || '').text;
+  return wordsOf(uiState.searchQuery).every((w) => name.includes(w));
 }
 
 /** Centers and scales the map so every visible item fits inside the canvas. */
@@ -2097,8 +2114,9 @@ function fitCameraToGraph() {
   const rect = canvas.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
 
-  // A whole level is placed for the window's size; marks the user moved stay where they are
-  if (!uiState.marksMoved && nodes.length === uiState.nodes.length) {
+  // A whole level is placed for the window's size, also the marks a filter leaves out for now;
+  // marks the user moved stay where they are
+  if (!uiState.marksMoved) {
     const fits = uiState.levelLayout && uiState.levelLayout.width === rect.width && uiState.levelLayout.height === rect.height;
     if (!fits) uiState.levelLayout = layOutLevel(rect);
     if (uiState.levelLayout) {
@@ -2167,7 +2185,7 @@ function mapSignature() {
     uiState.searchQuery,
     uiState.filterRisk,
     uiState.filterConfidence,
-    uiState.filterNodeType,
+    uiState.mapMatches?.key,
     uiState.focusMode,
     canvas ? `${canvas.width}x${canvas.height}` : '',
     cachedThemeColors ? 1 : 0,
@@ -2185,7 +2203,8 @@ function renderGraphCanvas() {
   if (uiState.activeTab === 'graph' && uiState.nodes.length > 0) {
     // Marks grow into their places, then rest; dragging moves only the mark that is held. A
     // map at rest is only redrawn when something it shows has changed.
-    const entering = performance.now() < (uiState.enterUntil || 0);
+    // (also after a tab was open meanwhile: until every mark has arrived)
+    const entering = uiState.nodes.some((n) => n.enter < 1);
     if (entering) {
       stepEntrance();
     }
@@ -2212,7 +2231,9 @@ function mapLabelLines(node, withTotals = true, maxLength = uiState.levelLayout?
   const bar = summary ? 9 : 0;
   const lines = [{ text: shortLabel(node.label, maxLength), size, weight: isApp ? '600 ' : '', base: 3 + size + bar, quiet: false }];
   if (summary && withTotals) {
-    lines.push({ text: totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes), size: 10, weight: '', base: 17 + size + bar, quiet: true });
+    // While searching or filtering, how many of its files match
+    const found = scanSearchActive() && uiState.mapMatches?.levelId === uiState.mapLevel?.id ? uiState.mapMatches.counts[node.id] : 0;
+    lines.push({ text: found && !node.pinned ? `${found.toLocaleString('en-US')} of ${pluralize(summary.artifactCount, 'file')}` : totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes), size: 10, weight: '', base: 17 + size + bar, quiet: true });
   }
   return lines;
 }
@@ -2503,16 +2524,20 @@ function screenToWorld(clientX, clientY) {
   };
 }
 
+/** The mark at a place: as large as it is drawn, and the nearest where two meet. */
 function findNodeAtWorld(wx, wy) {
-  const visibleNodes = uiState.nodes.filter(isNodeVisibleByFilter);
-  for (let i = visibleNodes.length - 1; i >= 0; i--) {
-    const n = visibleNodes[i];
-    const dist = Math.hypot(wx - n.x, wy - n.y);
-    if (dist <= n.radius + 5) {
-      return n;
+  const { scale } = uiState.camera;
+  let best = null;
+  let least = 1;
+  for (const n of uiState.nodes) {
+    if (!isNodeVisibleByFilter(n)) continue;
+    const near = Math.hypot(wx - n.x, wy - n.y) / (Math.max(n.radius, minScreenRadius(n) / scale) + 5 / scale);
+    if (near <= least) {
+      best = n;
+      least = near;
     }
   }
-  return null;
+  return best;
 }
 
 function initGraphCanvas() {
@@ -2531,8 +2556,17 @@ function initGraphCanvas() {
   }).observe(canvas.parentElement);
 
   let pointerDownPos = { x: 0, y: 0 };
+  let pressed = false;
+  const hideTooltip = () => {
+    uiState.hoveredNode = null;
+    tooltip.classList.add('hidden');
+  };
+  canvas.addEventListener('mouseleave', hideTooltip);
 
   canvas.addEventListener('mousedown', (e) => {
+    // The main button only: a right click opens nothing
+    if (e.button !== 0) return;
+    pressed = true;
     pointerDownPos = { x: e.clientX, y: e.clientY };
     const world = screenToWorld(e.clientX, e.clientY);
     const hit = findNodeAtWorld(world.x, world.y);
@@ -2555,7 +2589,10 @@ function initGraphCanvas() {
       uiState.draggingNode.x = world.x;
       uiState.draggingNode.y = world.y;
       // Clicking with a trembling hand is not moving a mark
-      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 4) uiState.marksMoved = true;
+      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 4) {
+        uiState.marksMoved = true;
+        hideTooltip();
+      }
       return;
     }
 
@@ -2572,8 +2609,6 @@ function initGraphCanvas() {
       if (hit) {
         const rect = canvas.getBoundingClientRect();
         tooltip.classList.remove('hidden');
-        tooltip.style.left = `${Math.min(rect.width - 260, e.clientX - rect.left + 14)}px`;
-        tooltip.style.top = `${Math.max(12, e.clientY - rect.top + 14)}px`;
         const tooltipMeta = [
           NODE_TYPE_LABELS[hit.nodeType] || sentenceCase(hit.nodeType),
           hit.nodeType === 'ARTIFACT' ? RISK_LABELS[hit.riskCategory] : null,
@@ -2587,6 +2622,11 @@ function initGraphCanvas() {
           <div class="tooltip-meta">${escapeHtml(tooltipMeta.join(' · '))}</div>
           ${firstPrompt && firstPrompt !== hit.label ? `<div class="tooltip-prompt">${escapeHtml(firstPrompt)}</div>` : ''}
         `;
+        // Beside the pointer, and inside the map also at its edges
+        const beside = (at, size, room) => Math.max(12, at + 14 + size > room - 12 ? Math.min(at - 14 - size, room - 12 - size) : at + 14);
+        tooltip.style.left = '0px';
+        tooltip.style.left = `${beside(e.clientX - rect.left, tooltip.offsetWidth, rect.width)}px`;
+        tooltip.style.top = `${beside(e.clientY - rect.top, tooltip.offsetHeight, rect.height)}px`;
       } else {
         tooltip.classList.add('hidden');
       }
@@ -2594,6 +2634,10 @@ function initGraphCanvas() {
   });
 
   window.addEventListener('mouseup', async (e) => {
+    if (e.button !== 0 || !pressed) return;
+    pressed = false;
+    uiState.draggingNode = null;
+    uiState.isPanning = false;
     const movedDist = Math.hypot(
       e.clientX - pointerDownPos.x,
       e.clientY - pointerDownPos.y
@@ -2602,17 +2646,16 @@ function initGraphCanvas() {
     if (movedDist < 6 && e.target === canvas) {
       const world = screenToWorld(e.clientX, e.clientY);
       const hit = findNodeAtWorld(world.x, world.y);
-      if (hit && hit.drillId && !e.shiftKey && !e.metaKey) {
+      // Shift, or Command on a Mac and Ctrl on Windows, adds to the selection
+      const several = e.shiftKey || e.metaKey || e.ctrlKey;
+      if (hit && hit.drillId && !several) {
         await loadMapLevel(hit.drillId);
       } else if (hit) {
-        await selectNodeInGraph(hit, e.shiftKey || e.metaKey);
+        await selectNodeInGraph(hit, several, several);
       } else {
         clearNodeSelection();
       }
     }
-
-    uiState.draggingNode = null;
-    uiState.isPanning = false;
   });
 
   canvas.addEventListener(
@@ -2640,8 +2683,22 @@ function initGraphCanvas() {
   requestAnimationFrame(renderGraphCanvas);
 }
 
-async function selectNodeInGraph(node, multiSelect = false) {
+// Only the details asked for last are shown
+let detailsRequest = 0;
+/** @param {boolean} takesOut a selected file is taken out of the selection again */
+async function selectNodeInGraph(node, multiSelect = false, takesOut = false) {
   showDetailsInNetwork(true);
+  const request = ++detailsRequest;
+  if (takesOut && uiState.selectedArtifactIds.delete(node.id)) {
+    if (uiState.selectedNodeId === node.id) {
+      uiState.selectedNodeId = null;
+      uiState.activeTrace = null;
+      document.getElementById('inspector-detail-content').classList.add('hidden');
+      document.getElementById('inspector-empty-state').classList.remove('hidden');
+    }
+    updateContextualToolbar();
+    return;
+  }
   uiState.selectedNodeId = node.id;
 
   if (node.nodeType === 'ARTIFACT') {
@@ -2652,27 +2709,30 @@ async function selectNodeInGraph(node, multiSelect = false) {
   } else if (!multiSelect) {
     uiState.selectedArtifactIds.clear();
   }
+  updateContextualToolbar();
 
   // Marks that stand for many files (kinds, folders, measured folders) have no trace of
   // their own; their details are already on the mark
   if (node.metadata?.summary && node.nodeType !== 'ARTIFACT') {
     uiState.activeTrace = null;
     renderNodeInspector(node, null);
-    updateContextualToolbar();
     return;
   }
 
   try {
     const res = await apiRequest('/api/graph/trace', 'POST', { nodeId: node.id });
+    if (request !== detailsRequest) return;
     uiState.activeTrace = res.trace;
+    uiState.lastDrawnSignature = null;
     renderNodeInspector(node, res.trace, res.decision);
-    updateContextualToolbar();
   } catch (err) {
+    if (request !== detailsRequest) return;
     showToast(`Could not load details: ${err.message}`);
   }
 }
 
 function clearNodeSelection() {
+  detailsRequest += 1;
   uiState.selectedNodeId = null;
   uiState.selectedArtifactIds.clear();
   uiState.activeTrace = null;
@@ -3511,7 +3571,8 @@ function copiesCardHtml(copies) {
   if (!copies || copies.status === 'idle' || copies.status === 'cancelled' || copies.status === 'failed') {
     return insightCard(
       'Identical files',
-      `${intro}${copies?.status === 'failed' ? '<p class="insight-quiet">The last search stopped with an error.</p>' : ''}<button id="copies-start-btn" class="secondary-btn" type="button">Find Identical Files</button>`
+      `${intro}${copies?.status === 'failed' ? '<p class="insight-quiet">The last search stopped with an error.</p>' : ''}<button id="copies-start-btn" class="secondary-btn" type="button">Find Identical Files</button>`,
+      { id: 'copies-card' }
     );
   }
   if (copies.status === 'running') {
@@ -3520,12 +3581,13 @@ function copiesCardHtml(copies) {
       'Identical files',
       `${intro}<div class="progress-line" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
        <div class="insight-meta">Comparing ${formatBytes(copies.progress.totalBytes)} of same-sized files · ${pct}%</div>
-       <button id="copies-cancel-btn" class="ghost-btn" type="button">Stop</button>`
+       <button id="copies-cancel-btn" class="ghost-btn" type="button">Stop</button>`,
+      { id: 'copies-card' }
     );
   }
   const r = copies.result;
   if (!r || r.groupCount === 0) {
-    return insightCard('Identical files', `<p class="insight-quiet">No two listed files of 64 KB or more have the same content.</p><button id="copies-start-btn" class="link-btn" type="button">Search again</button>`);
+    return insightCard('Identical files', `<p class="insight-quiet">No two listed files of 64 KB or more have the same content.</p><button id="copies-start-btn" class="link-btn" type="button">Search again</button>`, { id: 'copies-card' });
   }
   const groups = r.groups
     .slice(0, 8)
@@ -3548,7 +3610,7 @@ function copiesCardHtml(copies) {
        <button id="copies-start-btn" class="link-btn" type="button">Search again</button>
      </div>
      <p class="insight-quiet">Whether a copy is still needed is your call: every selected file is reviewed before it moves, and protected copies are never selected.</p>`,
-    { wide: true }
+    { wide: true, id: 'copies-card' }
   );
 }
 
@@ -3577,6 +3639,14 @@ function pastLimitCardHtml(scan) {
 async function renderInsightsView() {
   const body = document.getElementById('insights-body');
   if (!body || !uiState.activeState?.scan) return;
+  const ticket = (uiState.insightsTicket = (uiState.insightsTicket || 0) + 1);
+  clearTimeout(uiState.copiesPoll);
+  // The cards of the scan before say nothing about this one
+  const scanId = uiState.activeState.scan.id;
+  if (body.dataset.scan !== String(scanId)) {
+    body.innerHTML = '<p class="insight-quiet">Working out the insights…</p>';
+    body.dataset.scan = String(scanId);
+  }
   const [leftovers, copies, unused, suggestions, shared, reviewGroups, extensions, space, projects] = await Promise.all([
     apiRequest('/api/project-leftovers', 'GET').then((r) => r.leftovers).catch(() => null),
     apiRequest('/api/insights/copies', 'GET').then((r) => r.copies).catch(() => null),
@@ -3589,6 +3659,8 @@ async function renderInsightsView() {
     apiRequest('/api/insights/space', 'GET').then((r) => r.space).catch(() => null),
     apiRequest('/api/insights/shared-projects', 'GET').then((r) => r.shared).catch(() => null)
   ]);
+  // Another period was chosen, or another scan shown, meanwhile
+  if (ticket !== uiState.insightsTicket) return;
   uiState.suggestions = suggestions;
   uiState.reviewGroups = reviewGroups;
   const cards = [
@@ -3607,11 +3679,31 @@ async function renderInsightsView() {
   ].filter(Boolean);
   body.innerHTML = cards.join('') || '<p class="insight-quiet">Scan an app to see insights.</p>';
   bindInsightsActions(body);
-  // While the search runs, refresh its card
+  followCopies(copies);
+}
+
+/* While the search for identical files runs, its own card is kept up to date; the rest of Insights
+   stays as it is, with what the user has open there. */
+function followCopies(copies) {
   clearTimeout(uiState.copiesPoll);
-  if (copies?.status === 'running' && uiState.activeTab === 'insights') {
-    uiState.copiesPoll = setTimeout(renderInsightsView, 800);
+  if (copies?.status === 'running' && uiState.activeTab === 'insights') uiState.copiesPoll = setTimeout(refreshCopiesCard, 800);
+}
+async function refreshCopiesCard() {
+  const ticket = uiState.insightsTicket;
+  const copies = await apiRequest('/api/insights/copies', 'GET').then((r) => r.copies).catch(() => null);
+  const card = document.getElementById('copies-card');
+  if (ticket !== uiState.insightsTicket || !card) return;
+  const holder = document.createElement('div');
+  holder.innerHTML = copiesCardHtml(copies);
+  const next = holder.firstElementChild;
+  if (copies?.status === 'running' && card.querySelector('.progress-line')) {
+    // Only the numbers move, so Stop keeps the focus
+    for (const part of ['.progress-line', '.insight-meta']) card.querySelector(part).replaceWith(next.querySelector(part));
+  } else {
+    card.replaceWith(next);
+    bindCopiesActions(next);
   }
+  followCopies(copies);
 }
 
 /* Wrapped: how the work in the scanned sessions went (src/insights/prompt-flow.js). Prompts
@@ -4787,6 +4879,9 @@ async function renderNetworkView() {
     // The chosen project belongs to an earlier scan
     if (err.message === 'UNKNOWN_PROJECT') {
       uiState.networkProject = null;
+      // Still opened for that file, or for the skills
+      uiState.networkFile = wanted;
+      uiState.networkSkills = wantSkills;
       return renderNetworkView();
     }
     body.innerHTML = '<p class="insight-quiet">The session records could not be read.</p>';
@@ -5334,6 +5429,35 @@ function bindUnusedEvents() {
   document.getElementById('confirm-unused-btn').addEventListener('click', confirmUnusedCleanup);
 }
 
+function bindCopiesActions(box) {
+  box.querySelectorAll('[data-select-copies]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        const count = await selectByDescription({ kind: 'copies', groupId: btn.dataset.selectCopies });
+        showToast(count > 0 ? `Selected ${pluralize(count, 'copy', 'copies')}. Each is checked in the review before it moves.` : 'Nothing to select: the other copies are protected.');
+      } catch (err) {
+        showToast(`Could not select files: ${err.message}`);
+      }
+    })
+  );
+  box.querySelector('#copies-start-btn')?.addEventListener('click', async () => {
+    try {
+      await apiRequest('/api/insights/copies/start', 'POST', {});
+      await refreshCopiesCard();
+    } catch (err) {
+      showToast(`Could not start the search: ${err.message}`);
+    }
+  });
+  box.querySelector('#copies-cancel-btn')?.addEventListener('click', async () => {
+    try {
+      await apiRequest('/api/insights/copies/cancel', 'POST', {});
+    } catch {
+      // It had ended by itself
+    }
+    setTimeout(refreshCopiesCard, 200);
+  });
+}
+
 function bindInsightsActions(box) {
   box.querySelector('[data-changed-files]')?.addEventListener('click', () => followChanges().showFiles());
   box.querySelector('#unused-clean-btn')?.addEventListener('click', openUnusedCleanup);
@@ -5430,16 +5554,6 @@ function bindInsightsActions(box) {
       }
     })
   );
-  box.querySelectorAll('[data-select-copies]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        const count = await selectByDescription({ kind: 'copies', groupId: btn.dataset.selectCopies });
-        showToast(count > 0 ? `Selected ${pluralize(count, 'copy', 'copies')}. Each is checked in the review before it moves.` : 'Nothing to select: the other copies are protected.');
-      } catch (err) {
-        showToast(`Could not select files: ${err.message}`);
-      }
-    })
-  );
   // The command is shown as selectable text, and copied when the clipboard allows it
   box.querySelectorAll('[data-command]').forEach((btn) =>
     btn.addEventListener('click', async () => {
@@ -5457,20 +5571,7 @@ function bindInsightsActions(box) {
       }
     })
   );
-  const start = box.querySelector('#copies-start-btn');
-  if (start) {
-    start.addEventListener('click', async () => {
-      await apiRequest('/api/insights/copies/start', 'POST', {});
-      renderInsightsView();
-    });
-  }
-  const cancel = box.querySelector('#copies-cancel-btn');
-  if (cancel) {
-    cancel.addEventListener('click', async () => {
-      await apiRequest('/api/insights/copies/cancel', 'POST', {});
-      setTimeout(renderInsightsView, 200);
-    });
-  }
+  bindCopiesActions(box);
   const overflow = box.querySelector('#insights-open-overflow');
   if (overflow) {
     overflow.addEventListener('click', async () => {
@@ -5509,37 +5610,68 @@ function scanSearchActive() {
   return Boolean(uiState.searchQuery) || uiState.filterRisk !== 'ALL' || uiState.filterConfidence !== 'ALL';
 }
 
+const scanSearchDescription = () => ({ query: uiState.searchQuery, risk: uiState.filterRisk, origin: uiState.filterConfidence });
+
+/* What the search found, over the map, and whether the open level holds any of it. */
+let scanSearchFound = null;
+function renderMapSearchNote() {
+  const mapNote = document.getElementById('map-search-note');
+  const found = scanSearchFound;
+  if (!mapNote || !found) return;
+  const what = found.query ? `“${found.query}”` : 'these filters';
+  const here = Object.keys(uiState.mapMatches?.counts || {}).length;
+  mapNote.textContent = found.total === 0
+    ? `No files in this scan match ${what}. Files already moved to the Quarantine are not searched: look in the Quarantine tab.`
+    : `${pluralize(found.total, 'file')} ${found.total === 1 ? 'matches' : 'match'} ${what}${here ? '' : `, ${found.total === 1 ? 'but not' : 'none of them'} in the part of the map that is open`}. ${found.total === 1 ? 'It is' : 'They are'} listed beside the map.`;
+  mapNote.classList.toggle('is-line', found.total > 0);
+  mapNote.classList.remove('hidden');
+}
+
+let scanSearchRequest = 0;
 async function runScanSearch() {
+  clearTimeout(scanSearchTimer);
   const box = document.getElementById('search-results');
   if (!box) return;
   const mapNote = document.getElementById('map-search-note');
-  if (!scanSearchActive() || !uiState.activeState) {
+  const request = ++scanSearchRequest;
+  const hide = () => {
     box.classList.add('hidden');
     box.innerHTML = '';
+    scanSearchFound = null;
     if (mapNote) mapNote.classList.add('hidden');
+  };
+  if (!scanSearchActive() || !uiState.activeState) {
+    uiState.mapMatches = null;
+    hide();
     return;
   }
-  const description = { query: uiState.searchQuery, risk: uiState.filterRisk, origin: uiState.filterConfidence };
+  const description = scanSearchDescription();
+  const levelId = uiState.mapLevel?.id || null;
   let res;
   try {
-    res = await apiRequest('/api/search', 'POST', description);
+    res = await apiRequest('/api/search', 'POST', { ...description, levelId });
   } catch (err) {
+    if (request !== scanSearchRequest) return;
+    // What was found before does not answer this search
+    uiState.mapMatches = null;
+    hide();
     showToast(`Could not search: ${err.message}`);
     return;
   }
-  // A newer search may have started meanwhile
-  if (description.query !== uiState.searchQuery || description.risk !== uiState.filterRisk || description.origin !== uiState.filterConfidence) return;
+  // A newer search, or a search in a newer scan, may have started meanwhile
+  if (request !== scanSearchRequest) return;
+  if (levelId && levelId === uiState.mapLevel?.id) {
+    uiState.mapMatches = { levelId, key: JSON.stringify(description), counts: res.matches || {} };
+  } else if (uiState.mapMatches?.key !== JSON.stringify(description)) {
+    // Another level was opened meanwhile
+    scheduleScanSearch();
+  }
   box.classList.remove('hidden');
   // The results are at the top of the side panel, which may be scrolled down
   const inspector = document.getElementById('provenance-inspector');
   if (inspector) inspector.scrollTop = 0;
-  if (mapNote) {
-    const what = description.query ? `“${description.query}”` : 'these filters';
-    mapNote.textContent = res.total === 0
-      ? `No files in this scan match ${what}. Files already moved to the Quarantine are not searched: look in the Quarantine tab.`
-      : `${pluralize(res.total, 'file')} ${res.total === 1 ? 'matches' : 'match'} ${what}: ${res.total === 1 ? 'it is' : 'they are'} listed on the right. The map shows only marks whose own name matches.`;
-    mapNote.classList.remove('hidden');
-  }
+  scanSearchFound = { ...description, total: res.total };
+  renderMapSearchNote();
   const rows = res.results
     .map(
       (n, i) => `
@@ -5576,8 +5708,12 @@ async function runScanSearch() {
   const selectAll = document.getElementById('search-select-all-btn');
   if (selectAll) {
     selectAll.addEventListener('click', async () => {
-      const count = await selectByDescription({ kind: 'search', ...description });
-      showToast(`Selected ${pluralize(count, 'file')}. Every file is reviewed before it moves.`);
+      try {
+        const count = await selectByDescription({ kind: 'search', ...description });
+        showToast(`Selected ${pluralize(count, 'file')}. Every file is reviewed before it moves.`);
+      } catch (err) {
+        showToast(`Could not select files: ${err.message}`);
+      }
     });
   }
 }
@@ -5697,7 +5833,8 @@ function bindExplorerControls() {
   bindScanPermissionEvents();
   document.getElementById('cancel-scan-btn').addEventListener('click', async () => {
     // The window goes back at once; the scan stops at its next step and keeps nothing
-    uiState.scanCancelled = true;
+    uiState.cancelledRun = scanRun;
+    endScanRun();
     showScanPermission(null);
     leaveScanningView();
     showToast('Scan cancelled.');
@@ -5710,16 +5847,25 @@ function bindExplorerControls() {
 }
 
 // Session names as the map shows them, for the Sizes tab
-async function loadSessionLabels() {
+// (asked for once per scan, however many rows wait for them)
+let sessionLabelsAsked = null;
+function loadSessionLabels() {
+  const state = uiState.activeState;
+  if (sessionLabelsAsked?.state !== state) sessionLabelsAsked = { state, done: readSessionLabels(state) };
+  return sessionLabelsAsked.done;
+}
+async function readSessionLabels(state) {
   try {
     const res = await apiRequest('/api/map/level', 'POST', { levelId: 'sessions' });
+    // A newer scan has sessions of its own
+    if (state !== uiState.activeState) return;
     uiState.sessionLabels = new Map(
       res.level.nodes
         .filter((n) => n.metadata?.session?.id)
         .map((n) => [n.metadata.session.id, n.label])
     );
   } catch {
-    uiState.sessionLabels = new Map();
+    if (state === uiState.activeState) uiState.sessionLabels = new Map();
   }
 }
 
@@ -5785,6 +5931,13 @@ function renderTreemapView() {
     const risk = cell.riskCategory || 'REVIEW';
     const tile = document.createElement('div');
     tile.className = 'treemap-tile';
+    tile.tabIndex = 0;
+    tile.setAttribute('role', 'button');
+    tile.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      tile.click();
+    });
     tile.title = `${cell.label}: ${formatBytes(cell.bytes)} · ${RISK_LABELS[risk] || ''}`;
     tile.innerHTML = `
       <div class="size-row-label">
@@ -6097,6 +6250,8 @@ let selectionSummaryRequest = 0;
 function updateContextualToolbar(knownSummary = null) {
   const toolbar = document.getElementById('contextual-toolbar');
   const count = uiState.selectedArtifactIds.size;
+  // The map marks what is selected
+  uiState.lastDrawnSignature = null;
 
   if (count === 0) {
     toolbar.classList.add('hidden');
@@ -6127,8 +6282,12 @@ function updateContextualToolbar(knownSummary = null) {
 }
 
 // Replaces the selection with files chosen by description (all safe files, a Sizes row).
+let selectionRequest = 0;
 async function selectByDescription(description) {
+  const request = ++selectionRequest;
   const res = await apiRequest('/api/selection/resolve', 'POST', description);
+  // Another choice was made meanwhile: that one stands
+  if (request !== selectionRequest) return res.artifactIds.length;
   uiState.selectedArtifactIds = new Set(res.artifactIds);
   updateContextualToolbar(res.summary);
   return res.artifactIds.length;
@@ -6137,9 +6296,13 @@ async function selectByDescription(description) {
 function bindContextualToolbarEvents() {
   document.getElementById('ctx-inspect-btn').addEventListener('click', async () => {
     const firstId = Array.from(uiState.selectedArtifactIds)[0];
-    const node = uiState.nodes.find((n) => n.id === firstId);
-    if (node) {
-      await selectNodeInGraph(node, true);
+    if (!firstId) return;
+    try {
+      // A file found by search or picked by description may not be on the open level
+      const node = uiState.nodes.find((n) => n.id === firstId) || (await apiRequest('/api/graph/trace', 'POST', { nodeId: firstId })).node;
+      if (node) await selectNodeInGraph(node, true);
+    } catch (err) {
+      showToast(`Could not load details: ${err.message}`);
     }
   });
 
