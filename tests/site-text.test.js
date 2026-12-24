@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ALL_PLACES } from '../src/classification/known-places.js';
-import { FOLDERS, GUIDES, llmsFull, placesOf, withFolders } from '../scripts/site-text.js';
+import { FOLDERS, GUIDES, llmsFull, pageText, placesOf, withFolders } from '../scripts/site-text.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => fs.readFileSync(path.join(root, 'site', f), 'utf8').replace(/\r\n/g, '\n');
@@ -41,5 +41,19 @@ test('llms.txt names only pages of the site and files of the repository that exi
     const file = url.startsWith(raw) ? url.slice(raw.length) : path.join('site', url.slice(base.length), url.endsWith('/') ? 'index.html' : '');
     assert.ok(url.startsWith(raw) || url.startsWith(base), url);
     assert.ok(fs.existsSync(path.join(root, file)), url);
+  }
+});
+
+test('names that stand beside each other on a page are told apart in the text', () => {
+  const page = '<main><p><span>Changed</span><code>a.ts</code><code>b.ts</code></p><p><span class="tag req">Needed</span><span class="tag">In the app</span></p></main>';
+  assert.equal(pageText(page, 'https://example.com/'), 'Changed `a.ts` `b.ts`\n\nNeeded, In the app');
+});
+
+test('a guide quotes the words the app shows', () => {
+  const guide = read('guides/reading-a-scan/index.html');
+  const app = ['app.js', 'network-continue.js', 'prompt-network.js'].map((f) => fs.readFileSync(path.join(root, 'src/ui/public', f), 'utf8')).join('\n');
+  for (const words of ['Its output', 'Created elsewhere', 'Kept by the app for it', 'Left Unfinished', 'ended with an error, and no later run without one is recorded']) {
+    assert.ok(guide.includes(words), words);
+    assert.ok(app.includes(words), `${words}: the app says it differently now`);
   }
 });

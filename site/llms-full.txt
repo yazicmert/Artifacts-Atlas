@@ -25,7 +25,7 @@ See the files Claude Code, Cursor, Codex and other AI apps leave on your Mac or 
 
 [Download for macOS](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg) [Download for Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe)
 
-Free and open source. macOS 14 or later, Windows 10 and 11. Your files stay on your computer.
+Free and open source. macOS 14 or later on Apple silicon, Windows 10 and 11. Your files stay on your computer.
 
 ### How to read the map
 
@@ -88,9 +88,9 @@ Thousands of files to check become a few folders, each with one decision: move i
 
 How much each app grew, and in which sessions.
 
-- Claude Code+1.8 GB
-- Codex+420 MB
-- Cursor−160 MB
+- Claude Code +1.8 GB
+- Codex +420 MB
+- Cursor −160 MB
 
 #### What is new since your last scan
 
@@ -237,7 +237,8 @@ Clone the repository and open it in your coding AI. The artifact-atlas skill loa
 
 ```
 # once
-git clone https://github.com/yazicmert/Artifacts-Atlas.git && cd Artifacts-Atlas
+git clone https://github.com/yazicmert/Artifacts-Atlas
+cd Artifacts-Atlas
 # then, in Claude Code, Codex or Cursor
 What have you left on my disk?
 ```
@@ -999,10 +1000,10 @@ Let people save a search and open it again
 
 10 tool calls over 8 min
 
-- Looked at`SearchPage.tsx``search.ts``store.ts`
-- Changed`SavedSearches.tsx``saved.ts``SearchPage.tsx`
+- Looked at `SearchPage.tsx` `search.ts` `store.ts`
+- Changed `SavedSearches.tsx` `saved.ts` `SearchPage.tsx`
 - Ran tests ended with an error
-- Changed`saved.ts again`
+- Changed `saved.ts again`
 - Ran tests
 - Ran a build
 
@@ -1012,15 +1013,15 @@ The list is empty after a reload, still not saved
 
 4 tool calls over 2 min
 
-- Looked at`store.ts`
-- Changed`saved.ts``store.ts`
+- Looked at `store.ts`
+- Changed `saved.ts` `store.ts`
 - Ran tests
 
 Name a search when it is saved
 
 2 tool calls over under a minute
 
-- Changed`SavedSearches.tsx``search.css`
+- Changed `SavedSearches.tsx` `search.css`
 
 No test, build or check is recorded after its last change.
 
@@ -1030,23 +1031,23 @@ Write down how saved searches work in docs/search.md
 
 3 tool calls over 2 min
 
-- Looked at`SavedSearches.tsx``saved.ts`
-- Changed`search.md`
+- Looked at `SavedSearches.tsx` `saved.ts`
+- Changed `search.md`
 
 Show the result count next to each saved search
 
 5 tool calls over 4 min
 
-- Looked at`search.md likely``search.ts`
-- Changed`search.ts``SavedSearches.tsx`
+- Looked at `search.md likely` `search.ts`
+- Changed `search.ts` `SavedSearches.tsx`
 - Ran a code check
 
 Links to a saved search should open for the whole team
 
 4 tool calls over 2 min
 
-- Looked at`routes.ts`
-- Changed`routes.ts``ShareLink.tsx`
+- Looked at `routes.ts`
+- Changed `routes.ts` `ShareLink.tsx`
 - Ran tests
 
 Came back to its files later: “The share link should copy with one click”.
@@ -1055,7 +1056,7 @@ The share link should copy with one click
 
 3 tool calls over 3 min
 
-- Changed`ShareLink.tsx``search.css`
+- Changed `ShareLink.tsx` `search.css`
 - Ran tests
 
 Changed Looked at Likely looked at, from a command Came back to its file
@@ -1201,7 +1202,7 @@ Look at a session on the Map. It keeps apart what the prompt delivered, what was
 
 Example
 
-A session shows output in projects 48 KB, scratch elsewhere 310 MB, kept by the app 12 MB. The work itself is small. Nearly all of the space is what a command left outside the project.
+A session shows Its output 48 KB, Created elsewhere 310 MB, Kept by the app for it 12 MB. The work itself is small. Nearly all of the space is what its tool calls left outside the project.
 
 What it does not say. The numbers are lower bounds. A command counts only when it names the file it makes.
 
@@ -1211,13 +1212,13 @@ Scan again after a week or two. Insights shows how much the app grew and in whic
 
 Example
 
-Leftovers fell by 2 GB in a month. The line says that most of it was your own cleanup, so the app may still be adding.
+The summary in the menu bar, or beside the Windows clock, says −2 GB after cleanup. Most of the fall was your own cleanup, so the app may still be adding.
 
 What it does not say. Two scans compare only if they counted the same things. If you changed the permissions in between, the app claims no change.
 
 ### 3. Can this go?
 
-Read two things together: the label, and what is lost without the file. Safe to remove means made again when needed. Review first means the answer depends on you. High risk means that it may exist only here. Why this label in the details lists what speaks for and against.
+Read two things together: the label, and what is lost without the file. Safe to remove means made again when needed. Review first means the answer depends on you. High risk means that it may exist only here. Why “Review first” in the details lists what speaks for and against.
 
 Example
 
@@ -1237,7 +1238,7 @@ What it does not say. A rewrite is not a mistake. Features grow, and plans chang
 
 ### 5. Does it matter how you ask?
 
-The results in Wrapped compare changes that were asked for or done in different ways: with a file named, with a picture, with tests run at the end. A difference is shown only with at least 15 changes on each side, within one project and one size of change, when chance is an unlikely explanation and when both halves of the time agree.
+The results in Wrapped compare changes that were asked for or done in different ways: with a file named, with a picture, with a command run at the end. A difference is shown only with at least 15 changes on each side, within one project and one size of change, when chance is an unlikely explanation and when both halves of the time agree.
 
 Example
 
@@ -1261,7 +1262,7 @@ Left Unfinished in Network lists work whose last recorded test, build or check e
 
 Example
 
-The last test run ended with an error, 3 days ago. The prompt gives you the command that opens its chat again.
+Tests ended with an error, and no later run without one is recorded. The prompt gives you the command that opens its chat again.
 
 What it does not say. That it is still broken. You may have fixed it by hand, and that is not recorded.
 
@@ -1286,12 +1287,12 @@ Claude Code keeps its settings, the record of every session and its working file
 ### The short answer
 
 - Do not delete the whole folder. Your settings, sign-in, skills and memory are in it, next to the leftovers.
-- Much of it goes by itself. Claude Code deletes session records and most working files after 30 days. `cleanupPeriodDays` in `~/.claude/settings.json` changes that.
+- Much of it goes by itself. Claude Code deletes session records and most working files after 30 days. `cleanupPeriodDays` in `~/.claude/settings.json` changes that. Two things stay: what you typed (`history.jsonl`) and the records of sessions you last continued in Claude’s desktop app.
 - `projects/` is your history. It holds the record of each session. Without it you cannot go back to a session, and nothing says any more which prompt made a file.
 
 ### What you set up
 
-Keep these: `settings.json`, `CLAUDE.md`, `keybindings.json`, `.credentials.json` (your sign-in, where the system has no keychain for it), `skills/`, `commands/`, `agents/` and `plugins/`. `history.jsonl` is what you typed, across all projects. `jobs/` holds background jobs: the files directly in a job’s folder are its record, its `tmp/` is working space.
+Keep these: `settings.json`, `CLAUDE.md`, `keybindings.json`, `.credentials.json` (your sign-in, where the system has no keychain for it), `skills/`, `commands/`, `agents/`, `plugins/`, and `agent-memory/` and `daemon/`, which Claude Code’s documentation says to keep. `history.jsonl` is what you typed, across all projects. `jobs/` holds background jobs: the files directly in a job’s folder are its record, its `tmp/` is working space.
 
 ### What each folder holds
 
@@ -1536,17 +1537,17 @@ Artifact Atlas reads nothing from your disk until you allow it. The first scan o
 
 ### Access
 
-- [Scan my home folder: Required for real scans Asked inside Artifact Atlas The in-app consent that lets Artifact Atlas scan the data folders of the applications on your Mac or PC.](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/)
-- [Full Disk Access: Recommended macOS privacy setting Why Artifact Atlas recommends macOS Full Disk Access and how to grant or remove it.](https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/)
-- [Data from other apps: Asked by macOS when needed macOS privacy prompt The macOS prompt that appears when Artifact Atlas reads another application's sandbox container.](https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/)
-- [Desktop, Documents and Downloads: Asked by macOS when needed macOS privacy prompt The macOS prompts for Desktop, Documents and Downloads, and when Artifact Atlas triggers them.](https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/)
+- [Scan my home folder: Required for real scans, Asked inside Artifact Atlas The in-app consent that lets Artifact Atlas scan the data folders of the applications on your Mac or PC.](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/)
+- [Full Disk Access: Recommended, macOS privacy setting Why Artifact Atlas recommends macOS Full Disk Access and how to grant or remove it.](https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/)
+- [Data from other apps: Asked by macOS when needed, macOS privacy prompt The macOS prompt that appears when Artifact Atlas reads another application's sandbox container.](https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/)
+- [Desktop, Documents and Downloads: Asked by macOS when needed, macOS privacy prompt The macOS prompts for Desktop, Documents and Downloads, and when Artifact Atlas triggers them.](https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/)
 
 Full Disk Access and the two macOS prompts exist only on macOS. On Windows the home folder consent is the only access permission; a Linux home inside WSL is read only if you add it in Settings.
 
 ### What a scan counts
 
-- [Whole project folders: Optional Asked inside Artifact Atlas Whether a scan counts every file in the project folders a session worked in, or only the files its tool calls named.](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/)
-- [Dependency and Git folders: Optional Asked inside Artifact Atlas Whether node_modules, .git, virtual environments and similar folders inside project folders are measured as a whole and added to the total.](https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/)
+- [Whole project folders: Optional, Asked inside Artifact Atlas Whether a scan counts every file in the project folders a session worked in, or only the files its tool calls named.](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/)
+- [Dependency and Git folders: Optional, Asked inside Artifact Atlas Whether node_modules, .git, virtual environments and similar folders inside project folders are measured as a whole and added to the total.](https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/)
 
 ### What Artifact Atlas does not ask for
 
@@ -1562,7 +1563,7 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folde
 
 ## Scan my home folder
 
-Required for real scans Asked inside Artifact Atlas
+Required for real scans, Asked inside Artifact Atlas
 
 ### What it is
 
@@ -1620,7 +1621,7 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-
 
 ## Full Disk Access
 
-Recommended macOS privacy setting
+Recommended, macOS privacy setting
 
 ### What it is
 
@@ -1667,7 +1668,7 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/
 
 ## Data from other apps
 
-Asked by macOS when needed macOS privacy prompt
+Asked by macOS when needed, macOS privacy prompt
 
 ### What it is
 
@@ -1709,7 +1710,7 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-
 
 ## Desktop, Documents and Downloads
 
-Asked by macOS when needed macOS privacy prompt
+Asked by macOS when needed, macOS privacy prompt
 
 ### What it is
 
@@ -1751,7 +1752,7 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/project-fo
 
 ## Whole project folders
 
-Optional Asked inside Artifact Atlas
+Optional, Asked inside Artifact Atlas
 
 ### What it is
 
@@ -1794,7 +1795,7 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency
 
 ## Dependency and Git folders
 
-Optional Asked inside Artifact Atlas
+Optional, Asked inside Artifact Atlas
 
 ### What it is
 

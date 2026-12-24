@@ -233,7 +233,7 @@ main,
 .topnav > a[aria-current="page"],
 .nav-more > summary:hover,
 .nav-more[open] > summary,
-.nav-more:has([aria-current="page"]) > summary {
+.nav-more:has(a:not(.nav-narrow)[aria-current="page"]) > summary {
   color: var(--ink);
   background: var(--hover);
 }
@@ -290,6 +290,9 @@ main,
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   width: 500px;
+  max-height: calc(100vh - 84px);
+  max-height: calc(100dvh - 84px);
+  overflow: auto;
   margin-left: -250px;
   padding: 8px;
   border: 1px solid var(--line);
@@ -323,6 +326,11 @@ main,
   font-size: 13px;
 }
 
+.nav-panel a:hover span,
+.nav-panel a[aria-current="page"] span {
+  color: var(--ink-2);
+}
+
 .nav-narrow {
   display: none !important;
 }
@@ -335,6 +343,11 @@ main,
 
   .nav-panel .nav-narrow {
     display: block !important;
+  }
+
+  .nav-more:has([aria-current="page"]) > summary {
+    color: var(--ink);
+    background: var(--hover);
   }
 
   .nav-more {
@@ -351,8 +364,6 @@ main,
     top: calc(100% + 8px);
     width: auto;
     margin: 0;
-    max-height: calc(100dvh - 84px);
-    overflow: auto;
   }
 }
 
@@ -3428,6 +3439,8 @@ h3.platform span {
 }
 .story-disk-list {
   display: grid;
+  /* A long path is cut short; it never widens the list past a narrow phone */
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .story-group-title {

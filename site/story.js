@@ -18,7 +18,7 @@
     { who: 'tool', text: 'Run npm install', files: [['project', 'node_modules/', 1204, 38900000]] },
     { who: 'tool', text: 'Write tests/checkout.test.ts', files: [['project', 'tests/checkout.test.ts', 1, 3100, true]] },
     { who: 'tool', text: 'Run npm test', files: [['outside', '~/.cache/jest/', 312, 4400000], ['outside', '/tmp/checkout-preview.png', 1, 812000]] },
-    { who: 'ai', text: 'Done. The page and its tests pass.', files: [['kept', '~/.claude/projects/shop/session.jsonl', 1, 2300000], ['kept', '~/.claude/todos/', 3, 9000], ['kept', '~/.claude/shell-snapshots/', 6, 48000]] }
+    { who: 'ai', text: 'Done. The page and its tests pass.', files: [['kept', '~/.claude/projects/shop/session.jsonl', 1, 2300000], ['kept', '~/.claude/tasks/', 3, 9000], ['kept', '~/.claude/shell-snapshots/', 6, 48000]] }
   ];
   var GROUPS = [['project', 'In your project'], ['outside', 'Outside your projects'], ['kept', 'Kept by the app for this session']];
 
