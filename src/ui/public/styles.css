@@ -730,6 +730,15 @@ div.search-row.follow-row:hover {
   text-align: center;
   pointer-events: none;
 }
+/* With matches the map shows them: the note keeps clear of the marks, above the legend */
+.map-search-note.is-line {
+  top: auto;
+  bottom: 40px;
+  max-width: calc(100% - 32px);
+  padding: 3px 10px;
+  border: 0;
+  font-size: 12px;
+}
 .graph-legend {
   position: absolute;
   left: 16px;
