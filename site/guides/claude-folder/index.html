@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>What is in the ~/.claude folder, and what can go — Artifact Atlas</title>
+<meta name="description" content="What Claude Code keeps in each folder of ~/.claude, what you lose without it, what it deletes by itself after 30 days, and what never to delete." />
+<link rel="canonical" href="https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/" />
+<meta name="robots" content="max-image-preview:large" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Artifact Atlas" />
+<meta property="og:title" content="What is in the ~/.claude folder, and what can go — Artifact Atlas" />
+<meta property="og:description" content="What Claude Code keeps in each folder of ~/.claude, what you lose without it, what it deletes by itself after 30 days, and what never to delete." />
+<meta property="og:url" content="https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/" />
+<meta property="og:image" content="https://artifactatlas.muzaffermertyazici.engineer/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Artifact Atlas beside its map of the files one AI app left on disk, grouped by kind, with a color for how safe each is to remove." />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="../../favicon.ico" sizes="48x48" />
+<link rel="icon" href="../../favicon-192.png" sizes="192x192" type="image/png" />
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="../../favicon-96.png" sizes="96x96" type="image/png" />
+<link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
+<link rel="stylesheet" href="../../style.css?v=36" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Artifact Atlas",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Guides",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/guides/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "The ~/.claude folder",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/"
+    }
+  ]
+}
+</script>
+</head>
+<body class="doc">
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="wordmark" href="../../" aria-label="Artifact Atlas home">
+      <svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor">
+        <path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" />
+        <circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" />
+      </svg>
+      <span class="wordmark-name">Artifact Atlas</span>
+    </a>
+    <nav class="topnav" aria-label="Site">
+      <details class="nav-more">
+        <summary>Features</summary>
+        <div class="nav-panel">
+          <a href="../../#insights"><strong>Insights</strong><span>What grew, and what can go</span></a>
+          <a href="../../wrapped/"><strong>Wrapped</strong><span>How the work went</span></a>
+          <a href="../../network/"><strong>Network</strong><span>What each prompt changed</span></a>
+          <a href="../../#editor-ai"><strong>AI inside VS Code</strong><span>Each extension on its own</span></a>
+          <a href="../../#in-your-chat"><strong>In your chat</strong><span>Ask Claude Code, Codex or Cursor</span></a>
+          <a href="../../#supported"><strong>Supported apps</strong><span>And any other app</span></a>
+          <a href="../../permissions/"><strong>Permissions</strong><span>What it can read</span></a>
+          <a href="../../teams/"><strong>For teams</strong><span>An idea, with an example report</span></a>
+          <a class="nav-narrow" href="../../guides/" aria-current="page"><strong>Guides</strong><span>What the files can tell you</span></a>
+          <a class="nav-narrow" href="https://github.com/yazicmert/Artifacts-Atlas"><strong>GitHub</strong><span>Free, open source</span></a>
+        </div>
+      </details>
+      <a class="nav-wide" href="../../guides/" aria-current="page">Guides</a>
+      <a class="nav-wide" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <a class="nav-get" href="../../#install">Download</a>
+    </nav>
+  </div>
+</div>
+<main>
+  <nav class="crumbs"><a href="../../">Artifact Atlas</a> / <a href="../">Guides</a> / The ~/.claude folder</nav>
+  <h1 class="page-title">What is in the ~/.claude folder, and what can go</h1>
+  <p class="lead">Claude Code keeps its settings, the record of every session and its working files in one folder: <code>~/.claude</code>, on Windows <code>%USERPROFILE%\.claude</code>.</p>
+
+  <h2>The short answer</h2>
+  <ul>
+    <li><strong>Do not delete the whole folder.</strong> Your settings, sign-in, skills and memory are in it, next to the leftovers.</li>
+    <li><strong>Much of it goes by itself.</strong> Claude Code deletes session records and most working files after 30 days. <code>cleanupPeriodDays</code> in <code>~/.claude/settings.json</code> changes that.</li>
+    <li><strong><code>projects/</code> is your history.</strong> It holds the record of each session. Without it you cannot go back to a session, and nothing says any more which prompt made a file.</li>
+  </ul>
+
+  <h2>What you set up</h2>
+  <p>Keep these: <code>settings.json</code>, <code>CLAUDE.md</code>, <code>keybindings.json</code>, <code>.credentials.json</code> (your sign-in, where the system has no keychain for it), <code>skills/</code>, <code>commands/</code>, <code>agents/</code> and <code>plugins/</code>. <code>history.jsonl</code> is what you typed, across all projects. <code>jobs/</code> holds background jobs: the files directly in a job’s folder are its record, its <code>tmp/</code> is working space.</p>
+
+  <h2>What each folder holds</h2>
+<!-- folders:claude -->
+  <section class="places">
+    <h3><i class="dot protected" aria-hidden="true"></i>Protected</h3>
+    <p>Settings, and notes or scripts that may be yours. The app does not move them.</p>
+    <dl>
+      <div><dt><code>~/.claude/plans/</code></dt><dd>Plans written in plan mode. <span>Without it: nothing Claude Code needs; the text of the plans themselves. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/dev-mods/</code></dt><dd>Mods Claude wrote for you during a session. <span>Without it: you lose those mods, unless you installed or copied them. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/session-env/</code></dt><dd>Environment variables your hooks saved for a session. <span>Without it: you lose those variables for that session. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/backups/</code></dt><dd>Earlier versions of Claude Code’s settings file (.claude.json). <span>Without it: you lose the copies you could restore your settings from. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/feedback/drafts/</code></dt><dd>Feedback drafts you have not sent. <span>Without it: you lose those drafts. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/usage-data/</code></dt><dd>Reports made by /insights and the numbers behind them. <span>Without it: you lose past reports; the numbers are worked out again. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/cache/changelog.md</code></dt><dd>A copy of the list of changes shown by /release-notes. <span>Without it: nothing. It is fetched again.</span></dd></div>
+      <div><dt><code>~/.claude/agent-memory/</code></dt><dd>What a subagent remembers between sessions. <span>Without it: you lose that memory. Claude Code says to keep it.</span></dd></div>
+      <div><dt><code>~/.claude/themes/, output-styles/, workflows/</code></dt><dd>Something you set up: a theme, an output style or a saved workflow. <span>Without it: you lose what you set up; it is not made again.</span></dd></div>
+      <div><dt><code>~/.claude/hooks/</code></dt><dd>Scripts or files in a hooks folder, usually written by you for Claude Code’s hooks. <span>Without it: a hook in your settings may need it.</span></dd></div>
+    </dl>
+  </section>
+  <section class="places">
+    <h3><i class="dot high" aria-hidden="true"></i>High risk</h3>
+    <p>Records, and things that exist only here. Nobody makes them again.</p>
+    <dl>
+      <div><dt><code>~/.claude/projects/&lt;project&gt;/&lt;session&gt;.jsonl</code></dt><dd>The record of a session: the conversation and what was done in it. <span>Without it: you can no longer go back to that session, and its files lose their link to it. Goes by itself after 30 days. It keeps those of sessions held in the Claude desktop app.</span></dd></div>
+      <div><dt><code>~/.claude/projects/&lt;project&gt;/&lt;session&gt;.orphaned-….jsonl</code></dt><dd>An earlier transcript of a session that Claude Code set aside instead of deleting it. It is not in the list of sessions. <span>Without it: you lose that earlier version of the conversation. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/projects/&lt;project&gt;/connector-downloads/</code></dt><dd>Files Claude saved from a connected app. <span>Without it: you lose these copies of the files.</span></dd></div>
+      <div><dt><code>~/.claude/file-history/</code></dt><dd>Copies of files from before Claude changed them, used to rewind a session. <span>Without it: you can no longer rewind that session. One of these may be the only copy of an earlier version. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/daemon/</code></dt><dd>The state of Claude Code’s background sessions. <span>Without it: claude Code may lose track of its background sessions; it says to keep it.</span></dd></div>
+    </dl>
+  </section>
+  <section class="places">
+    <h3><i class="dot review" aria-hidden="true"></i>Review first</h3>
+    <p>Often no longer needed, but look before they go.</p>
+    <dl>
+      <div><dt><code>~/.claude/projects/&lt;project&gt;/&lt;session&gt;/tool-results/</code></dt><dd>Large results of tool calls in a session, kept apart from its transcript, and long messages you sent. <span>Without it: you lose the full text of those results if you go back to the session. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/projects/&lt;project&gt;/&lt;session&gt;/mcp-tasks/</code></dt><dd>What a session needs to follow its running MCP tasks again. <span>Without it: you lose results of tasks the session has not read yet. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/child-logs/</code></dt><dd>Logs of sessions run by claude remote-control. <span>Without it: you lose those logs. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/paste-cache/</code></dt><dd>The contents of large pastes in your prompts. <span>Without it: you lose the pasted text when you recall such a prompt. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/image-cache/</code></dt><dd>Pictures you attached, saved by an earlier version of Claude Code. Current versions no longer write here. <span>Without it: nothing Claude Code still uses. Goes by itself.</span></dd></div>
+      <div><dt><code>~/.claude/uploads/</code></dt><dd>Files and photos you attached to a session from the web or your phone. <span>Without it: you lose the attachments that session refers to. The original may be on the device you sent it from. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/tasks/</code></dt><dd>Task lists Claude keeps while it works. <span>Without it: you lose your task lists, including any still in use. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/feedback-bundles/</code></dt><dd>Archives of sessions made by /feedback, for sending to your account team. <span>Without it: you lose reports you have not sent yet. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/seed-admin/</code></dt><dd>Temporary Git folders made while your repository is packaged for the cloud. Removed when the upload ends. <span>Without it: nothing, unless an upload is running.</span></dd></div>
+      <div><dt><code>~/.claude/sessions/</code></dt><dd>Small files Claude Code uses to know which sessions are running. <span>Without it: it may lose track of a session that is running.</span></dd></div>
+      <div><dt><code>~/.claude/ide/</code></dt><dd>Marks an editor window Claude Code can connect to. <span>Without it: the connection is lost until the editor makes it again.</span></dd></div>
+      <div><dt><code>~/.claude/telemetry/</code></dt><dd>Usage reports Claude Code has not sent yet. <span>Without it: you lose those reports.</span></dd></div>
+    </dl>
+  </section>
+  <section class="places">
+    <h3><i class="dot safe" aria-hidden="true"></i>Safe to remove</h3>
+    <p>Made again when they are needed, or no longer used.</p>
+    <dl>
+      <div><dt><code>~/.claude/debug/</code></dt><dd>Debug logs of sessions, written while debug logging is on. <span>Without it: nothing you would see in Claude Code. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/shell-snapshots/</code></dt><dd>Your shell’s aliases and functions, kept for the commands Claude runs. Removed when a session ends normally. <span>Without it: nothing you would see in Claude Code. Goes by itself after 30 days.</span></dd></div>
+      <div><dt><code>~/.claude/todos/, statsig/, logs/</code></dt><dd>A folder current versions of Claude Code no longer write to. <span>Without it: nothing Claude Code still uses. Goes by itself after 30 days.</span></dd></div>
+    </dl>
+  </section>
+<!-- /folders -->
+  <p class="note">The descriptions and labels come from the table Artifact Atlas itself uses. A label depends on the file as well as its folder; these are for a typical older file. What the app’s maker does not document is described as it was seen, and a new version can change it.</p>
+
+  <h2>See how big yours is</h2>
+  <p>On a Mac, this lists the folders by size:</p>
+<pre>du -sh ~/.claude/* | sort -h</pre>
+  <p>It says how much, not whose. <a href="../../">Artifact Atlas</a> shows which session and which prompt the files belong to where a record says so, and moves what you choose to a Quarantine first, so it can be put back.</p>
+  <h2>Sources</h2>
+  <p>Claude Code’s documentation: <a href="https://code.claude.com/docs/en/claude-directory">Explore the .claude directory</a> and <a href="https://code.claude.com/docs/en/settings-reference">Settings reference</a>. Seen another folder there? <a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Tell us</a>.</p>
+</main>
+
+<footer>
+  <div class="footer-inner footer-rich">
+    <div class="footer-brand">
+      <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
+      <p>Know which AI session made a file before you delete it.</p>
+    </div>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../wrapped/">Wrapped</a><a href="../../network/">Network</a><a href="../../#editor-ai">AI in VS Code</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a><a href="../../guides/">Guides</a><a href="../../teams/">For teams</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="../../feedback/">Feedback</a></nav>
+    <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
+  </div>
+  <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
+</footer>
+<script src="../../header.js?v=27" defer></script>
+<script src="../../motion.js?v=27" defer></script>
+</body>
+</html>

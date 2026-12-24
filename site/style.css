@@ -855,6 +855,80 @@ footer {
   font-size: 15px;
 }
 
+/* Guides: what a folder holds, grouped by label; a reading with its example */
+
+.places {
+  margin-top: 26px;
+}
+
+.places h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.places > p {
+  margin-top: 2px;
+  font-size: 14.5px;
+  color: var(--ink-3);
+}
+
+.places dl {
+  margin-top: 12px;
+}
+
+.places dl > div {
+  padding-block: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.places dt code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.places dd {
+  margin-top: 3px;
+  font-size: 15px;
+}
+
+.places dd span {
+  display: block;
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.reading {
+  margin-block: 14px;
+  padding: 16px 20px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+
+.reading figcaption {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.reading p {
+  font-size: 15.5px;
+}
+
+.doc main > .not-said {
+  font-size: 15px;
+}
+
+.doc main > .note {
+  margin-top: 22px;
+  color: var(--ink-3);
+}
+
 /* ---------- Interactive preview of the app's window (demo.js) ---------- */
 
 /* Colors and measures are the app's (src/ui/public/styles.css). The window keeps one height
@@ -3856,6 +3930,8 @@ footer .footer-base::before {
     print-color-adjust: exact;
   }
   .principles > div,
+  .places dl > div,
+  .reading,
   .row,
   .stat,
   .story-stage,

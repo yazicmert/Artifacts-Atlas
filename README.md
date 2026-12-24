@@ -76,6 +76,11 @@ git clone https://github.com/yazicmert/Artifacts-Atlas.git && cd Artifacts-Atlas
 
 The skill only looks; cleanup stays in the app, through the Quarantine. It reads file names, sizes and dates and the structure of the app's session records, never prints or stores conversation text, and writes nothing. Its answer becomes part of your chat, so it holds numbers unless you ask for paths. Needs Node.js 22.13 or newer.
 
+## Read it with an AI
+
+- **The site:** give your AI [llms.txt](https://artifactatlas.muzaffermertyazici.engineer/llms.txt), a short map, or [llms-full.txt](https://artifactatlas.muzaffermertyazici.engineer/llms-full.txt), every page in one file.
+- **The code:** open the clone and ask. [AGENTS.md](AGENTS.md) begins with a table that says which file answers which question, and [ARCHITECTURE.md](ARCHITECTURE.md) explains how a scan runs. Good first questions: *"What does this app read before I allow anything?"*, *"Which code can delete a file, and what has to be true first?"*, *"List every network request it can make."*
+
 ## Report a problem
 
 **Settings → Help** makes a report from what you write. It adds only the version, the system and whether the sample is shown, and you can change or remove any of it. **Open on GitHub** fills in a new issue in your own browser, where you read it once more and submit it; **Copy Report** gives you the text. The app sends nothing itself. Issues are public, so report a security problem [privately](SECURITY.md).

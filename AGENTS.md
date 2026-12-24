@@ -1,5 +1,24 @@
 # AGENTS.md — Guidelines for AI Coding Agents Working in `Artifacts-Atlas` (Artifact Atlas)
 
+## Where to Look First
+
+This file is long. For a question about the project, start here:
+
+| Question | Read |
+|---|---|
+| What the app does, how to install or run it | `README.md`; the site as text: `site/llms-full.txt` |
+| How a scan runs, which module does what | `ARCHITECTURE.md`, then section 2 below |
+| Why a file is linked to a session, or not | Rule 3, `src/provenance/` |
+| Why a file has its label | Rule 4, `src/classification/`; the folders of AI apps: `src/classification/known-places.js` |
+| What can be deleted, and when | Rule 2, `src/cleanup/` |
+| What is read of a conversation | Rule 6, `src/insights/`, `src/provenance/session-prompt.js` |
+| Which folders are read, and with whose yes | Rule 7, `src/discovery/`, `src/platform/permissions.js` |
+| Every network request | Rule 8, `src/platform/update-check.js`, `src/platform/self-update.js` |
+| How to add an AI app | Rule 3 on definitions, `src/adapters/definitions/README.md` |
+| The site | `site/` in section 2 |
+
+Section 1 holds the rules a change must keep, section 2 what each file is for, section 3 the commands.
+
 ## 1. Repository Mission & Non-Negotiable Safety Rules
 
 **Artifact Atlas** is a safety-critical local filesystem provenance and cleanup tool. Any agent modifying this codebase must uphold these invariants:
@@ -212,7 +231,9 @@
   - `site/feedback/` — Seven short questions for people who use the app on their own computer, handed over the same way: an email the visitor reads and sends. The page sends, keeps and loads nothing, and the app sends no usage numbers. Answers are counted in published totals only when the email holds the sentence of the box (never ticked beforehand), only from 20 people on, as "what people told us", never as measured data, and never a name or words of their own.
   - `site/download-hold.js`, `download-hold.css` — Press and hold (or press twice) before a download starts from the landing page. The links stay plain links to the release files, so they work without the script. It guards the page's buttons only: never write that it keeps bots out or makes a download verified. No fingerprinting, nothing sent; a doubtful press gets the link to the release page. `sessionStorage` holds that it was passed, as the privacy page says.
   - `site/index.html` and `home.css` — The home page: the app's window first, then the keys of the map, the story of one prompt (`story.js`, plays once by itself and never holds the page), and one part for each view. Two things that move are never next to each other, and nothing changes its height while it plays. The anchors of its parts are linked from elsewhere and stay.
-  - Every page has the same header: Features (a plain `<details>` that works without scripts), Permissions, GitHub and Download. A new page goes into that menu or the footer, not into the bar; a test compares them.
+  - `site/guides/` — What the files can tell people: how to read a scan (seven questions, each with what the answer does not say; invented examples, no grade and no advice about anyone's work), and what the folders of Claude Code and Codex hold. The folder lists are not written by hand: `scripts/site-text.js` makes them from `known-places.js` and the classifier.
+  - `site/llms.txt` and `llms-full.txt` — The site for people who read it with an AI: a short map written by hand, and the text of every page, made by `scripts/site-text.js`. Run it after changing a page, a known place or a label; `tests/site-text.test.js` fails until then. Nothing there may say more than the pages do.
+  - Every page has the same header: Features (a plain `<details>` that works without scripts), Guides, GitHub and Download. A new page goes into that menu or the footer, not into the bar; a test compares them.
   - Every page can be printed and read after a jump into it (`motion.js`, the print rules at the end of `style.css`; `tests/site-pages.test.js`). `screenshot.png` and the `app-*.webp` pictures show the app's window: take them again, from the sample or an invented home, when it changes.
   - Search: every page names one address, the site's own (the GitHub address only redirects to it), in its canonical link, `og:url`, structured data and `sitemap.xml`; a test checks it, that descriptions are at most 160 characters, and the icons. `scripts/sitemap-dates.js` dates the sitemap from Git when the site is published; never write a date by hand. Google takes the icon and the site's name from the root of a host only, not from a folder of it. No ratings or reviews in the structured data: there are none.
 - `tests/` — Portable Core automated test suite executed via `node --test`.

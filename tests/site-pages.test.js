@@ -98,8 +98,8 @@ test('every page has the same short header, which works without scripts', () => 
   const names = (part) => [...part.matchAll(/<a [^>]*>(?:<strong>)?([^<]+)/g)].map((m) => m[1]);
   for (const page of pages) {
     const { bar, menu } = links(read(page));
-    assert.deepEqual(names(bar), ['Permissions', 'GitHub', 'Download'], page);
-    assert.deepEqual(names(menu), ['Insights', 'Wrapped', 'Network', 'AI inside VS Code', 'In your chat', 'Supported apps', 'Permissions', 'GitHub'], page);
+    assert.deepEqual(names(bar), ['Guides', 'GitHub', 'Download'], page);
+    assert.deepEqual(names(menu), ['Insights', 'Wrapped', 'Network', 'AI inside VS Code', 'In your chat', 'Supported apps', 'Permissions', 'For teams', 'Guides', 'GitHub'], page);
     for (const [, href] of (bar + menu).matchAll(/href="([^"]+)"/g)) {
       if (href.startsWith('https://')) continue;
       const [folder, anchor] = href.split('#');
