@@ -37,6 +37,8 @@ const STRETCH_GAP = 6 * 3600000;
 /** Lanes with a color of their own; the icon and the name say which app it is. */
 const LANE_COLORS = 6;
 const RUN_WORDS = { test: ['ran tests', 'tests'], build: ['ran a build', 'a build'], check: ['ran a code check', 'a code check'] };
+/** The last run of a piece of work, in words. */
+const runAtEnd = (r) => (!r ? '' : r.failed ? `${RUN_WORDS[r.kind][1]} at the end ended with an error` : `${RUN_WORDS[r.kind][0]} at the end${r.untold ? ', result not recorded' : ''}`);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The prompts of a page and the files they share it with, in an order that crosses few links. */
@@ -101,7 +103,7 @@ export function fileStory(net, file) {
     const turns = link?.turns || [[link ? link.at : p.timed ? p.time : null]];
     turns.forEach(([when, until], k) => {
       const ends = k === turns.length - 1;
-      entries.push({ prompt: i, app: p.app, at: when, link: link && turns.length > 1 ? { ...link, lines: null } : link, tried: ends ? tried : 0, run: ends && run ? { kind: run.kind, failed: run.failed > 0 } : null, again: k > 0, ends, ...(link && turns.length > 1 ? { until } : {}) });
+      entries.push({ prompt: i, app: p.app, at: when, link: link && turns.length > 1 ? { ...link, lines: null } : link, tried: ends ? tried : 0, run: ends && run ? { kind: run.kind, failed: run.failed > 0, ...(run.untold ? { untold: true } : {}) } : null, again: k > 0, ends, ...(link && turns.length > 1 ? { until } : {}) });
     });
   });
   const several = new Set(entries.map((e) => e.app)).size > 1;
@@ -210,7 +212,7 @@ export function sceneNote(net, scene) {
     links.length && links.every((l) => l.likely) ? 'likely' : '',
     !tries ? '' : tries === 1 ? 'one try to change a file ended with an error' : `${tries} tries to change a file ended with an error`,
     fixes ? `${fixes} ${fixes === 1 ? 'prompt seems a correction' : 'prompts seem corrections'}` : '',
-    run ? (run.failed ? `${RUN_WORDS[run.kind][1]} at the end ended with an error` : `${RUN_WORDS[run.kind][0]} at the end`) : '',
+    runAtEnd(run),
     scene.entries[0].again && !p.unread ? 'still the prompt from before' : '',
     p.interrupted && last.ends ? 'you stopped it' : ''
   ].filter(Boolean).join(' · ');
@@ -285,7 +287,7 @@ export function storyNote(net, e) {
     did + (e.link?.likely ? ' (likely)' : ''),
     own ? `the last to change ${rangeText(own)}` : '',
     e.link && e.tried ? 'one try ended with an error' : '',
-    e.run ? (e.run.failed ? `${RUN_WORDS[e.run.kind][1]} after it ended with an error` : `then ${RUN_WORDS[e.run.kind][0]}`) : '',
+    e.run ? (e.run.failed ? `${RUN_WORDS[e.run.kind][1]} after it ended with an error` : `then ${RUN_WORDS[e.run.kind][0]}${e.run.untold ? ', result not recorded' : ''}`) : '',
     e.again && !p.unread ? 'still the same prompt' : '',
     p.interrupted && e.ends ? 'you stopped it' : '',
     p.correction && !e.again ? 'seems a correction' : '',
@@ -297,6 +299,7 @@ export function storyNote(net, e) {
 export function pathPartText(part) {
   const n = part.calls;
   const failed = !part.failed ? '' : part.failed === n ? (n === 1 ? 'ended with an error' : `all ${n} ended with an error`) : `${part.failed} of ${n} ended with an error`;
+  const untold = part.untold && !part.failed ? `${n === 1 ? 'result' : 'results'} not recorded${part.mixed ? `, ${n === 1 ? 'its command' : part.mixed === 1 ? 'one command' : `${part.mixed} commands`} ended with an error` : ''}` : '';
   const files = part.files.length > 0;
   const said = {
     look: files ? 'Looked at' : 'Searched',
@@ -308,7 +311,7 @@ export function pathPartText(part) {
     agent: n === 1 ? 'Gave work to an agent' : `Gave work to an agent ${n} times`,
     web: n === 1 ? 'Looked on the web' : `Looked on the web ${n} times`
   };
-  return { title: said[part.kind] || 'Used a tool', failed };
+  return { title: said[part.kind] || 'Used a tool', failed, ...(untold ? { untold } : {}) };
 }
 
 /**
@@ -583,9 +586,8 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
         <p class="insight-quiet">A place is lines that were replaced by others at the same spot, where they stood after the last recorded change. Changed again can mean it was hard to get right, or simply that the work went on.${places.unplaced ? ` In ${plural(places.unplaced, 'file')} the lines of a change are not recorded, so there may be more.` : ''}</p>`;
     }
     if (key === 'work') {
-      const ends = (r) => (!r ? '' : r.failed ? `${RUN_WORDS[r.kind][1]} at the end ended with an error` : `${RUN_WORDS[r.kind][0]} at the end`);
       return `<h3 class="net-column-title">Prompts in one piece of work</h3>${barsHtml([{ label: '1 prompt', n: work.one }, { label: '2 or 3 prompts', n: work.few }, { label: '4 or more', n: work.more }])}
-        ${work.longest.length ? `<h3 class="net-column-title">Work that had the most prompts</h3>${work.longest.map((w) => promptRow(w.prompt, { note: [plural(w.prompts, 'prompt'), w.ms === null ? '' : `over ${spanText(w.ms)}`, w.corrections ? `${w.corrections} ${w.corrections === 1 ? 'seems a correction' : 'seem corrections'}` : '', ends(w.run)].filter(Boolean).join(' · ') })).join('')}` : ''}
+        ${work.longest.length ? `<h3 class="net-column-title">Work that had the most prompts</h3>${work.longest.map((w) => promptRow(w.prompt, { note: [plural(w.prompts, 'prompt'), w.ms === null ? '' : `over ${spanText(w.ms)}`, w.corrections ? `${w.corrections} ${w.corrections === 1 ? 'seems a correction' : 'seem corrections'}` : '', runAtEnd(w.run)].filter(Boolean).join(' · ') })).join('')}` : ''}
         <p class="insight-quiet">Which prompts belong together is an estimate, from their wording, their time and the files they changed. More prompts can simply mean more work: it is a count, not a grade.</p>`;
     }
     if (key === 'files') {
@@ -703,7 +705,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const rows = whole ? parts : parts.slice(0, PATH_ROWS);
     let hidden = parts.length - rows.length;
     const items = rows.map((part, k) => {
-      const { title, failed } = pathPartText(part);
+      const { title, failed, untold } = pathPartText(part);
       const files = whole ? part.files : part.files.slice(0, PATH_FILES);
       const more = part.files.length - files.length;
       hidden += more;
@@ -711,7 +713,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
         .map((f) => `<button type="button" class="word-chip net-hub${likely.has(f) ? ' is-likely' : ''}" data-file="${f}" title="${escapeHtml(net.files[f].name)}${likely.has(f) ? ' (likely, from a command)' : ''}">${escapeHtml(splitName(net.files[f].name).base)}${again[k].has(f) ? ' <span class="net-again">again</span>' : ''}</button>`)
         .join('');
       const gap = missing && k === cutAt ? `<li class="net-part net-part-gap"><span class="net-meta">${plural(missing, 'part')} in between not shown</span></li>` : '';
-      return `${gap}<li class="net-part is-${part.kind}${part.failed ? ' has-failed' : ''}" data-part="${k}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body"><span class="net-part-title">${title}${failed ? ` <span class="net-failed">${failed}</span>` : ''}</span>${chips}${more ? `<span class="net-meta">and ${plural(more, 'more file')}</span>` : ''}</div></li>`;
+      return `${gap}<li class="net-part is-${part.kind}${part.failed ? ' has-failed' : ''}" data-part="${k}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body"><span class="net-part-title">${title}${failed ? ` <span class="net-failed">${failed}</span>` : ''}${untold ? ` <span class="net-meta" title="How this went is not told by how its command ended, for example because more ran after it">${untold}</span>` : ''}</span>${chips}${more ? `<span class="net-meta">and ${plural(more, 'more file')}</span>` : ''}</div></li>`;
     });
     const notes = [
       parts.length === rows.length && p.interrupted ? 'You stopped it here.' : '',

@@ -157,7 +157,7 @@ export function workNumbers(prompts) {
     const timed = list.every((i) => prompts[i].timed);
     // The last test, build or code check of the whole piece of work
     const run = list.flatMap((i) => prompts[i].way?.parts || []).findLast((x) => ['test', 'build', 'check'].includes(x.kind)) || null;
-    longest.push({ prompt: list[0], prompts: n, corrections: list.slice(1).filter((i) => prompts[i].correction).length, ms: timed ? Math.max(0, prompts[list.at(-1)].time - prompts[list[0]].time) : null, run: run ? { kind: run.kind, failed: run.failed > 0 } : null });
+    longest.push({ prompt: list[0], prompts: n, corrections: list.slice(1).filter((i) => prompts[i].correction).length, ms: timed ? Math.max(0, prompts[list.at(-1)].time - prompts[list[0]].time) : null, run: run ? { kind: run.kind, failed: run.failed > 0, ...(run.untold ? { untold: true } : {}) } : null });
   }
   out.longest = longest.sort((a, b) => b.prompts - a.prompts || b.prompt - a.prompt).slice(0, MAX_WORKS);
   return out;

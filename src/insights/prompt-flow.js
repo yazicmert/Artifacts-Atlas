@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandKinds, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -439,14 +439,19 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // call, the files it names and whether the app says it failed
   const calls = [];
   const callById = new Map();
-  const addCall = (kind, name, tool, id, time, shell) => {
+  const addCall = (kind, name, tool, id, time, shell, background) => {
     if (!at) return;
+    // Of a command only whether it runs tests, a build or a check leaves here, and whether the
+    // record would say that one of them ended with an error
+    const { kinds, untold, unclear } = kind === 'shell' && shell && typeof shell.script === 'string' ? shellCommandRuns(shell.script, { powershell: shell.powershell }) : { kinds: [], untold: [], unclear: [] };
     const n = String(name || '').toLowerCase();
     const c = {
       turn: at,
       kind: kind === 'write' || kind === 'edit' ? 'change' : kind === 'read' || SEARCH_TOOLS.has(n) ? 'look' : kind === 'shell' ? 'command' : tool.helper === 'agent' ? 'agent' : WEB_TOOLS.has(n) ? 'web' : 'other',
-      // Of a command only whether it runs tests, a build or a check leaves here
-      labels: kind === 'shell' && shell && typeof shell.script === 'string' ? shellCommandKinds(shell.script, { powershell: shell.powershell }) : [],
+      labels: kinds,
+      // One left running in the background is answered before it ends
+      untold: background ? kinds : untold,
+      unclear,
       read: kind === 'read' ? [...tool.targets] : [],
       changed: kind === 'write' || kind === 'edit' ? [...tool.targets] : [],
       id: id || null,
@@ -563,7 +568,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       tool.helper = 'skill';
     }
     if (withLinks) {
-      if (!subagent) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null);
+      if (!subagent) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null, input?.run_in_background === true);
       linkTool(kind, name, tool, input, id, time, subagent, shell);
     }
     if (subagent) return;

@@ -10,18 +10,18 @@ export const LATEST_FILES = 5;
 
 const RUNS = { test: 'Tests', build: 'A build', check: 'A code check' };
 
-/** The runs of a prompt whose last one ended with an error, or an earlier one did: [{ kind, last }]. */
+/** The runs of a prompt whose last one ended with an error, or an earlier one did: [{ kind, last, untold }]; `untold`: the record does not hold how the last one ended. */
 export function failedRuns(p) {
   return Object.keys(RUNS).flatMap((kind) => {
     const runs = (p.path?.parts || []).filter((x) => x.kind === kind);
-    return runs.some((x) => x.failed) ? [{ kind, last: Boolean(runs.at(-1).failed) }] : [];
+    return runs.some((x) => x.failed) ? [{ kind, last: Boolean(runs.at(-1).failed), untold: Boolean(runs.at(-1).untold) }] : [];
   });
 }
 
 /** What is recorded of a prompt besides its files, in words. */
 export function latestNotes(p) {
   return [
-    ...failedRuns(p).map((r) => `${RUNS[r.kind]} ended with an error${r.last ? '' : ', a later run did not'}`),
+    ...failedRuns(p).map((r) => `${RUNS[r.kind]} ended with an error${r.last ? '' : r.untold ? ', how a later run ended is not recorded' : ', a later run did not'}`),
     p.interrupted ? 'You stopped it' : '',
     p.correction ? 'Seems a correction' : ''
   ].filter(Boolean);

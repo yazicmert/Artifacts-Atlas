@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { readTurns, buildWrapped, numbersOnly, analyzeSessionFlow } from '../src/insights/prompt-flow.js';
 import { buildPromptNetwork, pathOfCalls, withoutWorktree } from '../src/insights/prompt-network.js';
-import { shellCommandKinds, shellFileReads, shellMarkdownReads } from '../src/provenance/shell-outputs.js';
+import { shellCommandKinds, shellCommandRuns, shellFileReads, shellMarkdownReads } from '../src/provenance/shell-outputs.js';
 import { networkPage, promptNeighbours, fileNeighbours, pathPartText, pathReturns, PROMPTS_PER_PAGE } from '../src/ui/public/prompt-network.js';
+import { latestNotes } from '../src/ui/public/network-latest.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
 /*
@@ -275,6 +276,25 @@ test('what a command runs: tests, a build or a check by the command itself, neve
   for (const [command, kinds] of TABLE) assert.deepEqual(shellCommandKinds(command), kinds, String(command));
   assert.deepEqual(shellCommandKinds('npm test | Select-Object -Last 5', { powershell: true }), ['test']);
   assert.deepEqual(shellCommandKinds('if ($x) { npm test }', { powershell: true }), [], 'what only PowerShell understands is left out');
+});
+
+test('a run counts as told only where the way its command ended says how it went', () => {
+  const told = ['npm test', 'npm test;', 'npm test > out.txt 2>&1', 'npm test && echo ok', 'npm test && cat a | tail', '(cd a && npm test)', 'cat a | npx jest', 'set -o pipefail; npm test | tail', 'set -euo pipefail\nnpm test | tail\necho done', 'bash -lc "npm test"'];
+  const hidden = ['npm test | tail -5', 'npm test 2>&1 |& tail', 'npm test; echo done', 'npm test\necho done', 'npm test || true', 'npm test && a || b', 'npm test &', '! npm test', '(npm test) | tail', 'set -e; npm test && a; b', 'if npm test; then echo a; fi', 'bash -c "npm test | tail"', 'bash -c "npm test" | tail'];
+  for (const c of told) assert.deepEqual(shellCommandRuns(c), { kinds: ['test'], untold: [], unclear: [] }, c);
+  for (const c of hidden) assert.deepEqual(shellCommandRuns(c), { kinds: ['test'], untold: ['test'], unclear: [] }, c);
+  // Without an error the tests had none; with one it may be the push
+  for (const c of ['npm test && git push', 'bash -c "npm test" && git push']) assert.deepEqual(shellCommandRuns(c), { kinds: ['test'], untold: [], unclear: ['test'] }, c);
+
+  const call = (extra) => ({ kind: 'command', labels: ['test'], untold: [], read: [], changed: [], failed: false, time: null, ...extra });
+  const { parts } = pathOfCalls([call({ failed: true }), call({ untold: ['test'] }), call({ untold: ['test'], failed: true }), call({}), call({ labels: ['build', 'test'], failed: true })], new Map());
+  assert.deepEqual(parts.map((p) => [p.kind, p.calls, p.failed, p.untold || 0, p.mixed || 0]), [['test', 1, 1, 0, 0], ['test', 2, 0, 2, 1], ['test', 1, 0, 0, 0], ['build', 1, 0, 1, 1], ['test', 1, 1, 0, 0]]);
+  assert.deepEqual(parts.map((p) => pathPartText(p)).map((t) => t.failed || t.untold || ''), ['ended with an error', 'results not recorded, one command ended with an error', '', 'result not recorded, its command ended with an error', 'ended with an error']);
+  const push = { labels: ['test'], unclear: ['test'] };
+  assert.deepEqual(pathOfCalls([call(push), call({ ...push, failed: true })], new Map()).parts.map((p) => [p.failed, p.untold || 0]), [[0, 0], [0, 1]]);
+  assert.deepEqual(latestNotes({ path: { parts: parts.slice(0, 2) } }), ['Tests ended with an error, how a later run ended is not recorded']);
+  assert.deepEqual(latestNotes({ path: { parts: [parts[0], parts[2]] } }), ['Tests ended with an error, a later run did not']);
+  assert.deepEqual(latestNotes({ path: { parts: [parts[1]] } }), [], 'a run whose result is not known is no error');
 });
 
 test('the path of a prompt: like steps together, a failed test apart, returns and an untested end', () => {

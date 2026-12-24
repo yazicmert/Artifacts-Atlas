@@ -45,20 +45,24 @@ export { withoutWorktree };
 /**
  * A prompt's calls as the parts of its path: like calls in a row are one part. `files` are the
  * files the prompt is linked to, so a word in a command that is no such file stays out.
- * @returns {{parts: Array<{kind: string, calls: number, failed: number, files: string[]}>, other: number, calls: number, ms: number|null, unchecked: boolean}}
+ * `untold` counts the runs whose result the record does not hold (shellCommandRuns), and
+ * `mixed` those whose command ended with an error that may be of something else in it.
+ * @returns {{parts: Array<{kind: string, calls: number, failed: number, untold?: number, mixed?: number, files: string[]}>, other: number, calls: number, ms: number|null, unchecked: boolean}}
  */
 export function pathOfCalls(calls, files) {
   const parts = [];
   let other = 0;
   const kept = (list) => [...new Set(list.map(withoutWorktree))].filter((f) => files.has(f));
-  const add = (kind, list, failed) => {
+  const add = (kind, list, failed, untold = false, mixed = false) => {
     const last = parts[parts.length - 1];
     // Tests that failed and tests that did not are two parts: what came between them is the point
-    const same = last && last.kind === kind && (!RUNS.has(kind) || Boolean(last.failed) === failed);
+    const same = last && last.kind === kind && (!RUNS.has(kind) || (Boolean(last.failed) === failed && Boolean(last.untold) === untold));
     const part = same ? last : { kind, calls: 0, failed: 0, files: [] };
     if (!same) parts.push(part);
     part.calls += 1;
     if (failed) part.failed += 1;
+    if (untold) part.untold = (part.untold || 0) + 1;
+    if (mixed) part.mixed = (part.mixed || 0) + 1;
     for (const f of list) if (!part.files.includes(f)) part.files.push(f);
   };
   for (const c of calls) {
@@ -70,7 +74,12 @@ export function pathOfCalls(calls, files) {
       // One command may change files and then test them. An error is of the last thing it ran
       const does = [...(changed.length ? ['change'] : []), ...c.labels];
       if (!does.length) does.push(read.length ? 'look' : 'command');
-      does.forEach((kind, i) => add(kind, kind === 'change' ? changed : kind === 'look' ? read : [], c.failed && i === does.length - 1 && kind !== 'look'));
+      does.forEach((kind, i) => {
+        const last = i === does.length - 1;
+        // Whether what ran before it had one too is not in the record either
+        const untold = RUNS.has(kind) && (Boolean(c.untold?.includes(kind)) || (c.failed && (!last || Boolean(c.unclear?.includes(kind)))));
+        add(kind, kind === 'change' ? changed : kind === 'look' ? read : [], c.failed && last && kind !== 'look' && !untold, untold, untold && c.failed);
+      });
     }
   }
   const times = calls.map((c) => c.time).filter((t) => t !== null);
