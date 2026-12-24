@@ -381,7 +381,13 @@ async function loadBootstrap() {
     updateQuarantineCountPill();
     return boot;
   } catch (err) {
-    showToast(`Could not start: ${err.message}`);
+    // Without the list there is nothing to start from: say so in its place, with a way on
+    const list = document.getElementById('draggable-bundles-list');
+    list.innerHTML = `<p class="insight-quiet">The list of apps could not be read (${escapeHtml(err.message)}).</p><button class="secondary-btn" type="button">Try Again</button>`;
+    list.querySelector('button').addEventListener('click', (e) => {
+      e.target.disabled = true;
+      loadBootstrap();
+    });
     return null;
   }
 }
@@ -1539,7 +1545,7 @@ function transitionToExplorerView() {
   const appBundle = appOnMap(state);
   fillAppIcon(document.getElementById('active-app-icon'), appBundle);
   loadGraphAppIcon(appBundle);
-  document.getElementById('active-app-meta').textContent = scanTotalsLine(state.scan);
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(state);
 
   renderScanNoticesBanner(state);
   renderExtensionHomesOffer(state);
@@ -1599,11 +1605,25 @@ function followChanges() {
   return followView;
 }
 
+/* Files moved to the Quarantine or came back: every view that lists or counts files is told */
+function showAfterMove(res) {
+  uiState.activeState = res.activeState;
+  uiState.quarantine = res.quarantine || null;
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(res.activeState);
+  runScanSearch();
+  reloadMapLevel();
+  renderGlobalInspectorSummary();
+  renderTreemapView();
+  renderQuarantineVaultView();
+  updateQuarantineCountPill();
+  if (uiState.activeTab === 'insights') renderInsightsView();
+}
+
 /* The same scan, brought up to date: the user stays where they are */
 function showRefreshedState(res) {
   uiState.activeState = res.state;
   uiState.quarantine = res.quarantine || uiState.quarantine;
-  document.getElementById('active-app-meta').textContent = scanTotalsLine(res.state.scan);
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(res.state);
   renderScanNoticesBanner(res.state);
   uiState.sessionLabels = null;
   sessionLabelsAsked = null;
@@ -2763,8 +2783,14 @@ function totalsLine(fileCount, listedBytes, measuredBytes) {
   }`;
 }
 
-function scanTotalsLine(scan) {
-  return totalsLine(scan?.discoveredArtifactCount, scan?.totalPhysicalBytes, scan?.measuredPhysicalBytes);
+function scanTotalsLine(state) {
+  const { graph, scan } = state || {};
+  // What the scan listed, without the files that moved to the Quarantine since
+  return totalsLine(graph?.stats?.artifactCount ?? scan?.discoveredArtifactCount, listedBytesNow(state), scan?.measuredPhysicalBytes);
+}
+
+function listedBytesNow(state) {
+  return state?.graph?.treemap?.totalPhysicalBytes ?? state?.scan?.totalPhysicalBytes ?? 0;
 }
 
 function summarizeScan() {
@@ -2779,8 +2805,8 @@ function summarizeScan() {
   return {
     fileCount: g.stats.artifactCount,
     // The risk bar covers listed files; measured folders have no risk of their own
-    totalBytes: uiState.activeState.scan?.totalPhysicalBytes || 0,
-    allBytes: scanTotalBytes(uiState.activeState.scan),
+    totalBytes: listedBytesNow(uiState.activeState),
+    allBytes: listedBytesNow(uiState.activeState) + (uiState.activeState.scan?.measuredPhysicalBytes || 0),
     measuredFileCount: uiState.activeState.scan?.measuredFileCount || 0,
     risks: [
       { key: 'LOW', count: countByRisk.LOW, bytes: tm.reclaimablePhysicalBytes || 0 },
@@ -5397,17 +5423,10 @@ async function confirmUnusedCleanup() {
   }, 700);
   try {
     const res = await apiRequest('/api/cleanup/unused', 'POST', { token: plan.token });
-    uiState.activeState = res.activeState;
-    uiState.quarantine = res.quarantine || null;
     document.getElementById('unused-modal').classList.add('hidden');
     // What was selected may just have moved
     clearNodeSelection();
-    reloadMapLevel();
-    renderGlobalInspectorSummary();
-    renderTreemapView();
-    renderQuarantineVaultView();
-    updateQuarantineCountPill();
-    renderInsightsView();
+    showAfterMove(res);
     showToast(
       `Moved ${pluralize(res.movedCount, 'file')} (${formatBytes(res.movedBytes)}). They are deleted on ${formatDate(res.purgeAt)} unless you put them back.${
         res.blockedCount ? ` ${pluralize(res.blockedCount, 'file')} stayed where ${res.blockedCount === 1 ? 'it was' : 'they were'}.` : ''
@@ -6081,12 +6100,7 @@ function renderQuarantineVaultView() {
       btn.disabled = true;
       try {
         const res = await apiRequest('/api/quarantine/restore-batch', 'POST', { batchId: btn.dataset.batchId });
-        uiState.activeState = res.activeState;
-        uiState.quarantine = res.quarantine || null;
-        reloadMapLevel();
-        renderGlobalInspectorSummary();
-        renderQuarantineVaultView();
-        updateQuarantineCountPill();
+        showAfterMove(res);
         showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again, or a database it belongs to has changed.` : ''}`);
       } catch (err) {
         showToast(`Could not put them back: ${err.message}`);
@@ -6104,13 +6118,7 @@ function renderQuarantineVaultView() {
           entryId,
           conflictStrategy: strategy
         });
-        uiState.activeState = res.activeState;
-        uiState.quarantine = res.quarantine || null;
-        reloadMapLevel();
-        renderGlobalInspectorSummary();
-        renderQuarantineVaultView();
-        renderTreemapView();
-        updateQuarantineCountPill();
+        showAfterMove(res);
         showToast(
           res.displacedEntry
             ? 'Put back. The file that was there is now in Quarantine.'
@@ -6584,14 +6592,8 @@ function bindModalEvents() {
       } else {
         closeCleanup();
       }
-      uiState.activeState = res.activeState;
-      uiState.quarantine = res.quarantine || null;
       clearNodeSelection();
-      reloadMapLevel();
-      renderGlobalInspectorSummary();
-      renderTreemapView();
-      renderQuarantineVaultView();
-      updateQuarantineCountPill();
+      showAfterMove(res);
 
       showToast(`Moved ${pluralize(res.quarantinedEntries.length, 'file')} to Quarantine. The space is freed when you empty old files there.`, 6000);
     } catch (err) {
