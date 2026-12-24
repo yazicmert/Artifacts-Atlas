@@ -275,18 +275,26 @@ export function searchFiles(state, { query = '', risk = 'ALL', origin = 'ALL', l
       (risk === 'ALL' || a.cleanupClassification === risk) &&
       (origin === 'ALL' || a.provenanceConfidence === origin)
   );
+  return { total: matches.length, bytes: physicalBytes(matches), results: largestFiles(matches, limit), ids: matches.map((a) => a.id) };
+}
+
+/** What files take together; hardlinked data is counted once. */
+function physicalBytes(files) {
   const seen = new Set();
   let bytes = 0;
-  for (const a of matches) {
+  for (const a of files) {
     const key = a.physicalInodeKey || a.canonicalPath;
-    if (!seen.has(key)) {
-      seen.add(key);
-      bytes += a.sizeBytes || 0;
-    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    bytes += a.sizeBytes || 0;
   }
-  // The largest `limit` matches, without sorting every match
+  return bytes;
+}
+
+/** The largest `limit` files, without sorting them all. */
+function largestFiles(files, limit) {
   const top = [];
-  for (const a of matches) {
+  for (const a of files) {
     const size = a.sizeBytes || 0;
     if (top.length === limit && size <= (top[top.length - 1].sizeBytes || 0)) continue;
     let at = top.length;
@@ -294,7 +302,22 @@ export function searchFiles(state, { query = '', risk = 'ALL', origin = 'ALL', l
     top.splice(at, 0, a);
     if (top.length > limit) top.pop();
   }
-  return { total: matches.length, bytes, results: top.map(fileNode), ids: matches.map((a) => a.id) };
+  return top.map(fileNode);
+}
+
+/**
+ * What one row of the Sizes view consists of: its files by risk, and the largest.
+ * @param {string[]} ids the files of the row
+ */
+export function describeFiles(state, ids, { limit = 25 } = {}) {
+  const wanted = new Set(ids);
+  const files = (state.artifacts || []).filter((a) => !a.quarantined && wanted.has(a.id));
+  const risks = {};
+  for (const risk of Object.values(RiskCategory)) {
+    const of = files.filter((a) => a.cleanupClassification === risk);
+    if (of.length) risks[risk] = { count: of.length, bytes: physicalBytes(of) };
+  }
+  return { total: files.length, bytes: physicalBytes(files), results: largestFiles(files, limit), risks };
 }
 
 /**

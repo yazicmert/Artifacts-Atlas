@@ -65,7 +65,8 @@
 - [x] The opened change easier to read: the words that changed, before and after side by side, where in the file each step was, and a copy of either side.
 - [x] A picture to share in Wrapped: Artifact Atlas's mark as a figure carrying what an app keeps, numbers only, saved on this computer and sent nowhere.
 - [x] Network opens on the newest prompts by day, each with the files it changed and whether its last test, build or check ended with an error.
-- [x] A Preview beside the Network view in place of the details: click a file, or rest the pointer on it, to see the lines a prompt changed in it, as they were then.
+- [x] A Preview beside the Network view: rest the pointer on a file, or click it to keep it open, to see the lines a prompt changed in it, as they were then. Without one, Network has the whole window.
+- [x] Every view has tools of its own at the top, and the side panel only what belongs to it: the scan beside the map, the chosen row beside the sizes, nothing beside Insights and Wrapped until a file's details are asked for.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
 - [x] Going on from a prompt in the Network view: work that seems unfinished, the command that opens a chat again in its own app, and what that app's undo likely leaves.
 - [x] The chain of a prompt in the Network view: whose lines it changed and which later prompts changed its lines, places several prompts changed, and how many prompts a piece of work had.

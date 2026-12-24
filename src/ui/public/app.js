@@ -4,6 +4,7 @@ import { helpPanelHtml, wireHelpPanel } from '/help.js';
 import { mountShareCard, shareCardHtml } from '/share-card.js';
 import { createFollow } from '/follow.js';
 import { foldText, wordsOf } from '/network-search.js';
+import { sizeRows } from '/sizes-list.js';
 import { finishWall, startWall } from '/update-wall.js';
 
 const uiState = {
@@ -20,6 +21,9 @@ const uiState = {
   filterRisk: 'ALL',
   activeTab: 'graph', // 'graph' | 'treemap' | 'quarantine'
   treemapGroupBy: 'byGroup',
+  sizesQuery: '',
+  sizesOrder: 'bytes',
+  sizesRow: null,
   pendingBundlePath: null,
   pendingWorkspacePath: '',
   pendingReview: null,
@@ -2707,10 +2711,11 @@ function initGraphCanvas() {
 let detailsRequest = 0;
 /** @param {boolean} takesOut a selected file is taken out of the selection again */
 async function selectNodeInGraph(node, multiSelect = false, takesOut = false) {
-  showDetailsInNetwork(true);
+  showDetailsBeside(true);
   const request = ++detailsRequest;
   if (takesOut && uiState.selectedArtifactIds.delete(node.id)) {
     if (uiState.selectedNodeId === node.id) {
+      showDetailsBeside(false);
       uiState.selectedNodeId = null;
       uiState.activeTrace = null;
       document.getElementById('inspector-detail-content').classList.add('hidden');
@@ -2752,6 +2757,7 @@ async function selectNodeInGraph(node, multiSelect = false, takesOut = false) {
 }
 
 function clearNodeSelection() {
+  showDetailsBeside(false);
   detailsRequest += 1;
   uiState.selectedNodeId = null;
   uiState.selectedArtifactIds.clear();
@@ -4840,10 +4846,22 @@ function renderNetworkPeers(net) {
   }
 }
 
-/* Beside Network the side panel holds its Preview; a file found with the search shows its details
-   there until something in Network is looked at again */
-function showDetailsInNetwork(on) {
+/* Beside the map the panel is always there. In the other views a file's details stand in it only
+   when they were asked for, until they are closed; Network also shows its Preview there, while
+   the pointer is on a change or until one that was clicked is closed. */
+function showDetailsBeside(on) {
   document.getElementById('explorer-view').classList.toggle('details-asked', on);
+}
+function showPreviewInNetwork(shown) {
+  const view = document.getElementById('explorer-view');
+  if (shown?.kept) showDetailsBeside(false);
+  view.classList.toggle('preview-open', Boolean(shown));
+  view.classList.toggle('preview-over', Boolean(shown) && !shown.kept);
+  const panel = document.getElementById('provenance-inspector');
+  panel.setAttribute('aria-label', shown ? 'Preview' : 'Details');
+  if (!shown || shown.kept) return;
+  const pane = panel.parentElement.getBoundingClientRect();
+  view.classList.toggle('preview-left', shown.side(pane, panel.offsetWidth) === 'left');
 }
 
 /* The network of prompts and files (prompt-network.js), read when the view opens */
@@ -4882,7 +4900,7 @@ async function renderNetworkView() {
     };
     networkView = createPromptNetworkView({
       root: body, preview: document.getElementById('network-preview'), escapeHtml, pluralize, appMark, onAllProjects,
-      onPreview: (shown) => shown && showDetailsInNetwork(false),
+      onPreview: showPreviewInNetwork,
       onWider: (wide) => document.getElementById('explorer-view').classList.toggle('preview-wide', wide),
       loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change
     });
@@ -5646,6 +5664,14 @@ function renderMapSearchNote() {
   mapNote.classList.remove('hidden');
 }
 
+const fileRowHtml = (n, i) => `
+      <button type="button" class="search-row" data-index="${i}">
+        <span class="legend-dot ${RISK_DOT_CLASS[n.riskCategory] || ''}"></span>
+        <span class="search-row-name">${escapeHtml(n.label)}</span>
+        <span class="search-row-size">${formatBytes(n.sizeBytes)}</span>
+        <span class="search-row-path mono">${escapeHtml(shortPath(n.metadata.canonicalPath))}</span>
+      </button>`;
+
 let scanSearchRequest = 0;
 async function runScanSearch() {
   clearTimeout(scanSearchTimer);
@@ -5691,17 +5717,7 @@ async function runScanSearch() {
   if (inspector) inspector.scrollTop = 0;
   scanSearchFound = { ...description, total: res.total };
   renderMapSearchNote();
-  const rows = res.results
-    .map(
-      (n, i) => `
-      <button type="button" class="search-row" data-index="${i}">
-        <span class="legend-dot ${RISK_DOT_CLASS[n.riskCategory] || ''}"></span>
-        <span class="search-row-name">${escapeHtml(n.label)}</span>
-        <span class="search-row-size">${formatBytes(n.sizeBytes)}</span>
-        <span class="search-row-path mono">${escapeHtml(shortPath(n.metadata.canonicalPath))}</span>
-      </button>`
-    )
-    .join('');
+  const rows = res.results.map(fileRowHtml).join('');
   box.innerHTML = `
     <div class="inspector-section">
       <div class="search-head">
@@ -5737,16 +5753,38 @@ async function runScanSearch() {
   }
 }
 
+/* A long page's parts in a menu of the toolbar: choosing one goes there */
+function bindPartsMenu(menuId, bodyId) {
+  const menu = document.getElementById(menuId);
+  const body = document.getElementById(bodyId);
+  const parts = () => [...body.querySelectorAll('.wrapped-section-title, .insight-title')];
+  const fill = () => {
+    const list = parts();
+    menu.innerHTML = `<option value="">Go to…</option>${list.map((el, i) => `<option value="${i}">${escapeHtml(el.textContent.trim())}</option>`).join('')}`;
+    menu.classList.toggle('hidden', list.length < 2);
+  };
+  menu.addEventListener('change', () => {
+    const el = menu.value === '' ? null : parts()[Number(menu.value)];
+    menu.value = '';
+    if (!el) return;
+    (el.closest('.insight-card') || el).scrollIntoView({ block: 'start' });
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+  });
+  new MutationObserver(fill).observe(body, { childList: true });
+  fill();
+}
+
 function bindExplorerControls() {
   const switchTab = (tab) => {
     uiState.activeTab = tab;
-    document.getElementById('tab-graph-btn').classList.toggle('active', tab === 'graph');
-    document.getElementById('tab-treemap-btn').classList.toggle('active', tab === 'treemap');
-    document.getElementById('tab-quarantine-btn').classList.toggle('active', tab === 'quarantine');
-    document.getElementById('tab-insights-btn').classList.toggle('active', tab === 'insights');
-    document.getElementById('tab-wrapped-btn').classList.toggle('active', tab === 'wrapped');
-
-    document.getElementById('tab-network-btn').classList.toggle('active', tab === 'network');
+    document.getElementById('explorer-view').dataset.tab = tab;
+    for (const tools of document.querySelectorAll('.view-tools')) tools.classList.toggle('hidden', tools.dataset.for !== tab);
+    for (const name of ['graph', 'treemap', 'insights', 'wrapped', 'network', 'quarantine']) {
+      const btn = document.getElementById(`tab-${name}-btn`);
+      btn.classList.toggle('active', tab === name);
+      btn.setAttribute('aria-selected', String(tab === name));
+    }
 
     document.getElementById('panel-graph').classList.toggle('hidden', tab !== 'graph');
     document.getElementById('panel-network').classList.toggle('hidden', tab !== 'network');
@@ -5755,10 +5793,8 @@ function bindExplorerControls() {
     document.getElementById('panel-treemap').classList.toggle('hidden', tab !== 'treemap');
     document.getElementById('panel-quarantine').classList.toggle('hidden', tab !== 'quarantine');
 
-    // In Network the side panel shows the change of a file (Preview) in place of the details
     document.getElementById('explorer-view').classList.toggle('on-network', tab === 'network');
-    document.getElementById('provenance-inspector').setAttribute('aria-label', tab === 'network' ? 'Preview' : 'Details');
-    showDetailsInNetwork(false);
+    showDetailsBeside(false);
     // A change that was read is gone when the view is left
     if (tab !== 'network') networkView?.clear();
 
@@ -5848,6 +5884,17 @@ function bindExplorerControls() {
     uiState.treemapGroupBy = e.target.value;
     renderTreemapView();
   });
+  document.getElementById('sizes-search').addEventListener('input', (e) => {
+    uiState.sizesQuery = e.target.value.trim();
+    renderTreemapView();
+  });
+  document.getElementById('sizes-order').addEventListener('change', (e) => {
+    uiState.sizesOrder = e.target.value;
+    renderTreemapView();
+  });
+  document.getElementById('details-close').addEventListener('click', () => showDetailsBeside(false));
+  bindPartsMenu('insights-parts', 'insights-body');
+  bindPartsMenu('wrapped-parts', 'wrapped-body');
 
   bindScanPermissionEvents();
   document.getElementById('cancel-scan-btn').addEventListener('click', async () => {
@@ -5932,10 +5979,8 @@ function renderTreemapView() {
   const grid = document.getElementById('treemap-grid-container');
   grid.innerHTML = '';
 
-  const cells = [...(tm[uiState.treemapGroupBy] || tm.byGroup || [])].sort(
-    (a, b) => b.bytes - a.bytes
-  );
-  const maxBytes = Math.max(1, ...cells.map((c) => c.bytes));
+  const all = tm[uiState.treemapGroupBy] || tm.byGroup || [];
+  const maxBytes = Math.max(1, ...all.map((c) => c.bytes));
 
   // Sessions are named by their prompt, as on the map (labels come with the sessions level)
   const sessionLabels = uiState.treemapGroupBy === 'bySession' ? uiState.sessionLabels || null : null;
@@ -5945,8 +5990,15 @@ function renderTreemapView() {
     });
   }
 
-  cells.forEach((rawCell) => {
-    const cell = sessionLabels && sessionLabels.has(rawCell.id) ? { ...rawCell, label: sessionLabels.get(rawCell.id) } : rawCell;
+  const named = all.map((c) => (sessionLabels && sessionLabels.has(c.id) ? { ...c, label: sessionLabels.get(c.id) } : c));
+  const cells = sizeRows(named, { query: uiState.sizesQuery, order: uiState.sizesOrder });
+  if (!cells.length && all.length) grid.innerHTML = `<p class="insight-quiet">Nothing in this list has “${escapeHtml(uiState.sizesQuery)}”.</p>`;
+
+  // The first row stands beside the list until another is chosen
+  if (!cells.some((c) => c.id === uiState.sizesRow)) uiState.sizesRow = cells[0]?.id ?? null;
+  showSizeDetails(cells.find((c) => c.id === uiState.sizesRow) || null);
+
+  cells.forEach((cell) => {
     const risk = cell.riskCategory || 'REVIEW';
     const tile = document.createElement('div');
     tile.className = 'treemap-tile';
@@ -5971,36 +6023,90 @@ function renderTreemapView() {
       <div class="size-row-value">${formatBytes(cell.bytes)}</div>
     `;
 
-    // Clicking a row selects its files on the map
-    tile.addEventListener('click', async () => {
-      document.getElementById('tab-graph-btn').click();
-      const levelId =
-        uiState.treemapGroupBy === 'byGroup'
-          ? `group:${cell.id}`
-          : uiState.treemapGroupBy === 'bySession' && !cell.id.startsWith('__')
-            ? `session:${cell.id}`
-            : uiState.treemapGroupBy === 'byFolder' && cell.path
-              ? `dir:all::${cell.path}`
-              : null;
-      if (levelId) {
-        await loadMapLevel(levelId);
-      } else {
-        clearNodeSelection();
+    // Clicking a row shows beside the list what it consists of
+    const chosen = cell.id === uiState.sizesRow;
+    tile.classList.toggle('is-chosen', chosen);
+    tile.setAttribute('aria-pressed', String(chosen));
+    tile.addEventListener('click', () => {
+      showDetailsBeside(false);
+      uiState.sizesRow = cell.id;
+      for (const other of grid.querySelectorAll('.treemap-tile')) {
+        other.classList.toggle('is-chosen', other === tile);
+        other.setAttribute('aria-pressed', String(other === tile));
       }
-      try {
-        const count = await selectByDescription({
-          kind: 'cell',
-          groupBy: uiState.treemapGroupBy,
-          cellId: cell.id
-        });
-        showToast(`Selected ${pluralize(count, 'file')} in ${cell.label}.`);
-      } catch (err) {
-        showToast(`Could not select files: ${err.message}`);
-      }
+      showSizeDetails(cell);
     });
 
     grid.appendChild(tile);
   });
+}
+
+/* Beside the list of Sizes: what the chosen row consists of, its largest files, and the way to
+   them on the map. Only the row asked for last is shown. */
+let sizeDetailsRequest = 0;
+async function showSizeDetails(cell) {
+  const request = ++sizeDetailsRequest;
+  const box = document.getElementById('size-details');
+  if (uiState.activeTab !== 'treemap') return;
+  if (!cell) {
+    box.innerHTML = '';
+    return;
+  }
+  const groupBy = uiState.treemapGroupBy;
+  let row;
+  try {
+    row = await apiRequest('/api/sizes/row', 'POST', { groupBy, cellId: cell.id });
+  } catch (err) {
+    if (request === sizeDetailsRequest) box.innerHTML = `<h3>${escapeHtml(cell.label)}</h3><p class="insight-quiet">Its files could not be read: ${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  if (request !== sizeDetailsRequest) return;
+  const all = uiState.activeState?.graph?.treemap?.totalPhysicalBytes || 0;
+  const share = all > 0 ? (row.bytes / all) * 100 : 0;
+  const risks = ['LOW', 'REVIEW', 'HIGH', 'PROTECTED'].filter((r) => row.risks[r]);
+  box.innerHTML = `
+    <h3>${escapeHtml(cell.label)}</h3>
+    ${cell.path ? `<p class="search-row-path mono" title="${escapeHtml(cell.path)}">${escapeHtml(shortPath(cell.path))}</p>` : ''}
+    <div class="scan-total">
+      <span class="scan-total-value">${formatBytes(row.bytes)}</span>
+      <span class="scan-total-meta">${pluralize(row.total, 'file')} · ${share > 0 && share < 1 ? 'less than 1' : Math.round(share)}% of the listed files' size</span>
+    </div>
+    <div class="scan-share-bar" role="img" aria-label="Share of its space by cleanup risk">
+      ${risks.map((r) => `<span class="${RISK_DOT_CLASS[r]}" style="flex:${row.risks[r].bytes} 1 0"></span>`).join('')}
+    </div>
+    <div class="kv-list">${risks
+      .map((r) => `<div class="kv-item"><span class="kv-key"><span class="legend-dot ${RISK_DOT_CLASS[r]}"></span>${escapeHtml(RISK_LABELS[r])}</span><span class="kv-val">${pluralize(row.risks[r].count, 'file')} · ${formatBytes(row.risks[r].bytes)}</span></div>`)
+      .join('')}</div>
+    <div class="size-details-actions">
+      <button type="button" class="secondary-btn" data-select>Select ${row.total === 1 ? 'Its File' : 'Its Files'}</button>
+      <button type="button" class="link-btn" data-map>Show on Map</button>
+    </div>
+    <div class="inspector-section-title">${row.results.length < row.total ? `Its ${row.results.length} largest files` : row.total === 1 ? 'Its file' : 'Its files'}</div>
+    <div>${row.results.map(fileRowHtml).join('')}</div>`;
+  const select = async () => {
+    try {
+      const count = await selectByDescription({ kind: 'cell', groupBy, cellId: cell.id });
+      showToast(`Selected ${pluralize(count, 'file')} in ${cell.label}.`);
+    } catch (err) {
+      showToast(`Could not select files: ${err.message}`);
+    }
+  };
+  box.querySelector('[data-select]').addEventListener('click', select);
+  box.querySelector('[data-map]').addEventListener('click', async () => {
+    uiState.switchTab('graph');
+    const levelId =
+      groupBy === 'byGroup'
+        ? `group:${cell.id}`
+        : groupBy === 'bySession' && !cell.id.startsWith('__')
+          ? `session:${cell.id}`
+          : groupBy === 'byFolder' && cell.path
+            ? `dir:all::${cell.path}`
+            : null;
+    if (levelId) await loadMapLevel(levelId);
+    else clearNodeSelection();
+    await select();
+  });
+  box.querySelectorAll('.search-row').forEach((el) => el.addEventListener('click', () => selectNodeInGraph(row.results[Number(el.dataset.index)])));
 }
 
 // Which prompt a quarantined file came from, by the session names the map uses

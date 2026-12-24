@@ -8,7 +8,7 @@
  * the story of the files they both changed is a click away. A file opened is one story from top to bottom: which app changed it
  * with which prompt, what did not work, and where another app took over.
  */
-import { createChangePanel } from './change-panel.js';
+import { createChangePanel, sideFor } from './change-panel.js';
 import { createChangeView } from './change-view.js';
 import { STEP_WAIT, createFileHistory, historyFiles, historySteps } from './file-history.js';
 import { afterNote, beforeNote, chainEnd, laterPrompts, promptChain } from './network-chain.js';
@@ -371,7 +371,11 @@ export function contextText(p) {
   return out.join(' ');
 }
 
-/** `preview` is the place beside the view for the change that is shown; `onPreview` is told when one is. */
+/**
+ * `preview` is the place at the side for the change that is shown. `onPreview` is told how it is
+ * there: null (not at all), or `{ kept, side(pane, width) }`, the side it covers least at while
+ * only the pointer holds it open.
+ */
 export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, appMark = () => '', loadChange = null, onAllProjects = null, onPreview = () => {}, onWider = () => {} }) {
   let net = null;
   let page = 0;
@@ -923,7 +927,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   /** One file, change by change (file-history.js), in the rows and words of this view. */
   const history = createFileHistory({
     root, escapeHtml, plural,
-    openStep: (of, file, step) => panel.show({ net: of, file, step }, { wait: STEP_WAIT }),
+    openStep: (of, file, step) => panel.show({ net: of, file, step }, { keep: true, wait: STEP_WAIT }),
     words: { day: (t) => day(t), said, fileRow, appMark, head: fileHead }
   });
 
@@ -942,11 +946,18 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   const panel = createChangePanel({
     root: preview, loadChange, changeView, escapeHtml, onWider,
     words: { head: fileHead, promptRow, note: (e) => storyNote(net, e), range: rangeText, clock, name: base, appName: (of, step) => of.apps[step.app].name, on: previewOn },
-    onShown: (now) => {
+    onShown: (now, { kept, at }) => {
       mark();
-      onPreview(now);
+      if (!now) history.closed();
+      onPreview(now && { kept, side: (pane, width) => (at ? sideFor(textOf(at), pane, width) : 'right') });
     }
   });
+  /** Where the words of a row are: a row can be as wide as the view. */
+  function textOf(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el.querySelector('.net-name') || el);
+    return range.getBoundingClientRect();
+  }
   const steps = new Map();
   const stepsOf = (file) => steps.get(file) || steps.set(file, historySteps(net, file, fileStory(net, file)).steps).get(file);
   /** All one prompt did to a file, also when its story tells it in parts. */
@@ -955,13 +966,16 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const last = own.findLast((s) => s.link) || own.at(-1);
     return last && last.until !== undefined ? { ...last, link: net.prompts[prompt].files.find((l) => l.file === file && l.changed), until: undefined, again: false, ends: true } : last || null;
   }
-  /** The change a place in the view stands for: of the prompt it is about, else the file's latest. */
+  /**
+   * The change a place in the view stands for: of the prompt it is about, else the file's latest.
+   * Only a file, its lines or a change stand for one; a prompt leads to its own page. A file
+   * nothing here changed has none (null).
+   */
   function targetOf(at) {
-    const el = at.closest?.('[data-change], [data-file], .net-file[data-history], [data-prompt], [data-line-of]');
+    const el = at.closest?.('[data-change], [data-file], .net-file[data-history], [data-line-of]');
     if (!net || !el || !root.contains(el)) return null;
-    const { change, changeFile, atStep, prompt, lineOf } = el.dataset;
-    const asked = change ?? prompt ?? lineOf;
-    if (asked !== undefined && change === undefined && focus?.kind !== 'file') return null;
+    const { change, changeFile, atStep, lineOf } = el.dataset;
+    const asked = change ?? lineOf;
     const file = Number(changeFile ?? el.dataset.file ?? el.dataset.history ?? focus.index);
     const all = stepsOf(file);
     let step;
@@ -971,13 +985,13 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       const scene = !focus && !query && view === 'story' ? story.scenes[el.closest('.net-scene')?.dataset.scene] : null;
       if (focus?.kind === 'prompt') step = wholeStep(file, focus.index);
       else if (scene) step = all.findLast((s) => scene.entries.some((e) => e.prompt === s.prompt) && (s.until === undefined || (s.at >= scene.from && s.at <= scene.to)));
-      step ||= all.findLast((s) => s.link) || all.at(-1) || { prompt: null, why: 'none' };
+      step ||= all.findLast((s) => s.link) || all.at(-1);
     }
     return step ? { net, file, step } : null;
   }
   /** Which place in the view stands for the change that is shown. */
   function mark() {
-    for (const el of root.querySelectorAll('[data-change], .net-row[data-file], .net-file[data-history], .net-row[data-prompt], .net-line-strip [data-line-of]')) {
+    for (const el of root.querySelectorAll('[data-change], .net-row[data-file], .net-file[data-history], .net-line-strip [data-line-of]')) {
       const target = panel.shown() ? targetOf(el) : null;
       const on = Boolean(target) && panel.shows(target);
       if (el.dataset.change !== undefined) el.setAttribute('aria-pressed', String(on));
@@ -1168,8 +1182,10 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   }
 
   const stage = () => root.closest('.stage-panel');
-  const open = (next) => {
-    panel.release();
+  /** @param {boolean} withPreview the change that is shown belongs to what opens */
+  const open = (next, withPreview = false) => {
+    if (withPreview) panel.keep();
+    else panel.clear();
     if (!focus) stood = stage()?.scrollTop || 0;
     // Into a file's history, and from one of its steps to a prompt: back leads where it was opened
     if (focus && [focus.kind, next.kind].some((k) => k === 'history' || k === 'skill')) next.from = { ...focus, at: history.at(), stood: stage()?.scrollTop || 0 };
@@ -1180,7 +1196,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   };
   const goBack = () => {
     const was = focus;
-    panel.release();
+    panel.clear();
     focus = was.from || null;
     render({ focusRow: `[data-${was.kind}="${was.index}"]${was.kind === 'file' ? `, [data-change-file="${was.index}"]` : ''}` });
     stage()?.scrollTo({ top: was.from ? was.from.stood : stood });
@@ -1190,10 +1206,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const el = e.target.closest('button');
     if (!el || !net) return;
     if (el.dataset.resume !== undefined) return void pressResume(el);
-    // A file or a try chosen is shown beside the view, whatever else the click opens
-    const target = targetOf(el);
-    if (target && el.dataset.history === undefined) panel.show(target, { keep: el.dataset.change !== undefined });
-    if (el.dataset.change !== undefined) return;
+    if (el.dataset.change !== undefined) return void pressChange(el);
     if (el.dataset.found !== undefined) {
       allFound.add(el.dataset.found);
       const list = { files: '.net-file', skills: '.net-skill' }[el.dataset.found] || '.net-prompt';
@@ -1212,6 +1225,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     else if (el.dataset.back !== undefined) goBack();
     else if (el.dataset.view !== undefined) {
       view = el.dataset.view;
+      panel.clear();
       render({ focusRow: `[data-view="${view}"]` });
     } else if (el.dataset.unfinished !== undefined) {
       openOnly = !openOnly;
@@ -1244,7 +1258,37 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       render();
     } else if (el.dataset.skill !== undefined) open({ kind: 'skill', index: Number(el.dataset.skill) });
     else if (el.dataset.prompt !== undefined) open({ kind: 'prompt', index: Number(el.dataset.prompt) });
-    else if (el.dataset.file !== undefined) open({ kind: 'file', index: Number(el.dataset.file) });
+    else if (el.dataset.file !== undefined) {
+      // A file that is opened has its change beside its story
+      const target = targetOf(el);
+      if (target) panel.show(target, { keep: true });
+      open({ kind: 'file', index: Number(el.dataset.file) }, Boolean(target));
+    }
+  });
+  /** A change that is clicked stays beside the view; clicked again, it goes. */
+  function pressChange(el) {
+    const target = targetOf(el);
+    if (!target) return;
+    if (panel.kept() && panel.shows(target)) return void panel.clear();
+    // The view gets narrower: what was clicked stays where it is
+    const top = el.getBoundingClientRect().top;
+    panel.show(target, { keep: true, at: el });
+    stage()?.scrollBy(0, el.getBoundingClientRect().top - top);
+  }
+  /** Closed with a key or its button: the focus goes back to what stands for the change. */
+  function closePreview() {
+    const place = root.querySelector('[data-change][aria-pressed="true"], .is-shown, [data-step][aria-current="step"]');
+    const inside = preview.contains(document.activeElement);
+    panel.clear();
+    if (inside) (place || root.querySelector('[data-back], [data-view]'))?.focus({ preventScroll: true });
+  }
+  const place = preview.closest('.provenance-inspector') || preview;
+  place.addEventListener('pointerenter', () => panel.stay());
+  place.addEventListener('pointerleave', () => panel.point(null));
+  place.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !panel.shown()) return;
+    e.stopPropagation();
+    closePreview();
   });
   preview.addEventListener('click', (e) => {
     const el = e.target.closest('button');
@@ -1252,17 +1296,22 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     if (el.closest('[data-changes]')) changeView.press(el);
     else if (el.dataset.resume !== undefined) pressResume(el);
     else if (el.dataset.keep !== undefined) panel.keep();
-    else if (el.dataset.wider !== undefined) panel.wider();
+    else if (el.dataset.close !== undefined) closePreview();
+    else if (el.dataset.wider !== undefined) {
+      panel.keep();
+      panel.wider();
+    }
     else if (el.dataset.history !== undefined) {
       const { file, step } = panel.shown();
-      open({ kind: 'history', index: file, at: Math.max(0, stepsOf(file).findIndex((s) => s.prompt === step.prompt && (step.until === undefined || s.at === step.at))) });
-    } else if (el.dataset.file !== undefined) open({ kind: 'file', index: Number(el.dataset.file) });
-    else if (el.dataset.prompt !== undefined) open({ kind: 'prompt', index: Number(el.dataset.prompt) });
+      open({ kind: 'history', index: file, at: Math.max(0, stepsOf(file).findIndex((s) => s.prompt === step.prompt && (step.until === undefined || s.at === step.at))) }, true);
+    } else if (el.dataset.file !== undefined) open({ kind: 'file', index: Number(el.dataset.file) }, true);
+    else if (el.dataset.prompt !== undefined) open({ kind: 'prompt', index: Number(el.dataset.prompt) }, true);
   });
   root.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && focus) {
+    if (e.key === 'Escape' && (panel.shown() || focus)) {
       e.stopPropagation();
-      goBack();
+      if (panel.shown()) closePreview();
+      else goBack();
     } else if (focus?.kind === 'history' && history.key(e)) e.preventDefault();
   });
   const rowOf = (e) => e.target.closest?.('.net-overview .net-row') || null;
@@ -1278,7 +1327,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   };
   root.addEventListener('pointerover', lit);
   root.addEventListener('pointermove', point);
-  // What the pointer rests on is shown beside the view; a page that moves under it asks for nothing
+  // The change of what the pointer rests on opens at the side; a page that moves under it asks for nothing
   let under = null;
   let where = '';
   root.addEventListener('pointermove', (e) => {
@@ -1288,7 +1337,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const el = e.target.closest('button, [data-line-of]');
     if (el === under) return;
     under = el;
-    panel.point(el && targetOf(el));
+    panel.point(el && targetOf(el), el);
   });
   root.addEventListener('pointerleave', () => {
     under = null;
@@ -1332,6 +1381,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       const next = text.trim();
       if (next === query) return;
       query = next;
+      panel.clear();
       allFound = new Set();
       focus = null;
       render();

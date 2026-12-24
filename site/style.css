@@ -990,6 +990,10 @@ footer {
   height: clamp(420px, calc(100vh - 380px), 540px);
 }
 
+.demo-body.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .demo-stage {
   position: relative;
   min-width: 0;
@@ -1698,7 +1702,8 @@ button.demo-crumb:hover,
   cursor: pointer;
 }
 
-.demo-row:hover {
+.demo-row:hover,
+.demo-row.on {
   background: var(--hover);
 }
 
@@ -2471,6 +2476,10 @@ button.demo-netrow:hover {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 486px 270px;
     height: auto;
+  }
+
+  .demo-body.wide {
+    grid-template-rows: 756px;
   }
 
   .demo-panel {

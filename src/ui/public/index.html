@@ -71,7 +71,7 @@
     </section>
 
     <!-- Results -->
-    <section id="explorer-view" class="explorer-view hidden">
+    <section id="explorer-view" class="explorer-view hidden" data-tab="graph">
       <div class="explorer-toolbar">
         <div class="active-app-summary" id="active-app-summary">
           <span class="app-icon" id="active-app-icon" aria-hidden="true"></span>
@@ -90,7 +90,8 @@
           </button>
         </div>
 
-        <div class="graph-filter-bar" id="graph-filter-bar">
+        <!-- Each view has its own tools here -->
+        <div class="view-tools" data-for="graph" id="graph-filter-bar">
           <input id="graph-search-input" class="search-input" type="search" placeholder="Search" aria-label="Search files and sessions" />
           <select id="filter-risk" class="filter-select" aria-label="Filter by risk">
             <option value="ALL">Any risk</option>
@@ -108,6 +109,44 @@
           <button id="select-low-risk-btn" class="chip-btn" type="button" title="Select every file that is safe to remove">Select Safe</button>
           <button id="toggle-focus-mode-btn" class="chip-btn" type="button" title="Show only what is connected to the selected item">Focus</button>
           <button id="reset-camera-btn" class="chip-btn" type="button" title="Reset zoom and position">Reset View</button>
+        </div>
+        <div class="view-tools hidden" data-for="treemap">
+          <input id="sizes-search" class="search-input" type="search" placeholder="Find in this list" aria-label="Find in this list" autocomplete="off" spellcheck="false" />
+          <select id="treemap-group-by" class="filter-select" aria-label="Group by">
+            <option value="byGroup">By kind</option>
+            <option value="bySession">By session</option>
+            <option value="byFolder">By folder</option>
+            <option value="byWorkspace">By project</option>
+          </select>
+          <select id="sizes-order" class="filter-select" aria-label="Order">
+            <option value="bytes">Largest first</option>
+            <option value="files">Most files first</option>
+            <option value="name">By name</option>
+          </select>
+        </div>
+        <div class="view-tools hidden" data-for="insights">
+          <select id="insights-parts" class="filter-select" aria-label="Go to a part of Insights"></select>
+          <button id="insights-report-btn" class="chip-btn" type="button" title="Write a page and a spreadsheet file about this scan">Export Report</button>
+        </div>
+        <div class="view-tools hidden" data-for="wrapped">
+          <select id="wrapped-extension" class="filter-select hidden" aria-label="AI extension"></select>
+          <select id="wrapped-days" class="filter-select" aria-label="Period"></select>
+          <select id="wrapped-project" class="filter-select" aria-label="Project"></select>
+          <select id="wrapped-parts" class="filter-select" aria-label="Go to a part of Wrapped"></select>
+        </div>
+        <div class="view-tools hidden" data-for="network">
+          <input type="search" id="network-search" class="search-input" placeholder="Find a file, prompt or skill" aria-label="Find a file, prompt or skill" autocomplete="off" spellcheck="false" />
+          <select id="network-days" class="filter-select" aria-label="Period"></select>
+          <select id="network-project" class="filter-select" aria-label="Project"></select>
+        </div>
+        <div class="view-tools hidden" data-for="quarantine">
+          <label for="restore-conflict-strategy">If a file already exists</label>
+          <select id="restore-conflict-strategy" class="filter-select">
+            <option value="FAIL_IF_EXISTS">Don't restore</option>
+            <option value="RENAME_RESTORED">Keep both</option>
+            <option value="OVERWRITE_IF_EXPLICIT">Replace it (the existing file goes to Quarantine)</option>
+          </select>
+          <button id="purge-open-btn" class="chip-btn" type="button">Empty Old Files…</button>
         </div>
       </div>
 
@@ -142,15 +181,6 @@
                 <h2 class="panel-heading">Disk space</h2>
                 <p class="panel-subheading">Real space on disk. Files that share the same data are counted once.</p>
               </div>
-              <div class="treemap-dimension-controls">
-                <label for="treemap-group-by">Group by</label>
-                <select id="treemap-group-by" class="filter-select">
-                  <option value="byGroup">Kind</option>
-                  <option value="bySession">Session</option>
-                  <option value="byFolder">Folder</option>
-                  <option value="byWorkspace">Project</option>
-                </select>
-              </div>
             </div>
 
             <div id="treemap-summary-strip" class="treemap-summary-strip"></div>
@@ -164,7 +194,6 @@
                   <h2 class="panel-heading">Insights</h2>
                   <p class="panel-subheading">What changed since the last scan, the larger leftovers of your projects, and files with identical content.</p>
                 </div>
-                <button id="insights-report-btn" class="secondary-btn" type="button">Export Report</button>
               </div>
               <div id="insights-body" class="insights-grid"></div>
             </div>
@@ -177,11 +206,6 @@
                   <h2 class="panel-heading">Wrapped</h2>
                   <p class="panel-subheading">How the work went: how many prompts each step took, where it got stuck, and the words you added after a first prompt. Prompts are read from this app's records now and shown only here; nothing of them is kept.</p>
                 </div>
-                <div class="wrapped-filters">
-                  <select id="wrapped-extension" class="filter-select hidden" aria-label="AI extension"></select>
-                  <select id="wrapped-days" class="filter-select" aria-label="Period"></select>
-                  <select id="wrapped-project" class="filter-select" aria-label="Project"></select>
-                </div>
               </div>
               <div id="wrapped-body" class="insights-grid"></div>
             </div>
@@ -192,12 +216,7 @@
               <div class="insights-head">
                 <div>
                   <h2 class="panel-heading">Network</h2>
-                  <p class="panel-subheading">Your prompts and the files they changed, newest first. Click a file to see its lines beside it, or a prompt to see what the app did for it. Read from the session records now and shown only here; nothing of it is kept.</p>
-                </div>
-                <div class="wrapped-filters">
-                  <input type="search" id="network-search" class="search-input" placeholder="Find a file, prompt or skill" aria-label="Find a file, prompt or skill" autocomplete="off" spellcheck="false" />
-                  <select id="network-days" class="filter-select" aria-label="Period"></select>
-                  <select id="network-project" class="filter-select" aria-label="Project"></select>
+                  <p class="panel-subheading">Your prompts and the files they changed, newest first. Rest the pointer on a file, or click it, to see the lines that changed. Click a prompt to see what the app did for it. Read from the session records now and shown only here; nothing of it is kept.</p>
                 </div>
               </div>
               <div id="network-body"></div>
@@ -211,15 +230,6 @@
                 <h2 class="panel-heading">Quarantine</h2>
                 <p class="panel-subheading">Removed files are kept here and can be put back. A cleanup you scheduled is deleted on its date; anything else can be emptied after <span id="quarantine-wait-days">30</span> days, from a list you confirm.</p>
                 <div id="quarantine-summary" class="quarantine-summary"></div>
-              </div>
-              <div class="quarantine-conflict-selector">
-                <label for="restore-conflict-strategy">If a file already exists</label>
-                <select id="restore-conflict-strategy" class="filter-select">
-                  <option value="FAIL_IF_EXISTS">Don't restore</option>
-                  <option value="RENAME_RESTORED">Keep both</option>
-                  <option value="OVERWRITE_IF_EXPLICIT">Replace it (the existing file goes to Quarantine)</option>
-                </select>
-                <button id="purge-open-btn" class="secondary-btn" type="button">Empty Old Files…</button>
               </div>
             </div>
             <div id="quarantine-entries-list" class="quarantine-entries-list"></div>
@@ -243,6 +253,9 @@
         <aside id="provenance-inspector" class="provenance-inspector" aria-label="Details">
           <div id="search-results" class="search-results hidden"></div>
           <div id="changed-files" class="search-results hidden"></div>
+          <!-- Sizes: what the chosen row consists of -->
+          <div id="size-details" class="size-details"></div>
+          <button id="details-close" class="link-btn details-close" type="button">Close Details</button>
           <div id="inspector-empty-state" class="inspector-empty-state">
             <h3>Details</h3>
             <p>Select an item to see where it came from and whether it is safe to remove.</p>
