@@ -1370,21 +1370,19 @@ export class ArtifactAtlasService {
       return { ...s, workspaceId: id };
     });
     for (const [id, p] of recordProjects) workspaces.set(id, p);
-    // For the network, a session in a worktree an app made worked on the project it is of
-    const worktrees = network ? this.worktreesOf() : new Map();
-    if (network) {
-      const out = outOfWorktrees(worktrees);
-      const moved = new Map();
-      for (const w of [...workspaces.values()]) {
-        const project = w.canonicalPath ? out(withoutWorktree(w.canonicalPath + path.sep)).slice(0, -1) : null;
-        if (!project || project === w.canonicalPath) continue;
-        workspaces.delete(w.id);
-        const known = [...workspaces.values()].find((x) => x.canonicalPath === project);
-        if (!known) workspaces.set(recordProjectKey(project), { id: recordProjectKey(project), name: path.basename(project), canonicalPath: project });
-        moved.set(w.id, { workspaceId: known ? known.id : recordProjectKey(project), ranIn: w.canonicalPath });
-      }
-      for (const list of [placed, fromHistory.sessions]) for (const [i, s] of list.entries()) if (moved.has(s.workspaceId)) list[i] = { ...s, ...moved.get(s.workspaceId) };
+    // A session in a worktree an app made worked on the project it is of
+    const worktrees = this.worktreesOf();
+    const moved = new Map();
+    const out = outOfWorktrees(worktrees);
+    for (const w of [...workspaces.values()]) {
+      const project = w.canonicalPath ? out(withoutWorktree(w.canonicalPath + path.sep)).slice(0, -1) : null;
+      if (!project || project === w.canonicalPath) continue;
+      workspaces.delete(w.id);
+      const known = [...workspaces.values()].find((x) => x.canonicalPath === project);
+      if (!known) workspaces.set(recordProjectKey(project), { id: recordProjectKey(project), name: path.basename(project), canonicalPath: project });
+      moved.set(w.id, { workspaceId: known ? known.id : recordProjectKey(project), ranIn: w.canonicalPath });
     }
+    for (const list of [placed, fromHistory.sessions]) for (const [i, s] of list.entries()) if (moved.has(s.workspaceId)) list[i] = { ...s, ...moved.get(s.workspaceId) };
     // Two folders of one name are told apart by the folder they are in
     const shownNames = distinctNames([...workspaces.values()]);
     for (const [id, name] of shownNames) if (name !== workspaces.get(id).name) workspaces.set(id, { ...workspaces.get(id), name });
@@ -1430,7 +1428,7 @@ export class ArtifactAtlasService {
       return { dbPath, transcriptPath, cwd: s.ranIn || (ws ? ws.canonicalPath : null) };
     };
     const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES, peers: peerWriteHistory(this.activeState) });
-    const missingFolders = [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p));
+    const missingFolders = [...[...workspaces.values()].map((w) => w.canonicalPath), ...[...moved.values()].map((m) => m.ranIn)].filter((p) => p && !fs.existsSync(p));
     const sourceOf = (s) => ({
       ...s,
       cursor: cursorOf(s),
