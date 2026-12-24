@@ -76,10 +76,12 @@
           "editor"
         ],
         "read": [
-          "read_file"
+          "read_file",
+          "read_files"
         ],
         "shell": [
-          "execute_command"
+          "execute_command",
+          "run_commands"
         ]
       },
       "args": {
@@ -160,10 +162,12 @@
           "editor"
         ],
         "read": [
-          "read_file"
+          "read_file",
+          "read_files"
         ],
         "shell": [
-          "execute_command"
+          "execute_command",
+          "run_commands"
         ]
       },
       "args": {
@@ -186,7 +190,7 @@
     },
     {
       "folder": ".cline/data/sessions",
-      "fileName": "^[0-9]{13}_[0-9a-z]{5}\\.messages\\.json$",
+      "fileName": "^[0-9]{13}_[0-9A-Za-z_-]{5}(?:_[a-z]{1,12})?\\.messages\\.json$",
       "maxDepth": 1,
       "container": "json",
       "messages": "messages",
@@ -245,10 +249,12 @@
           "editor"
         ],
         "read": [
-          "read_file"
+          "read_file",
+          "read_files"
         ],
         "shell": [
-          "execute_command"
+          "execute_command",
+          "run_commands"
         ]
       },
       "args": {

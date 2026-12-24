@@ -23,7 +23,7 @@ import { TOOL_READERS } from './record-readers-tools.js';
 /* ---------- OpenCode and Kilo Code 7 (opencode.db, kilo.db) ---------- */
 
 const OPENCODE_TOOLS = {
-  tools: { write: ['write'], edit: ['edit', 'multiedit'], read: ['read'], shell: ['shell', 'bash'] },
+  tools: { write: ['write'], edit: ['edit', 'multiedit', 'apply_patch', 'patch'], read: ['read'], shell: ['shell', 'bash'] },
   args: { path: ['path', 'filePath'], content: ['content', 'newString'], command: ['command'], workdir: ['workdir'] }
 };
 
@@ -402,7 +402,7 @@ function readAntigravityTranscript(file, { withText, toolCall }) {
 const VSCODE_CHAT_TOOLS = {
   tools: {
     write: ['create_file', 'copilot_createFile'],
-    edit: ['replace_string_in_file', 'insert_edit_into_file', 'copilot_replaceString', 'copilot_insertEdit'],
+    edit: ['replace_string_in_file', 'multi_replace_string_in_file', 'insert_edit_into_file', 'edit_notebook_file', 'apply_patch', 'copilot_replaceString', 'copilot_multiReplaceString', 'copilot_insertEdit', 'copilot_applyPatch'],
     read: ['read_file', 'copilot_readFile'],
     shell: ['run_in_terminal']
   },

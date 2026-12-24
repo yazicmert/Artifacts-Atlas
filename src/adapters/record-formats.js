@@ -44,8 +44,16 @@ const DEFAULT_ARGS = {
   path: ['file_path', 'filePath', 'path', 'target_file', 'targetFile', 'absolute_path', 'absolutePath', 'filename', 'file'],
   content: ['content', 'contents', 'file_text', 'fileText', 'new_string', 'newString', 'new_str', 'code_edit', 'text'],
   command: ['command', 'cmd'],
-  workdir: ['workdir', 'cwd', 'working_directory', 'workingDirectory', 'directory', 'dir_path']
+  workdir: ['workdir', 'cwd', 'working_directory', 'workingDirectory', 'directory', 'dir_path'],
+  patch: ['patchText', 'patch', 'input', 'patch_text', 'diff'],
+  files: ['files', 'paths', 'file_paths', 'filePaths'],
+  edits: ['replacements', 'edits'],
+  commands: ['commands']
 };
+// GPT models change files with one patch text that names them, in whatever app they work
+const PATCH_TOOLS = new Set(['applypatch', 'patch', 'copilotapplypatch']);
+const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: .+$/m;
+const PATCH_FILE_LINES = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): .+$/gm;
 
 const firstString = (obj, names) => {
   if (!obj || typeof obj !== 'object') return null;
@@ -53,9 +61,27 @@ const firstString = (obj, names) => {
   return null;
 };
 
+const firstList = (obj, names) => names.map((n) => (Object.hasOwn(obj, n) ? obj[n] : null)).find((v) => Array.isArray(v) && v.length) || [];
+const isPlain = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** Several files changed by one call, each named beside its new text, as the patch it amounts to; or null. */
+function patchOfEdits(list, names) {
+  const parts = list.filter(isPlain).map((e) => [firstString(e, names.path), firstString(e, names.content) ?? '']).filter(([file]) => file && !/[\r\n]/.test(file));
+  if (!parts.length) return null;
+  return ['*** Begin Patch', ...parts.flatMap(([file, text]) => [`*** Update File: ${file}`, '@@', ...(text ? text.replace(/\r?\n$/, '').split(/\r?\n/).map((l) => `+${l}`) : [])]), '*** End Patch'].join('\n');
+}
+
+/** The commands of one call that runs several, a line each: as text, or a program and its arguments. */
+const quoted = (v) => (/^[\w@%+=:,./-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`);
+const commandLines = (list) => list
+  .map((c) => (typeof c === 'string' ? c : isPlain(c) && typeof c.command === 'string' ? [c.command, ...(Array.isArray(c.args) ? c.args.filter((x) => typeof x === 'string').map(quoted) : [])].join(' ') : null))
+  .filter(Boolean)
+  .join('\n');
+
 /**
- * A tool call as the tools Atlas counts: `Write`, `Edit`, `Read`, `Bash`, or its own name with no
- * arguments. `tools` and `args` (from a definition) replace the default name lists.
+ * A tool call as the tools Atlas counts: `Write`, `Edit`, `Read`, `Bash`, `apply_patch` (a patch
+ * that names its files), or its own name with no arguments. `tools` and `args` (from a
+ * definition) replace the default name lists.
  */
 export function genericToolCall(name, args, { tools = null, args: argNames = null } = {}) {
   const key = norm(name);
@@ -64,6 +90,15 @@ export function genericToolCall(name, args, { tools = null, args: argNames = nul
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
   const names = { ...DEFAULT_ARGS, ...(argNames || {}) };
   const file = firstString(a, names.path);
+  if (!file && (kind === 'write' || kind === 'edit' || PATCH_TOOLS.has(key))) {
+    const text = firstString(a, names.patch);
+    const patch = text && PATCH_FILE.test(text) ? text : kind ? patchOfEdits(firstList(a, names.edits), names) : null;
+    if (patch) return { name: 'apply_patch', input: { input: patch } };
+  }
+  if (!file && kind === 'read') {
+    const files = firstList(a, names.files).map((f) => (typeof f === 'string' ? f : firstString(f, names.path))).filter(Boolean);
+    if (files.length) return { name: 'Read', input: { file_path: files[0], ...(files.length > 1 ? { file_paths: files } : {}) } };
+  }
   switch (kind) {
     case 'write':
       return file ? { name: 'Write', input: { file_path: file, content: firstString(a, names.content) ?? '' } } : { name: String(name), input: {} };
@@ -73,7 +108,7 @@ export function genericToolCall(name, args, { tools = null, args: argNames = nul
       return file ? { name: 'Read', input: { file_path: file } } : { name: String(name), input: {} };
     case 'shell': {
       const workdir = firstString(a, names.workdir);
-      return { name: key === 'powershell' ? 'PowerShell' : 'Bash', input: { command: firstString(a, names.command) ?? '', ...(workdir ? { workdir } : {}) } };
+      return { name: key === 'powershell' ? 'PowerShell' : 'Bash', input: { command: firstString(a, names.command) ?? firstString(a, names.commands) ?? commandLines(firstList(a, names.commands)), ...(workdir ? { workdir } : {}) } };
     }
     default:
       return { name: String(name || 'tool').slice(0, 80), input: {} };
@@ -87,7 +122,8 @@ function parseArgs(raw) {
     const v = JSON.parse(raw);
     return v && typeof v === 'object' ? v : null;
   } catch {
-    return null;
+    // A patch can be the whole argument, as plain text
+    return PATCH_FILE.test(raw) ? { input: raw } : null;
   }
 }
 
@@ -114,7 +150,7 @@ function structureOnly(record) {
   const content = Array.isArray(record.message?.content)
     ? record.message.content
         .filter((b) => b && b.type === 'tool_use')
-        .map((b) => ({ type: 'tool_use', name: b.name, input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
+        .map((b) => ({ type: 'tool_use', name: b.name, input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.file_paths ? { file_paths: b.input.file_paths } : {}), ...(b.name === 'apply_patch' ? { input: (b.input?.input?.match(PATCH_FILE_LINES) || []).join('\n') } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
     : [];
   return { sessionId: record.sessionId || null, cwd: record.cwd || null, timestamp: record.timestamp || null, type: record.type, message: { role: record.message?.role, content } };
 }

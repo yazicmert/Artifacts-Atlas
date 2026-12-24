@@ -246,7 +246,9 @@ function targetsOf(input, cwd, local = (p) => p) {
     const t = resolveTarget(local(input[key]), cwd);
     if (t) out.push(t);
   }
-  // apply_patch (Codex): only the header lines that name a file
+  // Several files read by one call
+  if (Array.isArray(input.file_paths)) for (const p of input.file_paths) if (resolveTarget(local(p), cwd)) out.push(resolveTarget(local(p), cwd));
+  // apply_patch: only the header lines that name a file
   const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
   if (patch) {
     for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {

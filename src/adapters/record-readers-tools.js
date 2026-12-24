@@ -478,9 +478,15 @@ function readVibe(file, { withText, toolCall }) {
 /* ---------- Grok's command line (updates.jsonl beside summary.json) ---------- */
 
 /** What a tool call of the protocol does, by its kind. */
-const ACP_KINDS = { tools: { write: ['write_file'], edit: ['edit', 'search_replace'], read: ['read', 'read_file'], shell: ['execute', 'bash', 'run_terminal_cmd'] } };
+const ACP_KINDS = { tools: { write: ['write', 'write_file', 'create_file'], edit: ['edit', 'edit_file', 'search_replace'], read: ['read', 'read_file'], shell: ['execute', 'bash', 'run_terminal_cmd'] } };
+const ACP_KNOWN = new Set(Object.values(ACP_KINDS.tools).flat());
 /** A tool's name. A title written for people (`Read src/a.js`) can hold a path or a command: its kind stands for it. */
-const acpName = (u) => (typeof u.title === 'string' && /^[A-Za-z][\w.:-]{0,79}$/.test(u.title) ? u.title : typeof u.kind === 'string' && /^\w{1,40}$/.test(u.kind) ? u.kind : 'tool');
+const acpName = (u) => {
+  const title = typeof u.title === 'string' && /^[A-Za-z][\w.:-]{0,79}$/.test(u.title) ? u.title : null;
+  const kind = typeof u.kind === 'string' && /^\w{1,40}$/.test(u.kind) ? u.kind : null;
+  // A name not known here still says by its kind what it does
+  return title && (ACP_KNOWN.has(title.toLowerCase()) || !ACP_KNOWN.has(kind)) ? title : kind || title || 'tool';
+};
 
 /** A line an update of the Agent Client Protocol: the person's message in parts, tool calls by name. */
 function readGrok(file, { withText, toolCall }) {
