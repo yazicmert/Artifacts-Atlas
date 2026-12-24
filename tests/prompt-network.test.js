@@ -284,7 +284,7 @@ test('a run counts as told only where the way its command ended says how it went
   for (const c of told) assert.deepEqual(shellCommandRuns(c), { kinds: ['test'], untold: [], unclear: [] }, c);
   for (const c of hidden) assert.deepEqual(shellCommandRuns(c), { kinds: ['test'], untold: ['test'], unclear: [] }, c);
   // Without an error the tests had none; with one it may be the push
-  for (const c of ['npm test && git push', 'bash -c "npm test" && git push']) assert.deepEqual(shellCommandRuns(c), { kinds: ['test'], untold: [], unclear: ['test'] }, c);
+  for (const c of ['npm test && git push', 'npm test && (git push)', 'npm test && cat log | grep x', 'bash -c "npm test" && git push']) assert.deepEqual(shellCommandRuns(c), { kinds: ['test'], untold: [], unclear: ['test'] }, c);
 
   const call = (extra) => ({ kind: 'command', labels: ['test'], untold: [], read: [], changed: [], failed: false, time: null, ...extra });
   const { parts } = pathOfCalls([call({ failed: true }), call({ untold: ['test'] }), call({ untold: ['test'], failed: true }), call({}), call({ labels: ['build', 'test'], failed: true })], new Map());

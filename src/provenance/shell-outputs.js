@@ -1244,7 +1244,8 @@ function toldByTheEnd(tokens, from, { stops, pipes }) {
 
 /** Whether an error of the command can be of what ran after a part: `npm test && git push`. */
 function moreCanFail(tokens, from) {
-  return tokens.some((t, i) => i >= from && t.op === '&&' && tokens[i + 1]?.word !== undefined && !HARMLESS_AFTER.has(baseName(tokens[i + 1].word)));
+  const next = tokens.findIndex((t, i) => i >= from && t.op === '&&');
+  return next !== -1 && tokens.some((t, i) => i >= next && t.op && tokens[i + 1]?.word !== undefined && !HARMLESS_AFTER.has(baseName(tokens[i + 1].word)));
 }
 
 /**
