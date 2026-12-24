@@ -52,7 +52,7 @@ import { isBroadUserFolder } from '../platform/broad-folders.js';
 import { recordMatcher } from '../monitoring/record-paths.js';
 import { CHECK_EVERY_CHOICES, checkApps, needsWindow, normalizeCheckEvery } from '../monitoring/background-check.js';
 import { changedSince } from '../graph/changed-files.js';
-import { buildMapLevel, fileNode, levelArtifactIds, levelMatches, searchFiles } from '../graph/map-levels.js';
+import { buildMapLevel, describeFiles, fileNode, levelArtifactIds, levelMatches, searchFiles } from '../graph/map-levels.js';
 import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
 import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
@@ -2399,6 +2399,15 @@ export function createAtlasServer(options = {}) {
           artifactIds,
           summary: summarizeSelection(activeService().activeState, artifactIds)
         });
+      }
+
+      // What one row of the Sizes view consists of
+      if (url.pathname === '/api/sizes/row' && req.method === 'POST') {
+        const { groupBy, cellId } = await readJsonBody(req);
+        const state = activeService().activeState;
+        const ids = resolveSelection(state, { kind: 'cell', groupBy, cellId });
+        if (!ids?.length) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_ROW' });
+        return sendJson(res, 200, { ok: true, ...describeFiles(state, ids) });
       }
 
       // Search over every listed file of the scan, not only the marks of the open level

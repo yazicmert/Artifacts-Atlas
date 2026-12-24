@@ -158,6 +158,13 @@ test('the UI receives summaries, selects files by description, and app-container
 
     const folderCell = state.graph.treemap.byFolder.find((c) => c.label.startsWith('Cache'));
     const inFolder = await post('/api/selection/resolve', { kind: 'cell', groupBy: 'byFolder', cellId: folderCell.id });
+    // Beside the list of sizes: what a row consists of, by its id only
+    const row = await post('/api/sizes/row', { groupBy: 'byFolder', cellId: folderCell.id });
+    assert.equal(row.total, inFolder.artifactIds.length);
+    assert.equal(row.bytes, folderCell.bytes);
+    assert.equal(Object.values(row.risks).reduce((n, r) => n + r.count, 0), row.total);
+    assert.ok(row.results.length <= 25 && row.results.every((n, i, all) => i === 0 || n.sizeBytes <= all[i - 1].sizeBytes));
+    assert.equal((await post('/api/sizes/row', { groupBy: 'byFolder', cellId: '/etc' })).error, 'UNKNOWN_ROW');
     assert.deepEqual(inFolder.artifactIds, [cachedNode.id]);
 
     const both = await post('/api/selection/summary', { artifactIds: [cachedNode.id, storedNode.id, 'art_missing'] });
