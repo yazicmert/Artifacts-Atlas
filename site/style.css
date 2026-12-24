@@ -32,7 +32,7 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --surface: #1a1a19;
     --surface-raised: #222221;
@@ -771,7 +771,7 @@ footer {
   line-height: 1.45;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   .demo {
     --series-1: #338ced;
     --series-2: #e76624;
@@ -1099,7 +1099,10 @@ button.demo-crumb:hover,
 .demo-map-note {
   position: absolute;
   left: 14px;
-  top: 12px;
+  right: 14px;
+  bottom: 4px;
+  margin: 0;
+  text-align: center;
   color: var(--ink-2);
   font-size: 12.5px;
 }
@@ -2796,7 +2799,7 @@ button.demo-netrow:hover {
   border-radius: 10px;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   .mac {
     --bezel: #000000;
     --wall-a: #34342f;
@@ -3261,6 +3264,10 @@ h3.platform span {
 }
 .story.static .story-sticky {
   position: static;
+}
+/* Nothing scrolls through it then: as tall as what it holds */
+.story.static .story-stage {
+  height: auto;
 }
 .story-head {
   max-width: 640px;
@@ -3841,10 +3848,17 @@ footer .footer-rich nav a:hover {
   color: var(--ink);
 }
 footer .footer-base {
-  padding-block: 18px 40px;
-  border-top: 1px solid var(--line);
+  padding-block: 0 40px;
   font-size: 13px;
   color: var(--ink-3);
+}
+/* As wide as the columns above it, not as the space around them */
+footer .footer-base::before {
+  content: "";
+  flex: 0 0 100%;
+  height: 1px;
+  margin-bottom: 7px;
+  background: var(--line);
 }
 @media (max-width: 860px) {
   .install-cards {
@@ -3860,5 +3874,70 @@ footer .footer-base {
 @media (max-width: 480px) {
   footer .footer-rich {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- On paper ---------- */
+
+/* What the page shows while it is scrolled is there at once: nothing waits for a window */
+@media print {
+  /* Risk dots, logos and the dark buttons are drawn as backgrounds, which paper leaves out */
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .principles > div,
+  .row,
+  .stat,
+  .story-stage,
+  .mac,
+  .window,
+  .install-cards > * {
+    break-inside: avoid;
+  }
+  /* Drawn for the width of the window: on paper the rings and the words say the same */
+  .river-svg {
+    display: none;
+  }
+  .topbar,
+  .topbar.is-compact {
+    position: static;
+  }
+  .motion .reveal,
+  .motion .steps li.reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .motion .row .sample svg {
+    clip-path: none;
+  }
+  .motion .row .dot,
+  .motion .stat .bars rect.on,
+  .motion .wrapped-fig .wcol {
+    transform: none;
+  }
+  .motion .stat .waffle circle.on {
+    fill: var(--ink);
+  }
+  .story-track {
+    height: auto;
+  }
+  .story-sticky {
+    position: static;
+  }
+  .story-stage {
+    height: auto;
+  }
+  .story-msg.on,
+  .story-file.on {
+    animation: none;
+  }
+  .story.done .story-beyond {
+    transition: none;
+  }
+  .story-progress,
+  .demo-guide {
+    display: none;
   }
 }

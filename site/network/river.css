@@ -2,7 +2,7 @@
    stretch of work, and a band where files passed from one app to another. The colors are the
    app's own (src/ui/public/styles.css), apart from the cleanup-risk colors. Drawn by river.js. */
 :root { --rv-1: #257de0; --rv-2: #f47230; --rv-3: #00b894; }
-@media (prefers-color-scheme: dark) { :root { --rv-1: #338ced; --rv-2: #e76624; --rv-3: #00a888; } }
+@media screen and (prefers-color-scheme: dark) { :root { --rv-1: #338ced; --rv-2: #e76624; --rv-3: #00a888; } }
 .river { --step: 44px; --ring: 34px; --ground: var(--surface); position: relative; }
 .river ol { list-style: none; margin: 0; padding: 0; }
 .river-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -46,7 +46,7 @@
   .rv-scene { padding-left: calc(var(--lanes) * var(--step) + 14px); }
   .rv-quote { font-size: 17px; }
 }
-@media (prefers-reduced-motion: no-preference) {
+@media screen and (prefers-reduced-motion: no-preference) {
   .river-svg { transition: clip-path 1.8s cubic-bezier(0.3, 0.1, 0.2, 1); clip-path: inset(-10px -10px -10px -10px); }
   .river.is-waiting .river-svg { clip-path: inset(-10px -10px 100% -10px); }
 }

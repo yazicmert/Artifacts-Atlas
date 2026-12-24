@@ -335,6 +335,7 @@
     h('div', 'demo-filters', search, riskFilter, originFilter,
       button('demo-link', 'Select Safe', () => {
         const safe = live().filter((f) => f.risk === 'safe');
+        if (!safe.length) return toast('No file here is safe to remove.');
         pick(safe, `Selected ${plural(safe.length, 'file')} that ${safe.length === 1 ? 'is' : 'are'} safe to remove.`);
       })));
 
@@ -441,10 +442,10 @@
   }
 
   let nodeEls = {};
-  function drawNode(item, [x, y], index, layout) {
+  function drawNode(item, [x, y], index, layout, matches = null) {
     const isFile = item.kind === 'file';
     const isCenter = index < 0;
-    const r = radiusOf(item) * (layout.small ? 0.82 : 1);
+    const r = radiusOf(item) * (layout.small ? (item.kind === 'app' ? 0.62 : 0.82) : 1);
     const g = el('g', { class: `demo-node ${item.kind}${isFile ? ' ' + item.file.risk : ''}${isCenter ? ' center' : ''}` });
     g.append(el('circle', { cx: x, cy: y, r: r + 9, class: 'demo-hit' }));
     if (isFile && item.file.sessions.length > 1) g.append(el('circle', { cx: x, cy: y, r: r + 4, class: 'demo-shared' }));
@@ -474,14 +475,15 @@
       if (i) base += 13;
       g.append(el('text', { x, y: base, 'text-anchor': 'middle' }, fit(line, layout.labelWidth)));
     });
-    if (!isFile) g.append(el('text', { x, y: base + 14, 'text-anchor': 'middle', class: 'meta' }, countAndSize(item.files)));
+    const meta = matches === null ? countAndSize(item.files) : `${matches} of ${plural(item.files.length, 'file')}`;
+    if (!isFile) g.append(el('text', { x, y: base + 14, 'text-anchor': 'middle', class: 'meta' }, meta));
     g.style.setProperty('--d', `${isCenter ? 0 : 0.08 + index * 0.05}s`);
 
     const activate = isFile ? () => openFile(item.file) : !isCenter && item.go ? () => go(item.go) : null;
     if (activate) {
       g.setAttribute('tabindex', '0');
       g.setAttribute('role', 'button');
-      g.setAttribute('aria-label', isFile ? `${item.label}, ${RISK[item.file.risk]}` : `${item.label}, ${countAndSize(item.files)}, open`);
+      g.setAttribute('aria-label', isFile ? `${item.label}, ${RISK[item.file.risk]}` : `${item.label}, ${meta}, open`);
       g.addEventListener('click', activate);
       g.addEventListener('keydown', (ev) => {
         if (ev.key !== 'Enter' && ev.key !== ' ') return;
@@ -494,8 +496,13 @@
   }
 
   const isFiltered = () => Boolean(state.search || state.risk || state.origin);
-  const matching = () => live().filter((f) =>
-    (!state.risk || f.risk === state.risk) && (!state.origin || f.origin === state.origin) && (!state.search || f.path.toLowerCase().includes(state.search.toLowerCase())));
+  // As in the app: every word of the search is somewhere in the path, whatever its case or accents
+  const searchKey = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\u0131/g, 'i');
+  const matching = () => {
+    const words = searchKey(state.search).split(/\s+/).map((w) => w.replace(/^~(?=\/)/, '')).filter(Boolean);
+    return live().filter((f) =>
+      (!state.risk || f.risk === state.risk) && (!state.origin || f.origin === state.origin) && words.every((w) => searchKey(f.path).includes(w)));
+  };
 
   let level = null;
   function drawLevel(animate) {
@@ -512,11 +519,14 @@
     const found = matching();
     mapNote.hidden = !isFiltered();
     if (isFiltered()) {
-      // As in the app: the files are listed in the details, and the map keeps the marks that fit
+      // As in the app: the files are listed in the details, and a mark stays while a file it
+      // stands for matches
       const what = state.search ? `“${state.search}”` : 'these filters';
-      mapNote.textContent = found.length ? `${plural(found.length, 'file')} ${found.length === 1 ? 'matches' : 'match'} ${what}: listed in the details.` : `No files in this scan match ${what}.`;
+      const here = level.children.some((c) => c.files.some((f) => found.includes(f)));
+      mapNote.textContent = found.length ? `${plural(found.length, 'file')} ${found.length === 1 ? 'matches' : 'match'} ${what}${here ? '' : ', but not in the part of the map that is open'}. Listed in the details.` : `No files in this scan match ${what}.`;
     }
-    const hides = (c) => isFiltered() && !c.files.every((f) => found.includes(f));
+    const countOf = (c) => c.files.filter((f) => found.includes(f)).length;
+    const hides = (c) => isFiltered() && !countOf(c);
     const layout = placeMarks(level.children, width, height);
     level.children.forEach((c, i) => {
       if (hides(c)) return;
@@ -525,11 +535,10 @@
       line.style.setProperty('--d', `${0.08 + i * 0.05}s`);
       edgeLayer.append(line);
     });
-    if (!isFiltered()) drawNode(level.center, layout.center, -1, layout);
-    else edgeLayer.textContent = '';
+    drawNode(level.center, layout.center, -1, layout);
     level.children.forEach((c, i) => {
       if (hides(c)) return;
-      const g = drawNode(c, layout.spots[i], i, layout);
+      const g = drawNode(c, layout.spots[i], i, layout, isFiltered() ? countOf(c) : null);
       if (c.kind === 'file') nodeEls[c.file.id] = g;
     });
     svg.classList.remove('enter');
