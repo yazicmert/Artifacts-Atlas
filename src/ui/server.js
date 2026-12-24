@@ -417,7 +417,7 @@ export function createAtlasServer(options = {}) {
   // An update that installed this copy somewhere else (from the disk image into Applications):
   // the Dock icon the user opened it from still names the old copy. Reported once.
   let relocatedFrom = null;
-  // The first start after an update: the window opens on the finished wall (update-wall.js), once
+  // The first start after an update: the window opens on the sorted files (update-animation.js), once
   let justUpdated = null;
   if (settings.pendingUpdate && !isBackgroundCheck) {
     if (settings.pendingUpdate.version !== appVersion) {
@@ -2661,7 +2661,7 @@ export function createAtlasServer(options = {}) {
             `  <meta name="atlas-api-token" content="${sessionToken}" />\n</head>`
           );
           if (justUpdated && PLAIN_VERSION.test(justUpdated.version)) {
-            // Marked in the page itself, so the app does not show for a moment before the wall
+            // Marked in the page itself, so the app does not show for a moment before the files
             injectedHtml = injectedHtml.replace(
               '<html lang="en">',
               `<html lang="en" class="is-opening" data-updated-to="${justUpdated.version}" data-updated-from="${justUpdated.from || ''}">`

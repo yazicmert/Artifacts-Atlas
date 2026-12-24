@@ -3921,114 +3921,55 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
   color: inherit;
 }
 
-/* ---------- The wall of an update (update-wall.js) ---------- */
+/* ---------- While the app updates (update-animation.js) ---------- */
 
-/* The first start of a new version: nothing of the app shows before the wall stands */
+/* The first start of a new version: nothing of the app shows before the files lie there */
 .is-opening body {
   background: var(--surface-sunken);
 }
-.is-opening body > :not(.update-wall) {
+.is-opening body > :not(.update-view) {
   visibility: hidden;
 }
-.update-wall {
+.update-view {
   position: fixed;
   inset: 0;
   z-index: 180;
-  display: flex;
-  flex-direction: column;
-  /* The Mac's window buttons keep their place above the wall */
-  padding-top: var(--titlebar-height);
-  background: var(--surface-sunken);
-  transition: opacity 0.2s ease, background-color 0.45s ease;
+  transition: opacity 0.2s ease;
 }
-.update-wall.is-gone {
+.update-view.is-gone {
   opacity: 0;
 }
-.wall-bricks {
-  position: relative;
-  flex: 1;
-  margin: 0 14px;
-  min-height: 0;
-}
-.wall-brick {
+.update-view canvas {
   position: absolute;
-  display: grid;
-  place-items: center;
-  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
-.wall-brick::before {
-  content: "";
+.update-foot {
   position: absolute;
-  inset: 2px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--ink) var(--shade), var(--surface));
+  inset: auto 0 0;
+  min-height: 92px;
+  padding: 14px 110px 26px;
+  text-align: center;
 }
-.wall-brick.shade-0 { --shade: 11%; }
-.wall-brick.shade-1 { --shade: 15%; }
-.wall-brick.shade-2 { --shade: 19%; }
-.wall-brick.is-last { --shade: 100%; }
-.wall-brick span {
-  position: relative;
-  color: var(--ink-inverse);
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.wall-brick.is-laid {
-  opacity: 1;
-  animation: wall-lay 0.34s cubic-bezier(0.22, 0.9, 0.32, 1) backwards;
-}
-.wall-brick.is-there {
-  animation: none;
-}
-.wall-brick.is-last.is-laid {
-  animation: wall-last 0.62s cubic-bezier(0.3, 0.7, 0.3, 1) backwards;
-}
-@keyframes wall-lay {
-  from { opacity: 0; transform: translateY(-26px); }
-}
-@keyframes wall-last {
-  0% { opacity: 0; transform: translateY(-90px); }
-  35% { opacity: 1; }
-  72% { transform: translateY(3px); }
-  100% { transform: none; }
-}
-.wall-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 72px;
-  padding: 14px 20px 18px;
-}
-.wall-title {
+.update-title {
   font-weight: 600;
 }
-.wall-status {
+.update-status {
   min-height: 1.5em;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
-/* The wall opens from its middle and the app is behind it */
-.update-wall.is-opening-up {
-  background: transparent;
+.update-hide {
+  position: absolute;
+  right: 20px;
+  bottom: 26px;
+}
+/* The mark opens as the window, and the app is behind it */
+.update-view.is-opening-up {
   pointer-events: none;
 }
-.is-opening-up .wall-foot {
+.is-opening-up .update-foot {
   opacity: 0;
   transition: opacity 0.2s ease;
-}
-.is-opening-up .wall-brick,
-.is-opening-up .wall-brick.is-last {
-  animation: wall-open 0.42s ease-in var(--away) both;
-}
-@keyframes wall-open {
-  from { opacity: 1; }
-  to { opacity: 0; transform: scale(0.9); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wall-brick.is-laid,
-  .wall-brick.is-last.is-laid {
-    animation: none;
-  }
 }

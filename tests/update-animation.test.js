@@ -4,42 +4,40 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAtlasServer } from '../src/ui/server.js';
-import { bricksFor, bricksLaid, wallDone, wallLayout, wallStatus } from '../src/ui/public/update-wall.js';
+import { fileLayout, filesFor, filesSorted, updateDone, updateStatus, versionOf } from '../src/ui/public/update-animation.js';
 
-test('One brick for every version: 0.43 has 43, 1.00 has 100, a patch adds none', () => {
-  assert.deepEqual(['0.43.0', '0.43.1', '0.50.0', '1.0.0', 'v1.2.3', '0.0.1'].map(bricksFor), [43, 43, 50, 100, 102, 1]);
-  assert.deepEqual(['', null, 'latest'].map(bricksFor), [null, null, null]);
-  assert.equal(wallDone('0.44.0', '0.43.1'), '44 bricks, 1 more than 0.43.1');
-  assert.equal(wallDone('0.43.1', '0.43.0'), '43 bricks');
-  assert.equal(wallDone('0.44.0', null), '44 bricks');
+test('One file for every version: 0.43 has 43, 1.00 has 100, a patch adds none', () => {
+  assert.deepEqual(['0.43.0', '0.43.1', '0.50.0', '1.0.0', 'v1.2.3', '0.0.1'].map(filesFor), [43, 43, 50, 100, 102, 1]);
+  assert.deepEqual(['', null, 'latest'].map(filesFor), [null, null, null]);
+  assert.deepEqual([5, 58, 100, 102].map(versionOf), ['0.5', '0.58', '1.0', '1.2']);
+  assert.deepEqual([updateDone('0.43.1'), updateDone(''), updateDone(undefined)], ['Updated from 0.43.1', 'Updated', 'Updated']);
 });
 
-test('Every wall has exactly its bricks and no hole, whatever the window', () => {
-  for (const ratio of [0.5, 1.2, 1.7, 3]) {
+test('Every version has its own place, inside the window, and the newest lies in the middle', () => {
+  for (const [w, h] of [[500, 900], [700, 420], [1200, 640], [2400, 700]]) {
     for (let n = 1; n <= 260; n += 1) {
-      const wall = wallLayout(n, ratio);
-      assert.equal(wall.length, n);
-      const rows = new Map();
-      for (const b of wall) rows.set(b.row, [...(rows.get(b.row) || []), b]);
-      for (const [r, row] of rows) {
-        assert.ok(Math.abs(row[0].x) < 1e-9 && Math.abs(row.at(-1).x + row.at(-1).w - 1) < 1e-9, `${n}: row ${r} reaches both sides`);
-        row.slice(1).forEach((b, i) => assert.ok(b.w > 0 && Math.abs(b.x - row[i].x - row[i].w) < 1e-9));
-        assert.ok(Math.abs(row[0].y - (1 - (r + 1) / rows.size)) < 1e-9, 'laid from the bottom');
-      }
+      const { step, files } = fileLayout(n, w, h);
+      assert.equal(files.length, n);
+      assert.equal(new Set(files.map((f) => `${f.x} ${f.y}`)).size, n, `${n}: no place twice`);
+      assert.deepEqual([files.at(-1).x, files.at(-1).y], [0, 0], `${n}: the newest is the middle`);
+      for (const f of files) assert.ok((Math.abs(f.x) + 0.5) * step <= w / 2 + 1e-6 && (Math.abs(f.y) + 0.61) * step <= h / 2 + 1e-6, `${n}: inside`);
+      const far = (f) => Math.hypot(f.x, f.y);
+      if (n > 9) assert.ok(Math.max(...files.slice(-4).map(far)) <= Math.min(...files.slice(0, -4).map(far)) + 1e-9, `${n}: the newest lie around it`);
+      assert.deepEqual(fileLayout(n, w, h).files, files, 'the new version starts with the same picture');
     }
   }
 });
 
-test('The wall says no more than the download did, and leaves the last brick to the new version', () => {
-  const at = (received, phase = 'downloading') => bricksLaid(44, { phase, received, total: 1000 });
+test('No more is sorted than was downloaded, and the last file is left to the new version', () => {
+  const at = (received, phase = 'downloading') => filesSorted(44, { phase, received, total: 1000 });
   assert.deepEqual([at(0), at(500), at(999), at(1000), at(0, 'verifying'), at(0, 'restarting')], [0, 21, 42, 43, 43, 43]);
-  assert.equal(bricksLaid(44, { phase: 'downloading', received: 900, total: 0 }), 0, 'a size that is not known gives no progress');
-  assert.equal(wallStatus({ phase: 'downloading', received: 999, total: 1000 }), 'Downloading… 99%');
-  assert.equal(wallStatus({ phase: 'downloading', received: 5, total: 0 }), 'Downloading…');
+  assert.equal(filesSorted(44, { phase: 'downloading', received: 900, total: 0 }), 0, 'a size that is not known gives no progress');
+  assert.equal(updateStatus({ phase: 'downloading', received: 999, total: 1000 }), 'Downloading… 99%');
+  assert.equal(updateStatus({ phase: 'downloading', received: 5, total: 0 }), 'Downloading…');
 });
 
 test('The page is marked at the first start of a new version only, and once', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wall-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-update-'));
   const mark = async (pendingUpdate) => {
     if (pendingUpdate) fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ pendingUpdate: { stagingDir: path.join(root, 'none'), ...pendingUpdate } }));
     const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sb'), dataDir: root, platform: 'darwin', liveHomeDir: path.join(root, 'home'), applicationDirs: [], appVersion: '0.44.0', appBundlePath: null, updateFetch: async () => { throw new Error('offline'); } });

@@ -5,7 +5,7 @@ import { mountShareCard, shareCardHtml } from '/share-card.js';
 import { createFollow } from '/follow.js';
 import { foldText, wordsOf } from '/network-search.js';
 import { sizeRows } from '/sizes-list.js';
-import { finishWall, startWall } from '/update-wall.js';
+import { finishUpdateView, startUpdateView } from '/update-animation.js';
 
 const uiState = {
   bootstrap: null,
@@ -7458,15 +7458,15 @@ async function installOrOpenUpdate() {
   uiState.update = { ...update, install: { ...update.install, phase: 'downloading', received: 0, total: 0 } };
   renderUpdatePill();
   // Drawn while the update runs, never waited for
-  const wall = startWall(update.latestVersion);
-  wall?.update(uiState.update.install);
+  const view = startUpdateView(update.latestVersion, update.currentVersion);
+  view?.update(uiState.update.install);
   const poll = setInterval(async () => {
     try {
       const res = await apiRequest('/api/update');
       if (uiState.updateInstalling && res.update.install?.phase && res.update.install.phase !== 'idle') {
         uiState.update = res.update;
         renderUpdatePill();
-        wall?.update(res.update.install);
+        view?.update(res.update.install);
       }
     } catch {
       // The backend stops while the app restarts
@@ -7477,14 +7477,14 @@ async function installOrOpenUpdate() {
     clearInterval(poll);
     uiState.update = { ...uiState.update, install: { ...update.install, phase: 'restarting' } };
     renderUpdatePill();
-    wall?.update({ phase: 'restarting' });
-    if (!wall?.isOpen()) showToast(`Installing ${update.latestVersion}. Artifact Atlas will reopen in a moment.`);
+    view?.update({ phase: 'restarting' });
+    if (!view?.isOpen()) showToast(`Installing ${update.latestVersion}. Artifact Atlas will reopen in a moment.`);
     // On Windows the window is a browser app window: closing it lets the launcher quit, so
     // the helper can replace the app and open it again
     if (isWindows()) setTimeout(() => window.close(), 1500);
   } catch (err) {
     clearInterval(poll);
-    wall?.close();
+    view?.close();
     uiState.updateInstalling = false;
     uiState.update = { ...update, install: { ...update.install, phase: 'failed', error: err.message } };
     renderUpdatePill();
@@ -7595,7 +7595,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initApp();
   // The first start of a new version (the backend marks the page once)
   const { updatedTo, updatedFrom } = document.documentElement.dataset;
-  if (updatedTo) finishWall(updatedTo, updatedFrom).finally(() => document.documentElement.classList.remove('is-opening'));
+  if (updatedTo) finishUpdateView(updatedTo, updatedFrom).finally(() => document.documentElement.classList.remove('is-opening'));
   document.getElementById('update-available-btn').addEventListener('click', installOrOpenUpdate);
   checkForAppUpdate();
   // A window that stays open keeps looking, so a new version shows up without a restart.
