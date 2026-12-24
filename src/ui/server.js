@@ -1092,6 +1092,8 @@ export function createAtlasServer(options = {}) {
       folders: dataFoldersOf(app, { own: true }).filter((dir) => !platformServices.isProtectedSystemPath(dir) && !isBroadUserFolder(dir, liveHomeDir)),
       left: needsWindow(dataFoldersOf(app, { own: true }), { platform, homeDir: liveHomeDir, hasFullDiskAccess })
     }));
+    // The one scanned last comes first in the list; that alone starts no new count
+    apps.sort((a, b) => (`${a.name}|${a.bundleId}` < `${b.name}|${b.bundleId}` ? -1 : 1));
     const wanted = JSON.stringify(apps);
     if (live && wanted === liveOf) return live;
     stopLive();

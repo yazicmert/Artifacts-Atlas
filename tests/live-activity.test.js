@@ -178,6 +178,14 @@ test('off until the user turns it on; the window looks while it is open, the com
     const text = fs.readFileSync(path.join(dataDir, LIVE_FILE), 'utf8');
     for (const never of ['SECRET', SID, 'shop', root]) assert.equal(text.includes(never), false, never);
 
+    // Scanning another app adds it; scanning one again changes nothing and starts no new count
+    put(path.join(home, '.codex', 'sessions', '2026', '10', '01', `rollout-2026-10-01T10-00-00-${SID}.jsonl`), '{}\n');
+    await call('/api/scan/start', { bundlePath: 'atlas-known:codex' });
+    const { since: both } = await until(() => read(dataDir)?.apps.length === 2 && read(dataDir));
+    await call('/api/scan/start', { bundlePath: 'atlas-known:claude' });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(read(dataDir).since, both);
+
     await call('/api/settings/live', { on: false });
     assert.equal(read(dataDir), null, 'turned off, it is gone at once');
     await call('/api/settings/live', { on: true });
