@@ -712,6 +712,7 @@ div.search-row.follow-row:hover {
   left: 50%;
   top: 72px;
   transform: translateX(-50%);
+  width: max-content;
   max-width: min(460px, calc(100% - 32px));
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -1699,6 +1700,18 @@ div.search-row.follow-row:hover {
   max-width: 100%;
 }
 @media (max-width: 480px) {
+  /* The views scroll in their own row, not the whole window */
+  .view-mode-tabs:not(.settings-tabs) {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .view-mode-tabs .view-tab {
+    flex: none;
+  }
+  .map-search-note {
+    top: 84px;
+  }
   .settings-tabs {
     align-self: stretch;
     flex-wrap: wrap;
@@ -3416,6 +3429,7 @@ button.viz-ranked-row {
 .net-all { margin-top: 10px; }
 .net-asked { max-width: 640px; }
 .net-asked .net-meta { margin: 0; }
+.net-part-title .net-meta { margin-left: 4px; }
 .net-asked .net-context { margin-top: 6px; white-space: normal; }
 .net-used-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .net-used-skills .net-meta { margin-right: 2px; }

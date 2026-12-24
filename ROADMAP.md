@@ -96,6 +96,7 @@
 - [x] Following, off until turned on: new and grown files of the scanned app while the window is open, and with the window closed a look when the user presses Refresh in the summary or as often as they chose.
 - [x] Which app is at work now, in the summary, off until turned on: told from the app's own folders by names and dates, without opening a file.
 - [x] How full the model's context was at each prompt and when the app compacted it (Claude Code, Codex, Copilot Chat), with the tokens of a session's agents counted apart.
+- [x] Network: work in a worktree an app made counts for its project, a prompt's path says what an agent it started did, and a test whose result is not in the record is told so.
 - [x] Session records of any size: read line by line, past the 512 MB Node can hold as one text.
 - [x] A mark on the app's icon when a new version is out: the Mac's menu bar and Dock, the Windows taskbar and the icon beside the clock.
 - [ ] Windows: code signing (prepared with Azure Artifact Signing in the manual workflows; needs the owner's signing account, see `packaging/windows/README.md`).

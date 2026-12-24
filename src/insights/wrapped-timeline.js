@@ -1,6 +1,6 @@
 /**
  * Wrapped over time: the scan's sessions by week or month and by project, from the dates the
- * scan already has (no record is read for it). The window draws it as the way into a period:
+ * scan already has (no record is read for it), each where it began. The window draws it as the way into a period:
  * picking a bar shows Wrapped for that week or month, so recent work does not hide older work.
  * Numbers, project names and dates only.
  */
@@ -51,12 +51,14 @@ export function sessionTimeline(sessions, workspaces, { now = Date.now() } = {})
     const t = Date.parse(s.startedAt || s.endedAt || '');
     if (!Number.isFinite(t) || t > now + DAY_MS) continue;
     const ws = s.workspaceId ? workspaces.get(s.workspaceId) : null;
-    dated.push({ t, key: ws ? ws.id : '', name: ws ? ws.name : null });
+    const end = Date.parse(s.endedAt || '');
+    dated.push({ t, end: end > t ? Math.min(end, now) : t, key: ws ? ws.id : '', name: ws ? ws.name : null });
   }
   if (!dated.length) return null;
   dated.sort((a, b) => a.t - b.t);
   const oldest = dated[0].t;
-  const newest = dated[dated.length - 1].t;
+  // A session can go on for weeks after it began
+  const newest = dated.reduce((last, s) => Math.max(last, s.end), 0);
   const unit = now - oldest <= TIMELINE_WEEKS_UP_TO_DAYS * DAY_MS ? 'week' : 'month';
   const startOf = unit === 'week' ? weekStart : monthStart;
 

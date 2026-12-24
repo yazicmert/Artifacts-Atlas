@@ -89,6 +89,11 @@ test('wrapped timeline: weeks for a short history, months for a long one, colors
   for (const b of long.buckets) assert.equal(Object.values(b.byProject).reduce((n, v) => n + v, 0), b.total);
   assert.equal(long.buckets.reduce((n, b) => n + b.total, 0) + long.earlierSessions, sessions.length);
   assert.equal(sessionTimeline([], ws, { now }), null);
+  // One session that went on for two weeks counts where it began, and the records go to its end
+  const going = sessionTimeline([{ ...at(15, 'a'), endedAt: new Date(now - day).toISOString() }], ws, { now });
+  assert.equal(going.newest, now - day);
+  assert.equal(going.buckets[0].total, 1);
+  assert.equal(sessionTimeline([{ ...at(15, 'a'), endedAt: 'nonsense' }], ws, { now }).newest, now - 15 * day);
 });
 
 test('wrapped view: request sizes and at most two hardest requests per project', () => {
