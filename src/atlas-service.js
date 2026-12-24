@@ -1701,11 +1701,12 @@ export class ArtifactAtlasService {
       }
       return spelling.get(key);
     };
+    const spellCall = (c) => ({ ...c, changed: c.changed.map(spell), read: c.read.map(spell), ...(c.agent ? { agent: c.agent.map(spellCall) } : {}) });
     const spelled = (flow) => ({
       ...flow,
       // A change in a worktree says nothing about the lines of the project's own copy
       links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path), ...(l.change && keyOf.copy(l.path) ? { change: null } : {}) })),
-      calls: (flow.calls || []).map((c) => ({ ...c, changed: c.changed.map(spell), read: c.read.map(spell) }))
+      calls: (flow.calls || []).map(spellCall)
     });
     // Of a session started in one of these projects: its work outside them. Who else changed such
     // a file is not looked up, so its story would have holes

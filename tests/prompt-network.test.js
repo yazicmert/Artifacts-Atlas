@@ -6,7 +6,7 @@ import path from 'node:path';
 import { readTurns, buildWrapped, numbersOnly, analyzeSessionFlow } from '../src/insights/prompt-flow.js';
 import { buildPromptNetwork, pathOfCalls, withoutWorktree } from '../src/insights/prompt-network.js';
 import { shellCommandKinds, shellCommandRuns, shellFileReads, shellMarkdownReads } from '../src/provenance/shell-outputs.js';
-import { networkPage, promptNeighbours, fileNeighbours, pathPartText, pathReturns, PROMPTS_PER_PAGE } from '../src/ui/public/prompt-network.js';
+import { networkPage, promptNeighbours, fileNeighbours, agentText, pathPartText, pathReturns, PROMPTS_PER_PAGE } from '../src/ui/public/prompt-network.js';
 import { latestNotes } from '../src/ui/public/network-latest.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
@@ -295,6 +295,49 @@ test('a run counts as told only where the way its command ended says how it went
   assert.deepEqual(latestNotes({ path: { parts: parts.slice(0, 2) } }), ['Tests ended with an error, how a later run ended is not recorded']);
   assert.deepEqual(latestNotes({ path: { parts: [parts[0], parts[2]] } }), ['Tests ended with an error, a later run did not']);
   assert.deepEqual(latestNotes({ path: { parts: [parts[1]] } }), [], 'a run whose result is not known is no error');
+});
+
+test('what an agent did for a prompt is told under the call that started it, never its words', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-agent-')));
+  const f = (n) => path.join(root, 'shop', n);
+  const b = { sessionId: SID, cwd: path.join(root, 'shop') };
+  const at = (m) => new Date(Date.UTC(2026, 10, 1, 10, m)).toISOString();
+  const say = (m, promptId, text) => ({ ...b, type: 'user', promptId, timestamp: at(m), origin: { kind: 'human' }, message: { role: 'user', content: text } });
+  const call = (m, id, name, input, x = {}) => ({ ...b, ...x, type: 'assistant', timestamp: at(m), message: { role: 'assistant', content: [{ type: 'text', text: 'SECRET_REPLY' }, { type: 'tool_use', id, name, input }] } });
+  const done = (m, promptId, id, toolUseResult, x = {}, bad = false) => ({ ...b, ...x, type: 'user', promptId, timestamp: at(m), toolUseResult, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'SECRET_OUTPUT', ...(bad ? { is_error: true } : {}) }] } });
+  const ask = { description: 'SECRET_TASK', prompt: 'SECRET_TASK' };
+  const its = { isSidechain: true, agentId: 'a1' };
+  const main = [say(0, 'p1', 'Fix the cart'), call(1, 'c1', 'Agent', ask), done(9, 'p1', 'c1', { agentId: 'a1', status: 'completed', prompt: 'SECRET_TASK' }), call(10, 'c2', 'Agent', ask), done(11, 'p1', 'c2', { agentId: 'unknown' }), say(20, 'p2', 'More')];
+  const sub = [
+    { ...say(1, 'p1', 'SECRET_TASK'), ...its },
+    // It began with a copy of the call that started it
+    call(2, 'c1', 'Agent', ask, its),
+    call(3, 's1', 'Read', { file_path: f('cart.js') }, its),
+    call(4, 's2', 'Edit', { file_path: f('cart.js'), old_string: 'a', new_string: 'SECRET_CONTENT' }, its),
+    call(5, 's3', 'Bash', { command: 'npm test # SECRET_COMMAND' }, its),
+    done(5, 'p1', 's3', {}, its, true),
+    call(6, 's4', 'Bash', { command: 'ls' }, its),
+    call(7, 's5', 'WebFetch', { url: 'SECRET_URL' }, its),
+    // Given more work by a later prompt: that is not this prompt's
+    { ...say(21, 'p2', 'SECRET_TASK'), ...its },
+    call(22, 's6', 'Edit', { file_path: f('later.js'), old_string: 'a', new_string: 'b' }, its)
+  ];
+  const file = path.join(root, `${SID}.jsonl`);
+  fs.mkdirSync(path.join(root, SID, 'subagents'), { recursive: true });
+  fs.writeFileSync(file, main.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  fs.writeFileSync(path.join(root, SID, 'subagents', 'agent-a1.jsonl'), sub.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  try {
+    const wrapped = await buildWrapped([{ id: 's', externalSessionId: SID, sourcePath: file }], { withLinks: true });
+    const net = buildPromptNetwork(wrapped.sessions.map((s) => ({ ...s, project: { name: 'shop', path: b.cwd } })), { nameOf: (p) => path.basename(p) });
+    const [part, ...more] = net.prompts[0].path.parts;
+    assert.equal(more.length, 0);
+    assert.deepEqual([part.kind, part.calls, part.files.map((i) => net.files[i].name)], ['agent', 2, ['cart.js']]);
+    assert.equal(agentText(part), 'They looked at one file · ran tests, which ended with an error · ran one other command · looked on the web · changed');
+    assert.ok(!JSON.stringify(net).includes('SECRET'));
+    assert.equal(agentText({ kind: 'agent', calls: 1, files: [] }), '');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('the path of a prompt: like steps together, a failed test apart, returns and an untested end', () => {

@@ -295,6 +295,19 @@ export function storyNote(net, e) {
   ].filter(Boolean).join(' · ');
 }
 
+/** What the agents of one part did, in words; the files they changed are named beside it. */
+export function agentText({ did, calls, files }) {
+  if (!did) return '';
+  const said = [
+    did.looked ? `looked at ${did.looked === 1 ? 'one file' : `${did.looked.toLocaleString('en-US')} files`}` : '',
+    ...did.runs.map((r) => (r.failed ? `${RUN_WORDS[r.kind][0]}, which ended with an error` : `${RUN_WORDS[r.kind][0]}${r.untold ? ', result not recorded' : ''}`)),
+    did.commands ? `ran ${did.commands === 1 ? 'one other command' : `${did.commands.toLocaleString('en-US')} other commands`}` : '',
+    did.web ? 'looked on the web' : '',
+    files.length ? 'changed' : ''
+  ].filter(Boolean);
+  return said.length ? `${calls === 1 ? 'It' : 'They'} ${said.join(' · ')}` : '';
+}
+
 /** What a part of a prompt's path says, in words. */
 export function pathPartText(part) {
   const n = part.calls;
@@ -713,7 +726,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
         .map((f) => `<button type="button" class="word-chip net-hub${likely.has(f) ? ' is-likely' : ''}" data-file="${f}" title="${escapeHtml(net.files[f].name)}${likely.has(f) ? ' (likely, from a command)' : ''}">${escapeHtml(splitName(net.files[f].name).base)}${again[k].has(f) ? ' <span class="net-again">again</span>' : ''}</button>`)
         .join('');
       const gap = missing && k === cutAt ? `<li class="net-part net-part-gap"><span class="net-meta">${plural(missing, 'part')} in between not shown</span></li>` : '';
-      return `${gap}<li class="net-part is-${part.kind}${part.failed ? ' has-failed' : ''}" data-part="${k}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body"><span class="net-part-title">${title}${failed ? ` <span class="net-failed">${failed}</span>` : ''}${untold ? ` <span class="net-meta" title="How this went is not told by how its command ended, for example because more ran after it">${untold}</span>` : ''}</span>${chips}${more ? `<span class="net-meta">and ${plural(more, 'more file')}</span>` : ''}</div></li>`;
+      return `${gap}<li class="net-part is-${part.kind}${part.failed ? ' has-failed' : ''}" data-part="${k}"><span class="net-dot" aria-hidden="true"></span><div class="net-part-body"><span class="net-part-title">${title}${failed ? ` <span class="net-failed">${failed}</span>` : ''}${untold ? ` <span class="net-meta" title="How this went is not told by how its command ended, for example because more ran after it">${untold}</span>` : ''}${agentText(part) ? ` <span class="net-meta">${agentText(part)}</span>` : ''}</span>${chips}${more ? `<span class="net-meta">and ${plural(more, 'more file')}</span>` : ''}</div></li>`;
     });
     const notes = [
       parts.length === rows.length && p.interrupted ? 'You stopped it here.' : '',
