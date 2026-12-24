@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { withNoteBlocks } from './ai-notes.js';
 
 export const MAX_LOG_BYTES = 64 * 1024 * 1024;
 
@@ -67,7 +68,7 @@ export function userRecord(sessionId, timestamp, cwd, text) {
   return { sessionId, timestamp, ...(cwd ? { cwd } : {}), type: 'user', message: { role: 'user', content: t } };
 }
 
-export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage = null, model = null, toolCall, tools, failed = new Set(), exits = null }) {
+export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage = null, model = null, toolCall, tools, failed = new Set(), exits = null, notes = null }) {
   const content = [];
   const failedToolIds = [];
   calls.forEach((c, i) => {
@@ -81,13 +82,13 @@ export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage =
   const u = usage && (usage.input > 0 || usage.output > 0 || usage.cacheRead > 0)
     ? { input_tokens: Math.max(0, usage.input || 0), output_tokens: Math.max(0, usage.output || 0), ...(usage.cacheRead > 0 ? { cache_read_input_tokens: usage.cacheRead } : {}) }
     : null;
-  if (!content.length && !u) return null;
+  if (!content.length && !u && !notes?.length) return null;
   return {
     sessionId,
     timestamp,
     ...(cwd ? { cwd } : {}),
     type: 'assistant',
-    message: { role: 'assistant', ...(typeof model === 'string' && model.length <= 120 ? { model } : {}), ...(u ? { usage: u } : {}), content },
+    message: { role: 'assistant', ...(typeof model === 'string' && model.length <= 120 ? { model } : {}), ...(u ? { usage: u } : {}), content: withNoteBlocks(content, notes) },
     failedToolIds
   };
 }

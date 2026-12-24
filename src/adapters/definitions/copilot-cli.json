@@ -16,6 +16,8 @@
         "role": ["type"],
         "user": ["user.message"],
         "assistant": ["assistant.message"],
+        "reply": ["data.content"],
+        "thinking": ["data.reasoningText"],
         "skip": ["agentId", "data.isAutopilotContinuation", "data.source", "data.parentToolCallId"],
         "text": ["data.content"],
         "time": ["timestamp"],

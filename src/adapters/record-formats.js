@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cursorTranscriptRecord } from '../insights/cursor-records.js';
 import { recordLines } from '../provenance/record-lines.js';
+import { notesIn, withNoteBlocks } from './ai-notes.js';
 import { findDefinition } from './app-definitions.js';
 import { RECORD_READERS } from './record-readers.js';
 
@@ -314,7 +315,7 @@ function readJsonFile(filePath) {
   }
 }
 
-function fromClaudeShape(o, sessionId) {
+function fromClaudeShape(o, sessionId, withNotes = false) {
   if (!o || (o.type !== 'user' && o.type !== 'assistant') || !o.message) return null;
   const base = { sessionId: o.sessionId || o.session_id || sessionId, ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}), timestamp: isoTime(o.timestamp, o.createdAt) };
   if (o.type === 'user') {
@@ -328,29 +329,31 @@ function fromClaudeShape(o, sessionId) {
     ? o.message.content.filter((b) => b && b.type === 'tool_use').map((b) => ({ type: 'tool_use', ...(typeof b.id === 'string' ? { id: b.id } : {}), ...genericToolCall(b.name, b.input) }))
     : [];
   const usage = o.message.usage && typeof o.message.usage === 'object' ? { input_tokens: Number(o.message.usage.input_tokens) || 0, output_tokens: Number(o.message.usage.output_tokens) || 0 } : null;
-  if (!blocks.length && !usage) return null;
-  return { ...base, type: 'assistant', message: { role: 'assistant', ...(typeof o.message.id === 'string' ? { id: o.message.id } : {}), ...(usage ? { usage } : {}), content: blocks } };
+  const notes = withNotes && !o.isSidechain ? notesIn(o.message.content) : [];
+  if (!blocks.length && !usage && !notes.length) return null;
+  return { ...base, type: 'assistant', message: { role: 'assistant', ...(typeof o.message.id === 'string' ? { id: o.message.id } : {}), ...(usage ? { usage } : {}), content: withNoteBlocks(blocks, notes) } };
 }
 
-function fromChatShape(o, sessionId) {
+function fromChatShape(o, sessionId, withNotes = false) {
   if (!o || typeof o !== 'object') return null;
   const base = { sessionId, timestamp: isoTime(o.timestamp, o.created_at, o.createdAt, o.time) };
   if (o.role === 'user') {
     const text = textOf(o.content).trim();
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
   }
-  if (o.role !== 'assistant' || !Array.isArray(o.tool_calls)) return null;
-  const blocks = o.tool_calls
+  const notes = withNotes && o.role === 'assistant' ? [...notesIn(o.reasoning_content ?? o.reasoning, 'thought'), ...notesIn(o.content)] : [];
+  if (o.role !== 'assistant' || (!Array.isArray(o.tool_calls) && !notes.length)) return null;
+  const blocks = (Array.isArray(o.tool_calls) ? o.tool_calls : [])
     .filter((c) => c && typeof c === 'object')
     .map((c) => {
       const fn = c.function && typeof c.function === 'object' ? c.function : c;
       return { type: 'tool_use', ...(typeof c.id === 'string' ? { id: c.id } : {}), ...genericToolCall(fn.name, parseArgs(fn.arguments ?? fn.args ?? fn.input)) };
     });
-  return blocks.length ? { ...base, type: 'assistant', message: { role: 'assistant', content: blocks } } : null;
+  return blocks.length || notes.length ? { ...base, type: 'assistant', message: { role: 'assistant', content: withNoteBlocks(blocks, notes) } } : null;
 }
 
 /** Cursor's agent transcripts and files written like them; its tool names are mapped there. */
-const fromCursorShape = (o, sessionId) => cursorTranscriptRecord(o, { sessionId });
+const fromCursorShape = (o, sessionId, withNotes = false) => cursorTranscriptRecord(o, { sessionId, withNotes });
 
 /**
  * The person's text in a user message: its text parts, or with `textTags` only what those tags
@@ -427,8 +430,15 @@ function failedResults(m, spec, ids) {
     .filter(Boolean);
 }
 
+/** What the AI wrote in a message, from the fields a definition names for it. */
+function definedNotes(m, msg) {
+  const thought = msg.thinking && msg.thinking.length ? notesIn(firstPath(m, msg.thinking), 'thought') : [];
+  const reply = msg.reply && msg.reply.length ? notesIn(firstPath(m, msg.reply)) : [];
+  return [...thought, ...reply].sort((a, b) => a.before - b.before);
+}
+
 /** One message of a definition's records as a Claude-shaped record, or null. */
-function fromDefinition(m, spec, sessionId, sessionTime, { folder = null, ids = null, place = '' } = {}) {
+function fromDefinition(m, spec, sessionId, sessionTime, { folder = null, ids = null, place = '', withNotes = false } = {}) {
   if (!m || typeof m !== 'object') return null;
   const msg = spec.message;
   if ((msg.skip || []).some((rule) => (rule.values ? rule.values.includes(getPath(m, rule.field)) : isSet(getPath(m, rule.field))))) return null;
@@ -440,7 +450,10 @@ function fromDefinition(m, spec, sessionId, sessionTime, { folder = null, ids = 
     const text = userTextOf(m, msg);
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
   }
+  // A thought some apps write as a message of its own
+  if (withNotes && msg.reply && role === 'thinking') return { ...base, type: 'assistant', message: { role: 'assistant', content: withNoteBlocks([], notesIn(firstPath(m, msg.reply), 'thought')) } };
   if (!(msg.assistant || []).includes(role)) return null;
+  const notes = withNotes ? definedNotes(m, msg) : [];
   const calls = msg.toolCalls ? getPath(m, msg.toolCalls) : undefined;
   const blocks = [];
   const failed = [];
@@ -456,7 +469,7 @@ function fromDefinition(m, spec, sessionId, sessionTime, { folder = null, ids = 
     if (msg.toolFailed && (msg.toolFailed.values || []).includes(getPath(c, msg.toolFailed.field))) failed.push(id);
   });
   const usage = usageOf(m, msg.usage);
-  if (!blocks.length && !usage) return null;
+  if (!blocks.length && !usage && !notes.length) return null;
   const messageId = spec.log ? firstPath(m, spec.log.messageId) : undefined;
   const model = msg.model ? firstPath(m, msg.model) : undefined;
   return {
@@ -467,7 +480,7 @@ function fromDefinition(m, spec, sessionId, sessionTime, { folder = null, ids = 
       ...(typeof messageId === 'string' ? { id: `${sessionId}:${messageId}` } : {}),
       ...(typeof model === 'string' && model.length <= 120 ? { model } : {}),
       ...(usage ? { usage } : {}),
-      content: blocks
+      content: withNoteBlocks(blocks, notes)
     },
     failedToolIds: failed
   };
@@ -502,10 +515,10 @@ function setPath(obj, dotted, value) {
 }
 
 /**
- * Only the fields a definition reads from a message, so a long log is not held whole: never the
- * AI's text, its thoughts or tool results, and the user's text only when it is asked for.
+ * Only the fields a definition reads from a message, so a long log is not held whole: never tool
+ * results, and the user's text, or the AI's text and thoughts, only when they are asked for.
  */
-function pickMessage(m, spec, withText) {
+function pickMessage(m, spec, withText, withNotes = false) {
   if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
   const msg = spec.message;
   const out = {};
@@ -541,6 +554,9 @@ function pickMessage(m, spec, withText) {
   }
   if ((msg.assistant || []).includes(role)) {
     copy(msg.model);
+    // Before the calls: they may stand in the same list
+    if (withNotes) for (const paths of [msg.reply, msg.thinking]) copy(paths);
+    if (withNotes && msg.toolCalls && [...(msg.reply || []), ...(msg.thinking || [])].includes(msg.toolCalls)) return out;
     if (msg.usage) for (const k of ['input', 'output', 'cacheRead']) copy(msg.usage[k]);
     const calls = msg.toolCalls ? getPath(m, msg.toolCalls) : undefined;
     if (Array.isArray(calls)) {
@@ -564,14 +580,14 @@ const plainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
  * patch line changes, removes or reorders messages; a set line changes the session's details (and
  * may hold all messages anew); any other line adds to the session's details.
  */
-function readLog(filePath, spec, withText) {
+function readLog(filePath, spec, withText, withNotes) {
   const log = spec.log;
   const messages = new Map();
   let header = {};
   const add = (m) => {
     const id = firstPath(m, log.messageId);
     if (typeof id !== 'string' || !id) return;
-    const picked = pickMessage(m, spec, withText);
+    const picked = pickMessage(m, spec, withText, withNotes);
     if (picked) messages.set(id, picked);
   };
   const patchOne = (p) => {
@@ -582,7 +598,7 @@ function readLog(filePath, spec, withText) {
     const merged = { ...existing };
     const callsRoot = spec.message.toolCalls ? spec.message.toolCalls.split('.')[0] : null;
     for (const [k, v] of Object.entries(p)) if (k !== callsRoot && k !== '__proto__') merged[k] = v;
-    const picked = pickMessage(merged, spec, withText);
+    const picked = pickMessage(merged, spec, withText, withNotes);
     if (picked) messages.set(id, picked);
   };
   for (const line of jsonLines(filePath)) {
@@ -639,9 +655,10 @@ function readLog(filePath, spec, withText) {
  * The records of one file as Claude-shaped records.
  * @param {string} filePath
  * @param {{shape?: string, container?: string, definition?: object}} source  from sniffRecordShape, or { definition: recordSpec }
- * @param {{withText?: boolean}} options  false for the scan: no text of any kind is returned
+ * @param {{withText?: boolean, withNotes?: boolean}} options  withText false for the scan: no text
+ *   of any kind is returned; withNotes for the one prompt the user opens: also what the AI wrote
  */
-export function* readRecordFile(filePath, source, { withText = true, sessionId = null } = {}) {
+export function* readRecordFile(filePath, source, { withText = true, withNotes = false, sessionId = null } = {}) {
   const stem = path.basename(filePath, path.extname(filePath));
   // An ID from the file's place: its name, or the name of the folder it is in (a task folder)
   const placeId = (p) => (p === '$fileStem' ? stem : p === '$dirName' ? path.basename(path.dirname(filePath)) : undefined);
@@ -666,7 +683,7 @@ export function* readRecordFile(filePath, source, { withText = true, sessionId =
       if (!reader) return;
       const toolCall = (name, args, opts) => genericToolCall(name, parseArgs(args), opts);
       let n = 0;
-      for (const record of reader.read(filePath, { withText, sessionId: sessionId || null, toolCall })) {
+      for (const record of reader.read(filePath, { withText, withNotes: withText && withNotes, sessionId: sessionId || null, toolCall })) {
         // Two messages can have the same time, or none: each call's ID is its own by its place
         const mark = `#${(n += 1)}`;
         if (record?.type === 'assistant') {
@@ -688,7 +705,7 @@ export function* readRecordFile(filePath, source, { withText = true, sessionId =
     const told = function* (m, sid, sessionTime, folder) {
       const failed = withText ? failedResults(m, spec, ids) : [];
       if (failed.length) yield failedRecord(sid, isoTime(firstPath(m, spec.message.time || [])) || sessionTime, failed);
-      yield* emit(fromDefinition(m, spec, sid, sessionTime, { folder, ids, place: (place += 1) }));
+      yield* emit(fromDefinition(m, spec, sid, sessionTime, { folder, ids, place: (place += 1), withNotes: withText && withNotes }));
     };
     if (spec.container === 'json') {
       const root = readJsonFile(filePath);
@@ -697,7 +714,7 @@ export function* readRecordFile(filePath, source, { withText = true, sessionId =
       const { sid, sessionTime, folder } = one(root);
       for (const m of messages) yield* told(m, sid, sessionTime, folder);
     } else if (spec.log) {
-      const { header, messages } = readLog(filePath, spec, withText);
+      const { header, messages } = readLog(filePath, spec, withText, withText && withNotes);
       const { sid, sessionTime, folder } = one(header);
       for (const m of messages) yield* told(m, sid, sessionTime, folder);
     } else {
@@ -717,9 +734,9 @@ export function* readRecordFile(filePath, source, { withText = true, sessionId =
   if (source.container === 'json') {
     const messages = messagesOfJson(readJsonFile(filePath));
     if (!messages) return;
-    for (const m of messages) yield* emit(convert(m, stem));
+    for (const m of messages) yield* emit(convert(m, stem, withText && withNotes));
   } else {
-    for (const m of jsonLines(filePath)) yield* emit(convert(m, stem));
+    for (const m of jsonLines(filePath)) yield* emit(convert(m, stem, withText && withNotes));
   }
 }
 
@@ -727,7 +744,7 @@ export function* readRecordFile(filePath, source, { withText = true, sessionId =
  * The records of a session recognised by the scan (`session.recordSource`), read again now:
  * for Wrapped and the first prompt, with text; null when its definition is gone.
  */
-export function recordsOfSession(session, { withText = true, definitions = undefined } = {}) {
+export function recordsOfSession(session, { withText = true, withNotes = false, definitions = undefined } = {}) {
   const rs = session && session.recordSource;
   if (!rs || !session.sourcePath) return null;
   let source = null;
@@ -738,5 +755,5 @@ export function recordsOfSession(session, { withText = true, definitions = undef
     if (spec) source = { definition: spec };
   }
   // A file that holds many sessions (a database): only this one's records
-  return source ? readRecordFile(session.sourcePath, source, { withText, sessionId: rs.sessionKey || null }) : null;
+  return source ? readRecordFile(session.sourcePath, source, { withText, withNotes, sessionId: rs.sessionKey || null }) : null;
 }

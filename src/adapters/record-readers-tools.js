@@ -3,8 +3,9 @@
  * Warp, Kiro, Factory Droid, Pi, OpenClaw, Kimi, Mistral Vibe, Grok, OpenHands, Auggie,
  * CodeBuddy, Hermes and Ollama. The rules are those of record-readers.js (AGENTS.md rules 3 and
  * 6): given back are the person's text (only with `withText`), tool calls by name with only the
- * arguments genericToolCall keeps, times, models and token counts; never the AI's text, its
- * thinking or a tool's result.
+ * arguments genericToolCall keeps, times, models and token counts; never a tool's result. The
+ * AI's own text and its thinking are left out too, unless asked for with `withNotes` (ai-notes.js):
+ * for the one prompt the user opens, for display.
  *
  * Where a record can only be parsed whole (a line of a log, Zed's compressed thread), it is
  * parsed in memory and these fields are taken from it at once; nothing else is kept.
@@ -16,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { noteOf, notesIn } from './ai-notes.js';
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
 
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'target_file', 'cwd', 'workdir'];
@@ -80,6 +82,17 @@ function zedArgs(input, cwd) {
   return out;
 }
 
+/** Zed names a part by its key: `{ Text }`, `{ Thinking: { text } }`, `{ RedactedThinking }`. */
+const zedNotes = (parts) =>
+  notesIn(
+    list(parts).map((p) => {
+      if (!isObject(p) || p.type) return p;
+      if (typeof p.Text === 'string') return p.Text;
+      if (p.Thinking) return { type: 'thinking', text: p.Thinking.text };
+      return p.RedactedThinking !== undefined ? { type: 'redacted_thinking' } : p.ToolUse ? { type: 'tool_use' } : null;
+    })
+  );
+
 function zedThread(type, data) {
   if (data === null || data === undefined) return null;
   try {
@@ -99,7 +112,7 @@ function zedThread(type, data) {
  * its own: the first takes the thread's start, the last its last change. A thread an agent
  * started (`parent_id`) has no prompts of the person.
  */
-function readZedThreads(file, { withText, sessionId: only, toolCall }) {
+function readZedThreads(file, { withText, withNotes, sessionId: only, toolCall }) {
   return withDatabase(file, (db) => {
     if (!tablesOf(db).has('threads')) return [];
     const cols = columnsOf(db, 'threads');
@@ -128,6 +141,7 @@ function readZedThreads(file, { withText, sessionId: only, toolCall }) {
         }
         const agent = isObject(m.Agent) ? m.Agent : m.role === 'assistant' ? m : null;
         if (!agent) continue;
+        const notes = withNotes ? zedNotes(m.role ? m.segments : agent.content) : null;
         const uses = m.role ? list(m.tool_uses) : list(agent.content).map((c) => (isObject(c) ? c.ToolUse : null));
         const results = isObject(agent.tool_results) ? Object.values(agent.tool_results) : list(agent.tool_results);
         const failed = new Set(results.filter((r) => isObject(r) && r.is_error === true).map((r) => r.tool_use_id));
@@ -139,7 +153,8 @@ function readZedThreads(file, { withText, sessionId: only, toolCall }) {
             model,
             toolCall,
             tools: ZED_TOOLS,
-            failed
+            failed,
+            notes
           })
         );
         if (u) delete usageById[lastUser];
@@ -165,7 +180,7 @@ const plainCommand = (v) => (typeof v === 'string' ? v : v instanceof Uint8Array
  * and the commands the agent ran (`blocks` whose `ai_metadata` names the conversation). The
  * person's own terminal commands, and every block's output, are never read.
  */
-function readWarpDb(file, { withText, sessionId: only, toolCall }) {
+function readWarpDb(file, { withText, withNotes, sessionId: only, toolCall }) {
   return withDatabase(file, (db) => {
     const tables = tablesOf(db);
     if (!tables.has('ai_queries')) return [];
@@ -224,7 +239,7 @@ function kiroCall(name, input, cwd) {
  * Kiro's command line keeps `<id>.jsonl` (`{ kind: 'Prompt' | 'AssistantMessage' | 'ToolResults' |
  * 'Clear', data }`) with the session's folder and dates in `<id>.json` beside it.
  */
-function readKiroCli(file, { withText, toolCall }) {
+function readKiroCli(file, { withText, withNotes, toolCall }) {
   const about = readBeside(path.join(path.dirname(file), `${stemOf(file)}.json`)) || {};
   const sid = typeof about.session_id === 'string' && about.session_id ? about.session_id : stemOf(file);
   const cwd = absolute(about.cwd);
@@ -240,14 +255,14 @@ function readKiroCli(file, { withText, toolCall }) {
       out.push(userRecord(sid, last, cwd, said(text, withText)));
     } else if (line.kind === 'AssistantMessage') {
       const calls = parts.filter((p) => p.kind === 'toolUse' && isObject(p.data)).map((p) => kiroCall(p.data.name, p.data.input ?? p.data.args, cwd));
-      out.push(assistantRecord(sid, last, cwd, { calls, model, toolCall, tools: KIRO_TOOLS }));
+      out.push(assistantRecord(sid, last, cwd, { calls, model, toolCall, tools: KIRO_TOOLS, notes: withNotes ? notesIn(parts.map((p) => (p.kind === 'text' ? p.data : { ...(isObject(p.data) ? p.data : {}), type: p.kind }))) : null }));
     }
   }
   return out.filter(Boolean);
 }
 
 /** Kiro's editor from its second session format on: `messages.jsonl` beside `session.json`. */
-function readKiroEditor(file, { withText, toolCall }) {
+function readKiroEditor(file, { withText, withNotes, toolCall }) {
   const about = readBeside(path.join(path.dirname(file), 'session.json')) || {};
   const sid = typeof about.id === 'string' && about.id ? about.id : path.basename(path.dirname(file));
   const cwd = absolute(list(about.workspacePaths)[0]);
@@ -256,6 +271,7 @@ function readKiroEditor(file, { withText, toolCall }) {
     const p = isObject(line.payload) ? line.payload : {};
     const at = isoTime(line.timestamp) || isoTime(about.createdAt);
     if (p.type === 'user') out.push(userRecord(sid, at, cwd, said(personText(p.content), withText)));
+    else if (withNotes && p.type === 'assistant') out.push(assistantRecord(sid, at, cwd, { notes: notesIn(p.content, p.operationType === 'Reasoning' ? 'thought' : 'said') }));
     else if (p.type === 'tool_call') {
       const call = kiroCall(p.toolName ?? p.name, p.input ?? p.args ?? p.arguments ?? p.rawInput, cwd);
       out.push(assistantRecord(sid, at, cwd, { calls: [call], model: about.modelId, toolCall, tools: KIRO_TOOLS }));
@@ -278,7 +294,7 @@ const PI_TOOLS = {
 const APP_MESSAGE = (m) => m.isMeta === true || m.synthetic === true || m.hidden === true;
 
 /** The records of lines `{ type: 'message', message: { role, content } }`, after a session line. */
-function messageLines(lines, sid, { withText, toolCall, tools, usageOf = () => null }) {
+function messageLines(lines, sid, { withText, withNotes = false, toolCall, tools, usageOf = () => null }) {
   const kept = [];
   const failed = new Set();
   let cwd = null;
@@ -303,7 +319,8 @@ function messageLines(lines, sid, { withText, toolCall, tools, usageOf = () => n
         model: m.model,
         toolCall,
         tools,
-        failed
+        failed,
+        notes: withNotes ? notesIn(m.content) : null
       });
     })
     .filter(Boolean);
@@ -318,11 +335,11 @@ function headerId(lines, file) {
 }
 
 /** Factory Droid: `<id>.jsonl`, with the model and the session's token counts in `<id>.settings.json`. */
-function readDroid(file, { withText, toolCall }) {
+function readDroid(file, { withText, withNotes, toolCall }) {
   const lines = [...jsonLinesOf(file)].map((line) => ({ line, at: null }));
   const sid = headerId(lines, file);
   const about = readBeside(path.join(path.dirname(file), `${stemOf(file)}.settings.json`)) || {};
-  const out = messageLines(lines, sid, { withText, toolCall, tools: DROID_TOOLS });
+  const out = messageLines(lines, sid, { withText, withNotes, toolCall, tools: DROID_TOOLS });
   // Counted for the session as a whole: they go with its last reply
   const u = isObject(about.tokenUsage) ? about.tokenUsage : null;
   const total = u && assistantRecord(sid, out[out.length - 1]?.timestamp || null, null, {
@@ -335,13 +352,13 @@ function readDroid(file, { withText, toolCall }) {
 }
 
 /** Pi's sessions, and OpenClaw's while it kept them as files (OpenClaw is built on Pi). */
-function readPi(file, { withText, toolCall }) {
+function readPi(file, { withText, withNotes, toolCall }) {
   const lines = [...jsonLinesOf(file)].map((line) => ({ line, at: null }));
-  return messageLines(lines, headerId(lines, file), { withText, toolCall, tools: PI_TOOLS, usageOf: piUsage });
+  return messageLines(lines, headerId(lines, file), { withText, withNotes, toolCall, tools: PI_TOOLS, usageOf: piUsage });
 }
 
 /** OpenClaw's database of one agent: `transcript_events`, whose rows are the same lines. */
-function readOpenclawDb(file, { withText, sessionId: only, toolCall }) {
+function readOpenclawDb(file, { withText, withNotes, sessionId: only, toolCall }) {
   return withDatabase(file, (db) => {
     if (!tablesOf(db).has('transcript_events')) return [];
     const cols = columnsOf(db, 'transcript_events');
@@ -363,7 +380,7 @@ function readOpenclawDb(file, { withText, sessionId: only, toolCall }) {
         const line = parseJson(raw);
         if (isObject(line)) lines.push({ line, at: isoTime(r.created_at) });
       }
-      for (const r of messageLines(lines, String(sid), { withText, toolCall, tools: PI_TOOLS, usageOf: piUsage })) out.push(r);
+      for (const r of messageLines(lines, String(sid), { withText, withNotes, toolCall, tools: PI_TOOLS, usageOf: piUsage })) out.push(r);
     }
     return out;
   });
@@ -392,8 +409,14 @@ function kimiFolder(sessionDir) {
   return absolute(hit?.path);
 }
 
+/** Parts of one note, joined as they were streamed. */
+const joinedNotes = (parts) => {
+  const thought = notesIn([parts[0]])[0].kind === 'thought';
+  return [noteOf(thought ? 'thought' : 'said', parts.map((p) => p.think ?? p.text ?? '').join(''))];
+};
+
 /** Kimi CLI's events, `{ timestamp, message: { type, payload } }`; a subagent's are left out. */
-function readKimiWire(file, { withText, toolCall }) {
+function readKimiWire(file, { withText, withNotes, toolCall }) {
   const dir = path.dirname(file);
   const sid = path.basename(dir);
   const cwd = kimiFolder(dir);
@@ -405,7 +428,13 @@ function readKimiWire(file, { withText, toolCall }) {
     const p = isObject(line.message?.payload) ? line.message.payload : {};
     const at = isoTime(line.timestamp);
     if (type === 'TurnBegin' || type === 'SteerInput') events.push({ at, text: said(personText(p.user_input), withText) });
-    else if (type === 'ToolCall' || type === 'ToolCallRequest') {
+    else if (type === 'ContentPart' && withNotes) {
+      const notes = notesIn([p]);
+      const last = events.at(-1);
+      // Written as it came in: parts of one kind after another are one note
+      if (last?.notes && notes.length === 1 && last.notes[0].kind === notes[0].kind) last.raw.push(p);
+      else if (notes.length) events.push({ at, notes, raw: [p] });
+    } else if (type === 'ToolCall' || type === 'ToolCallRequest') {
       const fn = isObject(p.function) ? p.function : p;
       open = { at, name: fn.name, args: typeof fn.arguments === 'string' ? fn.arguments : '', id: p.id };
       events.push(open);
@@ -417,13 +446,14 @@ function readKimiWire(file, { withText, toolCall }) {
   for (const e of events) {
     if (e.text !== undefined) out.push(userRecord(sid, e.at, cwd, e.text));
     else if (e.name) out.push(assistantRecord(sid, e.at, cwd, { calls: [{ name: e.name, args: kimiArgs(e.args, cwd), callId: e.id }], toolCall, tools: KIMI_TOOLS, failed }));
+    else if (e.notes) out.push(assistantRecord(sid, e.at, cwd, { notes: joinedNotes(e.raw) }));
     else if (e.usage) out.push(assistantRecord(sid, e.at, cwd, { usage: { input: num(e.usage.input_other) + num(e.usage.input_cache_creation), output: num(e.usage.output), cacheRead: num(e.usage.input_cache_read) }, toolCall, tools: KIMI_TOOLS }));
   }
   return out.filter(Boolean);
 }
 
 /** Kimi Code's events of a session's main agent, in `<session>/agents/main/wire.jsonl`. */
-function readKimiCode(file, { withText, toolCall }) {
+function readKimiCode(file, { withText, withNotes, toolCall }) {
   const session = path.dirname(path.dirname(path.dirname(file)));
   const about = readBeside(path.join(session, 'state.json')) || {};
   const sid = path.basename(session);
@@ -434,6 +464,7 @@ function readKimiCode(file, { withText, toolCall }) {
     const at = isoTime(line.time) || isoTime(about.createdAt);
     if (line.type === 'turn.prompt' || line.type === 'turn.steer') out.push(userRecord(sid, at, cwd, said(personText(line.input), withText)));
     else if (line.type === 'llm.request') model = typeof line.model === 'string' ? line.model : model;
+    else if (withNotes && line.type === 'context.append_loop_event' && line.event?.type === 'content.part') out.push(assistantRecord(sid, at, cwd, { notes: notesIn([line.event.part]) }));
     else if (line.type === 'context.append_loop_event' && line.event?.type === 'tool.call') out.push(assistantRecord(sid, at, cwd, { calls: [{ name: line.event.name, args: kimiArgs(line.event.args, cwd) }], model, toolCall, tools: KIMI_TOOLS }));
     else if (line.type === 'usage.record' && isObject(line.usage)) {
       const u = line.usage;
@@ -451,7 +482,7 @@ const VIBE_TOOLS = {
 };
 
 /** Vibe's messages have no times: the first takes the session's start, the last its end. */
-function readVibe(file, { withText, toolCall }) {
+function readVibe(file, { withText, withNotes, toolCall }) {
   const about = readBeside(path.join(path.dirname(file), 'meta.json')) || {};
   const sid = typeof about.session_id === 'string' && about.session_id ? about.session_id : path.basename(path.dirname(file));
   const cwd = absolute(about.environment?.working_directory);
@@ -461,7 +492,7 @@ function readVibe(file, { withText, toolCall }) {
     if (m.role === 'user' && m.injected !== true) out.push(userRecord(sid, at, cwd, said(personText(typeof m.input_text === 'string' && m.input_text ? m.input_text : m.content), withText)));
     else if (m.role === 'assistant') {
       const calls = list(m.tool_calls).filter((c) => isObject(c) && isObject(c.function)).map((c) => ({ name: c.function.name, args: resolveArgs(c.function.arguments, cwd, PATH_KEYS) }));
-      out.push(assistantRecord(sid, at, cwd, { calls, toolCall, tools: VIBE_TOOLS }));
+      out.push(assistantRecord(sid, at, cwd, { calls, toolCall, tools: VIBE_TOOLS, notes: withNotes ? [...notesIn(m.reasoning_content, 'thought'), ...notesIn(m.content)] : null }));
     }
   }
   const records = out.filter(Boolean);
@@ -491,7 +522,7 @@ const acpName = (u) => {
 };
 
 /** A line an update of the Agent Client Protocol: the person's message in parts, tool calls by name. */
-function readGrok(file, { withText, toolCall }) {
+function readGrok(file, { withText, withNotes, toolCall }) {
   const about = readBeside(path.join(path.dirname(file), 'summary.json')) || {};
   const info = isObject(about.info) ? about.info : {};
   const sid = typeof info.id === 'string' && info.id ? info.id : path.basename(path.dirname(file));
@@ -506,16 +537,33 @@ function readGrok(file, { withText, toolCall }) {
     if (words.length) out.push(userRecord(sid, saidAt, cwd, said(text, withText)));
     words = [];
   };
+  // What the AI wrote comes in pieces, like the person's message
+  let streamed = null;
+  const told = () => {
+    if (streamed) out.push(assistantRecord(sid, streamed.at, cwd, { notes: [noteOf(streamed.kind, streamed.parts.join(''))].filter((n) => n.text) }));
+    streamed = null;
+  };
   for (const { u, at } of updates) {
     if (u.sessionUpdate === 'user_message_chunk') {
+      told();
       if (!words.length) saidAt = at;
       if (typeof u.content?.text === 'string') words.push(u.content.text);
       continue;
     }
     flush();
+    if (/^agent_(thought|message)_chunk$/.test(u.sessionUpdate)) {
+      if (!withNotes || typeof u.content?.text !== 'string') continue;
+      const kind = u.sessionUpdate === 'agent_thought_chunk' ? 'thought' : 'said';
+      if (streamed && streamed.kind !== kind) told();
+      streamed ||= { kind, at, parts: [] };
+      streamed.parts.push(u.content.text);
+      continue;
+    }
+    told();
     if (u.sessionUpdate === 'tool_call') out.push(assistantRecord(sid, at, cwd, { calls: [{ name: acpName(u), args: resolveArgs(u.rawInput, cwd, PATH_KEYS), callId: u.toolCallId }], toolCall, tools: ACP_KINDS, failed }));
     else if (u.sessionUpdate === 'turn_completed' && isObject(u.usage)) out.push(assistantRecord(sid, at, cwd, { usage: { input: num(u.usage.inputTokens), output: num(u.usage.outputTokens), cacheRead: num(u.usage.cachedReadTokens) }, toolCall }));
   }
+  told();
   flush();
   const records = out.filter(Boolean);
   if (records.length) {
@@ -538,7 +586,7 @@ const OPENHANDS_TOOLS = {
 };
 
 /** An OpenHands conversation: a file an event, in the `events` folder beside its state. */
-function readOpenhands(file, { withText, toolCall }) {
+function readOpenhands(file, { withText, withNotes, toolCall }) {
   const dir = path.dirname(file);
   const about = readBeside(file) || {};
   const sid = path.basename(dir);
@@ -558,11 +606,12 @@ function readOpenhands(file, { withText, toolCall }) {
     if (e.source === 'user' && isObject(e.llm_message)) kept.push({ at, text: said(personText(e.llm_message.content), withText) });
     else if (e.source === 'agent' && typeof e.tool_name === 'string' && (isObject(e.action) || isObject(e.tool_call))) {
       const a = isObject(e.action) ? e.action : parseJson(e.tool_call.arguments ?? e.tool_call.function?.arguments);
-      kept.push({ at, id: e.tool_call_id, name: /editor$/.test(e.tool_name) && typeof a?.command === 'string' ? `${e.tool_name}:${a.command}` : e.tool_name, args: resolveArgs(a, cwd, PATH_KEYS) });
-    } else if (e.tool_call_id && (e.observation?.is_error === true || typeof e.error === 'string')) failed.add(e.tool_call_id);
+      kept.push({ at, notes: withNotes ? [...notesIn(e.reasoning_content, 'thought'), ...notesIn(e.thought)] : null, id: e.tool_call_id, name: /editor$/.test(e.tool_name) && typeof a?.command === 'string' ? `${e.tool_name}:${a.command}` : e.tool_name, args: resolveArgs(a, cwd, PATH_KEYS) });
+    } else if (withNotes && e.source === 'agent' && isObject(e.llm_message)) kept.push({ at, notes: [...notesIn(e.llm_message.reasoning_content, 'thought'), ...notesIn(e.llm_message.content)] });
+    else if (e.tool_call_id && (e.observation?.is_error === true || typeof e.error === 'string')) failed.add(e.tool_call_id);
   }
   return kept
-    .map((k) => (k.name ? assistantRecord(sid, k.at, cwd, { calls: [{ name: k.name, args: k.args, callId: k.id }], model: about.agent?.llm?.model, toolCall, tools: OPENHANDS_TOOLS, failed }) : userRecord(sid, k.at, cwd, k.text)))
+    .map((k) => (k.name || k.notes ? assistantRecord(sid, k.at, cwd, { notes: k.notes, calls: k.name ? [{ name: k.name, args: k.args, callId: k.id }] : [], model: about.agent?.llm?.model, toolCall, tools: OPENHANDS_TOOLS, failed }) : userRecord(sid, k.at, cwd, k.text)))
     .filter(Boolean);
 }
 
@@ -581,8 +630,15 @@ function auggieArgs(raw, cwd) {
   return parts.length ? { ...a, edits: parts.map((n) => ({ old_str: a[`old_str_${n}`], new_str: a[`new_str_${n}`] })) } : a;
 }
 
+/** A reply's thoughts and its text: from its parts, else the text kept beside them. */
+function auggieNotes(x) {
+  const parts = list(x.response_nodes).filter(isObject).map((n) => (isObject(n.thinking) ? { type: 'thinking', ...n.thinking } : isObject(n.tool_use) ? { type: 'tool_use' } : typeof n.content === 'string' ? n.content : null));
+  const notes = notesIn(parts);
+  return notes.some((n) => n.kind === 'said') ? notes : [...notes, ...notesIn(x.response_text).map((n) => ({ ...n, before: 0 }))].sort((a, b) => a.before - b.before);
+}
+
 /** `chatHistory`: an exchange holds what was asked and the reply's parts, its tool calls among them. */
-function readAuggie(file, { withText, toolCall }) {
+function readAuggie(file, { withText, withNotes, toolCall }) {
   const root = readBeside(file);
   if (!root) return [];
   const sid = typeof root.sessionId === 'string' && root.sessionId ? root.sessionId : stemOf(file);
@@ -602,7 +658,7 @@ function readAuggie(file, { withText, toolCall }) {
     const asked = typeof x.request_message === 'string' && x.request_message ? x.request_message : list(x.request_nodes).map((n) => (typeof n?.text_node?.content === 'string' ? n.text_node.content : '')).filter(Boolean).join('\n');
     out.push(userRecord(sid, time, cwd, said(personText(asked), withText)));
     const uses = list(x.response_nodes).map((n) => n?.tool_use).filter(isObject);
-    out.push(assistantRecord(sid, time, cwd, { calls: uses.map((u) => ({ name: u.tool_name, args: auggieArgs(u.input_json, cwd), callId: u.tool_use_id })), toolCall, tools: AUGGIE_TOOLS, failed }));
+    out.push(assistantRecord(sid, time, cwd, { calls: uses.map((u) => ({ name: u.tool_name, args: auggieArgs(u.input_json, cwd), callId: u.tool_use_id })), toolCall, tools: AUGGIE_TOOLS, failed, notes: withNotes ? auggieNotes(x) : null }));
   });
   const records = out.filter(Boolean);
   if (records.length) records[records.length - 1].timestamp ||= isoTime(root.modified);
@@ -612,7 +668,7 @@ function readAuggie(file, { withText, toolCall }) {
 /* ---------- CodeBuddy (projects/<folder>/<id>.jsonl) ---------- */
 
 /** A line an item: `{ type: 'message', role, content }` or `{ type: 'function_call', name, arguments }`. */
-function readCodebuddy(file, { withText, toolCall }) {
+function readCodebuddy(file, { withText, withNotes, toolCall }) {
   const sid = stemOf(file);
   const out = [];
   let cwd = null;
@@ -623,7 +679,8 @@ function readCodebuddy(file, { withText, toolCall }) {
     if (line.type === 'message' && line.role === 'user') {
       if (about.isMeta === true || about.isCompactInternal === true || about.isSubAgent === true) continue;
       out.push(userRecord(sid, at, cwd, said(personText(line.content), withText)));
-    } else if (line.type === 'function_call') out.push(assistantRecord(sid, at, cwd, { calls: [{ name: line.name, args: resolveArgs(line.arguments, cwd, PATH_KEYS) }], model: about.model, toolCall }));
+    } else if (withNotes && (line.type === 'reasoning' || (line.type === 'message' && line.role === 'assistant'))) out.push(assistantRecord(sid, at, cwd, { notes: notesIn(line.type === 'reasoning' ? [line] : line.content) }));
+    else if (line.type === 'function_call') out.push(assistantRecord(sid, at, cwd, { calls: [{ name: line.name, args: resolveArgs(line.arguments, cwd, PATH_KEYS) }], model: about.model, toolCall }));
   }
   return out.filter(Boolean);
 }
@@ -636,7 +693,7 @@ const HERMES_TOOLS = {
 };
 
 /** Hermes's `sessions` and `messages`: a user message's text, a reply's `tool_calls`, never its text. */
-function readHermesDb(file, { withText, sessionId: only, toolCall }) {
+function readHermesDb(file, { withText, withNotes, sessionId: only, toolCall }) {
   return withDatabase(file, (db) => {
     const tables = tablesOf(db);
     if (!tables.has('sessions') || !tables.has('messages')) return [];
@@ -652,7 +709,7 @@ function readHermesDb(file, { withText, sessionId: only, toolCall }) {
     const out = [];
     const last = new Map();
     for (const m of db.prepare(
-      `SELECT session_id, role, CASE WHEN role = 'user' THEN ${text} END AS text, CASE WHEN role = 'assistant' THEN tool_calls END AS calls, ${col(mc, 'timestamp')}
+      `SELECT session_id, role, CASE WHEN role = 'user' THEN ${text} END AS text, CASE WHEN role = 'assistant' THEN tool_calls END AS calls, ${col(mc, 'timestamp')}${withNotes ? `, CASE WHEN role = 'assistant' THEN content END AS reply, ${col(mc, 'reasoning')}` : ''}
        FROM messages WHERE role IN ('user', 'assistant')${only ? ' AND session_id = ?' : ''} ORDER BY session_id, ${mc.has('timestamp') ? 'timestamp, ' : ''}rowid`
     ).all(...param)) {
       const s = sessions.get(m.session_id);
@@ -661,7 +718,7 @@ function readHermesDb(file, { withText, sessionId: only, toolCall }) {
       const at = isoTime(m.timestamp) || isoTime(s.started_at);
       const r = m.role === 'user'
         ? userRecord(s.id, at, cwd, personText(m.text))
-        : assistantRecord(s.id, at, cwd, { calls: list(parseJson(m.calls)).filter((c) => isObject(c) && isObject(c.function)).map((c) => ({ name: c.function.name, args: resolveArgs(c.function.arguments, cwd, PATH_KEYS) })), model: s.model, toolCall, tools: HERMES_TOOLS });
+        : assistantRecord(s.id, at, cwd, { calls: list(parseJson(m.calls)).filter((c) => isObject(c) && isObject(c.function)).map((c) => ({ name: c.function.name, args: resolveArgs(c.function.arguments, cwd, PATH_KEYS) })), model: s.model, toolCall, tools: HERMES_TOOLS, notes: withNotes ? [...notesIn(m.reasoning, 'thought'), ...notesIn(m.reply)] : null });
       if (!r) continue;
       out.push(r);
       last.set(s.id, at);
@@ -679,7 +736,7 @@ function readHermesDb(file, { withText, sessionId: only, toolCall }) {
 /* ---------- Ollama's app (db.sqlite) ---------- */
 
 /** The chats of Ollama's own window: what the person wrote and the names of the tools called. */
-function readOllamaDb(file, { withText, sessionId: only, toolCall }) {
+function readOllamaDb(file, { withText, withNotes, sessionId: only, toolCall }) {
   return withDatabase(file, (db) => {
     const tables = tablesOf(db);
     if (!tables.has('chats') || !tables.has('messages')) return [];
@@ -696,14 +753,14 @@ function readOllamaDb(file, { withText, sessionId: only, toolCall }) {
     const text = withText ? 'content' : "CASE WHEN length(content) > 0 THEN '-' END";
     return db
       .prepare(
-        `SELECT id, chat_id, role, created_at, ${mc.has('model_name') ? 'model_name' : 'NULL'} AS model, CASE WHEN role = 'user' THEN ${text} END AS text
+        `SELECT id, chat_id, role, created_at, ${mc.has('model_name') ? 'model_name' : 'NULL'} AS model, CASE WHEN role = 'user' THEN ${text} END AS text${withNotes ? `, CASE WHEN role = 'assistant' THEN content END AS reply, ${mc.has('thinking') ? 'thinking' : 'NULL AS thinking'}` : ''}
          FROM messages WHERE role IN ('user', 'assistant')${only ? ' AND chat_id = ?' : ''} ORDER BY chat_id, created_at, rowid`
       )
       .all(...(only ? [only] : []))
       .map((m) => {
         const sid = String(m.chat_id);
         const at = isoTime(m.created_at);
-        return m.role === 'user' ? userRecord(sid, at, null, m.text) : assistantRecord(sid, at, null, { calls: calls.get(m.id) || [], model: m.model, toolCall });
+        return m.role === 'user' ? userRecord(sid, at, null, m.text) : assistantRecord(sid, at, null, { calls: calls.get(m.id) || [], model: m.model, toolCall, notes: withNotes ? [...notesIn(m.thinking, 'thought'), ...notesIn(m.reply)] : null });
       })
       .filter(Boolean);
   });

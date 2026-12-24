@@ -165,7 +165,7 @@ function recordSpec(r, where) {
   onlyKeys(r.session, ['id', 'time', 'folder', 'folderFile'], `${where}.session`);
   const sessionIdFields = strings(r.session.id, `${where}.session.id`, { required: true, max: 4 });
   for (const f of sessionIdFields) if (!PLACE_IDS.includes(f)) field(f, `${where}.session.id`);
-  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'textTags', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed', 'toolId', 'toolResult'], `${where}.message`);
+  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'textTags', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed', 'toolId', 'toolResult', 'reply', 'thinking'], `${where}.message`);
   const m = r.message;
   const fields = (v, w, required) => {
     const list = strings(v, w, { required, max: 6 });
@@ -191,6 +191,9 @@ function recordSpec(r, where) {
     toolArgs: fields(m.toolArgs, `${where}.message.toolArgs`, false) || ['args'],
     toolFailed: undefined,
     toolId: fields(m.toolId, `${where}.message.toolId`, false) || null,
+    // What the AI wrote: read only for the one prompt the user opens in the Network view
+    reply: fields(m.reply, `${where}.message.reply`, false) || null,
+    thinking: fields(m.thinking, `${where}.message.thinking`, false) || null,
     toolResult: null
   };
   if (m.toolFailed !== undefined) {

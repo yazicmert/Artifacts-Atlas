@@ -16,6 +16,7 @@
         "role": ["role"],
         "user": ["user"],
         "assistant": ["assistant"],
+        "reply": ["content"],
         "text": ["content.0.text.value"],
         "time": ["created_at"],
         "toolCalls": "content",

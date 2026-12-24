@@ -17,6 +17,8 @@
         "role": ["message.role"],
         "user": ["user"],
         "assistant": ["assistant"],
+        "reply": ["message.content"],
+        "thinking": ["reasoning.text"],
         "text": ["message.content"],
         "toolCalls": "toolCallStates",
         "toolName": ["toolCall.function.name"],

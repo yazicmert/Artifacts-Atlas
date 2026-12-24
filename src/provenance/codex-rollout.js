@@ -1,3 +1,4 @@
+import { notesIn } from '../adapters/ai-notes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as zlib from 'node:zlib';
@@ -176,6 +177,24 @@ export function codexCompletedItem(payload) {
     return changes.length ? { kind: 'files', id, failed, changes } : null;
   }
   return null;
+}
+
+/**
+ * What Codex wrote in a line of its rollout, as notes (ai-notes.js): for the one prompt the user
+ * opens in the Network view only. It writes most of them more than once (as an item, an event
+ * and a finished item); the caller keeps each text once. A thought it keeps encrypted, without a
+ * summary, is told by an empty text.
+ */
+export function codexNotes(payload) {
+  if (!payload || typeof payload !== 'object') return [];
+  if (payload.type === 'message' && payload.role === 'assistant') return notesIn(payload.content);
+  if (payload.type === 'reasoning') return notesIn([payload]);
+  if (payload.type === 'agent_message') return notesIn(payload.message);
+  if (payload.type === 'agent_reasoning') return notesIn(payload.text, 'thought');
+  const item = payload.type === 'item_completed' && payload.item && typeof payload.item === 'object' ? payload.item : null;
+  if (item?.type === 'AgentMessage') return notesIn(item.content);
+  if (item?.type === 'Reasoning') return notesIn(Array.isArray(item.summary_text) ? item.summary_text.join('\n\n') : item.summary_text, 'thought');
+  return [];
 }
 
 /** A completed change written as the patch it was, so its lines are counted like any other's. */

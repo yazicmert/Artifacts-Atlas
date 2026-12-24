@@ -4902,7 +4902,8 @@ async function renderNetworkView() {
       root: body, preview: document.getElementById('network-preview'), escapeHtml, pluralize, appMark, onAllProjects,
       onPreview: showPreviewInNetwork,
       onWider: (wide) => document.getElementById('explorer-view').classList.toggle('preview-wide', wide),
-      loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change
+      loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change,
+      loadReasoning: async (asked) => (await apiRequest('/api/prompt-network/reasoning', 'POST', asked)).reasoning
     });
     // A mark's own icon replaces the logo once it has loaded, and goes when there is none
     body.addEventListener('load', (e) => {

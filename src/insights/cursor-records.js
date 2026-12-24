@@ -12,7 +12,8 @@
  *     a write carries to be counted, a terminal command to be read for Markdown files it reads);
  *     whether it failed;
  *   - token use.
- * The text of the AI's replies, its thinking and tool results are never read.
+ * Tool results are never read; the AI's replies and its thinking only for the one prompt the user
+ * opens in the Network view, for display (`withNotes`).
  *
  * Cursor's agent also writes a transcript per chat (`~/.cursor/projects/<project>/
  * agent-transcripts/<id>/<id>.jsonl`): the user's messages and the AI's tool calls, without
@@ -21,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { notesIn, withNoteBlocks } from '../adapters/ai-notes.js';
 
 /** At most this many messages are read per chat. */
 const MAX_BUBBLES = 20000;
@@ -159,12 +161,12 @@ export function cursorUserQuery(content) {
 
 /**
  * One line of a Cursor agent transcript (`{ role, message: { content } }`) as a record shaped
- * like Claude Code's, or null. Cursor's transcripts carry no times and no token use. The AI's
- * text is never read; of its tool calls only what cursorToolCall keeps.
+ * like Claude Code's, or null. Cursor's transcripts carry no times and no token use. Of the AI's
+ * tool calls only what cursorToolCall keeps; its text only with `withNotes` (ai-notes.js).
  * @param {object} entry
- * @param {{sessionId?: string|null}} options
+ * @param {{sessionId?: string|null, withNotes?: boolean}} options
  */
-export function cursorTranscriptRecord(entry, { sessionId = null } = {}) {
+export function cursorTranscriptRecord(entry, { sessionId = null, withNotes = false } = {}) {
   if (!entry || typeof entry !== 'object' || entry.type) return null;
   const role = entry.role ?? entry.message?.role;
   const content = entry.message?.content;
@@ -183,8 +185,9 @@ export function cursorTranscriptRecord(entry, { sessionId = null } = {}) {
     blocks.push({ type: 'tool_use', ...(typeof b.id === 'string' ? { id: b.id } : {}), name: call.name, input: call.input });
     if (call.name === 'Bash' && call.input.workdir && path.isAbsolute(call.input.workdir)) cwd = call.input.workdir;
   }
-  if (!blocks.length) return null;
-  return { ...base, ...(cwd ? { cwd } : {}), type: 'assistant', message: { role: 'assistant', content: blocks } };
+  const notes = withNotes ? notesIn(content) : [];
+  if (!blocks.length && !notes.length) return null;
+  return { ...base, ...(cwd ? { cwd } : {}), type: 'assistant', message: { role: 'assistant', content: withNoteBlocks(blocks, notes) } };
 }
 
 /** The database, opened read-only, if it holds Cursor's chats; null otherwise. */
@@ -251,7 +254,7 @@ function bubblesOf({ one, range }, composerId, composer) {
  * @param {string} composerId
  * @param {{cwd?: string|null}} options  the chat's workspace folder, for relative paths
  */
-function* composerRecords(statements, composerId, { cwd = null } = {}) {
+function* composerRecords(statements, composerId, { cwd = null, withNotes = false } = {}) {
   if (typeof composerId !== 'string' || !composerId) return;
   const composer = parseJson(statements.one.get(`composerData:${composerId}`)?.value);
   if (!composer) return;
@@ -278,7 +281,7 @@ function* composerRecords(statements, composerId, { cwd = null } = {}) {
       continue;
     }
     if (b.type !== 2) continue;
-    // The AI's message: its text is never read, only its tool call and token use
+    // The AI's message: its tool call and token use, and only with `withNotes` its text
     const message = { id: `${composerId}:${str(b.bubbleId) || n}`, role: 'assistant', content: [] };
     const tokens = b.tokenCount && typeof b.tokenCount === 'object' ? b.tokenCount : null;
     if (tokens && (tokens.inputTokens || tokens.outputTokens)) {
@@ -297,6 +300,7 @@ function* composerRecords(statements, composerId, { cwd = null } = {}) {
         if (failed) message.failedToolId = id;
       }
     }
+    if (withNotes) message.content = withNoteBlocks(message.content, [...notesIn(b.thinking?.text, 'thought'), ...notesIn(b.text)]);
     if (!message.content.length && !message.usage) continue;
     const failedId = message.failedToolId;
     delete message.failedToolId;

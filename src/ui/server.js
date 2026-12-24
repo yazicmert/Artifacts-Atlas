@@ -2328,6 +2328,24 @@ export function createAtlasServer(options = {}) {
         }
       }
 
+      // What the AI wrote and thought for the one prompt the user opened, read from its record now
+      if (url.pathname === '/api/prompt-network/reasoning' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        try {
+          const reasoning = await activeService().promptReasoning({
+            sessionId: body.sessionId,
+            turn: body.turn,
+            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings[peerChoice(activeService().activeState?.application)].prompts
+          });
+          return sendJson(res, 200, { ok: true, reasoning });
+        } catch (err) {
+          const code = String(err && err.message);
+          if (code === 'NETWORK_NOT_OPEN') return sendJson(res, 409, { ok: false, error: code });
+          if (code === 'UNKNOWN_PROMPT') return sendJson(res, 404, { ok: false, error: code });
+          throw err;
+        }
+      }
+
       // The network of prompts and files, under Wrapped's rules: read now, for this window only
       if (url.pathname === '/api/prompt-network' && req.method === 'GET') {
         const service = activeService();

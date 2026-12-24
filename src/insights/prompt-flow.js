@@ -29,9 +29,10 @@ import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexChosenSkill, codexCompletedItem, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import { hunksOfDiff, placeOfDiff, placeOfHunks, withoutWorktree } from './line-origins.js';
+import { notesIn } from '../adapters/ai-notes.js';
 import { textOfCall, textOfHunks, textOfNewFile, textOfRemovedFile } from './change-text.js';
 
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
@@ -131,6 +132,9 @@ const STOPWORDS = new Set(
 for (const phrase of [...CORRECTION_PHRASES, ...WEAK_CORRECTION_MARKERS]) {
   if (!phrase.includes(' ')) STOPWORDS.add(fold(phrase));
 }
+
+/** Whether a folded word says little about what was wanted. */
+export const isStopword = (folded) => STOPWORDS.has(folded);
 
 /** The phrase as whole words (folded text). */
 function hasPhrase(foldedText, phrase) {
@@ -333,8 +337,12 @@ function subagentFiles(transcriptPath) {
  *
  * `textOf` (with `withLinks`) says for which file the changes carry their text too (change-text.js):
  * only for the one change the user opened, for display. Without it no text of a file leaves here.
+ *
+ * `notesOf` (with `withLinks`) is the one prompt, by its place in the session, whose notes and
+ * thinking are given too (prompt-reasoning.js): only the prompt the user opened, for display.
+ * Without it nothing the AI wrote leaves here.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null, notesOf = null } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -436,6 +444,15 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // the app writes its id on what a prompt led to, also on a subagent's records; without one
   // it is the prompt before it
   const linked = [];
+  // What the AI wrote for the one prompt that was asked for, each text once
+  const notes = [];
+  const seenNotes = new Set();
+  const addNote = ({ kind, text }, time) => {
+    const key = text ? `${kind}|${text}` : null;
+    if (key && seenNotes.has(key)) return;
+    if (key) seenNotes.add(key);
+    notes.push({ kind, text, time, order: ++order });
+  };
   // The order things stand in the record, for those of the same moment
   let order = 0;
   const failedCalls = new Set();
@@ -457,6 +474,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     const n = String(name || '').toLowerCase();
     const c = {
       turn: at,
+      order: ++order,
       kind: kind === 'write' || kind === 'edit' ? 'change' : kind === 'read' || SEARCH_TOOLS.has(n) ? 'look' : kind === 'shell' ? 'command' : tool.helper === 'agent' ? 'agent' : WEB_TOOLS.has(n) ? 'web' : 'other',
       labels: kinds,
       // One left running in the background is answered before it ends
@@ -721,11 +739,17 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
     if (withLinks) placeRecord(record, time, subagent);
     subagentId = subagent && typeof record.agentId === 'string' ? record.agentId : null;
+    // A reply the app made up itself (an error, an empty one) is not the AI's
+    const asked = notesOf !== null && withLinks && !subagent && !codexChild && at !== null && turns[notesOf] === at && record.isApiErrorMessage !== true && message?.model !== '<synthetic>';
+    const askedReply = asked && message && record.type === 'assistant';
+    if (askedReply && typeof message.content === 'string') for (const n of notesIn(message.content)) addNote(n, time);
+    if (asked && payload) for (const n of codexNotes(payload)) addNote(n, time);
 
     // Claude Code: tool calls and token use on assistant records, results on user records
     if (message && Array.isArray(message.content)) {
       for (const block of message.content) {
         if (!block || typeof block !== 'object') continue;
+        if (askedReply && block.type !== 'tool_use') for (const n of notesIn([block])) addNote(n, time);
         if (block.type === 'tool_use') {
           endTold = keepsParts || block.ended === true;
           addTool(block.name, block.input, block.id, time, subagent);
@@ -898,6 +922,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
     calls: calls.map((c) => toldCall(c)),
+    notes,
     // Each skill used, with the prompt it was used for
     skillUses: withLinks ? events.filter((e) => e.kind === 'skill' && e.turn).map(({ kind: _kind, where: _where, turn, ...e }) => ({ ...e, turn: indexOfTurn.get(turn) })) : [],
     toolCalls,
@@ -1133,8 +1158,8 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf, notesOf });
   const grouped = groupSteps(read.turns);
   // For the network also by the files commands changed, which the app lists itself
   const workOf = new Map();
@@ -1199,7 +1224,8 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     listsChangesFrom: read.listsChangesFrom,
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
-    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {})
+    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {}),
+    ...(notesOf !== null ? { notes: read.notes } : {})
   };
 }
 
@@ -1363,7 +1389,8 @@ function withSessionDates(flow, session) {
   if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
 }
 
-export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false, textOf = null } = {}) {
+export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false, textOf = null, notesOf = null } = {}) {
+  const withNotes = notesOf !== null;
   const flows = [];
   let agentSessions = 0;
   // Cursor's chats share one database: opened read-only once, closed at the end
@@ -1377,14 +1404,14 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, ...(fileOutcome ? { fileOutcome } : {}) };
+      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript
         const store = cursorStore(session.cursor.dbPath);
         if (store) {
           try {
-            flow = analyzeSessionFlow(session.sourcePath, { ...common, records: store.records(String(sessionId), { cwd: session.cursor.cwd || null }) });
+            flow = analyzeSessionFlow(session.sourcePath, { ...common, records: store.records(String(sessionId), { cwd: session.cursor.cwd || null, withNotes }) });
           } catch {
             // A chat the database could not give (locked or changed) is left to the transcript
             flow = null;
@@ -1394,7 +1421,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       }
       if (!flow && typeof session.readRecords === 'function') {
         // A session of an application without an adapter (record-formats.js)
-        const records = session.readRecords();
+        const records = session.readRecords({ withNotes });
         if (records) {
           flow = analyzeSessionFlow(session.sourcePath, { ...common, records });
           withSessionDates(flow, session);
@@ -1406,7 +1433,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
         flow = analyzeSessionFlow(transcript, {
           ...common,
           ...(cursorTranscript
-            ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || rolloutStem(transcript) }), cwd: session.cursor ? session.cursor.cwd || null : null }
+            ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || rolloutStem(transcript), withNotes }), cwd: session.cursor ? session.cursor.cwd || null : null }
             : {})
         });
         // Cursor's transcripts have no times: the session's own dates stand in, for the period
