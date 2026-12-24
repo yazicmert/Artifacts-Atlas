@@ -908,3 +908,58 @@ test('S14. Quitting mid-move: the move stops at a file, every moved file is list
     sandbox.cleanup();
   }
 });
+
+test('A database is moved with the files that hold its latest changes, or not at all', async () => {
+  const sandbox = createTempSandbox();
+  try {
+    const home = path.join(sandbox.dir, 'home');
+    const caches = path.join(home, '.gemini', 'antigravity', 'cache');
+    const put = (name, text) => {
+      fs.mkdirSync(caches, { recursive: true });
+      fs.writeFileSync(path.join(caches, name), text);
+      const old = Date.now() / 1000 - 90 * 86400;
+      fs.utimesSync(path.join(caches, name), old, old);
+    };
+    put('open.db', 'database');
+    put('open.db-wal', 'latest changes');
+    put('open.db-shm', 'index');
+    put('closed.db', 'database');
+    put('closed.db-wal', '');
+    put('orphan.db-wal', 'its database is gone');
+    put('note-wal', 'no database of that name');
+    const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(sandbox.dir, 'atlas.sqlite'), quarantineRoot: path.join(sandbox.dir, 'vault') });
+    const state = await service.scanAndAnalyze({ bundlePath: 'atlas-known:gemini' });
+    const review = (...names) => {
+      const ids = names.map((n) => state.artifacts.find((a) => a.name === n).id);
+      const r = service.prepareCleanupReview(ids, true);
+      return { ids, r, moves: r.eligibleItems.map((i) => i.name).sort(), stays: r.blockedItems.map((i) => `${i.name} ${i.code}`).sort() };
+    };
+    const parts = (...names) => names.map((n) => `${n} DATABASE_IN_PARTS`);
+    assert.deepEqual(review('open.db-wal').stays, parts('open.db-wal'));
+    assert.match(review('open.db-wal').r.blockedItems[0].reasons[0], /belongs to the database open\.db/);
+    assert.deepEqual(review('open.db').stays, parts('open.db'));
+    assert.match(review('open.db').r.blockedItems[0].reasons[0], /still in open\.db-wal\. Quit the app/);
+    assert.deepEqual(review('open.db', 'open.db-shm').stays, parts('open.db', 'open.db-shm'), 'one that stays keeps the others');
+    assert.deepEqual(review('closed.db').moves, ['closed.db'], 'an empty side file holds nothing');
+    assert.deepEqual(review('orphan.db-wal').moves, ['orphan.db-wal']);
+    assert.deepEqual(review('note-wal').moves, ['note-wal']);
+    const all = review('open.db-wal', 'open.db', 'open.db-shm');
+    assert.deepEqual(all.moves, ['open.db', 'open.db-shm', 'open.db-wal']);
+
+    // The app writes between the review and the move: nothing of that database moves
+    fs.writeFileSync(path.join(caches, 'open.db-wal'), 'latest changes, and more');
+    const engineArgs = { artifacts: all.ids.map((id) => state.artifacts.find((a) => a.id === id)), authorizedRoots: state.authorizedRoots, confirmationToken: all.r.confirmationToken, reviewed: { ...all.r } };
+    const moved = service.cleanupEngine.executeQuarantine(engineArgs);
+    assert.deepEqual(moved.quarantinedEntries, []);
+    assert.deepEqual(fs.readdirSync(caches).filter((n) => n.startsWith('open')), ['open.db', 'open.db-shm', 'open.db-wal']);
+
+    // Opened after the review: its new side file is seen right before the move
+    const closed = review('closed.db');
+    fs.writeFileSync(path.join(caches, 'closed.db-wal'), 'opened again');
+    const late = service.executeQuarantine({ artifactIds: closed.ids, confirmationToken: closed.r.confirmationToken });
+    assert.equal(late.quarantinedEntries.length, 0);
+    assert.ok(fs.existsSync(path.join(caches, 'closed.db')));
+  } finally {
+    sandbox.cleanup();
+  }
+});
