@@ -712,6 +712,7 @@ div.search-row.follow-row:hover {
   left: 50%;
   top: 72px;
   transform: translateX(-50%);
+  width: max-content;
   max-width: min(460px, calc(100% - 32px));
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -1699,6 +1700,18 @@ div.search-row.follow-row:hover {
   max-width: 100%;
 }
 @media (max-width: 480px) {
+  /* The views scroll in their own row, not the whole window */
+  .view-mode-tabs:not(.settings-tabs) {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .view-mode-tabs .view-tab {
+    flex: none;
+  }
+  .map-search-note {
+    top: 84px;
+  }
   .settings-tabs {
     align-self: stretch;
     flex-wrap: wrap;
