@@ -78,6 +78,9 @@ test('review groups: files of several known places in one folder are told one by
   assert.match(group.several[0].what, /tool calls/);
   assert.match(group.several[1].lose, /no longer go back/);
   const [mixed] = buildReviewGroups(state([...known, file(`projects/shop/${id}/other.bin`)])).groups;
-  assert.equal(mixed.kind, 'unrecognised');
-  assert.equal(mixed.several, undefined);
+  assert.deepEqual([mixed.kind, mixed.basis], ['partly', null]);
+  assert.deepEqual(mixed.several.map((s) => s.count), [2, 1, 1]);
+  assert.match(mixed.several.at(-1).what, /^Not recognised/);
+  const [none] = buildReviewGroups(state([file(`projects/shop/${id}/other.bin`)])).groups;
+  assert.deepEqual([none.kind, none.several], ['unrecognised', undefined]);
 });

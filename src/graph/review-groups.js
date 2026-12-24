@@ -4,9 +4,9 @@
  * Files are grouped by where they are: the app's data folder (or project) they are in, then up
  * to three folders below it, with session IDs and other IDs replaced by `*`, so the working files
  * of every session fall in one group. Each group says only what can be shown: what the place is,
- * when all its files are in ones the table of known places names (known-places.js); else that the
- * app makes these files again (a temp, cache or log folder), that they are the working files of
- * sessions, or that they are not recognised. Never conversation text; examples are file names.
+ * when its files are in ones the table of known places names (known-places.js), beside how many are
+ * in none; else that the app makes these files again (a temp, cache or log folder), that they are
+ * the working files of sessions, or that they are not recognised. Never conversation text; examples are file names.
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -120,16 +120,19 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now(), b
       const places = [...g.places].map(([id, count]) => ({ place: id ? placeById(id) : null, count }));
       const place = places.length === 1 ? places[0].place : null;
       if (place) Object.assign(g, { kind: 'known', what: place.what });
-      // Files of several known places in one folder: each is told, none stands for the others
-      const several = places.length > 1 && places.every((p) => p.place);
+      // Files of several places in one folder: each is told, none stands for the others, and those
+      // in no known place are said last. What the folder's own name says comes first
+      const named = places.filter((p) => p.place);
+      const unknown = places.filter((p) => !p.place).reduce((n, p) => n + p.count, 0);
+      const several = !place && named.length > 0 && (!unknown || g.kind === 'unrecognised');
       if (several) {
         Object.assign(g, {
-          kind: 'known',
-          what: 'Several things the app keeps:',
-          several: places.sort((x, y) => y.count - x.count).map((p) => ({ count: p.count, what: p.place.what, lose: p.place.lose || null }))
+          kind: unknown ? 'partly' : 'known',
+          what: unknown ? 'Several things, not all of them recognised:' : 'Several things the app keeps:',
+          several: named.sort((x, y) => y.count - x.count).map((p) => ({ count: p.count, what: p.place.what, lose: p.place.lose || null })).concat(unknown ? [{ count: unknown, what: 'Not recognised. Look at these before you decide.', lose: null }] : [])
         });
       }
-      const basis = place?.basis || (several ? (places.every((p) => p.place.basis === 'documented') ? 'documented' : 'known') : null);
+      const basis = place?.basis || (several && !unknown ? (named.every((p) => p.place.basis === 'documented') ? 'documented' : 'known') : null);
       return { ...g, place: place?.id || null, lose: place?.lose || null, basis, sessionCount: g.sessions.size, sessions: undefined, kinds: undefined, places: undefined };
     })
     .sort((x, y) => y.bytes - x.bytes || y.count - x.count);

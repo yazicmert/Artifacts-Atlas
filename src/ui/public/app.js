@@ -4968,7 +4968,7 @@ function reviewGroupRowHtml(g, { kept = false } = {}) {
     <div class="suggestion-row review-group-row">
       <span class="suggestion-main">
         <span class="suggestion-folder mono" title="${escapeHtml(g.label)}">${escapeHtml(shortPath(g.label))}</span>
-        <span class="suggestion-meta">${g.kind === 'unrecognised' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || BASIS_LABELS[g.basis] || '')}</strong> · `}${escapeHtml(g.what)}${ifRemoved(g.lose)}</span>
+        <span class="suggestion-meta">${g.kind === 'unrecognised' || g.kind === 'partly' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || BASIS_LABELS[g.basis] || '')}</strong> · `}${escapeHtml(g.what)}${ifRemoved(g.lose)}</span>
         ${(g.several || []).map((s) => `<span class="suggestion-meta">${pluralize(s.count, 'file')}: ${escapeHtml(s.what)}${ifRemoved(s.lose)}</span>`).join('')}
         ${(g.facts || []).map((f) => `<span class="suggestion-meta">${escapeHtml(f)}</span>`).join('')}
         <span class="suggestion-meta">${escapeHtml(meta)}${g.inUse ? ' · <span class="review-in-use">a session may still be running; its files stay</span>' : ''}</span>
