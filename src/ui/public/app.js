@@ -1624,10 +1624,10 @@ function renderExtensionHomesOffer(state) {
       <span>This scan read only the editor's folders. Add ${one ? 'it' : 'them'} to see everything on one map and in one Wrapped, sessions started outside the editor too.</span>
     </div>
     <div class="offer-choices">
-      ${offered.map((h) => `<label class="offer-choice" title="${escapeHtml(h.folder)}"><input type="checkbox" value="${escapeHtml(h.key)}" checked />${extensionLogo(h.key)}<span>${escapeHtml(h.name)}</span><span class="mono">${escapeHtml(shortPath(h.folder))}</span></label>`).join('')}
+      ${offered.map((h) => `<label class="offer-choice" title="${escapeHtml(h.folder)}"><input type="checkbox" value="${escapeHtml(h.key)}" />${extensionLogo(h.key)}<span>${escapeHtml(h.name)}</span><span class="mono">${escapeHtml(shortPath(h.folder))}</span></label>`).join('')}
     </div>
     <div class="offer-actions">
-      <button type="button" class="primary-btn" data-offer="add">Add and Scan Again</button>
+      <button type="button" class="primary-btn" data-offer="add" disabled>Add and Scan Again</button>
       <button type="button" class="link-btn" data-offer="later">Not Now</button>
     </div>`;
   const add = box.querySelector('[data-offer="add"]');
@@ -1644,6 +1644,7 @@ function renderExtensionHomesOffer(state) {
       const res = await apiRequest('/api/extension-homes', 'POST', { decline: offered.map((h) => h.key) });
       uiState.activeState.extensionHomes = res.extensionHomes;
       renderExtensionHomesOffer(uiState.activeState);
+      renderPeerAppsOffer(uiState.activeState);
       showToast('You can add them later under Insights → AI extensions.');
     } catch (err) {
       showToast(`Could not save that: ${err.message}`);
@@ -1670,7 +1671,9 @@ const nameList = (names, type = 'conjunction') => new Intl.ListFormat('en-GB', {
    share is counted once and told apart by who wrote what (src/graph/peer-links.js). */
 function renderPeerAppsOffer(state) {
   const box = document.getElementById('peer-apps-offer');
-  const offered = (state.peerApps || []).filter((p) => p.offer);
+  // One question at a time: an editor's own extensions come first
+  const waits = !document.getElementById('extension-homes-offer').classList.contains('hidden');
+  const offered = waits ? [] : (state.peerApps || []).filter((p) => p.offer);
   box.classList.toggle('hidden', offered.length === 0);
   if (!offered.length) {
     box.innerHTML = '';
@@ -1684,10 +1687,10 @@ function renderPeerAppsOffer(state) {
       <span>In projects you use ${one ? 'both' : 'several'} in, this scan knows only what ${escapeHtml(app)} wrote. Read ${one ? 'its' : 'their'} session records too to see who wrote what, and to keep files an open session is using. Only file paths and times are kept, never a prompt.</span>
     </div>
     <div class="offer-choices">
-      ${offered.map((p) => `<label class="offer-choice" title="${escapeHtml(p.folder)}"><input type="checkbox" value="${escapeHtml(p.key)}" checked /><span>${escapeHtml(p.name)}</span><span class="mono">${escapeHtml(shortPath(p.folder))}</span></label>`).join('')}
+      ${offered.map((p) => `<label class="offer-choice" title="${escapeHtml(p.folder)}"><input type="checkbox" value="${escapeHtml(p.key)}" /><span>${escapeHtml(p.name)}</span><span class="mono">${escapeHtml(shortPath(p.folder))}</span></label>`).join('')}
     </div>
     <div class="offer-actions">
-      <button type="button" class="primary-btn" data-offer="add">Add and Scan Again</button>
+      <button type="button" class="primary-btn" data-offer="add" disabled>Add and Scan Again</button>
       <button type="button" class="link-btn" data-offer="later">Not Now</button>
     </div>`;
   const add = box.querySelector('[data-offer="add"]');
@@ -4038,7 +4041,7 @@ function resultPeriodsHtml(r) {
   return insightCard(
     `Files written again, by ${r.periods.unit}`,
     `<div class="viz-columns viz-columns-small" role="group" aria-label="Share of files written again within a week, by ${r.periods.unit}">${cols}</div>
-     <p class="insight-quiet">Of the files written in that ${r.periods.unit}, how many were written again within seven days. The latest days are left out until seven have passed.</p>
+     <p class="insight-quiet">Of the files written in that ${r.periods.unit}, how many were written again within seven days. The latest days are left out until seven have passed.${r.totals.listedFrom ? ' Earlier figures can be lower only because files changed by commands were not listed yet.' : ''}</p>
      ${vizTableHtml([r.periods.unit === 'month' ? 'Month' : 'Week of', 'Changes', 'Written again', 'Failed calls', 'Typical time'], list.map((p) => [label(p.from), p.changes, formatShare(p.rewritten), formatShare(p.failed), p.medianMs ? formatDuration(p.medianMs) : '–']))}`
   );
 }
@@ -4072,7 +4075,11 @@ function wrappedResultsHtml(w) {
   const recent = t.tooRecent ? ` ${pluralize(t.tooRecent, 'change')} ${t.tooRecent === 1 ? 'is' : 'are'} less than a week old, so whether the files get written again is not known yet.` : '';
   // Mostly commands: the figures stand for the smaller part of the work, so that comes first
   const unseen = t.commandsOnly
-    ? `${pluralize(t.commandsOnly, 'more prompt')} ran commands and ${t.commandsOnly === 1 ? 'has' : 'have'} no recorded write. If a command changed files, ${t.commandsOnly === 1 ? 'it is' : 'they are'} not in these figures.`
+    ? `${pluralize(t.commandsOnly, 'more prompt')} ran commands and ${t.commandsOnly === 1 ? 'has' : 'have'} no recorded change. If a command changed files there without a record of it, they are not in these figures.`
+    : '';
+  // Claude Code lists the files its commands changed, in newer versions only
+  const byCommand = t.byCommand
+    ? `${pluralize(t.byCommand, 'change')} ${t.byCommand === 1 ? 'was' : 'were'} made by commands alone, known from the list of changed files Claude Code keeps for them. Files Git only brought in, as with a merge, are left out.${t.listedFrom ? ` That list begins on ${new Date(t.listedFrom).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}: more is seen from then on, so changes from before and after it are not compared with each other.` : ''}`
     : '';
   const level = (s, o) => (s.value === null ? '–' : RESULT_OUTCOMES[o].figure(s.value));
   const table = r.comparisons.length
@@ -4089,6 +4096,7 @@ function wrappedResultsHtml(w) {
       `<div class="wrapped-stats wrapped-stats-key">${stats}</div>
        <p class="wrapped-lede">${escapeHtml(lede)}</p>
        ${unseen ? `<p class="${t.commandsOnly > t.changes ? 'wrapped-note' : 'insight-quiet'}">${escapeHtml(unseen)}</p>` : ''}
+       ${byCommand ? `<p class="insight-quiet">${escapeHtml(byCommand)}</p>` : ''}
        <p class="insight-quiet">Counted from files, tool calls and times, not from anyone's opinion of the work. The two sides are set against each other within one project and one size of change, and a difference has to hold in the earlier and the later half of the work. It says what went together, not what caused what.${escapeHtml(recent)}</p>
        ${table}`,
       { wide: true }
@@ -4167,7 +4175,7 @@ function wrappedAllNumbersHtml(w) {
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files changed by commands count in Results only.</p>`;
 }
 
 function wrappedStepHtml(step) {
@@ -4696,7 +4704,7 @@ function renderNetworkPeers(net) {
   if (silent.length) parts.push(line(`What you asked ${escapeHtml(list(silent))} is not shown. ${silent.length === 1 ? 'Its' : 'Their'} prompts can be: they are read when this view opens, shown only here and never kept.`, silent.map((p) => button(p, 'prompts', `Show ${p.name}'s Prompts`)).join('')));
   if (missing.length) parts.push(line(`${escapeHtml(list(missing))} ${missing.length === 1 ? 'keeps' : 'keep'} session records here too. Add ${missing.length === 1 ? 'it' : 'one'} to see the files several apps changed. Atlas scans again and keeps only file paths and times from ${missing.length === 1 ? 'it' : 'them'}.`, missing.map((p) => button(p, 'add', `Add ${p.name}`)).join('')));
   const read = net.peers.filter((p) => p.included);
-  if (read.length) parts.push(line(`${escapeHtml(list(read))} ${read.length === 1 ? 'is' : 'are'} here because you added ${read.length === 1 ? 'it' : 'them'}. Every scan reads ${read.length === 1 ? 'it' : 'them'} until you leave ${read.length === 1 ? 'it' : 'one'} out; Atlas then scans again.`, [...shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')), ...read.map((p) => button(p, 'leave', `Leave Out ${p.name}`, 'link-btn'))].join('')));
+  if (read.length) parts.push(line(`${escapeHtml(list(read))} ${read.length === 1 ? 'is' : 'are'} here because you added ${read.length === 1 ? 'it' : 'them'}. Every scan${uiState.activeState?.isEditor ? ' of an editor' : ''} reads ${read.length === 1 ? 'it' : 'them'} until you leave ${read.length === 1 ? 'it' : 'one'} out; Atlas then scans again.`, [...shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')), ...read.map((p) => button(p, 'leave', `Leave Out ${p.name}`, 'link-btn'))].join('')));
   box.innerHTML = parts.join('');
   box.classList.toggle('hidden', !parts.length);
   for (const b of box.querySelectorAll('button')) {
@@ -5098,11 +5106,14 @@ function sharedProjectsCardHtml(x) {
   const leaveButtons = read.map((p) => `<button class="link-btn" type="button" data-peer-app="${escapeHtml(p.key)}">Stop Reading ${escapeHtml(p.name)}</button>`).join('');
   const actions = addButtons || leaveButtons ? `<div class="settings-actions">${addButtons}${leaveButtons}</div>` : '';
   if (!x) {
-    if (!missing.length || !state?.workspaces?.length) return '';
+    if (!missing.some((p) => p.inProjects)) return '';
     const names = nameList(missing.map((p) => p.name));
     return insightCard('Shared projects', `<p class="insight-quiet">Which files in your projects ${escapeHtml(names)} wrote is not known to this scan. Add ${missing.length === 1 ? 'it' : 'them'} to tell apart projects you use with ${escapeHtml(app)} too. Only file paths and times are kept from the session records, never a prompt.</p>${actions}`, { wide: true });
   }
   const others = x.apps.map((a) => a.name);
+  if (!x.projects.length && !state?.workspaces?.length) {
+    return insightCard('Shared projects', `<p class="insight-quiet">The projects here are known only from recognised records, so their files are not counted. Network shows the files several apps changed.</p>${actions}`, { wide: true });
+  }
   if (!x.projects.length) {
     return insightCard('Shared projects', `<p class="insight-quiet">No project that both ${escapeHtml(app)} and ${escapeHtml(nameList(others, 'disjunction'))} worked in was found.</p>${actions}`, { wide: true });
   }
