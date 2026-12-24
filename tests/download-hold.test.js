@@ -22,9 +22,9 @@ const hrefs = (html) => [...html.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g)].map((m)
 test('the download links are plain links to the release files, so they work without the script', () => {
   const links = hrefs(read('index.html')).filter((href) => href.startsWith(`${RELEASES}/download/`));
   const count = (name) => links.filter((href) => href === `${RELEASES}/download/${name}`).length;
-  // Hero, install card and closing section
-  assert.equal(count('ArtifactAtlas-macOS.dmg'), 3);
-  assert.equal(count('ArtifactAtlas-Windows-Setup.exe'), 3);
+  // Hero and install card, which closes the page
+  assert.equal(count('ArtifactAtlas-macOS.dmg'), 2);
+  assert.equal(count('ArtifactAtlas-Windows-Setup.exe'), 2);
   assert.ok(count('ArtifactAtlas-macOS.zip') >= 1);
   assert.ok(count('ArtifactAtlas-Windows.zip') >= 1);
   assert.ok(count('SHA256SUMS.txt') >= 1);

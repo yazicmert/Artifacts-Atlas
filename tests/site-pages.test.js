@@ -26,7 +26,7 @@ test('a block shows once enough of it is there, or the window begins inside it',
   const context = {
     window: { matchMedia: () => ({ matches: false }), IntersectionObserver: true, addEventListener: (type, fn) => { listeners[type] = fn; } },
     document: { documentElement: { classList: { add() {} } }, querySelectorAll: () => none },
-    IntersectionObserver: class { constructor(fn, options) { seen = fn; context.options = options; } observe() {} }
+    IntersectionObserver: class { constructor(fn, options) { seen = fn; context.options = options; } observe() {} unobserve() {} }
   };
   vm.runInNewContext(read('motion.js'), context);
   const shown = (was, isIntersecting, top, height, visible) => {
@@ -40,7 +40,7 @@ test('a block shows once enough of it is there, or the window begins inside it',
   assert.equal(shown(false, true, -94, 100, 6), true, 'its last lines, at the upper edge after a jump');
   assert.equal(shown(false, true, 100, 3000, 300), true, 'a block much taller than the window');
   assert.equal(shown(true, true, 790, 100, 5), true, 'it does not leave while a part of it is there');
-  assert.equal(shown(true, false, 900, 100, 0), false, 'below the window again');
+  assert.equal(shown(true, false, 900, 100, 0), true, 'what was read stays when the page is scrolled back');
   assert.equal(shown(true, false, -400, 100, 0), true, 'passed');
   assert.ok(context.options.threshold.includes(0));
   assert.equal(typeof listeners.beforeprint, 'function');
@@ -90,7 +90,34 @@ test('the pages name the places of the app as it has them', () => {
   }
 });
 
-test('the scroll story leaves no empty space without scripts', () => {
+test('every page has the same short header, which works without scripts', () => {
+  const links = (html) => {
+    const nav = html.match(/<nav class="topnav"[\s\S]*?<\/nav>/)[0];
+    return { bar: nav.replace(/<details[\s\S]*?<\/details>/, ''), menu: nav.match(/<details class="nav-more">\s*<summary>[\s\S]*?<\/details>/)[0] };
+  };
+  const names = (part) => [...part.matchAll(/<a [^>]*>(?:<strong>)?([^<]+)/g)].map((m) => m[1]);
+  for (const page of pages) {
+    const { bar, menu } = links(read(page));
+    assert.deepEqual(names(bar), ['Permissions', 'GitHub', 'Download'], page);
+    assert.deepEqual(names(menu), ['Insights', 'Wrapped', 'Network', 'AI inside VS Code', 'In your chat', 'Supported apps', 'Permissions', 'GitHub'], page);
+    for (const [, href] of (bar + menu).matchAll(/href="([^"]+)"/g)) {
+      if (href.startsWith('https://')) continue;
+      const [folder, anchor] = href.split('#');
+      const target = path.join(path.dirname(page), folder, 'index.html');
+      assert.ok(fs.existsSync(path.join(site, target)), `${page}: ${href}`);
+      if (anchor) assert.ok(read(target).includes(`id="${anchor}"`), `${page}: ${href}`);
+    }
+  }
+});
+
+test('older links into the home page keep working', () => {
+  const html = read('index.html');
+  for (const id of ['how-links-are-known', 'risk', 'guarantees', 'insights', 'wrapped', 'network', 'editor-ai', 'in-your-chat', 'supported', 'numbers', 'leftovers', 'install']) {
+    assert.equal(html.split(`id="${id}"`).length, 2, id);
+  }
+});
+
+test('the story leaves no empty space without scripts', () => {
   assert.match(read('index.html'), /<noscript><style>\.story, \.needs-script \{ display: none; \}<\/style><\/noscript>\s*<\/head>/);
 });
 

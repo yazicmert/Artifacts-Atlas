@@ -1,0 +1,133 @@
+/* The home page: one part after another, each with a heading of its own size, then what it shows.
+   Type, ink and the figures come from style.css. */
+.home { overflow-x: clip; }
+.home .hero { justify-items: center; gap: 20px; padding-block: 76px 52px; text-align: center; }
+.home h1 { max-width: 940px; font-size: clamp(36px, 5.6vw, 60px); }
+.home .lead { max-width: 56ch; text-wrap: pretty; }
+.home .hero .actions { justify-content: center; }
+.hero-facts { font-size: 14px; color: var(--ink-3); }
+.home .shot figcaption { text-align: center; }
+
+.part { padding-block: 72px; }
+.shot + .part { padding-top: 104px; }
+.part-head { max-width: 700px; margin-bottom: 36px; }
+.part-head h2 {
+  font-family: var(--font-display);
+  font-size: clamp(27px, 3.4vw, 38px);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+.part-head > p { margin-top: 12px; color: var(--ink-2); font-size: 17px; text-wrap: pretty; }
+.part-head > p:has(.btn) { margin-top: 22px; }
+.part > .note, .part > .install-foot { max-width: 72ch; margin-top: 24px; }
+.part > .install-foot + .install-foot { margin-top: 12px; }
+
+/* Cards: a surface of their own, two or three beside each other */
+.cards { display: grid; gap: 16px; }
+.cards.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cards.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.card-plain {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 26px 28px 28px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface-raised);
+  scroll-margin-top: 84px;
+}
+.card-plain.wide { grid-column: span 2; }
+.card-plain > h3 { font-size: 18px; font-weight: 650; letter-spacing: -0.015em; }
+.card-plain > p { color: var(--ink-2); font-size: 15.5px; }
+.card-plain > .card-foot { margin-top: auto; padding-top: 12px; color: var(--ink-3); font-size: 13.5px; }
+.card-plain pre { margin-block: 6px 8px; padding-inline: 14px; font-size: 12px; }
+.card-plain .rows { margin-top: 4px; }
+.card-plain .row { grid-template-columns: 56px minmax(0, 1fr); gap: 2px 18px; padding-block: 13px; }
+.card-plain .row dd { grid-column: 2; font-size: 15px; }
+#risk .row { grid-template-columns: 14px minmax(0, 1fr); }
+.card-plain .row .sample { height: 1.6em; align-self: start; }
+
+/* Short points without a surface */
+.points { display: grid; gap: 26px 36px; }
+.points.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.points.four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 26px 32px; }
+.points h3 { margin-bottom: 4px; font-size: 15.5px; font-weight: 600; }
+.points p { color: var(--ink-2); font-size: 15px; }
+.card-plain .points { gap: 16px; margin-top: 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.card-plain .points h3 { margin-bottom: 1px; font-size: 15px; }
+.card-plain .points p { font-size: 14.5px; }
+
+.more { margin-top: 24px; }
+.more > summary { width: fit-content; cursor: pointer; color: var(--ink-2); font-size: 15px; font-weight: 550; }
+.more > summary:hover { color: var(--ink); }
+.more > .points { margin-top: 24px; }
+
+.mini-list { list-style: none; margin: auto 0 0; padding: 8px 0 0; font-size: 14px; }
+.mini-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.mini-list code { padding: 0; border: 0; background: none; font-size: 12.5px; }
+.mini-list span { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* What a cleanup gives back, against the whole disk. In shades of the ink: it is no risk color */
+.space-fig { margin-block: 14px 2px; }
+.space-bar { display: flex; gap: 2px; height: 26px; }
+.space-bar i:first-child { border-radius: 7px 0 0 7px; }
+.space-bar i:last-child { border-radius: 0 7px 7px 0; }
+.space-bar .used { flex: 185; }
+.space-bar .back { flex: 24; }
+.space-bar .free { flex: 62; }
+.space-fig .used { background: var(--line-strong); }
+.space-fig .back { background: var(--ink); }
+.space-fig .free { background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.space-key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px; font-size: 13.5px; color: var(--ink-2); }
+.space-key span { display: inline-flex; align-items: center; gap: 7px; }
+.space-key i { width: 10px; height: 10px; border-radius: 3px; }
+
+/* A heading beside its picture */
+.split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px 64px; align-items: center; }
+.split.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; }
+.split.flip > .part-head { order: 1; }
+.split > .part-head { margin-bottom: 0; }
+.split .wrapped-fig, .split .net-fig { margin: 0; border-radius: 20px; }
+.split .part-head h2 { font-size: clamp(27px, 3vw, 34px); }
+.split .points { margin-top: 34px; }
+.split .note { margin-top: 26px; font-size: 14px; }
+.split + .points { margin-top: 48px; }
+
+/* The one part on a ground of its own, from edge to edge */
+.band { box-shadow: 0 0 0 100vmax var(--surface-sunken); clip-path: inset(0 -100vmax); background: var(--surface-sunken); }
+
+.home .stats { gap: 40px 48px; }
+.documented { margin-top: 44px; padding-top: 30px; border-top: 1px solid var(--line); scroll-margin-top: 84px; }
+.documented h3 { font-size: 16px; font-weight: 600; }
+.documented p { max-width: 72ch; margin-top: 6px; color: var(--ink-2); }
+.documented strong { color: var(--ink); font-weight: 650; }
+
+.part.last { padding-block: 96px 88px; }
+.part.last .part-head { margin-inline: auto; text-align: center; }
+.part.last .part-head h2 { font-size: clamp(30px, 4.6vw, 48px); }
+.part.last .install-cards { max-width: 900px; margin-inline: auto; }
+.part.last .install-card { padding: 28px; border-radius: 20px; }
+.part.last > .install-foot { max-width: 900px; margin-inline: auto; }
+
+@media (max-width: 960px) {
+  .cards.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .points.three, .points.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split, .split.flip { grid-template-columns: minmax(0, 1fr); }
+  .split.flip > .part-head { order: 0; }
+}
+@media (max-width: 760px) {
+  .home .hero { padding-block: 44px 32px; }
+  .part { padding-block: 48px; }
+  .shot + .part { padding-top: 60px; }
+  .part-head { margin-bottom: 26px; }
+  .part-head > p { font-size: 16px; }
+  .cards.two, .cards.three, .points.three, .points.four { grid-template-columns: minmax(0, 1fr); }
+  .card-plain.wide { grid-column: auto; }
+  .card-plain { padding: 22px 20px; border-radius: 16px; }
+  .points.three, .points.four { gap: 20px; }
+  .home .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 20px; }
+  .home .stat dd { font-size: 14.5px; }
+}

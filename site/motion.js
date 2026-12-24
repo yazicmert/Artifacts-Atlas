@@ -1,14 +1,13 @@
-// Scroll motion for the rest of the page, in the style of the conversation above: items of a
-// section come in one after another as it scrolls into view, and leave again when it scrolls
-// back below the window, so scrolling up rewinds. Survey grids fill dot by dot while their
-// numbers count up. Nothing moves when the visitor asks for reduced motion.
+// Scroll motion for the page: items of a section come in one after another as it scrolls into
+// view, once, and then stay. Survey grids fill dot by dot while their numbers count up. Nothing
+// moves when the visitor asks for reduced motion.
 (function () {
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduce || !('IntersectionObserver' in window)) return;
   document.documentElement.classList.add('motion');
 
   // Items that come in one after another, numbered within their group
-  var GROUPS = ['.rows', '.principles', '.app-tiers', '.stats', '.steps', '.spec-body > .callout', '.install-cards', '.closing', '.footer-rich'];
+  var GROUPS = ['.cards', '.points', '.rows', '.principles', '.app-tiers', '.stats', '.steps', '.spec-body > .callout', '.install-cards', '.closing', '.footer-rich'];
   GROUPS.forEach(function (sel) {
     document.querySelectorAll(sel).forEach(function (group) {
       Array.prototype.forEach.call(group.children, function (child, i) {
@@ -17,7 +16,7 @@
       });
     });
   });
-  document.querySelectorAll('.spec > h2, .spec-body > p:first-child, .figure-note, .spec-body > .note, .wrapped-fig').forEach(function (el) {
+  document.querySelectorAll('.spec > h2, .spec-body > p:first-child, .figure-note, .spec-body > .note, .wrapped-fig, .part-head, .net-fig').forEach(function (el) {
     el.classList.add('reveal');
   });
   // Permission pages: each heading with what follows it, and the cards of the index
@@ -67,15 +66,10 @@
     entries.forEach(function (entry) {
       var el = entry.target;
       if (isSeen(entry)) {
-        if (!el.classList.contains('in')) {
-          el.classList.add('in');
-          var dt = el.querySelector && el.querySelector(':scope > dt');
-          if (dt && el.classList.contains('stat')) countUp(dt);
-        }
-      } else if (!entry.isIntersecting && entry.boundingClientRect.top > 0) {
-        // Scrolled back up past it: it leaves, and comes in again next time
-        el.classList.remove('in');
-        el.querySelectorAll && el.querySelectorAll('.waffle circle.lit').forEach(function (d) { d.classList.remove('lit'); });
+        el.classList.add('in');
+        var dt = el.querySelector && el.querySelector(':scope > dt');
+        if (dt && el.classList.contains('stat')) countUp(dt);
+        observer.unobserve(el);
       }
     });
   }, { threshold: STEPS, rootMargin: '0px 0px -8% 0px' });
