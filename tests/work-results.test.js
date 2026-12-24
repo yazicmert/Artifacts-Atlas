@@ -156,3 +156,49 @@ test('from a transcript: a picture is seen as there, never read, and the rows ke
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('files changed by a command count where the app lists them, and not what Git brought in', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-results-'));
+  try {
+    const at = (m) => new Date(Date.UTC(2026, 11, 1, 10, m)).toISOString();
+    const base = (m) => ({ sessionId: 's1', cwd: dir, timestamp: at(m) });
+    const f = (n) => path.join(dir, n);
+    let n = 0;
+    const run = (m, command, files, isError = false) => {
+      const id = `t${++n}`;
+      return [
+        { ...base(m), type: 'user', message: { role: 'user', content: `Prompt ${m}` } },
+        { ...base(m + 1), type: 'assistant', message: { id: `m${n}`, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } },
+        { ...base(m + 2), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: 'SECRET_OUTPUT' }] }, toolUseResult: { stdout: 'SECRET_OUTPUT', ...(files ? { bashEditDiff: { changedFiles: files, changedLines: files.map(() => ({ added: 1, removed: 0 })), files: [{ filePath: files[0], hunks: [{ lines: ['+SECRET_LINE'] }] }] } } : {}) } }
+      ];
+    };
+    const file = f('s1.jsonl');
+    const records = [...run(0, 'npm test'), ...run(5, 'sed -i s/SECRET_WORD/b/ a.js', [f('a.js')]), ...run(10, 'git merge other', [f('a.js'), f('b.js')]), ...run(15, 'node fix.js', [f('c.js')], true)];
+    fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n'));
+    const flow = analyzeSessionFlow(file, { sessionId: 's1' });
+    // The prompt before it is talk that led to the change; the merge is before the next one
+    assert.deepEqual(flow.changes.map((c) => [c.files.map((p) => path.basename(p)), c.commandsOnly, c.did.ran]), [[['a.js'], true, null], [['c.js'], true, null]]);
+    assert.equal(flow.numbers.commandsOnly, 2, 'the test run and the merge have no change of their own');
+    assert.equal(flow.listsChangesFrom, Date.parse(at(7)));
+    assert.ok(!/SECRET/.test(JSON.stringify(numbersOnly(flow))));
+    const t = workResults([{ ...flow, workspaceId: 'p', project: null }], { now: NOW }).totals;
+    assert.deepEqual([t.changes, t.byCommand], [2, 2]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('changes from before the app listed what commands changed are not set against later ones', () => {
+  const since = NOW - 60 * DAY;
+  // Before it, no file is seen to be written again; after it, every one is: no difference in the work
+  const flows = Array.from({ length: 60 }, (_, i) => {
+    const at = NOW - 100 * DAY + i * DAY;
+    const late = at >= since;
+    const row = (k) => ({ startedAt: at + k * 60 * MIN, endedAt: at + k * 60 * MIN + MIN, files: [`/p/${i}.js`], commandsOnly: late, prompts: 1, words: 5, toolCalls: 2, toolErrors: 0, activeMs: MIN, outputTokens: 100, model: late ? 'new' : 'old', did: {}, display: { firstPrompt: '' } });
+    return { sessionId: `s${i}`, workspaceId: 'p', project: null, numbers: {}, listsChangesFrom: late ? at : null, changes: late ? [row(0), row(1)] : [row(0)] };
+  });
+  const r = workResults(flows, { now: NOW });
+  assert.equal(r.totals.listedFrom, since);
+  assert.ok(r.comparisons.filter((c) => c.id.startsWith('model:')).every((c) => c.state === 'not-enough'), 'the models do not differ, the record does');
+  assert.equal(r.findings.length, 0);
+});

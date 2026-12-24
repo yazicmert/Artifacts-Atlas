@@ -58,7 +58,7 @@ import { measureSharedCaches } from '../graph/shared-caches.js';
 import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
 import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js';
 import { extensionHomesFor } from '../discovery/extension-homes.js';
-import { PEER_APPS, peerAppsFor } from '../discovery/peer-apps.js';
+import { PEER_APPS, isEditorApplication, peerAppsFor } from '../discovery/peer-apps.js';
 import { sharedProjects } from '../graph/peer-links.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { extensionIconOfApp, keepMenuIcon } from '../discovery/menu-icons.js';
@@ -278,7 +278,9 @@ export function createAtlasServer(options = {}) {
         // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
         wslHomes: normalizeWslHomes(raw.wslHomes),
         extensionHomes: normalizeExtensionHomes(raw.extensionHomes),
-        peerApps: normalizePeerApps(raw.peerApps)
+        peerApps: normalizePeerApps(raw.peerApps),
+        // The same for scans of an editor: a yes given for a coding app's scans is not one for these
+        editorPeerApps: normalizePeerApps(raw.editorPeerApps)
       };
     } catch {
       return {
@@ -290,6 +292,7 @@ export function createAtlasServer(options = {}) {
         scanPermissionsReviewedAt: null,
         extensionHomes: normalizeExtensionHomes(null),
         peerApps: normalizePeerApps(null),
+        editorPeerApps: normalizePeerApps(null),
         keptReviewGroups: {},
         suggestAgain: {},
         quarantineWaits: normalizeQuarantineWaits(null),
@@ -545,19 +548,23 @@ export function createAtlasServer(options = {}) {
   }
   /** The other coding apps with session records here, whether this scan read them, and whether the
       user said not now. Nothing is offered in the sample. */
+  const peerChoice = (application) => (isEditorApplication(application) ? 'editorPeerApps' : 'peerApps');
   function peerAppsNow(state) {
+    const chosen = settings[peerChoice(state.application)];
     const read = new Set(state.scan?.peerApps?.read || []);
     const failed = new Set(state.scan?.peerApps?.failed || []);
-    const inProjects = (state.workspaces || []).length > 0;
+    // A recognised record names its session's project without making it one of the scan's
+    const inProjects = (state.workspaces || []).length > 0 || (state.sessions || []).some((s) => s.recordFolder);
     return peerAppsFor(state.application, activeService().platformServices).map((p) => ({
       key: p.key,
       name: p.name,
       folder: p.folder,
       included: read.has(p.key),
       failed: failed.has(p.name),
-      declined: settings.peerApps.declined.includes(p.key),
-      prompts: settings.peerApps.prompts.includes(p.key),
-      offer: currentMode() === 'live' && inProjects && !settings.peerApps.included.includes(p.key) && !settings.peerApps.declined.includes(p.key)
+      declined: chosen.declined.includes(p.key),
+      prompts: chosen.prompts.includes(p.key),
+      inProjects,
+      offer: currentMode() === 'live' && inProjects && !chosen.included.includes(p.key) && !chosen.declined.includes(p.key)
     }));
   }
   // The icon each installed AI extension carries, read once per scan
@@ -1046,7 +1053,8 @@ export function createAtlasServer(options = {}) {
     scanScope: settings.scanScope,
     extensionHomes: settings.extensionHomes.included,
     // The sample's apps are all made up: they are told apart without a question
-    peerApps: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.included
+    peerApps: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.included,
+    editorPeerApps: currentMode() === 'demo' ? [] : settings.editorPeerApps.included
   });
 
   /** Scans the apps the panel shows again and keeps their numbers (monitoring/background-check.js). */
@@ -1660,10 +1668,12 @@ export function createAtlasServer(options = {}) {
         const body = await readJsonBody(req);
         const { included: include } = normalizePeerApps({ included: body?.include });
         const { included: out } = normalizePeerApps({ included: body?.leaveOut });
-        settings.peerApps = normalizePeerApps({
-          included: [...settings.peerApps.included, ...include].filter((key) => !out.includes(key)),
-          declined: [...settings.peerApps.declined, ...out, ...normalizePeerApps({ included: body?.decline }).included].filter((key) => !include.includes(key)),
-          prompts: [...settings.peerApps.prompts, ...normalizePeerApps({ included: body?.showPrompts }).included].filter((key) => !out.includes(key) && !(Array.isArray(body?.hidePrompts) && body.hidePrompts.includes(key)))
+        const choice = peerChoice(activeService().activeState?.application);
+        const chosen = settings[choice];
+        settings[choice] = normalizePeerApps({
+          included: [...chosen.included, ...include].filter((key) => !out.includes(key)),
+          declined: [...chosen.declined, ...out, ...normalizePeerApps({ included: body?.decline }).included].filter((key) => !include.includes(key)),
+          prompts: [...chosen.prompts, ...normalizePeerApps({ included: body?.showPrompts }).included].filter((key) => !out.includes(key) && !(Array.isArray(body?.hidePrompts) && body.hidePrompts.includes(key)))
         });
         saveSettings();
         return sendJson(res, 200, { ok: true, peerApps: peerAppsNow(activeService().activeState) });
@@ -2297,7 +2307,7 @@ export function createAtlasServer(options = {}) {
             sessionId: body.sessionId,
             turn: body.turn,
             file: body.file,
-            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.prompts
+            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings[peerChoice(activeService().activeState?.application)].prompts
           });
           return sendJson(res, 200, { ok: true, change });
         } catch (err) {
@@ -2325,7 +2335,7 @@ export function createAtlasServer(options = {}) {
             from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
             projectKey: asked === 'all' ? null : asked || 'latest',
             // Another app's prompts only when the user allowed them; the sample's are made up
-            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.prompts,
+            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings[peerChoice(activeService().activeState?.application)].prompts,
             signal: abort.signal
           });
           return sendJson(res, 200, { ok: true, network: { ...network, peers: currentMode() === 'demo' ? [] : peerAppsNow(service.activeState), days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, dayChoices: WRAPPED_DAY_CHOICES } });

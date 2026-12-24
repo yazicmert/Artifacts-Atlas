@@ -31,6 +31,14 @@ export function peerAppOf(application) {
   return PEER_APPS.find((p) => (p.profileId ? application.adapterId === p.adapterId && findKnownAppProfile({ name: application.name, bundleId: application.bundleId })?.id === p.profileId : application.adapterId === p.adapterId)) || null;
 }
 
+/** An editor of the VS Code family: its AI is in extensions, whose own folders are added apart (extension-homes.js). */
+export function isEditorApplication(application) {
+  return Boolean(application) && findKnownAppProfile({ name: application.name, bundleId: application.bundleId })?.editor === true;
+}
+
+/** What a scan of such an editor can read besides: the apps beside it. Claude Code and Codex come with their extension. */
+const BESIDE_AN_EDITOR = new Set(['cursor', 'antigravity']);
+
 /** A real folder with something in it. */
 function holdsSomething(dir) {
   try {
@@ -43,13 +51,14 @@ function holdsSomething(dir) {
 /**
  * The other apps with session records here that a scan of this application could read too:
  * [{ key, name, folder, folders }]. Folder names only; nothing is opened. None for an app that is
- * not one of them; one already part of the scan (an editor's extension) is left out.
+ * neither one of them nor such an editor, which is asked about apart; one already part of the scan (an editor's extension) is left out.
  */
 export function peerAppsFor(application, platformServices) {
   const own = peerAppOf(application);
-  if (!own) return [];
+  const editor = !own && isEditorApplication(application);
+  if (!own && !editor) return [];
   const inScan = new Set((application.extensionHomes || []).map((h) => h.key));
-  return PEER_APPS.filter((p) => p !== own && !inScan.has(p.key))
+  return PEER_APPS.filter((p) => p !== own && !inScan.has(p.key) && (!editor || BESIDE_AN_EDITOR.has(p.key)))
     .map((p) => {
       const folders = p.recordFolders(platformServices).filter((dir) => !platformServices.isProtectedSystemPath(dir) && holdsSomething(dir));
       return {
