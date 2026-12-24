@@ -1179,9 +1179,9 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/guides/
 
 What AI apps keep on your computer, what can go, and what you can learn from it. The guides use the same words and labels as the app.
 
-- [What a scan can tell you Seven questions your files can answer, how to read each answer, and what it does not say.](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/)
-- [The ~/.claude folder What Claude Code keeps in each folder, what is lost without it, and what it deletes by itself.](https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/)
-- [The ~/.codex folder The same for Codex, in the terminal and in the ChatGPT desktop app.](https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/)
+- [What a scan can tell you: Seven questions your files can answer, how to read each answer, and what it does not say.](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/)
+- [The ~/.claude folder: What Claude Code keeps in each folder, what is lost without it, and what it deletes by itself.](https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/)
+- [The ~/.codex folder: The same for Codex, in the terminal and in the ChatGPT desktop app.](https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/)
 
 Reading this with an AI? [llms.txt](https://artifactatlas.muzaffermertyazici.engineer/llms.txt) is a short map of the site, and [llms-full.txt](https://artifactatlas.muzaffermertyazici.engineer/llms-full.txt) holds the text of every page in one file.
 
@@ -1536,17 +1536,17 @@ Artifact Atlas reads nothing from your disk until you allow it. The first scan o
 
 ### Access
 
-- [Scan my home folder Required for real scans Asked inside Artifact Atlas The in-app consent that lets Artifact Atlas scan the data folders of the applications on your Mac or PC.](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/)
-- [Full Disk Access Recommended macOS privacy setting Why Artifact Atlas recommends macOS Full Disk Access and how to grant or remove it.](https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/)
-- [Data from other apps Asked by macOS when needed macOS privacy prompt The macOS prompt that appears when Artifact Atlas reads another application's sandbox container.](https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/)
-- [Desktop, Documents and Downloads Asked by macOS when needed macOS privacy prompt The macOS prompts for Desktop, Documents and Downloads, and when Artifact Atlas triggers them.](https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/)
+- [Scan my home folder: Required for real scans Asked inside Artifact Atlas The in-app consent that lets Artifact Atlas scan the data folders of the applications on your Mac or PC.](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/)
+- [Full Disk Access: Recommended macOS privacy setting Why Artifact Atlas recommends macOS Full Disk Access and how to grant or remove it.](https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/)
+- [Data from other apps: Asked by macOS when needed macOS privacy prompt The macOS prompt that appears when Artifact Atlas reads another application's sandbox container.](https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/)
+- [Desktop, Documents and Downloads: Asked by macOS when needed macOS privacy prompt The macOS prompts for Desktop, Documents and Downloads, and when Artifact Atlas triggers them.](https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/)
 
 Full Disk Access and the two macOS prompts exist only on macOS. On Windows the home folder consent is the only access permission; a Linux home inside WSL is read only if you add it in Settings.
 
 ### What a scan counts
 
-- [Whole project folders Optional Asked inside Artifact Atlas Whether a scan counts every file in the project folders a session worked in, or only the files its tool calls named.](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/)
-- [Dependency and Git folders Optional Asked inside Artifact Atlas Whether node_modules, .git, virtual environments and similar folders inside project folders are measured as a whole and added to the total.](https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/)
+- [Whole project folders: Optional Asked inside Artifact Atlas Whether a scan counts every file in the project folders a session worked in, or only the files its tool calls named.](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/)
+- [Dependency and Git folders: Optional Asked inside Artifact Atlas Whether node_modules, .git, virtual environments and similar folders inside project folders are measured as a whole and added to the total.](https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/)
 
 ### What Artifact Atlas does not ask for
 
@@ -1844,9 +1844,9 @@ Source: https://artifactatlas.muzaffermertyazici.engineer/legal/
 
 Short, plain pages about how Artifact Atlas treats your data and the terms it comes with.
 
-- [Privacy Nothing is collected. What the app keeps stays on your computer.](https://artifactatlas.muzaffermertyazici.engineer/legal/privacy/)
-- [Terms of use The MIT License, no warranty, and your decisions about your files.](https://artifactatlas.muzaffermertyazici.engineer/legal/terms/)
-- [Notices The license, third-party software and trademarks.](https://artifactatlas.muzaffermertyazici.engineer/legal/notices/)
+- [Privacy: Nothing is collected. What the app keeps stays on your computer.](https://artifactatlas.muzaffermertyazici.engineer/legal/privacy/)
+- [Terms of use: The MIT License, no warranty, and your decisions about your files.](https://artifactatlas.muzaffermertyazici.engineer/legal/terms/)
+- [Notices: The license, third-party software and trademarks.](https://artifactatlas.muzaffermertyazici.engineer/legal/notices/)
 
 ---
 
@@ -1947,7 +1947,29 @@ The license of Artifact Atlas, the third-party software and logos it includes, a
 
 ### License
 
-MIT License Copyright (c) 2026 Muzaffer Mert Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+MIT License
+
+Copyright (c) 2026 Muzaffer Mert
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ### Third-party software
 

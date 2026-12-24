@@ -135,33 +135,75 @@ export const withFolders = (page) => page.replace(/(<!-- folders:(\w+) -->\n)[\s
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ' };
 const plain = (s) => s.replace(/&(\w+);/g, (m, name) => ENTITIES[name] ?? m).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n));
 
+const LEFT_OUT = new Set(['svg', 'script', 'style', 'form', 'button', 'picture', 'nav']);
+const ITEMS = new Set(['li', 'dt', 'tr']);
+const BLOCKS = new Set(['p', 'ul', 'ol', 'dl', 'div', 'section', 'figure', 'figcaption', 'summary', 'table', 'caption']);
+const INLINE = new Set(['span', 'strong', 'b', 'em', 'i', 'code']);
+
+const withoutComments = (s) => s.split('<!--').map((part, i) => (i ? part.slice(part.indexOf('-->') + 3) : part)).join('');
+
 /** What a page says, as Markdown: its headings, paragraphs, lists and links; no pictures, menus or controls. */
 export function pageText(page, url) {
-  const main = page.slice(page.indexOf('<main'), page.indexOf('</main>'));
-  const text = main
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(svg|script|style|form|button|picture|figure class="shot"|nav)\b[\s\S]*?<\/\1>/g, '')
-    .replace(/<figure class="shot">[\s\S]*?<\/figure>/g, '')
-    .replace(/<pre>([\s\S]*?)<\/pre>/g, (_, code) => `\n\n\`\`\`\n${code.replace(/<[^>]+>/g, '').replace(/\n/g, '\u0001')}\n\`\`\`\n\n`)
-    .replace(/\s+/g, ' ')
-    .replace(/ ?``` (.*?) ``` ?/g, '\n\n```\n$1\n```\n\n')
-    .replace(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g, (_, href, label) => `[${label.replace(/<[^>]+>/g, ' ').trim()}](${new URL(href, url)})`)
-    .replace(/<h([1-4])[^>]*>(.*?)<\/h\1>/g, (_, level, title) => `\n\n${'#'.repeat(Number(level) + 1)} ${title.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}\n\n`)
-    .replace(/<dt[^>]*>(.*?)<\/dt>/g, '\n- $1: ')
-    .replace(/<li[^>]*>/g, '\n- ')
-    .replace(/<tr[^>]*>/g, '\n- ')
-    .replace(/<\/t[hd]>\s*<t[hd][^>]*>/g, ' | ')
-    .replace(/<\/?(code)[^>]*>/g, '`')
-    .replace(/<\/(p|ul|ol|dl|div|section|figure|figcaption|summary|table|caption)>/g, '\n\n')
-    .replace(/<\/(span|strong|b|em|i)>(?=<(span|strong|b|em|i)\b)/g, '</$1> ')
-    .replace(/(`)(?=<span)/g, '$1 ')
-    .replace(/<[^>]+>/g, '')
+  const main = withoutComments(page.slice(page.indexOf('<main'), page.indexOf('</main>')));
+  const code = [];
+  const open = []; // the links and headings being read: where their text starts in `out`
+  let out = [];
+  let left = null; // the element being left out, with how many of its kind are open
+  let pre = null;
+  let after = ''; // the inline element that ended just before
+  let cells = 0;
+  // A tag, or text up to the next tag, in the order they stand
+  for (const [token, close, name, attributes] of main.matchAll(/<(\/?)([a-z][a-z0-9]*)([^>]*)>|[^<]+/g)) {
+    if (left) {
+      if (name === left.name) left.open += close ? -1 : 1;
+      if (!left.open) left = null;
+      continue;
+    }
+    if (!name) {
+      if (pre !== null) pre += token;
+      else out.push(token.replace(/\s+/g, ' '));
+      after = '';
+      continue;
+    }
+    if (!close && (LEFT_OUT.has(name) || attributes.includes('class="shot"'))) { left = { name, open: 1 }; continue; }
+    if (name === 'pre') {
+      if (!close) { pre = ''; continue; }
+      out.push(`\n\n\u0001${code.push(pre) - 1}\u0001\n\n`);
+      pre = null;
+      continue;
+    }
+    if (pre !== null) continue;
+    const heading = /^h([1-4])$/.exec(name);
+    if (heading || name === 'a') {
+      if (!close) { open.push({ from: out.length, href: /\bhref="([^"]+)"/.exec(attributes)?.[1] }); continue; }
+      const { from, href } = open.pop();
+      const text = out.slice(from).join('').replace(/\s+/g, ' ').trim();
+      out = out.slice(0, from);
+      // A heading inside a link is the start of the link's text
+      if (heading && open.length) out.push(`${text}: `);
+      else out.push(heading ? `\n\n${'#'.repeat(Number(heading[1]) + 1)} ${text}\n\n` : href ? `[${text}](${new URL(href, url)})` : text);
+    } else if (ITEMS.has(name)) {
+      if (!close) out.push('\n- ');
+      else if (name === 'dt') out.push(': ');
+      cells = 0;
+    } else if (name === 'td' || name === 'th') {
+      if (!close && cells++) out.push(' | ');
+    } else if (BLOCKS.has(name)) {
+      if (close) out.push('\n\n');
+    } else if (INLINE.has(name)) {
+      // Two marks side by side are two words
+      if (!close && after && name !== 'code') out.push(' ');
+      if (name === 'code') out.push('`');
+      after = close ? name : '';
+    }
+  }
+  const text = out.join('')
     .replace(/[ \t]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/(\n- [^\n]*)\n\n(?=- )/g, '$1\n')
     .replace(/^- *$\n?/gm, '')
-    .replace(/\u0001/g, '\n');
+    .replace(/\u0001(\d+)\u0001/g, (_, n) => `\`\`\`\n${code[n].trim()}\n\`\`\``);
   return plain(text).trim();
 }
 
