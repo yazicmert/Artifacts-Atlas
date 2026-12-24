@@ -33,6 +33,8 @@ const PATHS = [
   ['.codex/worktrees/ab12/app/out/render-final.mov', 'HIGH', false],
   ['.codex/worktrees/ab12/app/logs/results.log', 'HIGH', false],
   ['.gemini/tmp/0f0f0f0f/shell_history', 'HIGH', false],
+  ['.gemini/tmp/demo/.project_root', 'HIGH', false],
+  ['.gemini/tmp/demo/tracker/a.json', 'HIGH', false],
   // Named by the table of known places (known-places.js): what you set up, wrote or cannot get back
   ['.claude/hooks/notify', 'HIGH', false],
   ['.claude/themes/mine.json', 'PROTECTED', false],
@@ -111,6 +113,7 @@ const PATHS = [
   [`.claude/projects/-Users-me-app/${ID}/subagents/agent-a1.prefix.json`, 'HIGH', false],
   [`.cursor/chats/abc/${ID}/meta.json`, 'HIGH', false],
   [`.qwen/projects/p/subagents/${ID}/a.meta.json`, 'HIGH', false],
+  ['.qwen/tmp/0f0f0f0f/attachments/a.png', 'HIGH', false],
   [`.copilot/session-state/${ID}/workspace.yaml`, 'HIGH', false],
   [`.copilot/session-state/${ID}/files/logs/a.log`, 'HIGH', false],
   // A database and the part of it not written into it yet

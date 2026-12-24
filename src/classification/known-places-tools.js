@@ -159,6 +159,7 @@ export const TOOL_HOME_PLACES = [
     rules: [
       session('qwen', '^(?:projects|tmp)/[^/]+/chats/', 'Qwen Code'),
       session('qwen-agents', '^projects/[^/]+/subagents/', 'Qwen Code', { what: 'The record of an agent a session in Qwen Code started.' }),
+      session('qwen-attachments', '^tmp/[^/]+/attachments/', 'Qwen Code', { what: 'A file you attached to a session in Qwen Code.', lose: 'You lose this copy; the app does not make it again.' }),
       undo('qwen-history', '^(?:history|file-history|tmp/[^/]+/checkpoints)/', 'Qwen Code'),
       typed('qwen', 'Qwen Code')
     ]
