@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { createAtlasServer } from '../src/ui/server.js';
 import { readSessionFirstPrompt, userTextOfRecord, MAX_PROMPT_CHARS } from '../src/provenance/session-prompt.js';
+import { listKnownApplicationsWithData } from '../src/discovery/app-footprint.js';
 import { describePermissions, PermissionStatus } from '../src/platform/permissions.js';
 
 const PROMPT = 'Build the importer and keep the old CSV path working.';
@@ -583,8 +584,28 @@ test('A2. Known apps that are not installed are listed apart, with the folder fo
     const kiro = boot.availableBundles[0];
     assert.equal(kiro.dataOnly, true);
     assert.equal(kiro.evidencePath, path.join(home, '.kiro'));
+    assert.equal(kiro.readsPrompts, true, 'its records are read by a definition');
   } finally {
     await atlas.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('A3. Gemini CLI and Antigravity share a folder; each is named only when its own data is there', () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-gemini-name-')));
+  const put = (...p) => {
+    fs.mkdirSync(path.dirname(path.join(home, ...p)), { recursive: true });
+    fs.writeFileSync(path.join(home, ...p), '{}');
+  };
+  try {
+    const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin' });
+    const names = () => [listKnownApplicationsWithData({ platformServices: service.platformServices }).map((k) => k.name), service.identifyApplication('atlas-known:gemini').name];
+    put('.gemini', 'settings.json');
+    assert.deepEqual(names(), [['Gemini CLI'], 'Gemini CLI']);
+    put('.gemini', 'antigravity', 'mcp_config.json');
+    assert.deepEqual(names(), [['Antigravity'], 'Antigravity']);
+    service.close?.();
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });

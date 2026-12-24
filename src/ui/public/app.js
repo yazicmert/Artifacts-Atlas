@@ -948,15 +948,24 @@ function bundleMeta(b) {
   return b.bundlePath;
 }
 
-// Apps whose sessions and prompts are traced, by their known profile
-const TRACED_PROFILES = new Set(['claude', 'codex', 'cursor']);
-
 // The start screen keeps rows quiet: the name, and a tag only where it says something
 function dockTag(b) {
   if (b.isDemoFixture) return '<span class="bundle-pill-meta">Sample</span>';
-  if (TRACED_PROFILES.has(b.profileId)) return '<span class="bundle-pill-tag">Sessions and prompts</span>';
-  if (b.aiExtensions?.length) return `<span class="bundle-pill-tag">${pluralize(b.aiExtensions.length, 'AI extension')}</span>`;
+  if (b.aiExtensions?.length && b.profileId !== 'cursor') return `<span class="bundle-pill-tag">${pluralize(b.aiExtensions.length, 'AI extension')}</span>`;
+  if (b.readsPrompts) return '<span class="bundle-pill-tag">Sessions and prompts</span>';
   return '';
+}
+
+/**
+ * The line below the start screen's list: command-line tools and apps that are gone have
+ * nothing to list there, but what they left can be scanned from Choose App.
+ */
+function dataOnlyLine(bundles) {
+  const names = bundles.filter((b) => b.dataOnly && b.isKnownAIApp).map((b) => b.name);
+  if (!names.length) return null;
+  const more = names.length - 3;
+  const said = more > 0 ? `${names.slice(0, 3).join(', ')} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Also found: data of ${said}.`;
 }
 
 // A known app that left data but is not installed: its logo when it has one (there is no
@@ -982,6 +991,10 @@ function renderDraggableBundles(bundles) {
     dockList.innerHTML =
       '<div class="empty-note">No known AI apps are installed. Drop any app here, or use Choose App.</div>';
   }
+  const also = document.getElementById('bundle-dock-also');
+  const line = dataOnlyLine(bundles);
+  also.classList.toggle('hidden', !line);
+  also.querySelector('span').textContent = line || '';
 
   bundles.forEach((b) => {
     // Dock draggable pill
@@ -1080,6 +1093,8 @@ function bindDropzoneEvents() {
   document.getElementById('choose-workspace-btn').addEventListener('click', () => {
     openAppPickerModal(true);
   });
+
+  document.getElementById('bundle-dock-also-btn').addEventListener('click', () => openAppPickerModal());
 
   // Windows: the system's own dialogs, which give the full path a browser window cannot
   const browse = async (kind, inputId) => {
@@ -2796,17 +2811,20 @@ function madeWithHtml(m) {
   const likelyBytes = m.likely.bytes + (m.likely.measuredBytes || 0);
   const projectCount = m.projects.count + (m.projects.measuredFileCount || 0);
   const projectBytes = m.projects.bytes + (m.projects.measuredBytes || 0);
+  // Records that are only recognised link no file (AGENTS.md rule 3): a zero would read as "it wrote nothing"
+  const sessions = uiState.activeState.graph?.stats?.sessionCount || 0;
+  const uncounted = m.recorded.count === 0 && likelyCount === 0 && sessions > 0 && scan.recognisedSessionCount >= sessions;
   return `<div class="inspector-section">
       <div class="inspector-section-title">Where it is</div>
       <div class="kv-list">
-        <div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${part(`${formatBytes(m.recorded.bytes)} recorded`)} ${part(`+ ${formatBytes(likelyBytes)} likely`)}</span></div>
+        ${uncounted ? `<div class="kv-item"><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">Not counted</span></div>` : `<div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${part(`${formatBytes(m.recorded.bytes)} recorded`)} ${part(`+ ${formatBytes(likelyBytes)} likely`)}</span></div>
         <div class="kv-item"><span class="kv-key kv-sub">Recorded by its tool calls</span><span class="kv-val">${size(m.recorded.count, m.recorded.bytes)}</span></div>
-        <div class="kv-item"><span class="kv-key kv-sub">Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${measured(m.likely.measuredBytes)}</span></div>
+        <div class="kv-item"><span class="kv-key kv-sub">Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${measured(m.likely.measuredBytes)}</span></div>`}
         <div class="kv-item"><span class="kv-key">${escapeHtml(appName)}'s own folders</span><span class="kv-val">${size(m.appData.count, m.appData.bytes)}</span></div>
         <div class="kv-item" title="Your own work. Files here are not counted as made by ${escapeHtml(appName)} unless a session named them."><span class="kv-key">Your project folders</span><span class="kv-val">${size(projectCount, projectBytes)}${measured(m.projects.measuredBytes)}</span></div>
         ${measuredRows(scan, { withBulk: false })}
       </div>
-      <div class="inspector-note">Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. Files in your project folders are not counted as made by it. ${escapeHtml(scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
+      <div class="inspector-note">${uncounted ? `The records ${escapeHtml(appName)} keeps are recognised, not verified, so the files they name are not counted here. Wrapped and Network show them.` : `Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. Files in your project folders are not counted as made by it.`} ${escapeHtml(uncounted && !scan?.scope?.projectFolders ? 'Project folders are your own work.' : scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
     </div>`;
 }
 
@@ -3611,6 +3629,7 @@ const WRAPPED_STATUS_LABELS = {
 
 function formatDuration(ms) {
   const minutes = Math.round(Number(ms || 0) / 60000);
+  if (minutes < 1 && ms > 0) return '<1 min';
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   return `${hours} h ${minutes % 60} min`;
@@ -4911,7 +4930,7 @@ function suggestionsCardHtml(plan) {
     .join('');
   const picker = `<label class="unused-picker">Untouched for at least <select id="suggestion-days" class="filter-select">${choices}</select></label>`;
   if (!plan.groups?.length) {
-    return insightCard('Suggested cleanup', `<div class="insight-split"><div><p class="insight-quiet">Nothing to suggest: ${plan.leftOut?.length ? 'what is left is in folders you keep.' : 'the app has used all of its folders recently.'}</p></div><div>${picker}</div></div>${leftOutHtml(plan.leftOut)}`, { wide: true });
+    return insightCard('Suggested cleanup', `<div class="insight-split"><div><p class="insight-quiet">Nothing to suggest: ${plan.leftOut?.length ? 'what is left is in folders you keep.' : plan.recentCount ? `the caches, logs and temporary files here were used in the last ${plan.minDays} days.` : 'there are no caches, logs or temporary files here that the app makes again by itself.'}</p></div><div>${picker}</div></div>${leftOutHtml(plan.leftOut)}`, { wide: true });
   }
   uiState.suggestionPicks = uiState.suggestionPicks || {};
   const largest = Math.max(...plan.groups.map((g) => g.bytes), 1);
@@ -5904,7 +5923,7 @@ function renderQuarantineVaultView() {
         renderGlobalInspectorSummary();
         renderQuarantineVaultView();
         updateQuarantineCountPill();
-        showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again.` : ''}`);
+        showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again, or a database it belongs to has changed.` : ''}`);
       } catch (err) {
         showToast(`Could not put them back: ${err.message}`);
         btn.disabled = false;
@@ -5934,7 +5953,12 @@ function renderQuarantineVaultView() {
             : 'Put back.'
         );
       } catch (err) {
-        showToast(`Could not put it back: ${String(err.message || '').replace(/^BUSY_MOVING: /, '')}`);
+        const why = String(err.message || '');
+        showToast(
+          why.startsWith('RESTORE_CONFLICT_EXISTS')
+            ? "Not put back: there is a file at its place again. Choose “Keep both” or “Replace it” above to put it back anyway."
+            : `Could not put it back: ${why.replace(/^[A-Z_]+: /, '')}`
+        );
       }
     });
   });
@@ -6693,7 +6717,7 @@ async function syncShellMenu() {
 /* An item chosen in one of those menus, or an app's row in the summary: the same as the window's
    own button for it, with the same questions. A dialog that is open is not swept away: it may be
    in the middle of a decision. */
-async function handleShellAction({ action, name = '', bundleId = null } = {}) {
+async function handleShellAction({ action, name = '', bundleId = null, twin = null } = {}) {
   // Chosen while the window was still opening
   await uiState.ready;
   // Asked before anything else, so nothing below waits and a second click finds the first one's scan
@@ -6701,7 +6725,7 @@ async function handleShellAction({ action, name = '', bundleId = null } = {}) {
   const ofApp = action === 'scan-app' || action === 'new-files';
   if (ofApp) {
     try {
-      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId })).app;
+      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId, twin })).app;
     } catch (err) {
       showToast(`Could not scan ${name || 'that app'}: ${err.message}`);
       return;

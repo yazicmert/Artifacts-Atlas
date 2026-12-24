@@ -50,8 +50,10 @@ export function recordMatcher(app, { platformServices, definitions }) {
             const own = withoutLog(name);
             if (parts.length - 1 > spec.maxDepth || !(spec.fileName.test(name) || spec.fileName.test(own))) return null;
             if (spec.dirName && !spec.dirName.test(parts.at(-2) || path.basename(path.join(start, ...folder)))) return null;
-            // Several sessions in one database, or copies of one under other names: not counted
-            return spec.container === 'reader' ? '' : own;
+            // Several sessions in one database, or copies of one under other names: not counted.
+            // Where the folder names the session its files all have the same name (Cline's tasks)
+            if (spec.container === 'reader') return '';
+            return spec.session.id.includes('$dirName') && parts.length > 1 ? parts.slice(0, -1).join('/') : own;
           });
         }
       }

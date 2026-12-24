@@ -25,7 +25,13 @@
       "session": {
         "id": [
           "$dirName"
-        ]
+        ],
+        "folderFile": {
+          "path": "history_item.json",
+          "folder": [
+            "workspace"
+          ]
+        }
       },
       "message": {
         "role": [
@@ -64,7 +70,18 @@
         ],
         "toolArgs": [
           "input"
-        ]
+        ],
+        "toolId": [
+          "id"
+        ],
+        "toolResult": {
+          "in": "content",
+          "id": "tool_use_id",
+          "field": "is_error",
+          "values": [
+            "true"
+          ]
+        }
       },
       "tools": {
         "write": [

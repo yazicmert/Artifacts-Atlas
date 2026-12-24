@@ -61,6 +61,11 @@ test('a session record is told by its place and name, never by its ending alone'
     const code = of({ name: 'Visual Studio Code', adapterId: 'generic-macos-app', folders: [data] });
     assert.ok(code('Library', 'Application Support', 'Code', 'User', 'workspaceStorage', 'a1', 'chatSessions', `${SID}.json`));
     assert.equal(code('Library', 'Application Support', 'Code', 'User', 'settings.json'), null);
+    // Its files have the same name in every task's folder: two tasks are two sessions
+    const cline = of({ name: 'Cline', adapterId: 'generic-macos-app', folders: [data] });
+    const task = (id, name = 'api_conversation_history.json') => cline('Library', 'Application Support', 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'tasks', id, name)?.session;
+    assert.ok(task('1765400000000') && task('1765400000001'));
+    assert.notEqual(task('1765400000000'), task('1765400000001'));
     // Its database holds what the person typed in the terminal too: that says nothing of an agent
     const warp = of({ name: 'Warp', adapterId: 'generic-macos-app' });
     for (const dir of [['.warp'], ['Library', 'Application Support', 'dev.warp.Warp-Stable'], ['Library', 'Group Containers', '2BBY89MBSN.dev.warp', 'Library', 'Application Support', 'dev.warp.Warp-Stable']]) assert.equal(warp(...dir, 'warp.sqlite'), null);

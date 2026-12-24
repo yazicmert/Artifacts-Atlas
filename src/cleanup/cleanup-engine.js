@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { scheduleCheck } from './schedule-check.js';
+import { databaseChecker, databaseReason, keepDatabasesWhole, whyNotPutBack } from './database-files.js';
 import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
 import {
   RiskCategory,
@@ -233,7 +234,7 @@ export class CleanupEngine {
     selectionSize = null
   }) {
     const isBulk = (selectionSize ?? artifacts.length) > 1;
-    const eligibleItems = [];
+    let eligibleItems = [];
     const blockedItems = [];
     let totalReclaimableBytes = 0;
     const seenInodes = new Set();
@@ -306,11 +307,28 @@ export class CleanupEngine {
         consequences: art.deletionConsequences,
         warnings: preflight.warnings
       });
+    }
 
-      const inodeKey = art.physicalInodeKey || art.canonicalPath;
+    // A database moves with the files beside it or not at all
+    const databases = keepDatabasesWhole(eligibleItems, (i) => i.canonicalPath);
+    eligibleItems = databases.whole;
+    for (const { file: item, left } of databases.torn) {
+      blockedItems.push({
+        artifactId: item.artifactId,
+        name: item.name,
+        canonicalPath: item.canonicalPath,
+        riskCategory: item.riskCategory,
+        provenanceConfidence: item.provenanceConfidence,
+        code: 'DATABASE_IN_PARTS',
+        reasons: [databaseReason(item.name, left)]
+      });
+    }
+    const inodeKeys = new Map(artifacts.map((a) => [a.id, a.physicalInodeKey]));
+    for (const item of eligibleItems) {
+      const inodeKey = inodeKeys.get(item.artifactId) || item.canonicalPath;
       if (!seenInodes.has(inodeKey)) {
         seenInodes.add(inodeKey);
-        totalReclaimableBytes += art.sizeBytes;
+        totalReclaimableBytes += item.sizeBytes;
       }
     }
 
@@ -431,13 +449,18 @@ export class CleanupEngine {
       // holding all of them is forced to disk, and only then do the files move: a crash leaves
       // every moved file with its record on disk (reconcileManifests reads the journal), at one
       // forced write per group instead of one per file.
-      const items = review.eligibleItems;
+      // A database before the files beside it: one that must stay keeps those too
+      const items = [...review.eligibleItems].sort((a, b) => (a.canonicalPath < b.canonicalPath ? -1 : a.canonicalPath > b.canonicalPath ? 1 : 0));
+      const moving = new Set(items.map((i) => i.canonicalPath));
+      const byPath = new Map(artifacts.map((a) => [a.canonicalPath, a]));
       for (let start = 0; start < items.length; start += VAULT_GROUP_SIZE) {
         if (shouldStop?.()) {
           stopped = true;
           break;
         }
         const planned = [];
+        // Looked at again for this group: the app may have opened a database since the review
+        const databases = databaseChecker();
         for (const item of items.slice(start, start + VAULT_GROUP_SIZE)) {
           done += 1;
           const artifact = artifactById.get(item.artifactId);
@@ -454,7 +477,18 @@ export class CleanupEngine {
           }
           // Re-run preflight right before the move (TOCTOU guard)
           const finalCheck = this.verifyArtifactPreFlight(artifact, authorizedRoots);
+          const left = finalCheck.valid ? databases.leftBehind(artifact.canonicalPath, moving) : [];
+          // and one whose side file changed since the review stays with it
+          for (const side of finalCheck.valid ? databases.sidesOf(artifact.canonicalPath) : []) {
+            if (byPath.has(side) && !this.verifyArtifactPreFlight(byPath.get(side), authorizedRoots).valid) left.push(path.basename(side));
+          }
+          if (left.length) {
+            finalCheck.valid = false;
+            finalCheck.code = 'DATABASE_IN_PARTS';
+            finalCheck.issues = [databaseReason(artifact.name, left)];
+          }
           if (!finalCheck.valid) {
+            moving.delete(artifact.canonicalPath);
             runtimeBlocked.push({
               artifactId: artifact.id,
               name: artifact.name,
@@ -744,6 +778,27 @@ export class CleanupEngine {
     return null;
   }
 
+  /** The record of another file of a batch, by where it came from (read from the manifests). */
+  findInBatch(batchId, originalPath) {
+    if (!/^[A-Za-z0-9_-]+$/.test(String(batchId || ''))) return null;
+    const dir = path.join(this.quarantineRoot, 'batches', batchId);
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return null;
+    }
+    for (const name of names) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(dir, name, 'manifest.json'), 'utf8'));
+        if (manifest.originalPath === originalPath) return manifest;
+      } catch {
+        // Not an entry
+      }
+    }
+    return null;
+  }
+
   /**
    * Restores a quarantined artifact back to its original path with explicit conflict handling.
    * No strategy ever destroys data: OVERWRITE_IF_EXPLICIT first moves the file currently
@@ -798,6 +853,10 @@ export class CleanupEngine {
         `RESTORE_DESTINATION_REJECTED: '${destinationPath}' is a protected location.`
       );
     }
+
+    // A database and its side files belong together: none is put beside a stranger
+    const refused = whyNotPutBack({ entry, destination: destinationPath, replaces: conflictStrategy === RestoreConflictStrategy.OVERWRITE_IF_EXPLICIT, partOf: (originalPath) => this.findInBatch(entry.batchId, originalPath) });
+    if (refused) throw new Error(refused);
 
     // The original path was canonical at scan time. If the nearest existing ancestor now
     // resolves elsewhere, a directory was swapped for a symlink: refuse to write through it.

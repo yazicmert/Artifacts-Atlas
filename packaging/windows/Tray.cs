@@ -226,6 +226,7 @@ internal static class UpdateMark
 internal sealed class LiveApp
 {
     internal string Name;
+    internal long Twin;
     internal DateTime? RecordAt;
     internal long Sessions;
     internal long Files;
@@ -249,7 +250,7 @@ internal sealed class LiveApp
     {
         foreach (MenuSummary.App app in summary.Apps)
         {
-            app.Live = live.Find(delegate(LiveApp one) { return one.Name == app.Name; });
+            app.Live = live.Find(delegate(LiveApp one) { return one.Name == app.Name && one.Twin == app.Twin; });
         }
     }
 
@@ -266,6 +267,7 @@ internal sealed class LiveApp
                 Dictionary<string, object> from = entry as Dictionary<string, object>;
                 LiveApp app = new LiveApp();
                 app.Name = Json.Text(from, "name");
+                app.Twin = Json.Number(from, "twin") ?? 0;
                 app.RecordAt = MenuSummary.Date(Json.Text(from, "recordAt"));
                 app.Sessions = Json.Number(from, "sessions") ?? 0;
                 app.Files = Json.Number(from, "files") ?? 0;
@@ -286,6 +288,8 @@ internal sealed class MenuSummary
     internal sealed class App
     {
         internal string Name;
+        /// <summary>Which of several apps of this name; 0 when there is only one.</summary>
+        internal long Twin;
         internal string Icon;
         internal string Logo;
         internal DateTime? ScannedAt;
@@ -359,6 +363,7 @@ internal sealed class MenuSummary
             if (string.IsNullOrEmpty(name)) { continue; }
             App app = new App();
             app.Name = name;
+            app.Twin = Json.Number(from, "twin") ?? 0;
             app.Icon = Json.Text(from, "icon");
             app.Logo = Json.Text(from, "logo");
             app.ScannedAt = Date(Json.Text(from, "scannedAt"));
@@ -824,12 +829,12 @@ internal sealed class SummaryPanel : Form
     internal void Reload(MenuSummary next)
     {
         if (next == null) { return; }
-        string open = opened == null ? null : opened.Name;
+        MenuSummary.App open = opened;
         FreePictures();
         summary = next;
         now = DateTime.UtcNow;
         LiveApp.Put(summary, dataDir, now);
-        opened = next.Apps.Find(delegate(MenuSummary.App app) { return app.Name == open; });
+        opened = next.Apps.Find(delegate(MenuSummary.App app) { return open != null && app.Name == open.Name && app.Twin == open.Twin; });
         LoadPictures();
         Remeasure();
         AccessibleDescription = Spoken();
@@ -1174,7 +1179,7 @@ internal sealed class SummaryPanel : Form
         }
         bool some = app.NewFiles > 0;
         // The files themselves are shown in the window, never here
-        Button(g, new RectangleF(56, y + 8, some ? 124 : 88, 24), some ? "Show New Files" : "Scan Again", false, delegate { Ask(new ShellAction(some ? "new-files" : "scan-app", name)); });
+        Button(g, new RectangleF(56, y + 8, some ? 124 : 88, 24), some ? "Show New Files" : "Scan Again", false, delegate { Ask(new ShellAction(some ? "new-files" : "scan-app", name, app.Twin)); });
         targets[targets.Count - 1].Label = some ? "Show the new files of " + name : "Scan " + name + " again";
         return y + 8 + 24 + 10;
     }

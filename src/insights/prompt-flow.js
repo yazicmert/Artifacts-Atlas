@@ -246,7 +246,9 @@ function targetsOf(input, cwd, local = (p) => p) {
     const t = resolveTarget(local(input[key]), cwd);
     if (t) out.push(t);
   }
-  // apply_patch (Codex): only the header lines that name a file
+  // Several files read by one call
+  if (Array.isArray(input.file_paths)) for (const p of input.file_paths) if (resolveTarget(local(p), cwd)) out.push(resolveTarget(local(p), cwd));
+  // apply_patch: only the header lines that name a file
   const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
   if (patch) {
     for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
@@ -442,6 +444,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const agentOf = new Map();
   let subagentId = null;
   const callById = new Map();
+  // Whether the record says how the command of the call at hand ended. Another app's often says
+  // only that the call worked, which a command that failed can also do
+  let endTold = true;
   const addCall = (kind, name, tool, id, time, shell, background, list = calls) => {
     if (!at) return;
     // Of a command only whether it runs tests, a build or a check leaves here, and whether the
@@ -455,6 +460,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       // One left running in the background is answered before it ends
       untold: background ? kinds : untold,
       unclear,
+      ...(endTold ? {} : { endUntold: true }),
       read: kind === 'read' ? [...tool.targets] : [],
       changed: kind === 'write' || kind === 'edit' ? [...tool.targets] : [],
       id: id || null,
@@ -705,7 +711,11 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (message && Array.isArray(message.content)) {
       for (const block of message.content) {
         if (!block || typeof block !== 'object') continue;
-        if (block.type === 'tool_use') addTool(block.name, block.input, block.id, time, subagent);
+        if (block.type === 'tool_use') {
+          endTold = keepsParts || block.ended === true;
+          addTool(block.name, block.input, block.id, time, subagent);
+          endTold = true;
+        }
         if (withLinks && block.type === 'tool_result' && block.tool_use_id) {
           if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);

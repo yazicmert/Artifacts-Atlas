@@ -48,7 +48,7 @@ const program = (app, more = '') => ({
 
 /** Rules by the folder they are below. The first that matches counts. */
 const claude = [
-  { id: 'claude-transcript', rx: `^projects/[^/]+/${ID}(?:\\.jsonl$|/subagents/)`, session: true, record: true, sweep: true, sweepNote: 'It keeps those of sessions held in the Claude desktop app.', what: 'The record of a session: the conversation and what was done in it.', lose: 'You can no longer go back to that session, and its files lose their link to it.' },
+  { id: 'claude-transcript', rx: `^projects/[^/]+/${ID}(?:\\.jsonl$|/subagents/)`, session: true, record: true, sweep: true, type: 'SESSION_HISTORY', raise: 'HIGH', sweepNote: 'It keeps those of sessions held in the Claude desktop app.', what: 'The record of a session: the conversation and what was done in it.', lose: 'You can no longer go back to that session, and its files lose their link to it.' },
   { id: 'claude-transcript-aside', rx: `^projects/[^/]+/${ID}(?:\\.orphaned-[^/]*\\.jsonl|\\.jsonl\\.superseded-[^/]*)$`, session: true, sweep: true, type: 'SESSION_HISTORY', raise: 'HIGH', what: 'An earlier transcript of a session that Claude Code set aside instead of deleting it. It is not in the list of sessions.', lose: 'You lose that earlier version of the conversation.' },
   { id: 'claude-connector-downloads', rx: '^projects/[^/]+/connector-downloads/', type: 'USER_CONTENT', raise: 'HIGH', what: 'Files Claude saved from a connected app.', lose: 'You lose these copies of the files.' },
   { id: 'claude-tool-results', rx: `^projects/[^/]+/${ID}/tool-results/`, session: true, sweep: true, what: 'Large results of tool calls in a session, kept apart from its transcript, and long messages you sent.', lose: 'You lose the full text of those results if you go back to the session.' },
@@ -103,7 +103,7 @@ const codex = [
 
 const cursor = [
   { id: 'cursor-worktree', rx: '^worktrees/', ...WORKING_COPY },
-  { id: 'cursor-cli-chat', rx: '^chats/.*/store\\.db(?:-wal|-shm)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'A conversation with Cursor\'s agent in the terminal.', lose: 'You lose that conversation.' },
+  { id: 'cursor-cli-chat', rx: '^chats/', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'A conversation with Cursor\'s agent in the terminal.', lose: 'You lose that conversation.' },
   { id: 'cursor-terminals', rx: '^projects/[^/]+/terminals/', what: 'Output of terminals, written so Cursor\'s agent can read it.', lose: 'You lose that output; Cursor writes it again for new terminals.' },
   { id: 'cursor-agent-tools', rx: '^projects/[^/]+/agent-tools/', what: 'Large results of tool calls Cursor\'s agent made.', lose: 'You lose the full text of those results if you go back to the chat.' },
   { id: 'cursor-mcps', rx: '^projects/[^/]+/mcps/', what: 'Descriptions of the tools your MCP servers offer.', lose: 'Nothing lasting: Cursor asks the servers again.' },

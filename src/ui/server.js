@@ -680,6 +680,10 @@ export function createAtlasServer(options = {}) {
   };
   const installedBundles = () => {
     const bundles = [];
+    const definitions = activeService().appDefinitions().definitions;
+    // Whether its prompts can be read: by its own adapter, or by a definition of files that can be
+    const readsPrompts = (app, profile) =>
+      ['claude', 'codex', 'cursor'].includes(profile?.id) || definitionsForApplication(app, definitions).some((d) => d.records.some((r) => r.container !== 'opaque'));
     const seen = new Set();
     const add = (name, bundlePath, description, bundleId = null, dataOnly = null, knownProfile = null) => {
       if (seen.has(bundlePath)) {
@@ -699,6 +703,7 @@ export function createAtlasServer(options = {}) {
         isKnownAIApp: Boolean(profile && (profile.ai || extensions.length > 0)),
         aiExtensions: extensions,
         profileId: profile ? profile.id : null,
+        readsPrompts: readsPrompts({ name, bundleId }, profile),
         // Not an installed app: only a data folder of a known one was found (shown as evidence)
         dataOnly: Boolean(dataOnly),
         evidencePath: dataOnly ? dataOnly.location : null
@@ -790,15 +795,17 @@ export function createAtlasServer(options = {}) {
     };
     return service.sqliteStore
       .listScannedApplications()
-      .map((a) => ({ name: a.name, bundleId: a.bundleId || null, bundlePath: placeOf(a), adapterId: a.adapterId, dataDirectories: a.dataDirectories }))
+      .map((a) => ({ name: a.name, bundleId: a.bundleId || null, twin: a.twin, bundlePath: placeOf(a), adapterId: a.adapterId, dataDirectories: a.dataDirectories }))
       .filter((a) => a.bundlePath);
   };
   const recentApps = () => scannedApps().slice(0, MAX_RECENT_APPS).map(({ name, bundlePath }) => ({ name, bundlePath }));
   // The app a menu names. The summary lists more apps than the menus offer, and two apps can share
-  // a name (ChatGPT and ChatGPT Classic), which the bundle identifier tells apart where it is given.
-  const scannedAppNamed = (name, bundleId) => {
+  // a name (ChatGPT and ChatGPT Classic), which the bundle identifier tells apart where it is
+  // given, or its number among them (Windows has no such identifiers).
+  const scannedAppNamed = (name, bundleId, twin) => {
     const wanted = nameOf(name);
-    const app = wanted && scannedApps().find((a) => nameOf(a.name) === wanted && (!bundleId || a.bundleId === bundleId));
+    const named = wanted ? scannedApps().filter((a) => nameOf(a.name) === wanted && (!bundleId || a.bundleId === bundleId)) : [];
+    const app = twin ? named.find((a) => a.twin === twin) : named.find((a) => a.bundleId === (bundleId || null)) || named[0];
     return app ? { name: app.name, bundlePath: app.bundlePath } : null;
   };
 
@@ -1088,12 +1095,13 @@ export function createAtlasServer(options = {}) {
     const apps = scannedApps().slice(0, MAX_APPS).map((app) => ({
       name: app.name,
       bundleId: app.bundleId,
+      twin: app.twin,
       adapterId: app.adapterId,
       folders: dataFoldersOf(app, { own: true }).filter((dir) => !platformServices.isProtectedSystemPath(dir) && !isBroadUserFolder(dir, liveHomeDir)),
       left: needsWindow(dataFoldersOf(app, { own: true }), { platform, homeDir: liveHomeDir, hasFullDiskAccess })
     }));
     // The one scanned last comes first in the list; that alone starts no new count
-    apps.sort((a, b) => (`${a.name}|${a.bundleId}` < `${b.name}|${b.bundleId}` ? -1 : 1));
+    apps.sort((a, b) => (`${a.name}|${a.bundleId}|${a.twin}` < `${b.name}|${b.bundleId}|${b.twin}` ? -1 : 1));
     const wanted = JSON.stringify(apps);
     if (live && wanted === liveOf) return live;
     stopLive();
@@ -2160,7 +2168,7 @@ export function createAtlasServer(options = {}) {
       // Where the app chosen in one of those menus is now; null when it cannot be found any more
       if (url.pathname === '/api/shell/app' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        return sendJson(res, 200, { ok: true, app: scannedAppNamed(body.name, typeof body.bundleId === 'string' ? body.bundleId : null) });
+        return sendJson(res, 200, { ok: true, app: scannedAppNamed(body.name, typeof body.bundleId === 'string' ? body.bundleId : null, Number.isInteger(body.twin) ? body.twin : null) });
       }
       if (url.pathname === '/api/shell/actions' && req.method === 'GET') {
         if (!shell.enabled) return sendJson(res, 404, { ok: false, error: 'NO_SHELL' });

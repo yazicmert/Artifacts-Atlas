@@ -1403,7 +1403,7 @@ export class GenericMacOSAppAdapter {
         if (record.cwd) g.folders.set(record.cwd, (g.folders.get(record.cwd) || 0) + 1);
         if (record.type === 'assistant') {
           for (const block of record.message.content) if (block.input.workdir) g.folders.set(block.input.workdir, (g.folders.get(block.input.workdir) || 0) + 1);
-          for (const block of record.message.content) g.calls.push({ block, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
+          for (const block of record.message.content) g.calls.push({ block, cwd: record.cwd, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
         }
       }
       if (!line || !groups.size) continue;
@@ -1450,10 +1450,10 @@ export class GenericMacOSAppAdapter {
         const folder = [...g.folders].sort((x, y) => y[1] - x[1]).map(([dir]) => dir).find((dir) => isWorkFolder(dir, platformServices.homeDir) && !inDataDirs(dir));
         if (folder) session.recordFolder = path.resolve(folder);
         sessionsById.set(externalId, session);
-        for (const { block, time, line: at } of g.calls) {
-          const operationType = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
-          const raw = typeof block.input.file_path === 'string' ? block.input.file_path : null;
-          const target = raw && path.isAbsolute(raw) ? platformServices.resolveRealPathSafe(raw) : null;
+        for (const { block, cwd, time, line: at } of g.calls) for (const [raw, operationType] of recognisedTargets(block)) {
+          // A path without its folder is read from the folder the record names, never guessed
+          const full = raw && !path.isAbsolute(raw) && cwd && path.isAbsolute(cwd) ? path.join(cwd, raw) : raw;
+          const target = full && path.isAbsolute(full) ? platformServices.resolveRealPathSafe(full) : null;
           session.operationCount += 1;
           operations.push(
             createOperationModel({
@@ -1484,6 +1484,16 @@ export class GenericMacOSAppAdapter {
  * application without an adapter did is shown, but never verified (AGENTS.md rule 3).
  */
 const RECOGNISED_OPERATION = Object.freeze({ Write: 'LIKELY_WRITE', Edit: 'LIKELY_EDIT', MultiEdit: 'LIKELY_EDIT', Read: 'READ', Bash: 'SHELL', PowerShell: 'SHELL' });
+/** What one recognised call names, one entry a file: `[path or null, operation]`. */
+function recognisedTargets(block) {
+  if (block.name === 'apply_patch') {
+    const named = patchTargets(block.input.input).map((t) => [t.target, t.operationType === 'WRITE' ? 'LIKELY_WRITE' : 'LIKELY_EDIT']);
+    return named.length ? named : [[null, 'LIKELY_EDIT']];
+  }
+  const operation = RECOGNISED_OPERATION[block.name] || 'TOOL_CALL';
+  const files = Array.isArray(block.input.file_paths) ? block.input.file_paths : [block.input.file_path];
+  return files.map((f) => [typeof f === 'string' ? f : null, operation]);
+}
 const RECORD_FILE = /\.(jsonl|ndjson|json)$/i;
 const SHAPE_MAX_DEPTH = 6;
 const MAX_RECORD_FILES = 3000;

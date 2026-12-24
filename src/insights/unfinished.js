@@ -19,7 +19,8 @@ export function lastRun(parts, kind) {
 
 /**
  * @param {Array<object>} prompts oldest first, each with `parts`, `files` (Map of path → link),
- *   `work`, `sessionId`, `place` (its project), `time`, `timed`, `unread`, `interrupted`
+ *   `work`, `sessionId`, `order` (its place in the session), `place` (its project), `time`, `timed`,
+ *   `unread`, `interrupted`
  * @returns {Array<{prompt: number, runs: string[], stopped: boolean}>} oldest first
  */
 export function unfinishedWork(prompts) {
@@ -28,6 +29,10 @@ export function unfinishedWork(prompts) {
   // Without a time, whether something came later is not known
   const known = prompts.map((p, i) => i).filter((i) => prompts[i].timed && !prompts[i].unread);
 
+  // Some apps give a chat one time only (Zed). What follows in the same chat came later all the same
+  const untimedAfter = (i) =>
+    prompts.map((p, k) => k).filter((k) => !prompts[k].timed && !prompts[k].unread && prompts[k].sessionId === prompts[i].sessionId && prompts[k].order > prompts[i].order).sort((a, b) => prompts[a].order - prompts[b].order);
+
   const last = new Map();
   for (const i of known) {
     for (const kind of RUN_KINDS) {
@@ -35,7 +40,12 @@ export function unfinishedWork(prompts) {
       if (failed !== null) last.set(`${kind}|${prompts[i].place ?? prompts[i].sessionId}`, { i, kind, failed });
     }
   }
-  for (const { i, kind, failed } of last.values()) if (failed) entry(i).runs.push(kind);
+  for (const { i, kind, failed } of last.values()) {
+    if (!failed) continue;
+    const later = untimedAfter(i).filter((k) => lastRun(prompts[k].parts, kind) !== null).at(-1);
+    if (later === undefined) entry(i).runs.push(kind);
+    else if (lastRun(prompts[later].parts, kind)) entry(later).runs.push(kind);
+  }
 
   const changedBy = (i) => [...prompts[i].files].filter(([, e]) => e.changed).map(([file]) => file);
   const lastOf = new Map();
@@ -49,7 +59,7 @@ export function unfinishedWork(prompts) {
   });
   for (const i of known) {
     const p = prompts[i];
-    if (!p.interrupted || lastOf.get(p.sessionId) !== i) continue;
+    if (!p.interrupted || lastOf.get(p.sessionId) !== i || untimedAfter(i).length) continue;
     const mine = known.filter((k) => prompts[k].work === p.work);
     const files = new Set(mine.flatMap(changedBy));
     if (!files.size) continue;

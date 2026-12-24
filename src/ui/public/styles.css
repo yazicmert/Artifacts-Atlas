@@ -321,6 +321,12 @@ button {
   color: var(--ink-3);
 }
 
+.bundle-dock-also {
+  margin: 10px 4px 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
 .draggable-bundles-list {
   display: flex;
   flex-direction: column;

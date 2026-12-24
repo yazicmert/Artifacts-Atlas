@@ -340,6 +340,9 @@ for (const c of CASES) {
       if (c.cwd) assert.equal(main.recordFolder, c.cwd);
       const ops = state.operations.filter((o) => o.sessionId === main.id);
       assert.equal(ops.length, c.tools.length, JSON.stringify(ops.map((o) => [o.operationType, o.toolName])));
+      // Known by what they do, not only counted: a write Atlas does not know is missing from Network
+      const KINDS = { Write: 'LIKELY_WRITE', Edit: 'LIKELY_EDIT', Read: 'READ', Bash: 'SHELL' };
+      assert.deepEqual(ops.map((o) => o.operationType).sort(), c.tools.map((t) => KINDS[t] || 'TOOL_CALL').sort(), JSON.stringify(ops.map((o) => [o.operationType, o.toolName])));
       assert.ok(ops.every((o) => o.confidence === 'INFERRED' && !WRITE_OPERATION_TYPES.has(o.operationType)));
       assert.deepEqual(state.workspaces, [], 'a recognised record widens nothing');
       const kept = JSON.stringify(state);

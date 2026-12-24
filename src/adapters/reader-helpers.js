@@ -67,14 +67,16 @@ export function userRecord(sessionId, timestamp, cwd, text) {
   return { sessionId, timestamp, ...(cwd ? { cwd } : {}), type: 'user', message: { role: 'user', content: t } };
 }
 
-export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage = null, model = null, toolCall, tools, failed = new Set() }) {
+export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage = null, model = null, toolCall, tools, failed = new Set(), exits = null }) {
   const content = [];
   const failedToolIds = [];
   calls.forEach((c, i) => {
     if (typeof c.name !== 'string' || !c.name) return;
     const id = `${sessionId}:${timestamp || ''}:${content.length}:${i}`;
-    content.push({ type: 'tool_use', id, ...toolCall(c.name, c.args, tools) });
-    if (c.failed || (c.callId && failed.has(c.callId))) failedToolIds.push(id);
+    // How a command ended, where the app records it (`exit`): a call that worked can have run one that failed
+    const exit = c.exit ?? exits?.get(c.callId);
+    content.push({ type: 'tool_use', id, ...toolCall(c.name, c.args, tools), ...(Number.isInteger(exit) ? { ended: true } : {}) });
+    if (c.failed || (Number.isInteger(exit) && exit !== 0) || (c.callId && failed.has(c.callId))) failedToolIds.push(id);
   });
   const u = usage && (usage.input > 0 || usage.output > 0 || usage.cacheRead > 0)
     ? { input_tokens: Math.max(0, usage.input || 0), output_tokens: Math.max(0, usage.output || 0), ...(usage.cacheRead > 0 ? { cache_read_input_tokens: usage.cacheRead } : {}) }

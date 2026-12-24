@@ -94,7 +94,7 @@ export function pathOfCalls(calls, files) {
       does.forEach((kind, i) => {
         const last = i === does.length - 1;
         // Whether what ran before it had one too is not in the record either
-        const untold = RUNS.has(kind) && (Boolean(c.untold?.includes(kind)) || (c.failed && (!last || Boolean(c.unclear?.includes(kind)))));
+        const untold = RUNS.has(kind) && (Boolean(c.untold?.includes(kind)) || (c.endUntold && !c.failed) || (c.failed && (!last || Boolean(c.unclear?.includes(kind)))));
         add(kind, kind === 'change' ? changed : kind === 'look' ? read : [], c.failed && last && kind !== 'look' && !untold, untold, untold && c.failed);
       });
     }

@@ -25,7 +25,16 @@
       "session": {
         "id": [
           "$dirName"
-        ]
+        ],
+        "folderFile": {
+          "path": "../../state/taskHistory.json",
+          "folder": [
+            "cwdOnTaskInitialization"
+          ],
+          "id": [
+            "id"
+          ]
+        }
       },
       "message": {
         "role": [
@@ -64,7 +73,18 @@
         ],
         "toolArgs": [
           "input"
-        ]
+        ],
+        "toolId": [
+          "id"
+        ],
+        "toolResult": {
+          "in": "content",
+          "id": "tool_use_id",
+          "field": "is_error",
+          "values": [
+            "true"
+          ]
+        }
       },
       "tools": {
         "write": [
@@ -76,10 +96,12 @@
           "editor"
         ],
         "read": [
-          "read_file"
+          "read_file",
+          "read_files"
         ],
         "shell": [
-          "execute_command"
+          "execute_command",
+          "run_commands"
         ]
       },
       "args": {
@@ -109,7 +131,16 @@
       "session": {
         "id": [
           "$dirName"
-        ]
+        ],
+        "folderFile": {
+          "path": "../../state/taskHistory.json",
+          "folder": [
+            "cwdOnTaskInitialization"
+          ],
+          "id": [
+            "id"
+          ]
+        }
       },
       "message": {
         "role": [
@@ -148,7 +179,18 @@
         ],
         "toolArgs": [
           "input"
-        ]
+        ],
+        "toolId": [
+          "id"
+        ],
+        "toolResult": {
+          "in": "content",
+          "id": "tool_use_id",
+          "field": "is_error",
+          "values": [
+            "true"
+          ]
+        }
       },
       "tools": {
         "write": [
@@ -160,10 +202,12 @@
           "editor"
         ],
         "read": [
-          "read_file"
+          "read_file",
+          "read_files"
         ],
         "shell": [
-          "execute_command"
+          "execute_command",
+          "run_commands"
         ]
       },
       "args": {
@@ -186,7 +230,7 @@
     },
     {
       "folder": ".cline/data/sessions",
-      "fileName": "^[0-9]{13}_[0-9a-z]{5}\\.messages\\.json$",
+      "fileName": "^[0-9]{13}_[0-9A-Za-z_-]{5}(?:_[a-z]{1,12})?\\.messages\\.json$",
       "maxDepth": 1,
       "container": "json",
       "messages": "messages",
@@ -194,7 +238,14 @@
         "id": [
           "sessionId",
           "$dirName"
-        ]
+        ],
+        "folderFile": {
+          "path": "$dirName.json",
+          "folder": [
+            "cwd",
+            "workspace_root"
+          ]
+        }
       },
       "message": {
         "role": [
@@ -233,7 +284,18 @@
         ],
         "toolArgs": [
           "input"
-        ]
+        ],
+        "toolId": [
+          "id"
+        ],
+        "toolResult": {
+          "in": "content",
+          "id": "tool_use_id",
+          "field": "is_error",
+          "values": [
+            "true"
+          ]
+        }
       },
       "tools": {
         "write": [
@@ -245,10 +307,12 @@
           "editor"
         ],
         "read": [
-          "read_file"
+          "read_file",
+          "read_files"
         ],
         "shell": [
-          "execute_command"
+          "execute_command",
+          "run_commands"
         ]
       },
       "args": {

@@ -16,6 +16,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { workspaceFolderOf } from '../graph/belongs-to.js';
 import { fileURLToPath } from 'node:url';
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
 import { TOOL_READERS } from './record-readers-tools.js';
@@ -23,7 +24,7 @@ import { TOOL_READERS } from './record-readers-tools.js';
 /* ---------- OpenCode and Kilo Code 7 (opencode.db, kilo.db) ---------- */
 
 const OPENCODE_TOOLS = {
-  tools: { write: ['write'], edit: ['edit', 'multiedit'], read: ['read'], shell: ['shell', 'bash'] },
+  tools: { write: ['write'], edit: ['edit', 'multiedit', 'apply_patch', 'patch'], read: ['read'], shell: ['shell', 'bash'] },
   args: { path: ['path', 'filePath'], content: ['content', 'newString'], command: ['command'], workdir: ['workdir'] }
 };
 
@@ -51,7 +52,7 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
       const calls = new Map();
       if (tables.has('session_part')) {
         for (const p of pick(
-          `SELECT message_id, json_extract(${json('data')}, '$.name') AS name, json_extract(${json('data')}, '$.state.input') AS input, json_extract(${json('data')}, '$.state.status') AS status
+          `SELECT message_id, json_extract(${json('data')}, '$.name') AS name, json_extract(${json('data')}, '$.state.input') AS input, json_extract(${json('data')}, '$.state.status') AS status, json_extract(${json('data')}, '$.state.metadata.exit') AS exit
            FROM session_part WHERE type = 'tool'${where('session_id')} ORDER BY message_id, ordinal`,
           param
         )) {
@@ -61,7 +62,7 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
       }
       // Older V2 rows keep their parts inside the message
       for (const p of pick(
-        `SELECT m.id AS message_id, json_extract(j.value, '$.name') AS name, json_extract(j.value, '$.state.input') AS input, json_extract(j.value, '$.state.status') AS status
+        `SELECT m.id AS message_id, json_extract(j.value, '$.name') AS name, json_extract(j.value, '$.state.input') AS input, json_extract(j.value, '$.state.status') AS status, json_extract(j.value, '$.state.metadata.exit') AS exit
          FROM session_message m, json_each(${json('m.data')}, '$.content') j
          WHERE m.type = 'assistant' AND json_extract(j.value, '$.type') = 'tool'${where('m.session_id')}`,
         param
@@ -85,7 +86,7 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
         const r = m.type === 'user'
           ? userRecord(m.session_id, time, cwd, m.text)
           : assistantRecord(m.session_id, time, cwd, {
-              calls: (calls.get(m.id) || []).map((c) => ({ name: c.name, args: resolveArgs(c.input, cwd, pathKeys), failed: c.status === 'error' })),
+              calls: (calls.get(m.id) || []).map((c) => ({ name: c.name, args: resolveArgs(c.input, cwd, pathKeys), failed: c.status === 'error', exit: c.exit })),
               usage: { input: num(m.ti), output: num(m.tout), cacheRead: num(m.tcr) },
               model: m.model,
               toolCall,
@@ -114,7 +115,7 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
             texts.get(p.message_id).push(p.text);
           }
           for (const p of pick(
-            `SELECT message_id, json_extract(${json('data')}, '$.tool') AS name, json_extract(${json('data')}, '$.state.input') AS input, json_extract(${json('data')}, '$.state.status') AS status
+            `SELECT message_id, json_extract(${json('data')}, '$.tool') AS name, json_extract(${json('data')}, '$.state.input') AS input, json_extract(${json('data')}, '$.state.status') AS status, json_extract(${json('data')}, '$.state.metadata.exit') AS exit
              FROM part WHERE json_extract(${json('data')}, '$.type') = 'tool'${where('session_id')} ORDER BY message_id, id`,
             param
           )) {
@@ -139,7 +140,7 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
             ? userRecord(m.session_id, time, cwd, (texts.get(m.id) || []).join('\n'))
             : m.role === 'assistant'
               ? assistantRecord(m.session_id, time, cwd, {
-                  calls: (calls.get(m.id) || []).map((c) => ({ name: c.name, args: resolveArgs(c.input, cwd, pathKeys), failed: c.status === 'error' })),
+                  calls: (calls.get(m.id) || []).map((c) => ({ name: c.name, args: resolveArgs(c.input, cwd, pathKeys), failed: c.status === 'error', exit: c.exit })),
                   usage: { input: num(m.ti), output: num(m.tout), cacheRead: num(m.tcr) },
                   model: m.model,
                   toolCall,
@@ -308,10 +309,13 @@ function antigravityArgs(raw) {
       delete out[k];
     }
   }
-  // Several replacements in one call: the text they write, together
+  // What a change replaces, for the one change the user opens; several in one call, part by part
+  if (typeof a.TargetContent === 'string') out.TargetContent = unquoted(a.TargetContent);
   const chunks = parseJson(a.ReplacementChunks);
   if (out.ReplacementContent === undefined && Array.isArray(chunks)) {
-    out.ReplacementContent = chunks.map((c) => (c && typeof c === 'object' ? unquoted(c.ReplacementContent) : null)).filter((t) => typeof t === 'string').join('\n');
+    out.ReplacementChunks = chunks
+      .filter((c) => c && typeof c === 'object' && typeof c.ReplacementContent === 'string')
+      .map((c) => ({ ReplacementContent: unquoted(c.ReplacementContent), ...(typeof c.TargetContent === 'string' ? { TargetContent: unquoted(c.TargetContent) } : {}) }));
   }
   return out;
 }
@@ -402,7 +406,7 @@ function readAntigravityTranscript(file, { withText, toolCall }) {
 const VSCODE_CHAT_TOOLS = {
   tools: {
     write: ['create_file', 'copilot_createFile'],
-    edit: ['replace_string_in_file', 'insert_edit_into_file', 'copilot_replaceString', 'copilot_insertEdit'],
+    edit: ['replace_string_in_file', 'multi_replace_string_in_file', 'insert_edit_into_file', 'edit_notebook_file', 'apply_patch', 'copilot_replaceString', 'copilot_multiReplaceString', 'copilot_insertEdit', 'copilot_applyPatch'],
     read: ['read_file', 'copilot_readFile'],
     shell: ['run_in_terminal']
   },
@@ -443,6 +447,7 @@ function pruneRequest(req, withText) {
             toolCallId: p.toolCallId,
             // Cut down again after a later change: what was kept stays
             failed: p.failed === true || Boolean(p.resultError) || p.resultDetails?.isError === true || p.isConfirmed?.type === 0 || p.isConfirmed === false,
+            exit: p.exit ?? p.toolSpecificData?.terminalCommandState?.exitCode,
             command: typeof p.command === 'string' ? p.command : p.toolSpecificData?.kind === 'terminal' ? p.toolSpecificData.commandLine?.original : undefined
           }
         : null
@@ -536,26 +541,30 @@ function readVscodeChat(file, { withText, toolCall }) {
   if (!root || !Array.isArray(root.requests)) return [];
   const sid = typeof root.sessionId === 'string' && root.sessionId ? root.sessionId : path.basename(file, path.extname(file));
   const start = isoTime(root.creationDate);
+  // The folder the window had open, from the workspace's own file: that address only
+  const cwd = workspaceFolderOf(path.join(path.dirname(path.dirname(file)), 'workspace.json'));
   const out = [];
   for (const q of root.requests) {
     if (!q) continue;
     const time = isoTime(q.timestamp) || start;
     if (!q.isSystemInitiated) {
-      const u = userRecord(sid, time, null, q.message.text);
+      const u = userRecord(sid, time, cwd, q.message.text);
       if (u) out.push(u);
     }
     const parts = q.response.filter(Boolean);
     const failed = new Set(parts.filter((p) => p.failed).map((p) => p.toolCallId));
+    const exits = new Map(parts.map((p) => [p.toolCallId, p.exit]));
     const rounds = q.result.metadata?.toolCallRounds || [];
     let calls = rounds.flatMap((r) => r.toolCalls).map((c) => ({ name: c.name, args: c.arguments, callId: c.id }));
     if (!calls.length) calls = parts.map((p) => ({ name: p.toolId, args: p.command ? { command: p.command } : null, callId: p.toolCallId }));
-    const a = assistantRecord(sid, time, null, {
+    const a = assistantRecord(sid, time, cwd, {
       calls,
       usage: chatUsage(q),
       model: q.modelId,
       toolCall,
       tools: VSCODE_CHAT_TOOLS,
-      failed
+      failed,
+      exits
     });
     if (a) {
       // Its prompt count is the latest model call's: what the context held at the end

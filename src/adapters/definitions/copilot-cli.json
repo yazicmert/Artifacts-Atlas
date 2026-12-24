@@ -11,7 +11,7 @@
       "fileName": "^events\\.jsonl$",
       "maxDepth": 1,
       "container": "jsonl",
-      "session": { "id": ["$dirName"] },
+      "session": { "id": ["$dirName"], "folder": ["data.context.cwd"] },
       "message": {
         "role": ["type"],
         "user": ["user.message"],
@@ -22,7 +22,9 @@
         "model": ["data.model"],
         "toolCalls": "data.toolRequests",
         "toolName": ["name"],
-        "toolArgs": ["arguments"]
+        "toolArgs": ["arguments"],
+        "toolId": ["toolCallId"],
+        "toolResult": { "id": "data.toolCallId", "field": "data.success", "values": ["false"] }
       },
       "tools": { "write": ["create"], "edit": ["edit", "apply_patch"], "read": ["view"], "shell": ["bash", "powershell"] },
       "args": { "path": ["path"], "content": ["file_text", "new_str"], "command": ["command"] }
