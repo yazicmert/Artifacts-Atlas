@@ -1214,11 +1214,53 @@ function kindOfCommand(name, args) {
  * Network view (AGENTS.md rule 6): only these labels leave, never the command, and a command
  * that is not known by name gives none.
  */
-export function shellCommandKinds(command, { powershell = false } = {}) {
+export const shellCommandKinds = (command, options) => shellCommandRuns(command, options).kinds;
+
+/** What follows a run with `&&` and hardly ever ends with an error of its own. */
+const HARMLESS_AFTER = new Set(['echo', 'printf', 'true', ':', 'cd', 'pwd', 'date', 'cat', 'head', 'tail', 'ls', 'exit', 'wc', 'sleep']);
+
+/**
+ * Whether the way a command ended says how one of its parts ended, from what comes after it:
+ * `npm test | tail`, `npm test; echo done` and `npm test || true` end like the part after it.
+ */
+function toldByTheEnd(tokens, from, { stops, pipes }) {
+  const rest = tokens.slice(from).filter((t) => !t.redirect);
+  while (rest.length && (rest.at(-1).op === ';' || rest.at(-1).op === '\n')) rest.pop();
+  let skipped = false;
+  let open = 0;
+  for (const { op } of rest) {
+    if (!op) continue;
+    if (op === '(') open += 1;
+    else if (op === ')') open = Math.max(0, open - 1);
+    else if (open) continue;
+    // What an `&&` leaves out after an error does not change how it ends
+    else if (op === '&&') skipped = true;
+    else if (op === '|') {
+      if (!skipped && !pipes) return false;
+    } else return (op === ';' || op === '\n') && stops && !skipped;
+  }
+  return true;
+}
+
+/** Whether an error of the command can be of what ran after a part: `npm test && git push`. */
+function moreCanFail(tokens, from) {
+  const next = tokens.findIndex((t, i) => i >= from && t.op === '&&');
+  return next !== -1 && tokens.some((t, i) => i >= next && t.op && tokens[i + 1]?.word !== undefined && !HARMLESS_AFTER.has(baseName(tokens[i + 1].word)));
+}
+
+/**
+ * The same with those whose outcome the command's own does not tell, as `untold`: an error of
+ * theirs would not be in the record, and an error of the command need not be theirs. For those
+ * in `unclear` only the latter holds.
+ * @returns {{kinds: string[], untold: string[], unclear: string[]}}
+ */
+export function shellCommandRuns(command, { powershell = false } = {}) {
   const script = readable(command, powershell);
-  if (!script) return [];
+  if (!script) return { kinds: [], untold: [], unclear: [] };
   const found = new Set();
-  const run = (src, depth) => {
+  const untold = new Set();
+  const unclear = new Set();
+  const run = (src, depth, told, clear) => {
     let tokens;
     try {
       tokens = tokenize(src, null);
@@ -1226,28 +1268,39 @@ export function shellCommandKinds(command, { powershell = false } = {}) {
       return;
     }
     let words = [];
-    const flush = () => {
+    const set = { stops: false, pipes: false };
+    const flush = (at) => {
+      const turned = words[0]?.word === '!';
       const cmd = words.length ? simpleCommand(words) : null;
       words = [];
+      if (cmd?.name === 'set') {
+        if (cmd.args.some((a) => /^-[a-z]*e/.test(a.word) || a.word === 'errexit')) set.stops = true;
+        if (cmd.args.some((a) => a.word === 'pipefail')) set.pipes = true;
+      }
       if (!cmd || SKIPPED_STATEMENTS.has(cmd.name)) return;
+      const isTold = () => told && !turned && toldByTheEnd(tokens, at, set);
+      const isClear = () => clear && !moreCanFail(tokens, at);
       if (SHELLS.has(cmd.name)) {
         const c = cmd.args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.word));
-        if (c !== -1 && depth < MAX_NESTING && cmd.args[c + 1]?.safe) run(cmd.args[c + 1].word, depth + 1);
+        if (c !== -1 && depth < MAX_NESTING && cmd.args[c + 1]?.safe) run(cmd.args[c + 1].word, depth + 1, isTold(), isClear());
         return;
       }
       const kind = kindOfCommand(cmd.name, cmd.args);
-      if (kind) found.add(kind);
+      if (!kind) return;
+      found.add(kind);
+      if (!isTold()) untold.add(kind);
+      else if (!isClear()) unclear.add(kind);
     };
     for (let t = 0; t < tokens.length; t++) {
       const tok = tokens[t];
-      if (tok.op) flush();
+      if (tok.op) flush(t);
       else if (tok.redirect === 'heredoc') continue;
       else if (tok.redirect) {
         if (tokens[t + 1]?.word !== undefined) t += 1;
       } else words.push(tok);
     }
-    flush();
+    flush(tokens.length);
   };
-  run(script, 0);
-  return [...found];
+  run(script, 0, true, true);
+  return { kinds: [...found], untold: [...untold], unclear: [...unclear] };
 }

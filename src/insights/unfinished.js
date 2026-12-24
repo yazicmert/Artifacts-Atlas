@@ -5,6 +5,7 @@
  *
  * - The last test, build or code check of a project ended with an error. A later run of that kind
  *   in the project, by any app, replaces an earlier one, so one project gives at most one of each.
+ *   One whose result the record does not hold replaces it too: it may have settled it.
  * - The user stopped a prompt whose work had changed files, nothing follows in that session, and
  *   no later prompt changed one of those files.
  */

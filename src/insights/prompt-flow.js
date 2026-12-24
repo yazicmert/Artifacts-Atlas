@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandKinds, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -435,24 +435,34 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // The order things stand in the record, for those of the same moment
   let order = 0;
   const failedCalls = new Set();
-  // What each prompt did, call by call in order (its own calls, not a subagent's): what kind of
-  // call, the files it names and whether the app says it failed
+  // What each prompt did, call by call in order (a subagent's apart, by its id, under the call
+  // that started it): what kind of call, the files it names and whether the app says it failed
   const calls = [];
+  const agentCalls = new Map();
+  const agentOf = new Map();
+  let subagentId = null;
   const callById = new Map();
-  const addCall = (kind, name, tool, id, time, shell) => {
+  const addCall = (kind, name, tool, id, time, shell, background, list = calls) => {
     if (!at) return;
+    // Of a command only whether it runs tests, a build or a check leaves here, and whether the
+    // record would say that one of them ended with an error
+    const { kinds, untold, unclear } = kind === 'shell' && shell && typeof shell.script === 'string' ? shellCommandRuns(shell.script, { powershell: shell.powershell }) : { kinds: [], untold: [], unclear: [] };
     const n = String(name || '').toLowerCase();
     const c = {
       turn: at,
       kind: kind === 'write' || kind === 'edit' ? 'change' : kind === 'read' || SEARCH_TOOLS.has(n) ? 'look' : kind === 'shell' ? 'command' : tool.helper === 'agent' ? 'agent' : WEB_TOOLS.has(n) ? 'web' : 'other',
-      // Of a command only whether it runs tests, a build or a check leaves here
-      labels: kind === 'shell' && shell && typeof shell.script === 'string' ? shellCommandKinds(shell.script, { powershell: shell.powershell }) : [],
+      labels: kinds,
+      // One left running in the background is answered before it ends
+      untold: background ? kinds : untold,
+      unclear,
       read: kind === 'read' ? [...tool.targets] : [],
       changed: kind === 'write' || kind === 'edit' ? [...tool.targets] : [],
       id: id || null,
       time
     };
-    calls.push(c);
+    // An agent that began with a copy of the conversation can repeat a call of it
+    if (list !== calls && id && callById.has(id)) return;
+    list.push(c);
     if (id) callById.set(id, c);
   };
   const turnOfPrompt = new Map();
@@ -563,7 +573,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       tool.helper = 'skill';
     }
     if (withLinks) {
-      if (!subagent) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null);
+      const list = !subagent ? calls : subagentId ? agentCalls.get(subagentId) || agentCalls.set(subagentId, []).get(subagentId) : null;
+      if (list) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null, input?.run_in_background === true, list);
       linkTool(kind, name, tool, input, id, time, subagent, shell);
     }
     if (subagent) return;
@@ -688,6 +699,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
 
     if (withLinks) placeRecord(record, time, subagent);
+    subagentId = subagent && typeof record.agentId === 'string' ? record.agentId : null;
 
     // Claude Code: tool calls and token use on assistant records, results on user records
     if (message && Array.isArray(message.content)) {
@@ -698,6 +710,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
           addEditPlace(record.toolUseResult, block.tool_use_id, time);
+          if (typeof record.toolUseResult?.agentId === 'string') agentOf.set(block.tool_use_id, record.toolUseResult.agentId);
         }
         if (!subagent && block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
           const tool = toolById.get(block.tool_use_id);
@@ -845,6 +858,12 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (gap > 0 && gap <= ACTIVE_GAP_MS) activeMs += gap;
   }
   const indexOfTurn = withLinks ? new Map(turns.map((t, i) => [t, i])) : null;
+  const toldCall = ({ turn, id, ...c }, depth = 0) => {
+    // What the agent a call started did for the same prompt; one can be given more work later.
+    // The agents it started itself are not told apart
+    const its = c.kind === 'agent' && depth === 0 ? (agentCalls.get(agentOf.get(id)) || []).filter((x) => x.turn === turn) : [];
+    return { ...c, turn: indexOfTurn.get(turn), failed: Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError)), ...(its.length ? { agent: its.map((x) => toldCall(x, 1)) } : {}) };
+  };
   return {
     turns,
     // What a call that failed named was not read or written; a change a failed command still
@@ -852,7 +871,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     links: linked
       .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
-    calls: calls.map(({ turn, id, ...c }) => ({ ...c, turn: indexOfTurn.get(turn), failed: Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError)) })),
+    calls: calls.map((c) => toldCall(c)),
     // Each skill used, with the prompt it was used for
     skillUses: withLinks ? events.filter((e) => e.kind === 'skill' && e.turn).map(({ kind: _kind, where: _where, turn, ...e }) => ({ ...e, turn: indexOfTurn.get(turn) })) : [],
     toolCalls,

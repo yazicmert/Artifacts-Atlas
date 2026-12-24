@@ -45,32 +45,58 @@ export { withoutWorktree };
 /**
  * A prompt's calls as the parts of its path: like calls in a row are one part. `files` are the
  * files the prompt is linked to, so a word in a command that is no such file stays out.
- * @returns {{parts: Array<{kind: string, calls: number, failed: number, files: string[]}>, other: number, calls: number, ms: number|null, unchecked: boolean}}
+ * `untold` counts the runs whose result the record does not hold (shellCommandRuns), and
+ * `mixed` those whose command ended with an error that may be of something else in it. Work given
+ * to an agent stays one part: `files` are those it changed, `did` what else it did.
+ * @returns {{parts: Array<{kind: string, calls: number, failed: number, untold?: number, mixed?: number, did?: object, files: string[]}>, other: number, calls: number, ms: number|null, unchecked: boolean}}
  */
 export function pathOfCalls(calls, files) {
   const parts = [];
   let other = 0;
   const kept = (list) => [...new Set(list.map(withoutWorktree))].filter((f) => files.has(f));
-  const add = (kind, list, failed) => {
+  const add = (kind, list, failed, untold = false, mixed = false) => {
     const last = parts[parts.length - 1];
     // Tests that failed and tests that did not are two parts: what came between them is the point
-    const same = last && last.kind === kind && (!RUNS.has(kind) || Boolean(last.failed) === failed);
+    const same = last && last.kind === kind && (!RUNS.has(kind) || (Boolean(last.failed) === failed && Boolean(last.untold) === untold));
     const part = same ? last : { kind, calls: 0, failed: 0, files: [] };
     if (!same) parts.push(part);
     part.calls += 1;
     if (failed) part.failed += 1;
+    if (untold) part.untold = (part.untold || 0) + 1;
+    if (mixed) part.mixed = (part.mixed || 0) + 1;
     for (const f of list) if (!part.files.includes(f)) part.files.push(f);
+    return part;
+  };
+  // An agent's own calls in short: how many files it looked at, and what it ran, last outcome last
+  const addAgent = (part, own) => {
+    const its = pathOfCalls(own, files);
+    const did = (part.did ||= { looked: [], runs: [], commands: 0, web: 0 });
+    for (const p of its.parts) {
+      if (p.kind === 'change') for (const f of p.files) if (!part.files.includes(f)) part.files.push(f);
+      if (p.kind === 'look') for (const f of p.files) if (!did.looked.includes(f)) did.looked.push(f);
+      if (p.kind === 'command') did.commands += p.calls;
+      if (p.kind === 'web') did.web += p.calls;
+      if (RUNS.has(p.kind)) did.runs = [...did.runs.filter((r) => r.kind !== p.kind), { kind: p.kind, failed: p.failed > 0, untold: Boolean(p.untold) }];
+    }
   };
   for (const c of calls) {
     const changed = kept(c.changed);
     const read = kept(c.read);
     if (c.kind === 'other') other += 1;
-    else if (c.kind !== 'command') add(c.kind, c.kind === 'change' ? changed : read, c.failed && c.kind === 'change');
+    else if (c.kind !== 'command') {
+      const part = add(c.kind, c.kind === 'change' ? changed : read, c.failed && c.kind === 'change');
+      if (c.agent) addAgent(part, c.agent);
+    }
     else {
       // One command may change files and then test them. An error is of the last thing it ran
       const does = [...(changed.length ? ['change'] : []), ...c.labels];
       if (!does.length) does.push(read.length ? 'look' : 'command');
-      does.forEach((kind, i) => add(kind, kind === 'change' ? changed : kind === 'look' ? read : [], c.failed && i === does.length - 1 && kind !== 'look'));
+      does.forEach((kind, i) => {
+        const last = i === does.length - 1;
+        // Whether what ran before it had one too is not in the record either
+        const untold = RUNS.has(kind) && (Boolean(c.untold?.includes(kind)) || (c.failed && (!last || Boolean(c.unclear?.includes(kind)))));
+        add(kind, kind === 'change' ? changed : kind === 'look' ? read : [], c.failed && last && kind !== 'look' && !untold, untold, untold && c.failed);
+      });
     }
   }
   const times = calls.map((c) => c.time).filter((t) => t !== null);
@@ -344,7 +370,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         context: p.context,
         compactions: p.compactions,
         afterCompaction: p.afterCompaction,
-        path: { ...way, parts: parts.map((x) => ({ ...x, files: x.files.map(indexOf) })), cutAt: cut ? half : null, cut }
+        path: { ...way, parts: parts.map((x) => ({ ...x, files: x.files.map(indexOf), ...(x.did ? { did: { ...x.did, looked: x.did.looked.length } } : {}) })), cutAt: cut ? half : null, cut }
       };
     }),
     files,

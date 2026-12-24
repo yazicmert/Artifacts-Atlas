@@ -5272,8 +5272,12 @@ async function confirmUnusedCleanup() {
     uiState.activeState = res.activeState;
     uiState.quarantine = res.quarantine || null;
     document.getElementById('unused-modal').classList.add('hidden');
+    // What was selected may just have moved
+    clearNodeSelection();
     reloadMapLevel();
     renderGlobalInspectorSummary();
+    renderTreemapView();
+    renderQuarantineVaultView();
     updateQuarantineCountPill();
     renderInsightsView();
     showToast(
