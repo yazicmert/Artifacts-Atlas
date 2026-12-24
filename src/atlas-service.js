@@ -60,7 +60,7 @@ import { combinedDefinitions, definitionsForApplication, findDefinition } from '
 import { findKnownAppProfile } from './discovery/app-footprint.js';
 import { readInstalledExtensions } from './discovery/editor-extensions.js';
 import { extensionHomesFor, readingOfExtensionHome } from './discovery/extension-homes.js';
-import { PEER_APPS, peerAppOf, peerAppsFor } from './discovery/peer-apps.js';
+import { PEER_APPS, isEditorApplication, peerAppOf, peerAppsFor } from './discovery/peer-apps.js';
 import { linkPeers, peerActivity, peerFromRecords, peerWriteHistory } from './graph/peer-links.js';
 import { extensionOfSession, extensionsWithSessions } from './graph/editor-extensions.js';
 import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
@@ -199,6 +199,8 @@ export class ArtifactAtlasService {
     // Keys of other coding apps whose session records the user added, to tell apart who wrote what
     // in projects they share (peer-apps.js)
     peerApps = [],
+    // The same for a scan of an editor, which the user is asked about apart
+    editorPeerApps = [],
     // Asked with the folders that could not be read: resolves to 'retry', 'skip' or 'skip-all'.
     // Only the window passes it; without it unreadable folders are recorded and skipped.
     onPermissionNeeded = null,
@@ -350,7 +352,8 @@ export class ArtifactAtlasService {
     // apart from this scan's own sessions (peer-links.js). They widen nothing that is listed
     const peers = [];
     const peersFailed = [];
-    for (const peer of peerAppsFor(application, this.platformServices).filter((p) => (peerApps || []).includes(p.key))) {
+    const addedPeers = (isEditorApplication(application) ? editorPeerApps : peerApps) || [];
+    for (const peer of peerAppsFor(application, this.platformServices).filter((p) => addedPeers.includes(p.key))) {
       const before = this.lastProgress;
       try {
         const records = await this.adapterRegistry.getAdapterById(peer.adapterId).parseProvenanceRecordsAsync(

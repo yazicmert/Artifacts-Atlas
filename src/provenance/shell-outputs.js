@@ -1304,3 +1304,65 @@ export function shellCommandRuns(command, { powershell = false } = {}) {
   run(script, 0, true, true);
   return { kinds: [...found], untold: [...untold], unclear: [...unclear] };
 }
+
+/** Git's commands that put other versions of files in place: work done before, not by this command. */
+const GIT_MOVES = new Set(['merge', 'pull', 'rebase', 'cherry-pick', 'revert', 'reset', 'restore', 'checkout', 'switch', 'stash', 'clone', 'worktree', 'submodule', 'bisect']);
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
+
+function gitMoves(args) {
+  const words = args.map((a) => a.word);
+  let i = 0;
+  while (i < words.length && words[i].startsWith('-')) i += GIT_VALUE_OPTIONS.has(words[i]) ? 2 : 1;
+  const rest = words.slice(i + 1);
+  if (!GIT_MOVES.has(words[i])) return false;
+  if (words[i] === 'stash') return !['list', 'show', 'drop', 'clear', 'create', 'store'].includes(rest[0]);
+  if (words[i] === 'worktree') return rest[0] === 'add';
+  // A new branch from where one stands changes no file
+  if ((words[i] === 'checkout' && /^-[bB]$/.test(rest[0] || '')) || (words[i] === 'switch' && /^(-[cC]|--create)$/.test(rest[0] || ''))) return rest.length > 2;
+  return true;
+}
+
+/**
+ * Whether a shell command has Git put other versions of files in place (`git merge`,
+ * `git checkout main`): the files it changed are then not told as written by it, for Wrapped's
+ * results (AGENTS.md rule 6). Only this yes or no leaves; where the command cannot be read, one
+ * that names Git counts as such.
+ */
+export function shellMovesVersions(command, { powershell = false } = {}) {
+  const text = String(command || '');
+  if (!/\bgit\b/.test(text)) return false;
+  // In a substitution, which is not read further
+  if (/(?:\$\(|`)\s*git\s+(?:merge|pull|rebase|cherry-pick|revert|reset|restore|checkout|switch|stash)\b/.test(text)) return true;
+  const script = readable(command, powershell);
+  if (!script) return true;
+  const run = (src, depth) => {
+    let tokens;
+    try {
+      tokens = tokenize(src, null);
+    } catch {
+      return true;
+    }
+    let words = [];
+    const moves = () => {
+      const cmd = words.length ? simpleCommand(words) : null;
+      words = [];
+      if (!cmd) return false;
+      if (SHELLS.has(cmd.name)) {
+        const c = cmd.args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.word));
+        return c !== -1 && Boolean(cmd.args[c + 1]) && (depth >= MAX_NESTING || !cmd.args[c + 1].safe ? /\bgit\b/.test(cmd.args[c + 1].word) : run(cmd.args[c + 1].word, depth + 1));
+      }
+      return cmd.name.toLowerCase().replace(/\.exe$/, '') === 'git' && gitMoves(cmd.args);
+    };
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (tok.op) {
+        if (moves()) return true;
+      } else if (tok.redirect === 'heredoc') continue;
+      else if (tok.redirect) {
+        if (tokens[t + 1]?.word !== undefined) t += 1;
+      } else words.push(tok);
+    }
+    return moves();
+  };
+  return run(script, 0);
+}

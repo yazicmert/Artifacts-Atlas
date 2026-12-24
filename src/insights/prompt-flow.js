@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, shellMovesVersions } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -384,6 +384,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // Records turned into this shape from another app's keep a prompt's text only
   const keepsParts = !records && !transform;
 
+  // Since when the app lists the files its commands changed: earlier ones are not known
+  let listsChangesFrom = null;
   const writes = [];
   const events = [];
   const skillPaths = {};
@@ -538,6 +540,15 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (target) callById.get(id)?.changed.push(target);
     });
   };
+  /** The same for Wrapped's results: paths only, and not what Git put in place (`git merge`). */
+  const addCommandChanges = (tool, result, time) => {
+    const files = result && typeof result === 'object' ? result.bashEditDiff?.changedFiles : null;
+    if (!keepsParts || !Array.isArray(files)) return;
+    if (time !== null && (listsChangesFrom === null || time < listsChangesFrom)) listsChangesFrom = time;
+    if (tool.moves) return;
+    tool.changed = files.filter((p) => typeof p === 'string' && p).map((p) => resolveTarget(local(p), cwd)).filter(Boolean);
+    tool.changedAt = time ?? tool.time;
+  };
   /** A call's command with the shell it is for; other apps' records carry the name `Bash` for any shell. */
   const commandOf = (name, input) => (input && typeof input.command === 'string'
     ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null, powershell: isPowerShellTool(keepsParts ? name : name === 'PowerShell' ? name : 'shell') }
@@ -584,6 +595,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       linkTool(kind, name, tool, input, id, time, subagent, shell);
     }
     if (subagent) return;
+    if (kind === 'shell' && keepsParts) {
+      const sh = shell || commandOf(name, input);
+      tool.moves = shellMovesVersions(sh?.script, { powershell: sh?.powershell });
+    }
     toolCalls += 1;
     if (id) toolById.set(id, tool);
     if (current) current.tools.push(tool);
@@ -722,9 +737,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           addEditPlace(record.toolUseResult, block.tool_use_id, time);
           if (typeof record.toolUseResult?.agentId === 'string') agentOf.set(block.tool_use_id, record.toolUseResult.agentId);
         }
-        if (!subagent && block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
+        if (!subagent && block.type === 'tool_result' && block.tool_use_id) {
           const tool = toolById.get(block.tool_use_id);
-          if (tool) tool.isError = true;
+          if (tool && block.is_error === true) tool.isError = true;
+          if (tool && tool.kind === 'shell') addCommandChanges(tool, record.toolUseResult, time);
         }
       }
     }
@@ -887,6 +903,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     toolCalls,
     writes,
     events,
+    listsChangesFrom,
     skillPaths,
     tokens,
     subagentTokens,
@@ -1179,6 +1196,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     steps,
     // One row per change, for the results (work-results.js)
     changes,
+    listsChangesFrom: read.listsChangesFrom,
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
     ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {})
