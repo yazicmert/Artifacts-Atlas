@@ -2,7 +2,7 @@
 // to the release files, so they work without this script, from the address bar and when copied; a
 // program that reads them is not stopped, and the page never says otherwise. Nothing is sent and
 // nothing about the visitor is looked at. That the step was passed is kept for this tab only
-// (sessionStorage), so it is asked once in a visit. A page that names the install page (data-next
+// (sessionStorage), so it is asked once in a visit. A page beside the install page (data-to-install
 // on its script) goes there, and that page starts the download and shows the steps; for that the
 // file's name is kept in the same place until it is read, once.
 (function (root) {
@@ -102,13 +102,14 @@
   // ---------- In the page ----------
 
   if (typeof document === 'undefined') return;
-  var next = document.currentScript && document.currentScript.getAttribute('data-next');
+  // Where to is fixed here, never read from the page
+  var toInstall = Boolean(document.currentScript && document.currentScript.hasAttribute('data-to-install'));
 
   // To the install page, which starts this download; false where that cannot be
   function goNext(download) {
-    if (!next) return false;
+    if (!toInstall) return false;
     try { root.sessionStorage.setItem(STARTING, download.name); } catch (e) { return false; }
-    root.location.assign(next);
+    root.location.assign('install/');
     return true;
   }
 

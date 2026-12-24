@@ -113,6 +113,7 @@ test('the step sends nothing, keeps only what the privacy page says and promises
   assert.equal((script.match(/sessionStorage\.setItem/g) || []).length, 2);
   const addresses = [...(script + read('download-hold.css')).matchAll(/https?:\/\/[^\s'"]+/g)].map((m) => m[0]);
   assert.deepEqual(addresses, [RELEASES]);
+  assert.doesNotMatch(script, /getAttribute\('data-(?!view)/, 'where a visitor is sent is never read from the page');
   assert.match(read('legal', 'privacy', 'index.html'), /press-and-hold step[^.]*session storage[^.]*name of the file you chose/);
   assert.doesNotMatch(read('install', 'install.js'), /fetch\(|XMLHttpRequest|sendBeacon|WebSocket|localStorage|setItem|document\.cookie|userAgent|navigator|https?:/i);
   const shown = script.slice(script.indexOf('var MARKUP'), script.indexOf('var ui = null'));
@@ -148,5 +149,5 @@ test('every file the site offers has its steps on the install page, and works wi
   for (const href of hrefs(page).filter((h) => h.startsWith('#'))) assert.ok(ids.has(href.slice(1)), href);
   const css = read('install', 'install.css');
   assert.match(css, /\.js \.in-way:not\(\.is-on\) \{ display: none; \}/);
-  assert.match(read('index.html'), /<script src="download-hold\.js\?v=\d+" defer data-next="install\/">/);
+  assert.match(read('index.html'), /<script src="download-hold\.js\?v=\d+" defer data-to-install>/);
 });
