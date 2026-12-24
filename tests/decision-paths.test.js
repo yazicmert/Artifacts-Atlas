@@ -33,6 +33,8 @@ const PATHS = [
   ['.codex/worktrees/ab12/app/out/render-final.mov', 'HIGH', false],
   ['.codex/worktrees/ab12/app/logs/results.log', 'HIGH', false],
   ['.gemini/tmp/0f0f0f0f/shell_history', 'HIGH', false],
+  ['.gemini/tmp/demo/.project_root', 'HIGH', false],
+  ['.gemini/tmp/demo/tracker/a.json', 'HIGH', false],
   // Named by the table of known places (known-places.js): what you set up, wrote or cannot get back
   ['.claude/hooks/notify', 'HIGH', false],
   ['.claude/themes/mine.json', 'PROTECTED', false],
