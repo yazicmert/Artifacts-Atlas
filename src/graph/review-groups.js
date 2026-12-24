@@ -4,7 +4,7 @@
  * Files are grouped by where they are: the app's data folder (or project) they are in, then up
  * to three folders below it, with session IDs and other IDs replaced by `*`, so the working files
  * of every session fall in one group. Each group says only what can be shown: what the place is,
- * when all its files are in one the table of known places names (known-places.js); else that the
+ * when all its files are in ones the table of known places names (known-places.js); else that the
  * app makes these files again (a temp, cache or log folder), that they are the working files of
  * sessions, or that they are not recognised. Never conversation text; examples are file names.
  */
@@ -88,7 +88,7 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now(), b
         inUse: false,
         examples: [],
         kinds: new Set(),
-        places: new Set(),
+        places: new Map(),
         sessionsGone: 0,
         projectsGone: 0,
         artifactIds: []
@@ -100,7 +100,7 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now(), b
     seen.add(inode);
     g.count += 1;
     g.kinds.add(a.artifactType);
-    g.places.add(a.knownPlace?.id || null);
+    g.places.set(a.knownPlace?.id || null, (g.places.get(a.knownPlace?.id || null) || 0) + 1);
     if (belongs?.session(a)?.state === 'gone') g.sessionsGone += 1;
     if (belongs?.project(a)?.state === 'gone') g.projectsGone += 1;
     g.artifactIds.push(a.id);
@@ -117,9 +117,20 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now(), b
       if (g.kind === 'unrecognised' && projectRoots.has(g.root) && [...g.kinds].every((k) => k === 'BUILD_OUTPUT' || k === 'DERIVED_DATA')) {
         Object.assign(g, { kind: 'remade', what: 'Build outputs: the project\'s build makes these again.' });
       }
-      const place = g.places.size === 1 ? placeById([...g.places][0]) : null;
+      const places = [...g.places].map(([id, count]) => ({ place: id ? placeById(id) : null, count }));
+      const place = places.length === 1 ? places[0].place : null;
       if (place) Object.assign(g, { kind: 'known', what: place.what });
-      return { ...g, place: place?.id || null, lose: place?.lose || null, basis: place?.basis || null, sessionCount: g.sessions.size, sessions: undefined, kinds: undefined, places: undefined };
+      // Files of several known places in one folder: each is told, none stands for the others
+      const several = places.length > 1 && places.every((p) => p.place);
+      if (several) {
+        Object.assign(g, {
+          kind: 'known',
+          what: 'Several things the app keeps:',
+          several: places.sort((x, y) => y.count - x.count).map((p) => ({ count: p.count, what: p.place.what, lose: p.place.lose || null }))
+        });
+      }
+      const basis = place?.basis || (several ? (places.every((p) => p.place.basis === 'documented') ? 'documented' : 'known') : null);
+      return { ...g, place: place?.id || null, lose: place?.lose || null, basis, sessionCount: g.sessions.size, sessions: undefined, kinds: undefined, places: undefined };
     })
     .sort((x, y) => y.bytes - x.bytes || y.count - x.count);
   const open = all.filter((g) => !kept.has(g.key));

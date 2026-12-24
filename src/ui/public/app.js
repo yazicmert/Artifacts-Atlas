@@ -3702,7 +3702,7 @@ function wrappedTimelineHtml(w) {
       }</p>`
     : '';
   return `<div class="wrapped-timeline">
-      <div class="insight-subtitle">Sessions by ${unitWord} and project · records from ${escapeHtml(shortDate(t.oldest))} to ${escapeHtml(shortDate(t.newest))}</div>
+      <div class="insight-subtitle">Sessions by the ${unitWord} they began in and by project · records from ${escapeHtml(shortDate(t.oldest))} to ${escapeHtml(shortDate(t.newest))}</div>
       <div class="viz-columns" role="group" aria-label="Sessions by ${unitWord}">${cols}</div>
       <div class="viz-legend">${legend}</div>
       ${t.earlierSessions ? `<p class="insight-quiet">${pluralize(t.earlierSessions, 'earlier session')} not shown on the timeline.</p>` : ''}
@@ -4956,6 +4956,8 @@ function suggestionsCardHtml(plan) {
    decision for all of it. A move goes through the usual review and can be put back. */
 const REVIEW_KIND_LABELS = { remade: 'Made again by the app', 'session-work': 'Session working files', unrecognised: 'Not recognised' };
 
+const ifRemoved = (lose) => (lose ? ` If you remove it: ${escapeHtml(lose.replace(/^(?:You|Nothing|It|The|A|Removing) /, (w) => w.toLowerCase()))}` : '');
+
 function reviewGroupRowHtml(g, { kept = false } = {}) {
   const meta = [
     `${pluralize(g.count, 'file')}`,
@@ -4966,7 +4968,8 @@ function reviewGroupRowHtml(g, { kept = false } = {}) {
     <div class="suggestion-row review-group-row">
       <span class="suggestion-main">
         <span class="suggestion-folder mono" title="${escapeHtml(g.label)}">${escapeHtml(shortPath(g.label))}</span>
-        <span class="suggestion-meta">${g.kind === 'unrecognised' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || BASIS_LABELS[g.basis] || '')}</strong> · `}${escapeHtml(g.what)}${g.lose ? ` If you remove it: ${escapeHtml(g.lose.replace(/^(?:You|Nothing|It|The|A|Removing) /, (w) => w.toLowerCase()))}` : ''}</span>
+        <span class="suggestion-meta">${g.kind === 'unrecognised' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || BASIS_LABELS[g.basis] || '')}</strong> · `}${escapeHtml(g.what)}${ifRemoved(g.lose)}</span>
+        ${(g.several || []).map((s) => `<span class="suggestion-meta">${pluralize(s.count, 'file')}: ${escapeHtml(s.what)}${ifRemoved(s.lose)}</span>`).join('')}
         ${(g.facts || []).map((f) => `<span class="suggestion-meta">${escapeHtml(f)}</span>`).join('')}
         <span class="suggestion-meta">${escapeHtml(meta)}${g.inUse ? ' · <span class="review-in-use">a session may still be running; its files stay</span>' : ''}</span>
         ${pastCleanupHtml(g.history)}

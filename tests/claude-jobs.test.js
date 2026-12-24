@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { reviewGroupKey } from '../src/graph/review-groups.js';
+import { buildReviewGroups, reviewGroupKey, reviewGroupsForClient } from '../src/graph/review-groups.js';
 
 test('Claude Code background jobs: the record is session history, the temp folder is reviewable, a clone there is kept', async () => {
   const { createDeterministicDemoEnvironment } = await import('../src/fixtures/demo-environment.js');
@@ -63,4 +63,21 @@ test('Claude Code background jobs: the record is session history, the temp folde
     if (service) service.sqliteStore.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('review groups: files of several known places in one folder are told one by one, an unknown one is not hidden', () => {
+  const root = path.join(path.sep, 'h', '.claude');
+  const id = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const file = (rel, place) => ({ id: rel, name: path.basename(rel), canonicalPath: path.join(root, ...rel.split('/')), cleanupClassification: 'REVIEW', artifactType: 'UNKNOWN', sizeBytes: 1, sessionIds: [], ...(place ? { knownPlace: { id: place } } : {}) });
+  const known = [file(`projects/shop/${id}/tool-results/a.txt`, 'claude-tool-results'), file(`projects/shop/${id}/tool-results/b.txt`, 'claude-tool-results'), file(`projects/shop/${id}/subagents/a.meta.json`, 'claude-transcript')];
+  const state = (artifacts) => ({ application: { knownDataDirectories: [{ path: root, role: 'CONFIG' }] }, sessions: [], workspaces: [], operations: [], artifacts });
+  const [group, ...more] = reviewGroupsForClient(buildReviewGroups(state(known))).groups;
+  assert.equal(more.length, 0);
+  assert.equal(group.kind, 'known');
+  assert.deepEqual(group.several.map((s) => s.count), [2, 1]);
+  assert.match(group.several[0].what, /tool calls/);
+  assert.match(group.several[1].lose, /no longer go back/);
+  const [mixed] = buildReviewGroups(state([...known, file(`projects/shop/${id}/other.bin`)])).groups;
+  assert.equal(mixed.kind, 'unrecognised');
+  assert.equal(mixed.several, undefined);
 });
