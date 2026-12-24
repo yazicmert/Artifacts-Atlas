@@ -25,7 +25,16 @@
       "session": {
         "id": [
           "$dirName"
-        ]
+        ],
+        "folderFile": {
+          "path": "../../state/taskHistory.json",
+          "folder": [
+            "cwdOnTaskInitialization"
+          ],
+          "id": [
+            "id"
+          ]
+        }
       },
       "message": {
         "role": [
@@ -64,7 +73,18 @@
         ],
         "toolArgs": [
           "input"
-        ]
+        ],
+        "toolId": [
+          "id"
+        ],
+        "toolResult": {
+          "in": "content",
+          "id": "tool_use_id",
+          "field": "is_error",
+          "values": [
+            "true"
+          ]
+        }
       },
       "tools": {
         "write": [
@@ -111,7 +131,16 @@
       "session": {
         "id": [
           "$dirName"
-        ]
+        ],
+        "folderFile": {
+          "path": "../../state/taskHistory.json",
+          "folder": [
+            "cwdOnTaskInitialization"
+          ],
+          "id": [
+            "id"
+          ]
+        }
       },
       "message": {
         "role": [
@@ -150,7 +179,18 @@
         ],
         "toolArgs": [
           "input"
-        ]
+        ],
+        "toolId": [
+          "id"
+        ],
+        "toolResult": {
+          "in": "content",
+          "id": "tool_use_id",
+          "field": "is_error",
+          "values": [
+            "true"
+          ]
+        }
       },
       "tools": {
         "write": [
@@ -198,7 +238,14 @@
         "id": [
           "sessionId",
           "$dirName"
-        ]
+        ],
+        "folderFile": {
+          "path": "$dirName.json",
+          "folder": [
+            "cwd",
+            "workspace_root"
+          ]
+        }
       },
       "message": {
         "role": [
@@ -237,7 +284,18 @@
         ],
         "toolArgs": [
           "input"
-        ]
+        ],
+        "toolId": [
+          "id"
+        ],
+        "toolResult": {
+          "in": "content",
+          "id": "tool_use_id",
+          "field": "is_error",
+          "values": [
+            "true"
+          ]
+        }
       },
       "tools": {
         "write": [

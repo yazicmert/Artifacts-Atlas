@@ -191,7 +191,7 @@ function readWarpDb(file, { withText, sessionId: only, toolCall }) {
         const command = plainCommand(b.command);
         if (!command) continue;
         const at = isoTime(b.t);
-        items.push({ at, record: assistantRecord(b.sid, at, folders.get(b.sid) || null, { calls: [{ name: 'run_command', args: { command }, failed: Number.isInteger(b.code) && b.code !== 0 }], toolCall, tools: undefined }) });
+        items.push({ at, record: assistantRecord(b.sid, at, folders.get(b.sid) || null, { calls: [{ name: 'run_command', args: { command }, exit: b.code }], toolCall, tools: undefined }) });
       }
     }
     return items.filter((i) => i.record).sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))).map((i) => i.record);

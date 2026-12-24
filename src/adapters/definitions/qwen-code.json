@@ -16,7 +16,12 @@
         "role": ["type"],
         "user": ["user"],
         "assistant": ["assistant"],
-        "skip": ["subtype", "agentId", "isSidechain", { "field": "provenance", "values": ["mod_prompt", "external_agent", "goal_control", "goal_runtime", "system"] }],
+        "skip": [
+          "subtype",
+          "agentId",
+          "isSidechain",
+          { "field": "provenance", "values": ["mod_prompt", "external_agent", "goal_control", "goal_runtime", "system"] }
+        ],
         "text": ["systemPayload.displayText", "message.parts"],
         "time": ["timestamp"],
         "cwd": ["cwd"],
@@ -24,7 +29,9 @@
         "usage": { "input": ["usageMetadata.promptTokenCount"], "output": ["usageMetadata.candidatesTokenCount", "usageMetadata.thoughtsTokenCount"], "cacheRead": ["usageMetadata.cachedContentTokenCount"], "inputHoldsCacheRead": true },
         "toolCalls": "message.parts",
         "toolName": ["functionCall.name"],
-        "toolArgs": ["functionCall.args"]
+        "toolArgs": ["functionCall.args"],
+        "toolId": ["functionCall.id"],
+        "toolResult": { "id": "toolCallResult.callId", "field": "toolCallResult.status", "values": ["error", "cancelled"] }
       },
       "tools": { "write": ["write_file"], "edit": ["edit"], "read": ["read_file"], "shell": ["run_shell_command"] },
       "args": { "path": ["file_path", "absolute_path"], "content": ["content", "new_string"], "command": ["command"], "workdir": ["directory"] }

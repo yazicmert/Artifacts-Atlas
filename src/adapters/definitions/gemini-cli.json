@@ -12,7 +12,11 @@
       "maxDepth": 2,
       "container": "jsonl",
       "log": { "messageId": ["id"], "rewindTo": "$rewindTo", "patch": "$patch", "set": "$set" },
-      "session": { "id": ["sessionId", "$fileStem"], "time": ["startTime"] },
+      "session": {
+        "id": ["sessionId", "$fileStem"],
+        "time": ["startTime"],
+        "folderFile": { "path": "../.project_root" }
+      },
       "message": {
         "role": ["type"],
         "user": ["user"],
@@ -26,18 +30,8 @@
         "toolArgs": ["args"],
         "toolFailed": { "field": "status", "values": ["error", "cancelled"] }
       },
-      "tools": {
-        "write": ["write_file"],
-        "edit": ["replace"],
-        "read": ["read_file"],
-        "shell": ["run_shell_command"]
-      },
-      "args": {
-        "path": ["file_path", "absolute_path"],
-        "content": ["content", "new_string"],
-        "command": ["command"],
-        "workdir": ["dir_path", "directory"]
-      }
+      "tools": { "write": ["write_file"], "edit": ["replace"], "read": ["read_file"], "shell": ["run_shell_command"] },
+      "args": { "path": ["file_path", "absolute_path"], "content": ["content", "new_string"], "command": ["command"], "workdir": ["dir_path", "directory"] }
     },
     {
       "folder": ".gemini/tmp",
@@ -46,7 +40,11 @@
       "container": "json",
       "messages": "messages",
       "replacedBy": ".jsonl",
-      "session": { "id": ["sessionId", "$fileStem"], "time": ["startTime"] },
+      "session": {
+        "id": ["sessionId", "$fileStem"],
+        "time": ["startTime"],
+        "folderFile": { "path": "../.project_root" }
+      },
       "message": {
         "role": ["type"],
         "user": ["user"],
@@ -60,18 +58,8 @@
         "toolArgs": ["args"],
         "toolFailed": { "field": "status", "values": ["error", "cancelled"] }
       },
-      "tools": {
-        "write": ["write_file"],
-        "edit": ["replace"],
-        "read": ["read_file"],
-        "shell": ["run_shell_command"]
-      },
-      "args": {
-        "path": ["file_path", "absolute_path"],
-        "content": ["content", "new_string"],
-        "command": ["command"],
-        "workdir": ["dir_path", "directory"]
-      }
+      "tools": { "write": ["write_file"], "edit": ["replace"], "read": ["read_file"], "shell": ["run_shell_command"] },
+      "args": { "path": ["file_path", "absolute_path"], "content": ["content", "new_string"], "command": ["command"], "workdir": ["dir_path", "directory"] }
     }
   ]
 }

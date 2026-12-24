@@ -95,6 +95,22 @@ function namePattern(v, where) {
   }
 }
 
+/**
+ * Small files beside a record in which some apps keep the folder a session was started in, by
+ * their path from the record's folder. A definition names one of these and no other file; only the
+ * folder is taken from it (`folder`: the fields that hold it, none when the file is the path; `id`:
+ * in a list of many sessions, the field with a session's ID).
+ */
+const FOLDER_FILES = Object.freeze(['history_item.json', '$dirName.json', '../.project_root', '../../state/taskHistory.json']);
+function folderFileOf(v, where, depth) {
+  if (v === undefined) return null;
+  onlyKeys(v, ['path', 'folder', 'id'], where);
+  if (!FOLDER_FILES.includes(v.path)) fail(`${where}.path`, `must be one of ${FOLDER_FILES.join(', ')}`);
+  if (v.path.split('../').length > depth) fail(`${where}.path`, 'must stay inside the folder the records are in');
+  const list = (x, w) => (strings(x, w, { max: 4 }) || []).map((f) => field(f, w, true));
+  return { path: v.path, folder: list(v.folder, `${where}.folder`), id: list(v.id, `${where}.id`) };
+}
+
 function recordSpec(r, where) {
   onlyKeys(r, ['folder', 'folders', 'base', 'fileName', 'dirName', 'companions', 'maxDepth', 'container', 'reader', 'messages', 'replacedBy', 'log', 'session', 'message', 'tools', 'args'], where);
   // One folder, or a few the application uses on different systems or versions; those not there are skipped
@@ -146,10 +162,10 @@ function recordSpec(r, where) {
       set: field(r.log.set, `${where}.log.set`) || null
     };
   }
-  onlyKeys(r.session, ['id', 'time'], `${where}.session`);
+  onlyKeys(r.session, ['id', 'time', 'folder', 'folderFile'], `${where}.session`);
   const sessionIdFields = strings(r.session.id, `${where}.session.id`, { required: true, max: 4 });
   for (const f of sessionIdFields) if (!PLACE_IDS.includes(f)) field(f, `${where}.session.id`);
-  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'textTags', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed'], `${where}.message`);
+  onlyKeys(r.message, ['role', 'user', 'assistant', 'skip', 'text', 'textTags', 'time', 'cwd', 'model', 'usage', 'toolCalls', 'toolName', 'toolArgs', 'toolFailed', 'toolId', 'toolResult'], `${where}.message`);
   const m = r.message;
   const fields = (v, w, required) => {
     const list = strings(v, w, { required, max: 6 });
@@ -173,11 +189,21 @@ function recordSpec(r, where) {
     toolCalls: field(m.toolCalls, `${where}.message.toolCalls`),
     toolName: fields(m.toolName, `${where}.message.toolName`, false) || ['name'],
     toolArgs: fields(m.toolArgs, `${where}.message.toolArgs`, false) || ['args'],
-    toolFailed: undefined
+    toolFailed: undefined,
+    toolId: fields(m.toolId, `${where}.message.toolId`, false) || null,
+    toolResult: null
   };
   if (m.toolFailed !== undefined) {
     onlyKeys(m.toolFailed, ['field', 'values'], `${where}.message.toolFailed`);
     message.toolFailed = { field: field(m.toolFailed.field, `${where}.message.toolFailed.field`, true), values: strings(m.toolFailed.values, `${where}.message.toolFailed.values`, { required: true, max: 6 }) };
+  }
+  // A result written as a message of its own (or as parts of one, in the list `in`): the ID of
+  // its call and the field that says the call failed. Nothing else of a result is read
+  if (m.toolResult !== undefined) {
+    const w = `${where}.message.toolResult`;
+    if (!message.toolId) fail(w, 'needs toolId, the field a call has its ID in');
+    onlyKeys(m.toolResult, ['in', 'id', 'field', 'values'], w);
+    message.toolResult = { in: field(m.toolResult.in, `${w}.in`) || null, id: field(m.toolResult.id, `${w}.id`, true), field: field(m.toolResult.field, `${w}.field`, true), values: strings(m.toolResult.values, `${w}.values`, { required: true, max: 6 }) };
   }
   if (m.usage !== undefined) {
     // Token counts: each a list of fields that are added up
@@ -217,7 +243,12 @@ function recordSpec(r, where) {
     messages: field(r.messages, `${where}.messages`) || null,
     replacedBy: replacedByOf(r, where),
     log,
-    session: { id: sessionIdFields, time: fields(r.session.time, `${where}.session.time`, false) || [] },
+    session: {
+      id: sessionIdFields,
+      time: fields(r.session.time, `${where}.session.time`, false) || [],
+      folder: fields(r.session.folder, `${where}.session.folder`, false) || [],
+      folderFile: folderFileOf(r.session.folderFile, `${where}.session.folderFile`, Math.min(...allFolders.map((f) => f.length)))
+    },
     message,
     tools,
     args

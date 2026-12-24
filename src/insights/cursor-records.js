@@ -77,6 +77,8 @@ function timeOf(...values) {
 }
 
 const str = (v) => (typeof v === 'string' && v ? v : null);
+// The text an edit replaces, where the call carries it (for a change the user opens)
+const before = (e) => { const v = str(e.old_string) ?? str(e.oldString); return v === null ? {} : { old_string: v }; };
 
 function filePathOf(uri) {
   if (!uri) return null;
@@ -111,8 +113,8 @@ export function cursorToolCall(name, args) {
     case 'multiedit':
     case 'edit': {
       if (!target) return null;
-      if (Array.isArray(a.edits)) return { name: 'MultiEdit', input: { file_path: target, edits: a.edits.map((e) => ({ new_string: (e && (str(e.new_string) ?? str(e.newString))) || '' })) } };
-      return { name: 'Edit', input: { file_path: target, new_string: str(a.code_edit) ?? str(a.codeEdit) ?? str(a.new_string) ?? str(a.newString) ?? str(a.contents) ?? '' } };
+      if (Array.isArray(a.edits)) return { name: 'MultiEdit', input: { file_path: target, edits: a.edits.map((e) => ({ ...before(e || {}), new_string: (e && (str(e.new_string) ?? str(e.newString))) || '' })) } };
+      return { name: 'Edit', input: { file_path: target, ...before(a), new_string: str(a.code_edit) ?? str(a.codeEdit) ?? str(a.new_string) ?? str(a.newString) ?? str(a.contents) ?? '' } };
     }
     case 'applypatch': {
       const patch = str(a.patch) ?? str(a.input) ?? str(a.patchText);
