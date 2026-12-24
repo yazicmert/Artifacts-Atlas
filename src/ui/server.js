@@ -47,6 +47,9 @@ function readBundleIdentifier(bundlePath) {
 import { readAppIconPng } from '../discovery/app-icon.js';
 import { readWindowsAppIconPng } from '../discovery/windows-icon.js';
 import { FolderFollow } from '../monitoring/folder-follow.js';
+import { LiveActivity, removeLive } from '../monitoring/live-activity.js';
+import { isBroadUserFolder } from '../platform/broad-folders.js';
+import { recordMatcher } from '../monitoring/record-paths.js';
 import { CHECK_EVERY_CHOICES, checkApps, needsWindow, normalizeCheckEvery } from '../monitoring/background-check.js';
 import { changedSince } from '../graph/changed-files.js';
 import { buildMapLevel, levelArtifactIds, searchFiles } from '../graph/map-levels.js';
@@ -261,6 +264,8 @@ export function createAtlasServer(options = {}) {
         follow: { on: raw.follow?.on === true, asked: raw.follow?.asked === true },
         // How often the scanned apps are looked at while no window is open, in minutes; 0: never
         checkEveryMinutes: normalizeCheckEvery(raw.checkEveryMinutes),
+        // Whether the summary shows which app is at work now (off until the user turns it on)
+        live: raw.live === true,
         // The app name each of those keys belongs to, for Settings
         keptReviewGroupNames:
           raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
@@ -291,6 +296,7 @@ export function createAtlasServer(options = {}) {
         menuBar: false,
         follow: { on: false, asked: false },
         checkEveryMinutes: 0,
+        live: false,
         keptReviewGroupNames: {},
         lastScheduledDeletion: null,
         scheduledDeletionTotals: null,
@@ -784,7 +790,7 @@ export function createAtlasServer(options = {}) {
     };
     return service.sqliteStore
       .listScannedApplications()
-      .map((a) => ({ name: a.name, bundleId: a.bundleId || null, bundlePath: placeOf(a), dataDirectories: a.dataDirectories }))
+      .map((a) => ({ name: a.name, bundleId: a.bundleId || null, bundlePath: placeOf(a), adapterId: a.adapterId, dataDirectories: a.dataDirectories }))
       .filter((a) => a.bundlePath);
   };
   const recentApps = () => scannedApps().slice(0, MAX_RECENT_APPS).map(({ name, bundlePath }) => ({ name, bundlePath }));
@@ -948,7 +954,7 @@ export function createAtlasServer(options = {}) {
     const service = activeService();
     writeMenuSummary(
       defaultBaseDir,
-      service.menuSummary({ now: clock(), picture: menuPicture(service), update: newerVersion(), check: { ...check, everyMinutes: settings.checkEveryMinutes } })
+      service.menuSummary({ now: clock(), picture: menuPicture(service), update: newerVersion(), check: { ...check, everyMinutes: settings.checkEveryMinutes }, live: settings.live })
     );
   };
   // Soon after rather than at once, so the answer to the window does not wait for it
@@ -956,6 +962,7 @@ export function createAtlasServer(options = {}) {
   const refreshMenuSummary = () => {
     clearTimeout(menuSummaryTimer);
     menuSummaryTimer = setTimeout(() => {
+      syncLive();
       // The sample data is never shown there
       if (currentMode() !== 'live') return;
       try {
@@ -1052,11 +1059,66 @@ export function createAtlasServer(options = {}) {
     if (!isStopped?.()) putMenuSummary({ at: new Date(clock()).toISOString(), needWindow: result.needWindow });
     return result;
   };
-  const dataFoldersOf = ({ dataDirectories }) => {
+  const dataFoldersOf = ({ dataDirectories }, { own = false } = {}) => {
     try {
-      return JSON.parse(dataDirectories || '[]').map((d) => d?.path).filter((dir) => typeof dir === 'string');
+      return JSON.parse(dataDirectories || '[]').filter((d) => !own || !d?.extensionKey).map((d) => d?.path).filter((dir) => typeof dir === 'string');
     } catch {
       return [];
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------
+  // Which of the apps in the summary is at work now (monitoring/live-activity.js): only while the
+  // user has it on and the summary is there to show it. This process looks while a window is open,
+  // the `live` command while none is.
+  // ---------------------------------------------------------------------------------------
+  let live = null;
+  let liveOf = null;
+  const wantsLive = () => settings.live && settings.menuBar && currentMode() === 'live';
+  const stopLive = () => {
+    live?.close();
+    live = null;
+    liveOf = null;
+  };
+  /** Starts it, or starts it again when other apps or folders are to be watched. */
+  const startLive = () => {
+    const service = activeService();
+    const { platformServices } = service;
+    const hasFullDiskAccess = probeFullDiskAccess({ platform, homeDir: liveHomeDir }) === PermissionStatus.GRANTED;
+    const apps = scannedApps().slice(0, MAX_APPS).map((app) => ({
+      name: app.name,
+      bundleId: app.bundleId,
+      adapterId: app.adapterId,
+      folders: dataFoldersOf(app, { own: true }).filter((dir) => !platformServices.isProtectedSystemPath(dir) && !isBroadUserFolder(dir, liveHomeDir)),
+      left: needsWindow(dataFoldersOf(app, { own: true }), { platform, homeDir: liveHomeDir, hasFullDiskAccess })
+    }));
+    const wanted = JSON.stringify(apps);
+    if (live && wanted === liveOf) return live;
+    stopLive();
+    liveOf = wanted;
+    live = new LiveActivity({
+      apps: apps.map((app) => ({ ...app, isRecord: recordMatcher(app, { platformServices, definitions: service.appDefinitions().definitions }) })),
+      dataDir: defaultBaseDir,
+      realPath: (dir) => {
+        const real = platformServices.resolveRealPathSafe(dir);
+        return real && !platformServices.isProtectedSystemPath(real) && !isBroadUserFolder(real, liveHomeDir) ? real : null;
+      }
+    });
+    return live;
+  };
+  /** The apps it does not watch, for Settings. */
+  const liveLeft = () => (live ? live.apps.filter((a) => !a.watched).map((a) => a.name) : []);
+  const syncLive = () => {
+    if (isBackgroundCheck) return;
+    if (wantsLive()) {
+      try {
+        startLive();
+      } catch {
+        // The summary shows nothing live; the next change tries again
+      }
+    } else {
+      stopLive();
+      removeLive(defaultBaseDir);
     }
   };
 
@@ -1101,6 +1163,9 @@ export function createAtlasServer(options = {}) {
   const scheduledDeletionInterval = options.scheduledDeletions === false || isBackgroundCheck ? null : setInterval(runScheduledDeletions, 60 * 60 * 1000);
   scheduledDeletionTimer?.unref?.();
   scheduledDeletionInterval?.unref?.();
+  // Soon after the start, once the window has what it needs
+  const liveTimer = isBackgroundCheck ? null : setTimeout(syncLive, options.liveDelayMs ?? 1500);
+  liveTimer?.unref?.();
   // Told once: the first bootstrap after it happened gets it, then it is cleared
   const takeScheduledDeletionNotice = () => {
     const notice = settings.lastScheduledDeletion;
@@ -1453,6 +1518,8 @@ export function createAtlasServer(options = {}) {
           windowsShell: shell.enabled,
           menuBar: settings.menuBar,
           checkEveryMinutes: settings.checkEveryMinutes,
+          live: settings.live,
+          liveLeft: liveLeft(),
           lastScheduledDeletion: takeScheduledDeletionNotice(),
           isDemoEnvironment: activeService().activeState.isDemoEnvironment,
           homeDir: activeService().platformServices.homeDir,
@@ -1724,6 +1791,7 @@ export function createAtlasServer(options = {}) {
           clearTimeout(menuSummaryTimer);
           removeMenuSummary(defaultBaseDir);
           stopFollowing();
+          syncLive();
         }
         saveSettings();
         return sendJson(res, 200, { ok: true, ...permissionsPayload() });
@@ -2047,9 +2115,10 @@ export function createAtlasServer(options = {}) {
         settings.menuBar = body.on;
         saveSettings();
         refreshMenuSummary();
+        syncLive();
         if (!body.on) removeMenuSummary(defaultBaseDir);
         publishShell();
-        return sendJson(res, 200, { ok: true, on: settings.menuBar });
+        return sendJson(res, 200, { ok: true, on: settings.menuBar, liveLeft: liveLeft() });
       }
       // How often the scanned apps are looked at while no window is open; the app that shows the
       // summary reads it there
@@ -2060,6 +2129,16 @@ export function createAtlasServer(options = {}) {
         saveSettings();
         refreshMenuSummary();
         return sendJson(res, 200, { ok: true, everyMinutes });
+      }
+      if (url.pathname === '/api/settings/live' && req.method === 'POST') {
+        const { on } = await readJsonBody(req);
+        if (typeof on !== 'boolean') return sendJson(res, 400, { ok: false, error: 'MISSING_CHOICE' });
+        settings.live = on;
+        saveSettings();
+        syncLive();
+        refreshMenuSummary();
+        // Those it cannot watch, for Settings
+        return sendJson(res, 200, { ok: true, on, left: liveLeft() });
       }
       // What the menus outside the window offer: the window asks after anything that changes it,
       // and says what only it knows (a scan it shows)
@@ -2573,7 +2652,9 @@ export function createAtlasServer(options = {}) {
     clearTimeout(scheduledDeletionTimer);
     clearInterval(scheduledDeletionInterval);
     clearTimeout(menuSummaryTimer);
+    clearTimeout(liveTimer);
     stopFollowing();
+    stopLive();
     // A move in progress stops after the file in hand and saves its records before the
     // databases close; the files not reached stay where they were
     clearPermissionRequest('skip');
@@ -2610,6 +2691,8 @@ export function createAtlasServer(options = {}) {
     },
     demoEnv,
     checkScannedApps,
+    /** For the `live` command: null when the user does not want it, or the home folder is not to be read. */
+    startLive: () => (wantsLive() ? startLive() : null),
     sessionToken,
     shutdown,
     shell,

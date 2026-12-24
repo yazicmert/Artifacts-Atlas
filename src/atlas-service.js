@@ -1136,12 +1136,12 @@ export class ArtifactAtlasService {
   }
 
   /** The numbers of the summary in the menu bar and beside the clock (graph/menu-summary.js). */
-  menuSummary({ now = Date.now(), picture = null, update = null, check = null } = {}) {
+  menuSummary({ now = Date.now(), picture = null, update = null, check = null, live = false } = {}) {
     const apps = this.sqliteStore
       .listScannedApplications()
       .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id, 100) }));
     const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
-    return buildMenuSummary(apps, quarantine, { now, picture, update, check });
+    return buildMenuSummary(apps, quarantine, { now, picture, update, check, live });
   }
 
   /** What a file is, why it has its label and whether it is suggested, for the details pane; null for anything but a file. */

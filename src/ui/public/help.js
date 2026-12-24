@@ -65,7 +65,7 @@ function answersHtml({ windows, device, waits }) {
     ),
     answer(
       windows ? 'The summary next to the clock' : 'The summary in the menu bar',
-      `Off until you turn it on under General. It shows each app’s size at your last scans, what can be removed and the next deletion. Click an app to see what takes its space, how much its leftovers changed since your earlier scans (project folders left out), or to scan it again. With the window closed, <strong>Refresh</strong> there scans the apps in the list again and shows how many files are new; you can also have it look by itself every few hours, under General. It keeps Artifact Atlas in the ${windows ? 'notification area' : 'menu bar'} after you close the window; scheduled deletions run only while the window is open.`
+      `Off until you turn it on under General. It shows each app’s size at your last scans, what can be removed and the next deletion. Click an app to see what takes its space, how much its leftovers changed since your earlier scans (project folders left out), or to scan it again. With the window closed, <strong>Refresh</strong> there scans the apps in the list again and shows how many files are new; you can also have it look by itself every few hours, under General. <strong>Show which app is at work now</strong>, also under General, watches the apps’ own folders and says which one is writing its session records and how many files it has written there; it opens no file and does not watch your projects. The summary keeps Artifact Atlas in the ${windows ? 'notification area' : 'menu bar'} after you close the window; scheduled deletions run only while the window is open.`
     ),
     answer(
       `What leaves ${device}`,

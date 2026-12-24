@@ -124,6 +124,29 @@ async function runCheck() {
   process.exit(result || stopped ? 0 : 3);
 }
 
+/**
+ * artifact-atlas live: says which of the apps in the summary is at work now, until the app that
+ * started it closes its input (monitoring/live-activity.js). Started by the app while its window
+ * is closed and the user has it on. It opens no port, scans nothing and reads no file.
+ */
+function runLive() {
+  const { service, startLive } = createAtlasServer({
+    homeDir: parseFlagValue('--home', null),
+    dataDir: parseFlagValue('--data-dir', process.env.ATLAS_DATA_DIR || null),
+    backgroundCheck: true
+  });
+  const live = startLive();
+  service.sqliteStore.close();
+  if (!live) process.exit(3);
+  // The watchers alone do not keep it running
+  const stay = setInterval(() => {}, 2 ** 30);
+  followParent(() => {
+    clearInterval(stay);
+    live.close();
+    process.exit(0);
+  });
+}
+
 async function runServe() {
   const rawPort = parseFlagValue('--port', process.env.PORT ?? '4310');
   const port = Number(rawPort);
@@ -493,6 +516,8 @@ if (command === 'serve') {
     console.error(`The check did not finish: ${err.message}`);
     process.exit(1);
   });
+} else if (command === 'live') {
+  runLive();
 } else if (command === 'leftovers') {
   runCliLeftovers().then((code) => {
     process.exitCode = code;
