@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
@@ -56,6 +57,113 @@ const APPS = {
  'cursor':(h,D,put)=>{ const dir=D.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-/, ''); const u=(t)=>({role:'user',message:{content:[{type:'text',text:`<user_query>\n${t}\n</user_query>`}]}}); const a=(name,input)=>({role:'assistant',message:{content:[{type:'text',text:'AI_REPLY'},{type:'tool_use',name,input}]}});
   put(`.cursor/projects/${dir}/agent-transcripts/${UU}/${UU}.jsonl`,J([u(P1),a('Write',{path:HELLO(D),contents:A}),a('Read',{path:README(D)}),a('Shell',{command:'npm test',working_directory:D}),u(P2),a('StrReplace',{path:HELLO(D),old_string:'const a = 1;',new_string:'const a = 3;'}),a('Shell',{command:'npm test',working_directory:D})])); return 'cursor'; },
 };
+
+/* The other coding tools, each with its own names for the same five calls. `rel` paths where the tool writes them so. */
+const text = (t) => ({ type: 'text', text: t });
+const lines = (list) => list.map((x) => JSON.stringify(x)).join('\n') + '\n';
+const OLD = 'const a = 1;';
+const NEW = 'const a = 3;';
+/** The story as steps: what was asked, then calls `[id, name, arguments, failed]`. */
+const story = (write, read, shell, edit) => [
+  { say: P1 },
+  { calls: [['c1', ...write], ['c2', ...read], ['c3', ...shell, true]] },
+  { say: P2 },
+  { calls: [['c4', ...edit], ['c5', ...shell]] }
+];
+Object.assign(APPS, {
+  amp: (h, D, put) => {
+    const s = story(['create_file', { path: HELLO(D), content: A }], ['Read', { path: README(D) }], ['Bash', { cmd: 'npm test' }], ['edit_file', { path: HELLO(D), old_str: OLD, new_str: NEW }]);
+    const messages = s.flatMap((x, i) => x.say
+      ? [{ role: 'user', content: [text(x.say)], meta: { sentAt: T + i * 9000 } }]
+      : [{ role: 'assistant', content: [text('AI_REPLY'), ...x.calls.map(([id, name, input]) => ({ type: 'tool_use', id, name, input }))], usage: { timestamp: at(i * 9 + 1) } }, { role: 'user', content: x.calls.map(([id, , , bad]) => ({ type: 'tool_result', toolUseID: id, run: { status: bad ? 'error' : 'done', result: 'TOOL_RESULT' } })) }]);
+    put('.local/share/amp/threads/T-7f3c2b1a-0d4e.json', JSON.stringify({ id: 'T-7f3c2b1a-0d4e', created: T, env: { initial: { trees: [{ uri: pathToFileURL(D).href }] } }, messages }));
+    return 'amp';
+  },
+  auggie: (h, D, put) => {
+    const s = story(['save-file', { path: 'hello.js', file_content: A }], ['view', { path: 'README.md' }], ['launch-process', { command: 'npm test', cwd: D }], ['str-replace-editor', { path: 'hello.js', old_str_1: OLD, new_str_1: NEW }]);
+    const ide = { ide_state_node: { workspace_folders: [{ repository_root: D, folder_root: D }] } };
+    const chatHistory = [0, 2].flatMap((i) => [
+      { finishedAt: at(i * 9 + 1), exchange: { request_message: s[i].say, request_nodes: [{ text_node: { content: s[i].say } }, ide], response_text: 'AI_REPLY', response_nodes: s[i + 1].calls.map(([id, name, input]) => ({ tool_use: { tool_use_id: id, tool_name: name, input_json: JSON.stringify(input) } })) } },
+      { finishedAt: at(i * 9 + 5), exchange: { request_message: '', request_nodes: s[i + 1].calls.map(([id, , , bad]) => ({ tool_result_node: { tool_use_id: id, is_error: Boolean(bad), content: 'TOOL_RESULT' } })), response_nodes: [] } }
+    ]);
+    put(`.augment/sessions/${UU}.json`, JSON.stringify({ sessionId: UU, created: at(0), modified: at(60), chatHistory }));
+    return 'augment';
+  },
+  kimi: (h, D, put) => {
+    const s = story(['WriteFile', { path: 'hello.js', content: A }], ['ReadFile', { path: 'README.md' }], ['Shell', { command: 'npm test' }], ['StrReplaceFile', { path: 'hello.js', edit: { old: OLD, new: NEW } }]);
+    const ev = (sec, type, payload) => ({ timestamp: T / 1000 + sec, message: { type, payload } });
+    put('.kimi/kimi.json', JSON.stringify({ work_dirs: [{ path: D }] }));
+    put(`.kimi/sessions/${createHash('md5').update(D).digest('hex')}/${UU}/wire.jsonl`, lines(s.flatMap((x, i) => x.say
+      ? [ev(i * 9, 'TurnBegin', { user_input: x.say })]
+      : x.calls.flatMap(([id, name, args, bad], n) => [ev(i * 9 + n, 'ToolCall', { type: 'function', id, function: { name, arguments: JSON.stringify(args) } }), ev(i * 9 + n, 'ToolResult', { tool_call_id: id, return_value: { is_error: Boolean(bad), output: 'TOOL_RESULT' } })]))));
+    return 'kimi';
+  },
+  pi: (h, D, put) => {
+    const s = story(['write', { path: 'hello.js', content: A }], ['read', { path: 'README.md' }], ['bash', { command: 'npm test' }], ['edit', { path: 'hello.js', edits: [{ oldText: OLD, newText: NEW }] }]);
+    const msg = (sec, message) => ({ type: 'message', timestamp: at(sec), message });
+    put(`.pi/agent/sessions/--demo--/2026-11-10T09-00-00-000Z_${UU}.jsonl`, lines([{ type: 'session', version: 3, id: UU, timestamp: at(0), cwd: D }, ...s.flatMap((x, i) => x.say
+      ? [msg(i * 9 + 1, { role: 'user', content: [text(x.say)] })]
+      : [msg(i * 9 + 2, { role: 'assistant', content: [text('AI_REPLY'), ...x.calls.map(([id, name, args]) => ({ type: 'toolCall', id, name, arguments: args }))] }), ...x.calls.map(([id, , , bad]) => msg(i * 9 + 3, { role: 'toolResult', toolCallId: id, isError: Boolean(bad), content: [text('TOOL_RESULT')] }))])]));
+    return 'pi';
+  },
+  droid: (h, D, put) => {
+    const s = story(['Create', { file_path: HELLO(D), content: A }], ['Read', { file_path: README(D) }], ['Execute', { command: 'npm test' }], ['Edit', { file_path: HELLO(D), old_str: OLD, new_str: NEW }]);
+    const msg = (sec, role, content) => ({ type: 'message', timestamp: at(sec), message: { role, content } });
+    put(`.factory/sessions/-demo/${UU}.jsonl`, lines([{ type: 'session_start', id: UU, cwd: D }, ...s.flatMap((x, i) => x.say
+      ? [msg(i * 9 + 1, 'user', [text(x.say)])]
+      : [msg(i * 9 + 2, 'assistant', [text('AI_REPLY'), ...x.calls.map(([id, name, input]) => ({ type: 'tool_use', id, name, input }))]), msg(i * 9 + 3, 'user', x.calls.map(([id, , , bad]) => ({ type: 'tool_result', tool_use_id: id, is_error: Boolean(bad), content: 'TOOL_RESULT' })))])]));
+    return 'factory';
+  },
+  grok: (h, D, put) => {
+    const s = story(['write', { file_path: 'hello.js', content: A }], ['read_file', { target_file: 'README.md' }], ['run_terminal_command', { command: 'npm test' }], ['search_replace', { file_path: 'hello.js', old_string: OLD, new_string: NEW }]);
+    const kind = { write: 'edit', read_file: 'read', run_terminal_command: 'execute', search_replace: 'edit' };
+    const up = (sec, update) => ({ timestamp: at(sec), method: 'session/update', params: { update } });
+    const dir = `.grok/sessions/${encodeURIComponent(D)}/${UU}`;
+    put(`${dir}/summary.json`, JSON.stringify({ info: { id: UU, cwd: D }, created_at: at(0), updated_at: at(60) }));
+    put(`${dir}/updates.jsonl`, lines(s.flatMap((x, i) => x.say
+      ? [up(i * 9 + 1, { sessionUpdate: 'user_message_chunk', content: text(x.say) })]
+      : x.calls.flatMap(([id, name, rawInput, bad], n) => [up(i * 9 + 2 + n, { sessionUpdate: 'tool_call', toolCallId: id, title: name, kind: kind[name], rawInput }), up(i * 9 + 2 + n, { sessionUpdate: 'tool_call_update', toolCallId: id, status: bad ? 'failed' : 'completed', content: [{ type: 'content', content: text('TOOL_RESULT') }] })]))));
+    return 'grok';
+  },
+  goose: (h, D, put) => {
+    const s = story(['developer__text_editor', { command: 'write', path: HELLO(D), file_text: A }], ['developer__text_editor', { command: 'view', path: README(D) }], ['developer__shell', { command: 'npm test' }], ['developer__text_editor', { command: 'str_replace', path: HELLO(D), old_str: OLD, new_str: NEW }]);
+    const msg = (sec, role, content) => ({ role, created: T / 1000 + sec, content, metadata: { userVisible: true } });
+    put('.local/share/goose/sessions/20261110_090000.jsonl', lines([{ working_dir: D, description: 'x', message_count: 4 }, ...s.flatMap((x, i) => x.say
+      ? [msg(i * 9 + 1, 'user', [text(x.say)])]
+      : [msg(i * 9 + 2, 'assistant', [text('AI_REPLY'), ...x.calls.map(([id, name, args]) => ({ type: 'toolRequest', id, toolCall: { status: 'success', value: { name, arguments: args } } }))]), msg(i * 9 + 3, 'user', x.calls.map(([id, , , bad]) => ({ type: 'toolResponse', id, toolResult: { status: 'success', value: { content: [text('TOOL_RESULT')], isError: Boolean(bad) } } })))])]));
+    return 'goose';
+  },
+  openhands: (h, D, put) => {
+    const id = UU.replaceAll('-', '');
+    const s = story(['file_editor', { command: 'create', path: HELLO(D), file_text: A }], ['file_editor', { command: 'view', path: README(D) }], ['terminal', { command: 'npm test' }], ['file_editor', { command: 'str_replace', path: HELLO(D), old_str: OLD, new_str: NEW }]);
+    const events = s.flatMap((x, i) => x.say
+      ? [{ timestamp: at(i * 9 + 1), source: 'user', llm_message: { role: 'user', content: [text(x.say)] } }]
+      : x.calls.flatMap(([call, name, action, bad], n) => [{ timestamp: at(i * 9 + 2 + n), source: 'agent', thought: [text('AI_REPLY')], tool_name: name, tool_call_id: call, action }, { timestamp: at(i * 9 + 2 + n), source: 'environment', tool_name: name, tool_call_id: call, observation: { is_error: Boolean(bad), content: [text('TOOL_RESULT')] } }]));
+    put(`.openhands/conversations/${id}/base_state.json`, JSON.stringify({ id, workspace: { working_dir: D } }));
+    events.forEach((e, n) => put(`.openhands/conversations/${id}/events/event-${String(n).padStart(5, '0')}-ab.json`, JSON.stringify({ id: String(n), ...e })));
+    return 'openhands';
+  },
+  antigravity: (h, D, put) => {
+    const s = story(['write_to_file', { TargetFile: HELLO(D), CodeContent: A }], ['view_file', { AbsolutePath: README(D) }], ['run_command', { CommandLine: 'npm test', Cwd: D }], ['multi_replace_file_content', { TargetFile: HELLO(D), ReplacementChunks: [{ TargetContent: OLD, ReplacementContent: NEW }] }]);
+    let n = 0;
+    const step = (sec, x) => ({ step_index: (n += 1), created_at: at(sec), status: 'DONE', ...x });
+    put(`.gemini/antigravity/brain/${UU}/.system_generated/logs/transcript_full.jsonl`, lines(s.flatMap((x, i) => x.say
+      ? [step(i * 9 + 1, { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>${x.say}</USER_REQUEST>` })]
+      : [step(i * 9 + 2, { source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'AI_REPLY', tool_calls: x.calls.map(([, name, args]) => ({ name, args })) }), ...x.calls.map(([, name, , bad]) => step(i * 9 + 3, { source: 'MODEL', type: name.toUpperCase(), status: bad ? 'ERROR' : 'DONE', content: 'TOOL_RESULT' }))])));
+    return 'gemini';
+  },
+  zed: (h, D, put) => {
+    const s = story(['write_file', { path: 'demo/hello.js', content: A }], ['read_file', { path: 'demo/README.md' }], ['terminal', { command: 'npm test', cd: 'demo' }], ['edit_file', { path: 'demo/hello.js', edits: [{ old_text: OLD, new_text: NEW }] }]);
+    const messages = s.map((x, i) => (x.say
+      ? { User: { id: `u${i}`, content: [{ Text: x.say }] } }
+      : { Agent: { content: [{ Text: 'AI_REPLY' }, ...x.calls.map(([id, name, input]) => ({ ToolUse: { id, name, input } }))], tool_results: Object.fromEntries(x.calls.map(([id, , , bad]) => [id, { tool_use_id: id, is_error: Boolean(bad), content: { Text: 'TOOL_RESULT' } }])) } }));
+    const db = new DatabaseSync(put('Library/Application Support/Zed/threads/threads.db', ''));
+    db.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, summary TEXT, updated_at TEXT, created_at TEXT, data_type TEXT, data BLOB, folder_paths TEXT)');
+    db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)').run(UU, 'x', at(60), at(0), 'json', Buffer.from(JSON.stringify({ version: '0.3.0', messages })), D);
+    db.close();
+    return 'zed';
+  }
+});
 
 // Cursor's transcript keeps no results, so its failed test is not known; the others say it
 const NO_RESULTS = new Set(['cursor']);

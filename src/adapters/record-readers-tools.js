@@ -70,6 +70,8 @@ function zedArgs(input, cwd) {
   if (!isObject(a)) return {};
   const out = {};
   for (const k of ['path', 'content', 'new_text', 'command', 'cd', 'cwd']) if (typeof a[k] === 'string') out[k] = a[k];
+  const edits = list(a.edits).filter((e) => isObject(e) && typeof e.new_text === 'string');
+  if (edits.length) out.edits = edits.map((e) => ({ new_text: e.new_text, ...(typeof e.old_text === 'string' ? { old_text: e.old_text } : {}) }));
   if (!cwd) return out;
   for (const k of ['path', 'cd', 'cwd']) {
     if (!out[k] || path.isAbsolute(out[k])) continue;
@@ -379,7 +381,7 @@ function kimiArgs(raw, cwd) {
   const a = resolveArgs(raw, cwd, PATH_KEYS);
   if (!isObject(a) || a.edit === undefined) return a;
   const edits = (Array.isArray(a.edit) ? a.edit : [a.edit]).filter((e) => isObject(e) && typeof e.new === 'string');
-  return { ...a, new: edits.map((e) => e.new).join('\n') };
+  return { ...a, edits };
 }
 
 /** The folder a Kimi CLI session ran in: its folder's name is the hash of a path in `kimi.json`. */
@@ -571,6 +573,14 @@ const AUGGIE_TOOLS = {
   args: { path: ['path', 'file_path'], content: ['file_content', 'new_str_1', 'new_str'], command: ['command'], workdir: ['cwd'] }
 };
 
+/** Auggie numbers the parts of an edit (`old_str_1`, `new_str_1`, …): as a list of parts. */
+function auggieArgs(raw, cwd) {
+  const a = resolveArgs(raw, cwd, PATH_KEYS);
+  if (!isObject(a)) return a;
+  const parts = Object.keys(a).map((k) => /^new_str_(\d+)$/.exec(k)?.[1]).filter(Boolean).sort((x, y) => x - y);
+  return parts.length ? { ...a, edits: parts.map((n) => ({ old_str: a[`old_str_${n}`], new_str: a[`new_str_${n}`] })) } : a;
+}
+
 /** `chatHistory`: an exchange holds what was asked and the reply's parts, its tool calls among them. */
 function readAuggie(file, { withText, toolCall }) {
   const root = readBeside(file);
@@ -580,12 +590,19 @@ function readAuggie(file, { withText, toolCall }) {
   const failed = new Set();
   for (const { x } of turns) for (const n of list(x.request_nodes)) if (n?.tool_result_node?.is_error === true) failed.add(n.tool_result_node.tool_use_id);
   const out = [];
+  let cwd = null;
   turns.forEach(({ x, at }, i) => {
+    // The folder it worked in, told with what was asked: that path only
+    for (const n of list(x.request_nodes)) {
+      const at0 = n?.ide_state_node?.workspace_folders?.[0];
+      const dir = at0?.repository_root ?? at0?.folder_root;
+      if (typeof dir === 'string' && path.isAbsolute(dir)) cwd = dir;
+    }
     const time = at || (i === 0 ? isoTime(root.created) : null);
     const asked = typeof x.request_message === 'string' && x.request_message ? x.request_message : list(x.request_nodes).map((n) => (typeof n?.text_node?.content === 'string' ? n.text_node.content : '')).filter(Boolean).join('\n');
-    out.push(userRecord(sid, time, null, said(personText(asked), withText)));
+    out.push(userRecord(sid, time, cwd, said(personText(asked), withText)));
     const uses = list(x.response_nodes).map((n) => n?.tool_use).filter(isObject);
-    out.push(assistantRecord(sid, time, null, { calls: uses.map((u) => ({ name: u.tool_name, args: parseJson(u.input_json), callId: u.tool_use_id })), toolCall, tools: AUGGIE_TOOLS, failed }));
+    out.push(assistantRecord(sid, time, cwd, { calls: uses.map((u) => ({ name: u.tool_name, args: auggieArgs(u.input_json, cwd), callId: u.tool_use_id })), toolCall, tools: AUGGIE_TOOLS, failed }));
   });
   const records = out.filter(Boolean);
   if (records.length) records[records.length - 1].timestamp ||= isoTime(root.modified);

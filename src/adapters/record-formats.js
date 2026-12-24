@@ -43,13 +43,13 @@ const DEFAULT_TOOLS = {
 };
 const DEFAULT_ARGS = {
   path: ['file_path', 'filePath', 'path', 'target_file', 'targetFile', 'absolute_path', 'absolutePath', 'filename', 'file'],
-  content: ['content', 'contents', 'file_text', 'fileText', 'new_string', 'newString', 'new_str', 'code_edit', 'text'],
+  content: ['content', 'contents', 'file_text', 'fileText', 'new_string', 'newString', 'new_str', 'code_edit', 'newText', 'new_text', 'text'],
   command: ['command', 'cmd'],
   workdir: ['workdir', 'cwd', 'working_directory', 'workingDirectory', 'directory', 'dir_path'],
   patch: ['patchText', 'patch', 'input', 'patch_text', 'diff'],
   files: ['files', 'paths', 'file_paths', 'filePaths'],
-  edits: ['replacements', 'edits'],
-  before: ['old_string', 'oldString', 'old_str', 'oldText', 'old_text'],
+  edits: ['replacements', 'edits', 'ReplacementChunks'],
+  before: ['old_string', 'oldString', 'old_str', 'oldStr', 'oldText', 'old_text', 'before', 'old', 'TargetContent'],
   commands: ['commands']
 };
 // GPT models change files with one patch text that names them, in whatever app they work

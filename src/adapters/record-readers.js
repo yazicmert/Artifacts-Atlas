@@ -309,10 +309,13 @@ function antigravityArgs(raw) {
       delete out[k];
     }
   }
-  // Several replacements in one call: the text they write, together
+  // What a change replaces, for the one change the user opens; several in one call, part by part
+  if (typeof a.TargetContent === 'string') out.TargetContent = unquoted(a.TargetContent);
   const chunks = parseJson(a.ReplacementChunks);
   if (out.ReplacementContent === undefined && Array.isArray(chunks)) {
-    out.ReplacementContent = chunks.map((c) => (c && typeof c === 'object' ? unquoted(c.ReplacementContent) : null)).filter((t) => typeof t === 'string').join('\n');
+    out.ReplacementChunks = chunks
+      .filter((c) => c && typeof c === 'object' && typeof c.ReplacementContent === 'string')
+      .map((c) => ({ ReplacementContent: unquoted(c.ReplacementContent), ...(typeof c.TargetContent === 'string' ? { TargetContent: unquoted(c.TargetContent) } : {}) }));
   }
   return out;
 }
