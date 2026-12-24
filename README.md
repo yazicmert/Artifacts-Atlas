@@ -56,7 +56,7 @@ It runs on your computer, reads nothing until you allow it, and has no account a
 
 ## Install
 
-**macOS** 14 or later, Apple silicon. Open the [disk image](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg), and drag the app into Applications.
+**macOS** 14 or later, Apple silicon. Open the [disk image](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg), and drag the app into Applications. The [install page](https://artifactatlas.muzaffermertyazici.engineer/install/) shows the steps for both systems with pictures.
 
 **Windows** 10 or 11. Run `ArtifactAtlas-Windows-Setup.exe` from the [latest release](https://github.com/yazicmert/Artifacts-Atlas/releases/latest): it installs the app for your account only (no administrator rights) in `%LOCALAPPDATA%\Programs\ArtifactAtlas`, with a Start Menu shortcut, and removes it again from *Settings → Apps*, leaving your data and Quarantine alone. Or extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start `ArtifactAtlas.exe`; nothing is installed. At *Windows protected your PC*, choose **More info**, then **Run anyway**: the app has no code signing certificate yet.
 

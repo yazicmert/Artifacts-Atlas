@@ -405,7 +405,7 @@ Not yet signed with a certificate, hence the warning. No administrator rights ne
 
 [Download for Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe)
 
-The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the [release page](https://github.com/yazicmert/Artifacts-Atlas/releases/latest) and in [SHA256SUMS.txt](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt). Prefer to build it yourself? [Run from source](https://github.com/yazicmert/Artifacts-Atlas#run-from-source).
+[The steps with pictures](https://artifactatlas.muzaffermertyazici.engineer/install/), also for the ZIPs. The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the [release page](https://github.com/yazicmert/Artifacts-Atlas/releases/latest) and in [SHA256SUMS.txt](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt). Prefer to build it yourself? [Run from source](https://github.com/yazicmert/Artifacts-Atlas#run-from-source).
 
 Something wrong, or an idea? Settings → Help in the app makes a report from what you write and shows its full text. You read it, change it, and submit it on GitHub yourself, or copy it; the app sends nothing. You can also [open an issue on GitHub](https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose) directly.
 
@@ -1172,6 +1172,118 @@ Install Artifact Atlas, scan the app you work with, and open the Network tab. Fr
 
 ---
 
+# Install Artifact Atlas on a Mac or Windows PC
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/install/
+
+## Install Artifact Atlas
+
+Three steps, and it is open.
+
+### macOS
+
+Not downloaded yet? [Download ArtifactAtlas-macOS.dmg](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg) macOS 14 or later, Apple silicon
+
+- 1
+
+#### Open the disk image
+
+Click ArtifactAtlas-macOS.dmg in your browser’s downloads.
+
+- 2
+
+#### Drag it to Applications
+
+Drag the ArtifactAtlas icon onto the Applications folder.
+
+- 3
+
+#### Open it from Applications
+
+The first time, macOS asks whether to open an app downloaded from the internet. Choose Open.
+
+Open the copy in Applications, not the one in the disk image. Then eject the disk image: you no longer need it. Signed with a Developer ID and notarized by Apple. [Have the ZIP instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#mac-zip)
+
+### macOS, from the ZIP
+
+Not downloaded yet? [Download ArtifactAtlas-macOS.zip](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.zip) macOS 14 or later, Apple silicon
+
+- 1
+
+#### Unpack the ZIP
+
+Click ArtifactAtlas-macOS.zip in your browser’s downloads. Safari may have unpacked it already.
+
+- 2
+
+#### Drag it to Applications
+
+Drag ArtifactAtlas from your Downloads folder into Applications.
+
+- 3
+
+#### Open it from Applications
+
+The first time, macOS asks whether to open an app downloaded from the internet. Choose Open.
+
+Signed with a Developer ID and notarized by Apple. [Have the disk image instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#mac)
+
+### Windows
+
+Not downloaded yet? [Download ArtifactAtlas-Windows-Setup.exe](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe) Windows 10 or 11, 64-bit
+
+- 1
+
+#### Run the installer
+
+Click ArtifactAtlas-Windows-Setup.exe in your browser’s downloads.
+
+- 2
+
+#### Let Windows run it
+
+At Windows protected your PC, choose More info, then Run anyway.
+
+- 3
+
+#### Finish and open it
+
+Leave Launch Artifact Atlas ticked and choose Finish. Later, start it from the Start Menu.
+
+The app is not yet signed with a certificate, hence the warning. It installs for your account only and needs no administrator rights. [Have the ZIP instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#windows-zip)
+
+### Windows, from the ZIP
+
+Not downloaded yet? [Download ArtifactAtlas-Windows.zip](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) Windows 10 or 11, 64-bit
+
+- 1
+
+#### Extract the ZIP
+
+Right-click ArtifactAtlas-Windows.zip and choose Extract All.
+
+- 2
+
+#### Open ArtifactAtlas.exe
+
+It is in the extracted folder. Keep it beside the app and runtime folders: it needs them.
+
+- 3
+
+#### Let Windows run it
+
+At Windows protected your PC, choose More info, then Run anyway.
+
+The app is not yet signed with a certificate, hence the warning. Nothing is installed: to remove it, delete the folder. [Have the installer instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#windows)
+
+### When it opens
+
+The app starts with sample data. It reads your files only after you allow it, and it [says what each permission is for](https://artifactatlas.muzaffermertyazici.engineer/permissions/). After your first scan, [What a scan can tell you](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/) helps you read it.
+
+Does it not start? [Open an issue on GitHub](https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose). To check your download first, compare it with [SHA256SUMS.txt](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt).
+
+---
+
 # Guides: what AI apps keep, and what it tells you — Artifact Atlas
 
 Source: https://artifactatlas.muzaffermertyazici.engineer/guides/
@@ -1881,7 +1993,7 @@ The repository includes an artifact-atlas skill that Claude Code, Codex and Curs
 
 ### This website
 
-The site is a set of static pages hosted on GitHub Pages. It sets no cookies, runs no analytics or tracking, and loads no fonts, scripts or images from other sites. Once you have passed the press-and-hold step before a download, your browser remembers that for the open tab (in its session storage), so the page does not ask again; it is not sent anywhere. GitHub, as the host, may record technical data such as IP addresses to serve and protect the pages, under the GitHub privacy statement linked above.
+The site is a set of static pages hosted on GitHub Pages. It sets no cookies, runs no analytics or tracking, and loads no fonts, scripts or images from other sites. Once you have passed the press-and-hold step before a download, your browser remembers that for the open tab (in its session storage), so the page does not ask again, and it holds the name of the file you chose until the install page starts that download; neither is sent anywhere. GitHub, as the host, may record technical data such as IP addresses to serve and protect the pages, under the GitHub privacy statement linked above.
 
 What you choose or write on the [For teams](https://artifactatlas.muzaffermertyazici.engineer/teams/) and [Feedback](https://artifactatlas.muzaffermertyazici.engineer/feedback/) pages stays in that page. It reaches us only if you send it as an email from your own mail app. Then we have your address and what you wrote, use them only to answer you and to decide what to build, and delete them when you ask.
 
