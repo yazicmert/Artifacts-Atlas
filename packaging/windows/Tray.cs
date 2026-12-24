@@ -3,7 +3,7 @@
 //
 // It reads the numbers the backend writes to menu-summary.json (src/graph/menu-summary.js), the
 // icons it copied beside them and the logos that ship with the app, and nothing else. It deletes
-// nothing; Refresh has the numbers looked at again (NumbersCheck in Backend.cs), and whatever else
+// nothing; Refresh has the numbers looked at again (SummaryWork in Backend.cs), and whatever else
 // is chosen is done in the app's window.
 using System;
 using System.Collections.Generic;
@@ -222,6 +222,64 @@ internal static class UpdateMark
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 }
 
+/// <summary>What one app is doing now, for its row.</summary>
+internal sealed class LiveApp
+{
+    internal string Name;
+    internal DateTime? RecordAt;
+    internal long Sessions;
+    internal long Files;
+    internal long NewFiles;
+    internal bool AtLeast;
+    internal DateTime? Since;
+
+    /// <summary>
+    /// Which app is at work now, as the backend writes it while the user has it on
+    /// (src/monitoring/live-activity.js). A file that is not renewed any more says nothing.
+    /// </summary>
+    internal static void Put(MenuSummary summary, string dataDir, DateTime now)
+    {
+        string text = null;
+        try { if (summary.Live) { text = File.ReadAllText(Path.Combine(dataDir, "live.json"), Encoding.UTF8); } }
+        catch (Exception) { }
+        Put(summary, Parse(text, now));
+    }
+
+    internal static void Put(MenuSummary summary, List<LiveApp> live)
+    {
+        foreach (MenuSummary.App app in summary.Apps)
+        {
+            app.Live = live.Find(delegate(LiveApp one) { return one.Name == app.Name; });
+        }
+    }
+
+    internal static List<LiveApp> Parse(string text, DateTime now)
+    {
+        List<LiveApp> live = new List<LiveApp>();
+        try
+        {
+            Dictionary<string, object> raw = text == null ? null : new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
+            DateTime? at = raw == null ? null : MenuSummary.Date(Json.Text(raw, "at"));
+            if (!at.HasValue || Json.Number(raw, "version") != 1 || (now - at.Value).TotalSeconds >= 150) { return live; }
+            foreach (object entry in Json.List(raw, "apps"))
+            {
+                Dictionary<string, object> from = entry as Dictionary<string, object>;
+                LiveApp app = new LiveApp();
+                app.Name = Json.Text(from, "name");
+                app.RecordAt = MenuSummary.Date(Json.Text(from, "recordAt"));
+                app.Sessions = Json.Number(from, "sessions") ?? 0;
+                app.Files = Json.Number(from, "files") ?? 0;
+                app.NewFiles = Json.Number(from, "newFiles") ?? 0;
+                app.AtLeast = Json.Yes(from, "atLeast");
+                app.Since = MenuSummary.Date(Json.Text(raw, "since"));
+                live.Add(app);
+            }
+        }
+        catch (Exception) { live.Clear(); }
+        return live;
+    }
+}
+
 /// <summary>menu-summary.json as the panel needs it.</summary>
 internal sealed class MenuSummary
 {
@@ -251,6 +309,8 @@ internal sealed class MenuSummary
         internal List<KeyValuePair<string, long>> Parts = new List<KeyValuePair<string, long>>();
         internal string Grew;
         internal long GrewBytes;
+        /// <summary>What it is doing now; null while nobody looks.</summary>
+        internal LiveApp Live;
     }
 
     internal List<App> Apps = new List<App>();
@@ -268,6 +328,8 @@ internal sealed class MenuSummary
     /// <summary>How often the apps are looked at without a window, in minutes; 0 only when asked.</summary>
     internal long CheckEvery;
     internal DateTime? CheckedAt;
+    /// <summary>The user wants to see which app is at work.</summary>
+    internal bool Live;
     /// <summary>Apps the last check left to the window.</summary>
     internal List<string> NeedWindow = new List<string>();
 
@@ -289,6 +351,7 @@ internal sealed class MenuSummary
         Dictionary<string, object> raw = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
         if (Json.Number(raw, "version") != 1) { return null; }
         MenuSummary summary = new MenuSummary();
+        summary.Live = Json.Yes(raw, "live");
         foreach (object entry in Json.List(raw, "apps"))
         {
             Dictionary<string, object> from = entry as Dictionary<string, object>;
@@ -361,7 +424,7 @@ internal sealed class MenuSummary
         return from != null && from.TryGetValue(key, out value) && value is bool && (bool)value;
     }
 
-    private static DateTime? Date(string text)
+    internal static DateTime? Date(string text)
     {
         DateTime date;
         if (text == null || !DateTime.TryParse(text, CultureInfo.InvariantCulture,
@@ -503,9 +566,44 @@ internal static class SummaryText
         return widths;
     }
 
+    /// <summary>"Working now · 12 files written", also for ten minutes after; else null.</summary>
+    internal static string Working(LiveApp app, DateTime now)
+    {
+        if (app == null || !app.RecordAt.HasValue) { return null; }
+        double seconds = (now - app.RecordAt.Value).TotalSeconds;
+        if (seconds >= 600) { return null; }
+        string state = seconds < 60 ? "Working now" : "At work " + (int)(seconds / 60) + " min ago";
+        return app.Files > 0 ? state + " \u00B7 " + Written(app) + " written" : state;
+    }
+
+    private static string Written(LiveApp app)
+    {
+        return app.AtLeast ? app.Files.ToString("#,0", CultureInfo.CurrentCulture) + "+ files" : Files(app.Files);
+    }
+
+    /// <summary>What an opened row says of it.</summary>
+    internal static List<KeyValuePair<string, string>> LiveLines(LiveApp app, DateTime now)
+    {
+        List<KeyValuePair<string, string>> lines = new List<KeyValuePair<string, string>>();
+        if (app == null) { return lines; }
+        if (app.Sessions > 1 && app.RecordAt.HasValue && (now - app.RecordAt.Value).TotalSeconds < 60)
+        {
+            lines.Add(new KeyValuePair<string, string>("Sessions at work", app.Sessions.ToString(CultureInfo.CurrentCulture)));
+        }
+        if (app.Files > 0 && app.Since.HasValue)
+        {
+            DateTime since = app.Since.Value.ToLocalTime();
+            string time = (now - app.Since.Value).TotalHours >= 12 ? since.ToString("MMM d", English) : since.ToString("t", CultureInfo.CurrentCulture);
+            lines.Add(new KeyValuePair<string, string>("Written since " + time, Written(app) + (app.NewFiles > 0 ? ", " + app.NewFiles.ToString("#,0", CultureInfo.CurrentCulture) + " new" : "")));
+        }
+        return lines;
+    }
+
     /// <summary>The line under an app's name.</summary>
     internal static string Detail(MenuSummary.App app, DateTime now)
     {
+        string working = Working(app.Live, now);
+        if (working != null) { return working; }
         // New files say more than the change in size, which the opened row still has
         string change = app.NewFiles > 0 ? (app.NewFiles == 1 ? "1 new file" : app.NewFiles.ToString("#,0", CultureInfo.CurrentCulture) + " new files") : Change(app);
         return Ago(app.ScannedAt, now) + (change == null ? "" : " \u00B7 " + change);
@@ -666,6 +764,7 @@ internal sealed class SummaryPanel : Form
     private readonly Dictionary<MenuSummary.App, GraphicsPath> logos = new Dictionary<MenuSummary.App, GraphicsPath>();
     /// <summary>The app whose row is open, one at a time.</summary>
     private MenuSummary.App opened;
+    private readonly System.Windows.Forms.Timer liveTimer = new System.Windows.Forms.Timer();
     private Point? click;
     private int hovered = -1;
     private int focused = -1;
@@ -688,7 +787,14 @@ internal sealed class SummaryPanel : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = colors.Surface;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        if (summary != null) { LoadPictures(); }
+        if (summary != null)
+        {
+            LiveApp.Put(summary, dataDir, now);
+            LoadPictures();
+        }
+        liveTimer.Interval = 2000;
+        liveTimer.Tick += delegate { ReadLive(); };
+        liveTimer.Start();
         Measure();
         AccessibleName = Text;
         AccessibleDescription = Spoken();
@@ -722,10 +828,32 @@ internal sealed class SummaryPanel : Form
         FreePictures();
         summary = next;
         now = DateTime.UtcNow;
+        LiveApp.Put(summary, dataDir, now);
         opened = next.Apps.Find(delegate(MenuSummary.App app) { return app.Name == open; });
         LoadPictures();
         Remeasure();
         AccessibleDescription = Spoken();
+    }
+
+    /// <summary>Which app is at work, every two seconds while this is open; drawn again only when it says something else.</summary>
+    private void ReadLive()
+    {
+        if (summary == null || !summary.Live) { return; }
+        string before = LiveSaid();
+        now = DateTime.UtcNow;
+        LiveApp.Put(summary, dataDir, now);
+        if (LiveSaid() != before) { Remeasure(); }
+    }
+
+    private string LiveSaid()
+    {
+        List<string> said = new List<string>();
+        foreach (MenuSummary.App app in summary.Apps)
+        {
+            said.Add(SummaryText.Detail(app, now));
+            foreach (KeyValuePair<string, string> line in SummaryText.LiveLines(app.Live, now)) { said.Add(line.Key + line.Value); }
+        }
+        return string.Join("\n", said.ToArray());
     }
 
     private void Remeasure()
@@ -980,7 +1108,7 @@ internal sealed class SummaryPanel : Form
     private float AppRow(Graphics g, MenuSummary.App app, float y)
     {
         string name = app.Name;
-        Row(g, y, RowHeight, name + ", " + SummaryText.Size(app.Bytes) + (app == opened ? ", hide" : ", show") + " what takes the space", delegate { Toggle(app); });
+        Row(g, y, RowHeight, name + ", " + SummaryText.Size(app.Bytes) + (SummaryText.Working(app.Live, now) == null ? "" : ", " + SummaryText.Working(app.Live, now)) + (app == opened ? ", hide" : ", show") + " what takes the space", delegate { Toggle(app); });
         targets[targets.Count - 1].App = app;
         Image icon;
         GraphicsPath logo;
@@ -1030,7 +1158,8 @@ internal sealed class SummaryPanel : Form
                 Write(g, SummaryText.Size(part.Value), 11, false, colors.Ink, 292, y, 64, true);
                 y += 16;
             }
-            List<KeyValuePair<string, string>> leftovers = SummaryText.Leftovers(app);
+            List<KeyValuePair<string, string>> leftovers = SummaryText.LiveLines(app.Live, now);
+            leftovers.AddRange(SummaryText.Leftovers(app));
             if (leftovers.Count > 0)
             {
                 using (Brush brush = new SolidBrush(colors.Line)) { g.FillRectangle(brush, 56, y + 4, 300, 1); }
@@ -1295,6 +1424,7 @@ internal sealed class SummaryPanel : Form
     {
         if (disposing)
         {
+            liveTimer.Dispose();
             FreePictures();
         }
         base.Dispose(disposing);

@@ -2,7 +2,7 @@ import Foundation
 
 /// The numbers the backend writes for the menu bar (src/graph/menu-summary.js): app names, bundle
 /// identifiers, dates and sizes only. The Mac app reads the file and nothing else; Refresh has the backend
-/// look at the apps again (`NumbersCheck`).
+/// look at the apps again (`SummaryWork`).
 public struct MenuSummary: Codable, Sendable, Equatable {
     public struct Point: Codable, Sendable, Equatable {
         public let at: String
@@ -129,6 +129,8 @@ public struct MenuSummary: Codable, Sendable, Equatable {
     public let quarantine: Quarantine
     /// Missing in files written before 0.53
     public var check: Check? = nil
+    /// The user wants to see which app is at work (`LiveActivity`); missing before 0.55
+    public var live: Bool? = nil
 
     /// The same from the listed apps, for a file that does not say it.
     public var removableNow: Removable {
@@ -273,9 +275,10 @@ public enum MenuSummaryText {
     public static let noParts = "Scan it again to see what takes the space."
 
     /// The line under an app's name.
-    public static func detail(_ app: MenuSummary.ScannedApp, now: Date) -> String {
+    public static func detail(_ app: MenuSummary.ScannedApp, now: Date, live: LiveActivity.App? = nil) -> String {
+        if let working = working(live, now: now) { return working }
         // New files say more than the change in size, which the opened row still has
-        [ago(app, now: now), newFiles(app) ?? change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        return [ago(app, now: now), newFiles(app) ?? change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     /// "340 new files", or nil when a check found none or there was none.
@@ -290,7 +293,7 @@ public enum MenuSummaryText {
         return "Open the window to refresh \(names.count == 1 ? first : "\(names.count) apps")"
     }
 
-    private static func count(_ number: Int) -> String {
+    static func count(_ number: Int) -> String {
         NumberFormatter.localizedString(from: NSNumber(value: number), number: .decimal)
     }
 
@@ -313,8 +316,8 @@ public enum MenuSummaryText {
     }
 
     /// The row read out in full.
-    public static func spoken(_ app: MenuSummary.ScannedApp, now: Date) -> String {
-        var parts = ["\(app.name), \(size(app.bytes))", scanned(app, now: now)]
+    public static func spoken(_ app: MenuSummary.ScannedApp, now: Date, live: LiveActivity.App? = nil) -> String {
+        var parts = ["\(app.name), \(size(app.bytes))", working(live, now: now), scanned(app, now: now)].compactMap { $0 }
         if let new = newFiles(app) { parts.append(new.prefix(1).uppercased() + new.dropFirst()) }
         if let delta = app.deltaBytes {
             if isLittle(delta, of: app.leftoverBytes ?? app.bytes) {
@@ -400,7 +403,7 @@ public enum MenuSummaryText {
         "Version \(version) is available"
     }
 
-    private static func day(_ date: Date, template: String) -> String {
+    static func day(_ date: Date, template: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.setLocalizedDateFormatFromTemplate(template)

@@ -156,7 +156,9 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
     private bool dotShown;
     private Tray tray;
     private readonly System.Windows.Forms.Timer checkTimer = new System.Windows.Forms.Timer();
-    private NumbersCheck check;
+    private SummaryWork check;
+    private SummaryWork live;
+    private int liveStarts;
     private DateTime checkStartedAt;
     private bool starting;
     private bool quitting;
@@ -178,7 +180,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
         signalWait = ThreadPool.RegisterWaitForSingleObject(signal, delegate { Post(OnSignal); }, null, Timeout.Infinite, false);
         taskbarTimer.Tick += delegate { ClaimWindows(); };
         checkTimer.Interval = 60000;
-        checkTimer.Tick += delegate { CheckIfDue(); };
+        checkTimer.Tick += delegate { CheckIfDue(); StartLive(); };
         checkTimer.Start();
     }
 
@@ -301,6 +303,8 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
         // Only the summary stays: nothing is deleted meanwhile, and nothing scanned unless the
         // user asks for it there or chose a time for it
         StopBackend();
+        liveStarts = 0;
+        StartLive();
     }
 
     /// <summary>Only while no window is open: the window has buttons of its own.</summary>
@@ -311,7 +315,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
     {
         if (!CanRefresh || check != null || tray == null) { return; }
         checkStartedAt = DateTime.UtcNow;
-        try { check = new NumbersCheck(node, cli, dataDir, delegate(NumbersCheck from) { Post(delegate { OnChecked(from); }); }); }
+        try { check = new SummaryWork("check", node, cli, dataDir, delegate(SummaryWork from) { Post(delegate { OnChecked(from); }); }); }
         catch (Exception) { check = null; } // the summary keeps its numbers
     }
 
@@ -322,7 +326,18 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
         if (summary != null && summary.IsCheckDue(checkStartedAt, DateTime.UtcNow)) { RefreshNumbers(); }
     }
 
-    private void OnChecked(NumbersCheck from)
+    /// <summary>Says which app is at work, while the user has that on. One that cannot be kept running is not started for ever.</summary>
+    private void StartLive()
+    {
+        if (!CanRefresh || live != null || tray == null || liveStarts >= 5) { return; }
+        MenuSummary summary = MenuSummary.Load(dataDir);
+        if (summary == null || !summary.Live) { return; }
+        liveStarts++;
+        try { live = new SummaryWork("live", node, cli, dataDir, delegate(SummaryWork from) { Post(delegate { if (from == live) { live = null; } }); }); }
+        catch (Exception) { live = null; }
+    }
+
+    private void OnChecked(SummaryWork from)
     {
         if (from != check) { return; }
         check = null;
@@ -331,9 +346,10 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
 
     private void StopCheck()
     {
-        NumbersCheck running = check;
-        check = null;
+        SummaryWork running = check, looking = live;
+        check = live = null;
         if (running != null) { running.Stop(); }
+        if (looking != null) { looking.Stop(); }
     }
 
     private void ShowWindow()

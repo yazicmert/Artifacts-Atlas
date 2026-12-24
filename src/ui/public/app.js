@@ -6656,8 +6656,8 @@ async function syncMenuBar(value = null) {
   const bridge = menuBarBridge();
   if (!bridge) return false;
   const on = (await bridge.postMessage(value)) === true;
-  await apiRequest('/api/settings/menu-bar', 'POST', { on });
-  if (uiState.bootstrap) uiState.bootstrap.menuBar = on;
+  const { liveLeft } = await apiRequest('/api/settings/menu-bar', 'POST', { on });
+  if (uiState.bootstrap) Object.assign(uiState.bootstrap, { menuBar: on, liveLeft });
   return on;
 }
 
@@ -6805,11 +6805,26 @@ async function bindMenuBarSetting() {
   const box = document.getElementById('settings-menu-bar');
   if (!box) return;
   const every = document.getElementById('settings-check-every');
+  const live = document.getElementById('settings-live');
+  const left = document.getElementById('settings-live-left');
   const showEvery = () => {
     every.value = String(uiState.bootstrap?.checkEveryMinutes || 0);
     // The summary is where it is shown, and what keeps the app running
     every.disabled = !box.checked || !isLive();
+    live.checked = uiState.bootstrap?.live === true;
+    live.disabled = every.disabled;
+    const names = live.checked && !live.disabled ? uiState.bootstrap.liveLeft || [] : [];
+    left.textContent = names.length ? `Not watched: ${names.join(', ')}.` : '';
   };
+  live.addEventListener('change', async () => {
+    try {
+      const now = await apiRequest('/api/settings/live', 'POST', { on: live.checked });
+      Object.assign(uiState.bootstrap, { live: now.on, liveLeft: now.left });
+    } catch (err) {
+      showToast(`Could not change that: ${err.message}`);
+    }
+    showEvery();
+  });
   every.addEventListener('change', async () => {
     try {
       uiState.bootstrap.checkEveryMinutes = (await apiRequest('/api/settings/background-check', 'POST', { everyMinutes: Number(every.value) })).everyMinutes;
@@ -6900,6 +6915,11 @@ function openSettingsModal() {
         <select id="settings-check-every" class="filter-select" disabled>${CHECK_EVERY.map(([minutes, label]) => `<option value="${minutes}">${label}</option>`).join('')}</select>
       </label>
       <p class="inspector-note" id="settings-check-note">Scans the apps in the summary again with the permissions you gave, shows there how many files are new, and removes nothing. ${isWindows() ? 'An app with a Linux (WSL) home is left to the window, because reading it starts Linux.' : 'Without Full Disk Access, an app whose folders macOS would ask about is left to the window.'} It works only while Artifact Atlas is in the ${isWindows() ? 'notification area' : 'menu bar'}; it does not start by itself when you sign in.</p>
+      <label class="settings-check">
+        <input type="checkbox" id="settings-live" disabled />
+        <span>Show which app is at work now</span>
+      </label>
+      <p class="inspector-note" id="settings-live-note">Watches the own folders of the apps in the summary all the time, also while the window is closed. An app is at work while one of its session records is being written. The summary says so within seconds and counts the files written in those folders. Your projects are not watched, no file is opened and nothing is removed. ${isWindows() ? 'An app with a Linux (WSL) home is not watched.' : 'Without Full Disk Access, an app whose folders macOS would ask about is not watched.'} <span id="settings-live-left" aria-live="polite"></span></p>
     </div>` : ''}
     </div>
     <div class="settings-panel" id="settings-panel-permissions" role="tabpanel" aria-labelledby="settings-tab-permissions"${tab === 'permissions' ? '' : ' hidden'}></div>

@@ -89,6 +89,16 @@ foreach ($Dark in $true, $false) {
   $Panel.Dispose()
 }
 
+# Which app is at work: from the file the backend renews, and nothing from an old one
+$Text = '{"version":1,"at":"2026-01-10T11:59:30.000Z","since":"2026-01-10T11:00:00.000Z","apps":[{"name":"Cline","recordAt":"2026-01-10T11:59:28.000Z","sessions":2,"files":12,"newFiles":3,"atLeast":false}]}'
+$Noon = [DateTime]::SpecifyKind([DateTime]'2026-01-10 12:00', 'Utc')
+$ParseLive = $Program.GetType('LiveApp').GetMethod('Parse', $Any)
+$Working = $Program.GetType('SummaryText').GetMethod('Working', $Any)
+$Found = $ParseLive.Invoke($null, @($Text, $Noon))
+$Said = $Working.Invoke($null, @($Found[0].PSObject.BaseObject, $Noon))
+if ($Said -ne "Working now $([char]0xB7) 12 files written") { throw "the summary says of an app at work: '$Said'" }
+if ($ParseLive.Invoke($null, @($Text, $Noon.AddMinutes(5))).Count -ne 0) { throw 'an old file says who is at work' }
+
 # The mark for a new version: compared with the version the build wrote into this program
 $Mark = $Program.GetType('UpdateMark')
 [string]$Running = $Mark.GetMethod('Running', $Any).Invoke($null, @())
@@ -198,12 +208,23 @@ function Wait-Backend-Gone([int]$ProcessId) {
 
 Write-Host '==> [Launch 7/7] Closing the window: with the summary on the icon stays, without it all quits'
 Ask '/api/settings/menu-bar' '{"on":true}' | Out-Null
+# Only the permission: nothing is scanned here, so there is no app to watch
+Ask '/api/permissions/home-folder-scan' '{"granted":true}' | Out-Null
+Ask '/api/settings/live' '{"on":true}' | Out-Null
+function Find-Live { Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.Contains('cli.js" live ') } | Select-Object -First 1 }
+if (Find-Live) { throw 'a second process looks while the window is open' }
 Close-Window
 Wait-Backend-Gone $Backend.ProcessId
 Start-Sleep -Seconds 2
 if ($Launcher.HasExited) { throw 'the icon beside the clock did not stay' }
 if (Test-Path $UrlFile) { throw 'window-url.txt was left behind' }
 Write-Host '  the icon stays and the backend stopped'
+for ($i = 0; $i -lt 100 -and -not (Find-Live); $i++) { Start-Sleep -Milliseconds 100 }
+$Live = Find-Live
+if (-not $Live) { throw 'nobody says which app is at work' }
+Start-Sleep -Seconds 3
+if (-not (Find-Live)) { throw 'the process that says which app is at work ended' }
+Write-Host "  which app is at work is looked at without a window ($([math]::Round((Get-Process -Id $Live.ProcessId).WorkingSet64 / 1MB)) MB)"
 # The process Refresh starts: once, without a window, a port or a question
 & $Node (Join-Path $App 'app\src\cli.js') check --data-dir $DataDir
 Write-Host "  a check without a window ended with $LASTEXITCODE"
@@ -215,6 +236,8 @@ for ($i = 0; $i -lt 600 -and -not $Url; $i++) {
 }
 if (-not $Url) { throw 'starting it again did not open the app' }
 if (-not $Again.WaitForExit(15000)) { throw 'the second copy kept running' }
+for ($i = 0; $i -lt 100 -and (Find-Live); $i++) { Start-Sleep -Milliseconds 100 }
+if (Find-Live) { throw 'two processes look while the window is open' }
 $Before = $Token
 $Token = Get-Key (Find-Window)
 if ($Token -eq $Before) { throw 'the key of the last start was used again' }

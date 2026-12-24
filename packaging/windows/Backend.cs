@@ -139,19 +139,20 @@ internal sealed class Backend
 }
 
 /// <summary>
-/// Scans the apps in the summary once more while no window is open and writes their new numbers
-/// (`check` in src/cli.js, src/monitoring/background-check.js). It opens no port and ends by itself.
+/// Works for the summary while no window is open, without a port: `check` scans its apps once more,
+/// writes their new numbers and ends by itself (src/monitoring/background-check.js); `live` says
+/// which of them is at work now until it is stopped (src/monitoring/live-activity.js).
 /// </summary>
-internal sealed class NumbersCheck
+internal sealed class SummaryWork
 {
-    internal delegate void DoneHandler(NumbersCheck from);
+    internal delegate void DoneHandler(SummaryWork from);
     private readonly Process process = new Process();
 
-    internal NumbersCheck(string node, string cli, string dataDir, DoneHandler onDone)
+    internal SummaryWork(string command, string node, string cli, string dataDir, DoneHandler onDone)
     {
         ProcessStartInfo info = new ProcessStartInfo();
         info.FileName = node;
-        info.Arguments = "--max-old-space-size=8192 " + Backend.Quote(cli) + " check --data-dir " + Backend.Quote(dataDir)
+        info.Arguments = "--max-old-space-size=" + (command == "check" ? 8192 : 512) + " " + Backend.Quote(cli) + " " + command + " --data-dir " + Backend.Quote(dataDir)
             + " --parent-pid " + Process.GetCurrentProcess().Id + " --watch-stdin";
         info.WorkingDirectory = Path.GetDirectoryName(node);
         info.UseShellExecute = false;
@@ -169,7 +170,7 @@ internal sealed class NumbersCheck
         process.BeginErrorReadLine();
     }
 
-    /// <summary>It ends within a moment and keeps nothing of the scan it was in.</summary>
+    /// <summary>It ends within a moment; a check keeps nothing of the scan it was in.</summary>
     internal void Stop()
     {
         try { process.StandardInput.Close(); } catch (Exception) { }

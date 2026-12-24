@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 public struct MenuSummaryView: View {
     private let summary: MenuSummary?
+    private let live: LiveActivity?
     private let now: Date
     private let update: String?
     /// Nil while a window is open, which has buttons of its own
@@ -24,6 +25,7 @@ public struct MenuSummaryView: View {
 
     public init(
         summary: MenuSummary?,
+        live: LiveActivity? = nil,
         now: Date = Date(),
         update: String? = nil,
         isRefreshing: Bool? = nil,
@@ -34,6 +36,7 @@ public struct MenuSummaryView: View {
         onQuit: @escaping () -> Void
     ) {
         self.summary = summary
+        self.live = live
         self.now = now
         self.update = update
         self.isRefreshing = isRefreshing
@@ -139,7 +142,7 @@ public struct MenuSummaryView: View {
                 let isOpen = opened == app.key
                 PanelRow(
                     colors: colors,
-                    label: MenuSummaryText.spoken(app, now: now),
+                    label: MenuSummaryText.spoken(app, now: now, live: live?.app(app)),
                     hint: isOpen ? "Hides what takes the space" : "Shows what takes the space",
                     action: { opened = isOpen ? nil : app.key }
                 ) {
@@ -180,7 +183,7 @@ public struct MenuSummaryView: View {
                         .frame(width: 76, alignment: .trailing)
                 }
                 HStack(spacing: 8) {
-                    Text(MenuSummaryText.detail(app, now: now))
+                    Text(MenuSummaryText.detail(app, now: now, live: live?.app(app)))
                         .foregroundColor(colors.ink2)
                         .minimumScaleFactor(0.85)
                     Spacer(minLength: 0)
@@ -227,7 +230,7 @@ public struct MenuSummaryView: View {
                     .frame(height: 16)
                     .accessibilityElement(children: .combine)
                 }
-                let leftovers = MenuSummaryText.leftovers(app)
+                let leftovers = MenuSummaryText.liveLines(live, app, now: now) + MenuSummaryText.leftovers(app)
                 if !leftovers.isEmpty {
                     Rectangle()
                         .fill(colors.line)
