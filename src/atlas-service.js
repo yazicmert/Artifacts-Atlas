@@ -1307,7 +1307,11 @@ export class ArtifactAtlasService {
 
   /** Puts back every file of one cleanup that is still held; files whose place is taken stay. */
   restoreQuarantineBatch({ batchId }) {
-    const entries = this.sqliteStore.listQuarantineEntries('QUARANTINED').filter((e) => e.batchId === batchId);
+    // By path, so a database is back before the files beside it
+    const entries = this.sqliteStore
+      .listQuarantineEntries('QUARANTINED')
+      .filter((e) => e.batchId === batchId)
+      .sort((a, b) => (a.originalPath < b.originalPath ? -1 : 1));
     let restored = 0;
     let kept = 0;
     // One look-up table, not a search of every file per entry

@@ -963,3 +963,55 @@ test('A database is moved with the files that hold its latest changes, or not at
     sandbox.cleanup();
   }
 });
+
+test('An old side file is never put beside another database, nor an old database beside new changes', async () => {
+  const sandbox = createTempSandbox();
+  try {
+    const home = path.join(sandbox.dir, 'home');
+    const caches = path.join(home, '.gemini', 'antigravity', 'cache');
+    fs.mkdirSync(caches, { recursive: true });
+    const old = Date.now() / 1000 - 90 * 86400;
+    const at = (name) => path.join(caches, name);
+    const put = (name, text) => {
+      fs.writeFileSync(at(name), text);
+      fs.utimesSync(at(name), old, old);
+    };
+    const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(sandbox.dir, 'atlas.sqlite'), quarantineRoot: path.join(sandbox.dir, 'vault') });
+    /** Both files are moved as one batch; back come their records by name. */
+    const move = async (...names) => {
+      const state = await service.scanAndAnalyze({ bundlePath: 'atlas-known:gemini' });
+      const ids = names.map((n) => state.artifacts.find((a) => a.name === n).id);
+      const review = service.prepareCleanupReview(ids, true);
+      const moved = service.executeQuarantine({ artifactIds: ids, confirmationToken: review.confirmationToken, allowHighRiskSingleOverride: true });
+      assert.equal(moved.quarantinedEntries.length, names.length, JSON.stringify(moved.blockedItems));
+      return { batchId: moved.batchId, of: (n) => moved.quarantinedEntries.find((e) => e.artifactName === n).id };
+    };
+    const back = (id, conflictStrategy) => service.restoreQuarantineEntry({ entryId: id, conflictStrategy });
+
+    // As it was: the database first, then its changes
+    put('a.db', 'old database');
+    put('a.db-wal', 'old changes');
+    let batch = await move('a.db-wal', 'a.db');
+    assert.throws(() => back(batch.of('a.db-wal')), /RESTORE_DATABASE_FIRST/);
+    assert.equal(service.restoreQuarantineBatch({ batchId: batch.batchId }).restored, 2);
+    assert.equal(fs.readFileSync(at('a.db-wal'), 'utf8'), 'old changes');
+
+    // The app made its database again meanwhile: the old changes stay in the Quarantine
+    batch = await move('a.db', 'a.db-wal');
+    fs.writeFileSync(at('a.db'), 'new database');
+    assert.deepEqual((({ restored, kept }) => [restored, kept])(service.restoreQuarantineBatch({ batchId: batch.batchId })), [0, 2]);
+    assert.throws(() => back(batch.of('a.db-wal'), 'OVERWRITE_IF_EXPLICIT'), /RESTORE_DATABASE_CHANGED/);
+    assert.deepEqual(fs.readdirSync(caches), ['a.db']);
+    // and with changes of its own, the old database does not take its place either
+    fs.writeFileSync(at('a.db-wal'), 'new changes');
+    assert.throws(() => back(batch.of('a.db')), /RESTORE_CONFLICT_EXISTS/);
+    assert.throws(() => back(batch.of('a.db'), 'OVERWRITE_IF_EXPLICIT'), /RESTORE_DATABASE_IN_USE/);
+    assert.equal(fs.readFileSync(at('a.db'), 'utf8'), 'new database');
+    // Beside it under another name is fine
+    assert.match(back(batch.of('a.db'), 'RENAME_RESTORED').restoredToPath, /a\.restored-\d+\.db$/);
+    assert.throws(() => back(batch.of('a.db-wal'), 'OVERWRITE_IF_EXPLICIT'), /RESTORE_DATABASE_CHANGED/);
+    assert.equal(fs.readFileSync(at('a.db-wal'), 'utf8'), 'new changes');
+  } finally {
+    sandbox.cleanup();
+  }
+});

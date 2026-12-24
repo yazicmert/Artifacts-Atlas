@@ -5923,7 +5923,7 @@ function renderQuarantineVaultView() {
         renderGlobalInspectorSummary();
         renderQuarantineVaultView();
         updateQuarantineCountPill();
-        showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again.` : ''}`);
+        showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again, or a database it belongs to has changed.` : ''}`);
       } catch (err) {
         showToast(`Could not put them back: ${err.message}`);
         btn.disabled = false;
@@ -5953,7 +5953,12 @@ function renderQuarantineVaultView() {
             : 'Put back.'
         );
       } catch (err) {
-        showToast(`Could not put it back: ${String(err.message || '').replace(/^BUSY_MOVING: /, '')}`);
+        const why = String(err.message || '');
+        showToast(
+          why.startsWith('RESTORE_CONFLICT_EXISTS')
+            ? "Not put back: there is a file at its place again. Choose “Keep both” or “Replace it” above to put it back anyway."
+            : `Could not put it back: ${why.replace(/^[A-Z_]+: /, '')}`
+        );
       }
     });
   });

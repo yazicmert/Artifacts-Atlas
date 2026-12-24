@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { scheduleCheck } from './schedule-check.js';
-import { databaseChecker, databaseReason, keepDatabasesWhole } from './database-files.js';
+import { databaseChecker, databaseReason, keepDatabasesWhole, whyNotPutBack } from './database-files.js';
 import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
 import {
   RiskCategory,
@@ -778,6 +778,27 @@ export class CleanupEngine {
     return null;
   }
 
+  /** The record of another file of a batch, by where it came from (read from the manifests). */
+  findInBatch(batchId, originalPath) {
+    if (!/^[A-Za-z0-9_-]+$/.test(String(batchId || ''))) return null;
+    const dir = path.join(this.quarantineRoot, 'batches', batchId);
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return null;
+    }
+    for (const name of names) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(dir, name, 'manifest.json'), 'utf8'));
+        if (manifest.originalPath === originalPath) return manifest;
+      } catch {
+        // Not an entry
+      }
+    }
+    return null;
+  }
+
   /**
    * Restores a quarantined artifact back to its original path with explicit conflict handling.
    * No strategy ever destroys data: OVERWRITE_IF_EXPLICIT first moves the file currently
@@ -832,6 +853,10 @@ export class CleanupEngine {
         `RESTORE_DESTINATION_REJECTED: '${destinationPath}' is a protected location.`
       );
     }
+
+    // A database and its side files belong together: none is put beside a stranger
+    const refused = whyNotPutBack({ entry, destination: destinationPath, replaces: conflictStrategy === RestoreConflictStrategy.OVERWRITE_IF_EXPLICIT, partOf: (originalPath) => this.findInBatch(entry.batchId, originalPath) });
+    if (refused) throw new Error(refused);
 
     // The original path was canonical at scan time. If the nearest existing ancestor now
     // resolves elsewhere, a directory was swapped for a symlink: refuse to write through it.
