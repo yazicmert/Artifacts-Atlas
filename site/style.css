@@ -154,9 +154,8 @@ pre .c {
 }
 
 .topbar .topbar-inner {
-  transition: max-width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), min-height 0.35s ease, padding 0.35s ease,
-    border-radius 0.35s ease, background-color 0.35s ease, box-shadow 0.35s ease, border-color 0.35s ease,
-    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: max-width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), padding 0.35s ease, background-color 0.35s ease,
+    box-shadow 0.35s ease, border-color 0.35s ease, transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
   border: 1px solid transparent;
   width: 100%;
 }
@@ -164,44 +163,15 @@ pre .c {
 .topbar.is-compact .topbar-inner {
   pointer-events: auto;
   transform: translateY(8px);
-  max-width: 860px;
-  min-height: 44px;
-  padding-inline: 14px 6px;
+  max-width: 600px;
+  min-height: 46px;
+  padding-inline: 16px 5px;
   border-radius: 999px;
   border-color: var(--line);
   background: color-mix(in srgb, var(--surface-raised) 82%, transparent);
   -webkit-backdrop-filter: saturate(1.5) blur(16px);
   backdrop-filter: saturate(1.5) blur(16px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
-}
-
-.wordmark-name {
-  display: inline-block;
-  max-width: 160px;
-  overflow: hidden;
-  white-space: nowrap;
-  transition: max-width 0.35s ease, opacity 0.25s ease;
-}
-
-.topbar.is-compact .wordmark-name {
-  max-width: 0;
-  opacity: 0;
-}
-
-.wordmark {
-  transition: gap 0.35s ease;
-}
-
-.topbar.is-compact .wordmark {
-  gap: 0;
-}
-
-.topbar.is-compact .topnav {
-  font-size: 13.5px;
-}
-
-.topbar.is-compact .topnav a {
-  border-radius: 999px;
 }
 
 .topbar-inner,
@@ -229,6 +199,10 @@ main,
   text-decoration: none;
 }
 
+.wordmark-name {
+  white-space: nowrap;
+}
+
 .wordmark svg {
   width: 20px;
   height: 20px;
@@ -242,18 +216,150 @@ main,
   font-size: 14px;
 }
 
-.topnav a {
-  padding: 6px 10px;
-  border-radius: 6px;
+.topnav > a,
+.nav-more > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
   white-space: nowrap;
   color: var(--ink-2);
   text-decoration: none;
+  cursor: pointer;
 }
 
-.topnav a:hover,
-.topnav a[aria-current="page"] {
+.topnav > a:hover,
+.topnav > a[aria-current="page"],
+.nav-more > summary:hover,
+.nav-more[open] > summary,
+.nav-more:has([aria-current="page"]) > summary {
   color: var(--ink);
   background: var(--hover);
+}
+
+.topnav > a.nav-get,
+.topnav > a.nav-get:hover {
+  margin-left: 6px;
+  padding-inline: 16px;
+  background: var(--ink);
+  color: var(--ink-inverse);
+  font-weight: 550;
+}
+
+.topnav > a.nav-get:hover {
+  opacity: 0.86;
+}
+
+/* What the app shows, behind one word. A plain <details>, so it also opens without scripts. */
+.nav-more {
+  position: relative;
+}
+
+.nav-more > summary {
+  list-style: none;
+  gap: 7px;
+}
+
+.nav-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-more > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.2s ease, margin 0.2s ease;
+}
+
+.nav-more[open] > summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+
+.nav-panel {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  width: 500px;
+  margin-left: -250px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface-raised);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.nav-panel a {
+  display: block;
+  padding: 11px 14px;
+  border-radius: 11px;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.nav-panel a:hover,
+.nav-panel a[aria-current="page"] {
+  background: var(--hover);
+}
+
+.nav-panel strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.nav-panel span {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.nav-narrow {
+  display: none !important;
+}
+
+/* A phone has room for two: the menu, which then also holds the links left out, and Download */
+@media (max-width: 640px) {
+  .nav-wide {
+    display: none !important;
+  }
+
+  .nav-panel .nav-narrow {
+    display: block !important;
+  }
+
+  .nav-more {
+    position: static;
+  }
+
+  .topbar-inner {
+    position: relative;
+  }
+
+  .nav-panel {
+    left: 12px;
+    right: 12px;
+    top: calc(100% + 8px);
+    width: auto;
+    margin: 0;
+    max-height: calc(100dvh - 84px);
+    overflow: auto;
+  }
+}
+
+@media (max-width: 440px) {
+  .nav-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ---------- Buttons ---------- */
@@ -400,9 +506,6 @@ figcaption {
   border-top: 1px solid var(--line);
 }
 
-.shot + .spec {
-  margin-top: 64px;
-}
 
 .spec > h2 {
   font-size: 15px;
@@ -750,6 +853,80 @@ footer {
 .perm-list p {
   color: var(--ink-2);
   font-size: 15px;
+}
+
+/* Guides: what a folder holds, grouped by label; a reading with its example */
+
+.places {
+  margin-top: 26px;
+}
+
+.places h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.places > p {
+  margin-top: 2px;
+  font-size: 14.5px;
+  color: var(--ink-3);
+}
+
+.places dl {
+  margin-top: 12px;
+}
+
+.places dl > div {
+  padding-block: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.places dt code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.places dd {
+  margin-top: 3px;
+  font-size: 15px;
+}
+
+.places dd span {
+  display: block;
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.reading {
+  margin-block: 14px;
+  padding: 16px 20px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+
+.reading figcaption {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.reading p {
+  font-size: 15.5px;
+}
+
+.doc main > .not-said {
+  font-size: 15px;
+}
+
+.doc main > .note {
+  margin-top: 22px;
+  color: var(--ink-3);
 }
 
 /* ---------- Interactive preview of the app's window (demo.js) ---------- */
@@ -3035,9 +3212,6 @@ button.demo-netrow:hover {
     padding-block: 32px;
   }
 
-  .shot + .spec {
-    margin-top: 40px;
-  }
 
   .principles {
     grid-template-columns: minmax(0, 1fr);
@@ -3059,79 +3233,9 @@ button.demo-netrow:hover {
 }
 
 /* On the narrowest phones the emblem stands for the name */
-@media (max-width: 380px) {
-  .topbar .wordmark {
-    gap: 0;
-  }
+@media (max-width: 370px) {
   .topbar .wordmark-name {
-    max-width: 0;
-    opacity: 0;
-  }
-}
-/* The section links leave before the bar is too narrow to hold them on one line. header.js puts
-   all of them behind a Menu button then; without it the footer still has them. */
-.menu-btn {
-  display: none;
-}
-@media (max-width: 1010px) {
-  .topnav a.optional {
     display: none;
-  }
-
-  .menu-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 36px;
-    padding: 6px 12px;
-    border: 0;
-    border-radius: 999px;
-    background: none;
-    color: var(--ink);
-    font: 500 14px/1.3 var(--font-sans);
-    cursor: pointer;
-  }
-
-  .menu-btn:hover,
-  .menu-btn[aria-expanded="true"] {
-    background: var(--hover);
-  }
-
-  .menu-btn svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  .topbar-inner.has-menu {
-    position: relative;
-  }
-
-  .topbar-inner.has-menu .topnav {
-    display: none;
-  }
-
-  .topbar-inner.has-menu .topnav.is-open {
-    display: grid;
-    gap: 2px;
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 12px;
-    width: min(260px, calc(100vw - 24px));
-    max-height: calc(100dvh - 84px);
-    overflow: auto;
-    padding: 8px;
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--surface-raised);
-    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
-  }
-
-  .topbar-inner.has-menu .topnav a {
-    display: block;
-    padding: 11px 12px;
-    border-radius: 8px;
-    font-size: 15px;
-    color: var(--ink);
   }
 }
 
@@ -3254,86 +3358,42 @@ h3.platform span {
     grid-template-columns: 1fr;
   }
 }
-/* ---------- One prompt, and what it leaves behind (scroll-driven) ---------- */
+/* ---------- One prompt, and what it leaves behind (plays once when it is on screen) ---------- */
 
-.story-track {
-  /* The page scrolls through this length while the stage stays in place */
-  height: 300vh;
-  margin-block: 24px 40px;
-}
-.story-sticky {
-  position: sticky;
-  top: 72px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-.story.static .story-track {
-  height: auto;
-}
-.story.static .story-sticky {
-  position: static;
-}
-/* Nothing scrolls through it then: as tall as what it holds */
-.story.static .story-stage {
-  height: auto;
-}
-.story-head {
-  max-width: 640px;
-}
-.story-head h2 {
-  font-family: var(--font-display);
-  font-size: clamp(24px, 3.2vw, 34px);
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  margin: 0 0 8px;
-}
-.story-head p {
-  color: var(--ink-2);
-  font-size: 16px;
-  margin: 0;
-}
 .story-stage {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  height: min(520px, calc(100vh - 250px));
-  min-height: 380px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 20px;
   overflow: hidden;
   background: var(--surface-raised);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .story-pane {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  padding: 18px 22px 20px;
+  padding: 22px 26px 24px;
 }
 .story-disk {
   border-left: 1px solid var(--line);
   background: var(--surface-sunken);
 }
 .story-pane-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink-3);
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .story-chat {
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  overflow: hidden;
+  gap: 10px;
 }
 .story-msg {
   max-width: 88%;
-  padding: 9px 13px;
+  padding: 10px 14px;
   border-radius: 14px;
-  font-size: 14px;
+  font-size: 14.5px;
   line-height: 1.45;
 }
 .story-msg.you {
@@ -3352,12 +3412,12 @@ h3.platform span {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
+  padding: 6px 11px;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--ink-2);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .story-tool-dot {
   width: 6px;
@@ -3367,15 +3427,11 @@ h3.platform span {
   flex: none;
 }
 .story-disk-list {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  display: grid;
+  gap: 16px;
 }
 .story-group-title {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-3);
   margin-bottom: 4px;
 }
@@ -3385,11 +3441,11 @@ h3.platform span {
   gap: 12px;
   padding: 6px 0;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 .story-path {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 12.5px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3400,122 +3456,100 @@ h3.platform span {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
-/* Shown as the page scrolls: each item eases in when it appears */
+/* Everything has its place from the start and only fades in, so nothing on the page moves */
+.story-msg,
+.story-file,
+.story-group {
+  transition: opacity 0.45s ease, transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
 .story-msg:not(.on),
-.story-file:not(.on),
+.story-file:not(.on) {
+  opacity: 0;
+  transform: translateY(8px);
+}
 .story-group:not(.on) {
-  display: none;
-}
-.story-msg.on,
-.story-file.on {
-  animation: story-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes story-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  opacity: 0;
 }
 .story-foot {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line-strong);
+  margin-top: auto;
+  padding-top: 20px;
 }
 .story-total {
   display: block;
-  font-weight: 600;
-  font-size: 15px;
+  font-weight: 650;
+  font-size: 19px;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
 }
 .story-beyond {
   display: block;
   margin-top: 2px;
-  min-height: 1.4em;
-  font-size: 13px;
+  min-height: 1.5em;
+  font-size: 14px;
   color: var(--ink-2);
-  opacity: 0;
   transition: opacity 0.6s ease;
 }
-.story.done .story-beyond {
-  opacity: 1;
-}
-.story-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: transparent;
-}
-.story-progress span {
-  display: block;
-  height: 100%;
-  background: var(--ink);
-  transform-origin: left center;
-  transform: scaleX(0);
-}
-.story.static .story-progress {
-  display: none;
+.story:not(.done) .story-beyond {
+  opacity: 0;
 }
 .story-note {
-  margin: 0;
-  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 20px;
+  margin: 14px 0 0;
+  font-size: 13.5px;
   color: var(--ink-3);
 }
+.story-again {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: opacity 0.3s ease;
+}
+.story-again:hover {
+  color: var(--ink);
+}
+.story:not(.done) .story-again {
+  opacity: 0;
+  pointer-events: none;
+}
 @media (max-width: 760px) {
-  .story-sticky {
-    top: 72px;
-    gap: 10px;
-  }
-  .story-head h2 {
-    font-size: 21px;
-    margin: 0;
-  }
-  .story-head p {
-    display: none;
-  }
-  /* The newest files stay in view */
-  .story-disk-list {
-    justify-content: flex-end;
-    gap: 10px;
-  }
-  .story-file {
-    padding: 4px 0;
-    font-size: 12px;
-  }
-  .story-path {
-    font-size: 11px;
-  }
-  .story-msg {
-    font-size: 13px;
-    padding: 7px 11px;
-  }
-  .story-note {
-    font-size: 12px;
-  }
   .story-stage {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 2fr 3fr;
-    height: calc(100vh - 190px);
-    min-height: 0;
   }
   .story-disk {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
   .story-pane {
-    padding: 14px 16px;
-  }
-  /* The newest messages stay in view */
-  .story-chat {
-    justify-content: flex-end;
+    padding: 16px 16px 18px;
   }
   .story-pane-title {
-    margin-bottom: 8px;
+    margin-bottom: 10px;
+  }
+  .story-chat {
+    gap: 7px;
+  }
+  .story-msg {
+    font-size: 14px;
+    padding: 8px 12px;
+  }
+  .story-disk-list {
+    gap: 12px;
+  }
+  .story-file {
+    padding: 4px 0;
+    font-size: 12.5px;
+  }
+  .story-path {
+    font-size: 11.5px;
   }
 }
 
@@ -3617,9 +3651,9 @@ h3.platform span {
 
 .motion .reveal {
   opacity: 0;
-  transform: translateY(14px);
-  transition: opacity 0.7s ease, transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
-  transition-delay: calc(var(--i, 0) * 70ms);
+  transform: translateY(10px);
+  transition: opacity 0.5s ease, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition-delay: calc(var(--i, 0) * 45ms);
 }
 .motion .reveal.in {
   opacity: 1;
@@ -3896,6 +3930,8 @@ footer .footer-base::before {
     print-color-adjust: exact;
   }
   .principles > div,
+  .places dl > div,
+  .reading,
   .row,
   .stat,
   .story-stage,
@@ -3929,23 +3965,15 @@ footer .footer-base::before {
   .motion .stat .waffle circle.on {
     fill: var(--ink);
   }
-  .story-track {
-    height: auto;
-  }
-  .story-sticky {
-    position: static;
-  }
-  .story-stage {
-    height: auto;
-  }
-  .story-msg.on,
-  .story-file.on {
-    animation: none;
-  }
-  .story.done .story-beyond {
+  .story-msg,
+  .story-file,
+  .story-group,
+  .story-beyond {
+    opacity: 1 !important;
+    transform: none !important;
     transition: none;
   }
-  .story-progress,
+  .story-again,
   .demo-guide {
     display: none;
   }
