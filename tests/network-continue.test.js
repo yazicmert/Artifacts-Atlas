@@ -84,6 +84,12 @@ test('unfinished: the last run of a kind in a project ended with an error', () =
   assert.deepEqual(unfinishedWork(one), [{ prompt: 0, runs: ['test'], stopped: false }, { prompt: 1, runs: ['build'], stopped: false }]);
   // A later run without an error settles it, also one of another session or app; one elsewhere does not
   assert.deepEqual(unfinishedWork([...one, prompt(3, { sessionId: 'other', parts: [run('test', false), run('build', true), run('build', false)] })]), []);
+  // Without a time of its own, what follows in the same chat still came later
+  const untimed = (over) => prompt(null, { timed: false, order: 5, ...over });
+  const first = prompt(1, { order: 1, parts: [run('test', true)] });
+  assert.deepEqual(unfinishedWork([first, untimed({ parts: [run('test', false)] })]), []);
+  assert.deepEqual(unfinishedWork([first, untimed({ parts: [run('test', true)] })]).map((u) => u.prompt), [1]);
+  assert.equal(unfinishedWork([first, untimed({ sessionId: 'other', parts: [run('test', false)] })]).length, 1);
   assert.equal(unfinishedWork([...one, prompt(3, { place: '/q', parts: [run('test', false)] })]).length, 2);
   // Failed again: only the last one is told
   assert.deepEqual(unfinishedWork([one[0], prompt(5, { parts: [run('test', true)] })]).map((u) => u.prompt), [1]);

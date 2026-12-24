@@ -398,3 +398,49 @@ test('Shipped definitions: Continue sessions (continuedev/continue, Session and 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Definitions: the project folder and failed results, only from the places named for them', () => {
+  const rec = base.records[0];
+  const withIt = (session, message = {}) => validateDefinition({ ...base, records: [{ ...rec, session: { ...rec.session, ...session }, message: { ...rec.message, ...message } }] }).records[0];
+  const bad = (session, message, why) => assert.throws(() => withIt(session, message), why);
+  assert.equal(withIt({ folderFile: { path: 'history_item.json', folder: ['workspace'] } }).session.folderFile.path, 'history_item.json');
+  // No other file, and none above the folder the records are in
+  bad({ folderFile: { path: '../../../.ssh/config' } }, {}, /must be one of/);
+  bad({ folderFile: { path: 'notes.json', folder: ['x'] } }, {}, /must be one of/);
+  assert.throws(() => validateDefinition({ ...base, records: [{ ...rec, base: undefined, folders: undefined, folder: '.acme', session: { ...rec.session, folderFile: { path: '../../state/taskHistory.json', folder: ['x'] } } }] }), /stay inside/);
+  bad({}, { toolResult: { id: 'x', field: 'bad', values: ['true'] } }, /toolId/);
+
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-def-folder-')));
+  try {
+    const project = path.join(dir, 'code', 'demo');
+    const task = path.join(dir, 'tasks', 't1');
+    fs.mkdirSync(task, { recursive: true });
+    const spec = withIt({ folderFile: { path: 'history_item.json', folder: ['workspace'] } }, { toolId: ['id'], toolResult: { in: 'results', id: 'of', field: 'bad', values: ['true'] } });
+    const file = path.join(task, 'history.json');
+    fs.writeFileSync(file, JSON.stringify([
+      { role: 'user', content: 'Do it' },
+      { role: 'assistant', calls: [{ id: 'a', name: 'read_file', input: { path: 'a.js' } }, { id: 'b', name: 'read_file', input: { path: 'b.js' } }] },
+      { role: 'user', content: 'Again', results: [{ of: 'a', bad: false, text: 'RESULT' }, { of: 'b', bad: true, text: 'RESULT' }] }
+    ]));
+    const read = (withText = true) => [...readRecordFile(file, { definition: spec }, { withText })];
+    fs.writeFileSync(path.join(task, 'history_item.json'), JSON.stringify({ workspace: project, task: 'OTHER_TEXT' }));
+    const records = read();
+    assert.ok(records.filter((r) => r.type === 'assistant').every((r) => r.cwd === project));
+    const calls = records.flatMap((r) => (Array.isArray(r.message.content) ? r.message.content : []));
+    const failed = calls.filter((b) => b.is_error).map((b) => b.tool_use_id);
+    assert.deepEqual(calls.filter((b) => b.type === 'tool_use' && failed.includes(b.id)).map((b) => b.input.file_path), ['b.js']);
+    assert.equal(new Set(calls.filter((b) => b.type === 'tool_use').map((b) => b.id)).size, 2, 'an ID of its own for each call, also without times');
+    assert.ok(!/RESULT|OTHER_TEXT/.test(JSON.stringify(records) + JSON.stringify(read(false))));
+    // A folder that is not an absolute path, or a link in place of the file, names no project
+    fs.writeFileSync(path.join(task, 'history_item.json'), JSON.stringify({ workspace: '../up' }));
+    assert.ok(read().every((r) => !r.cwd));
+    if (process.platform !== 'win32') {
+      fs.rmSync(path.join(task, 'history_item.json'));
+      fs.writeFileSync(path.join(dir, 'else.json'), JSON.stringify({ workspace: project }));
+      fs.symlinkSync(path.join(dir, 'else.json'), path.join(task, 'history_item.json'));
+      assert.ok(read().every((r) => !r.cwd));
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

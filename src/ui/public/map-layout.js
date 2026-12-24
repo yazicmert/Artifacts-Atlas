@@ -63,6 +63,23 @@ function placeInRows(placed, width, height) {
 }
 
 /**
+ * Where the first of a few marks stands: near the top, turned so that none is straight above or
+ * below the middle, where its line would run through the labels under the marks.
+ */
+export function firstAngle(count) {
+  const top = -Math.PI / 2;
+  if (count > 8) return top;
+  const step = (Math.PI * 2) / count;
+  const nearestUpright = (from) => Math.min(...Array.from({ length: count }, (_, i) => Math.abs(Math.cos(from + i * step))));
+  let best = top;
+  for (let i = 1; i <= 12; i++) {
+    const from = top - (i * step) / 12;
+    if (nearestUpright(from) > nearestUpright(best) + 1e-9) best = from;
+  }
+  return best;
+}
+
+/**
  * @param {Array<{id:string, radius:number, minRadius?:number, labelWidth?:number, labelHeight?:number, pinned?:boolean}>} marks
  * @param {{width:number, height:number}} area the free part of the window, its middle at 0,0
  * @returns {{zoom:number, positions:Map<string,{x:number,y:number}>, overlaps:number}|null} positions
@@ -79,8 +96,9 @@ export function placeMarks(marks, { width, height }) {
       top: Math.min(0, p.box.top - height / 2),
       bottom: Math.max(0, height / 2 - p.box.bottom)
     });
+    const from = firstAngle(around.length);
     around.forEach((p, i) => {
-      const angle = (i / around.length) * Math.PI * 2 - Math.PI / 2;
+      const angle = (i / around.length) * Math.PI * 2 + from;
       // Many marks start on two rings
       const ring = around.length > 14 && i % 2 ? 0.55 : 0.92;
       const r = reach(p);

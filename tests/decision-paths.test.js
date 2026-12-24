@@ -33,6 +33,8 @@ const PATHS = [
   ['.codex/worktrees/ab12/app/out/render-final.mov', 'HIGH', false],
   ['.codex/worktrees/ab12/app/logs/results.log', 'HIGH', false],
   ['.gemini/tmp/0f0f0f0f/shell_history', 'HIGH', false],
+  ['.gemini/tmp/demo/.project_root', 'HIGH', false],
+  ['.gemini/tmp/demo/tracker/a.json', 'HIGH', false],
   // Named by the table of known places (known-places.js): what you set up, wrote or cannot get back
   ['.claude/hooks/notify', 'HIGH', false],
   ['.claude/themes/mine.json', 'PROTECTED', false],
@@ -106,7 +108,34 @@ const PATHS = [
   [`${APP}/anythingllm-desktop/storage/documents/custom/a.json`, 'HIGH', false],
   ['work/app/.crush/crush.db', 'HIGH', false],
   ['work/app/.aider.chat.history.md', 'HIGH|PROTECTED', false],
+  // What lies beside a session's record is part of it
+  [`.claude/projects/-Users-me-app/${ID}/subagents/agent-a1.meta.json`, 'HIGH', false],
+  [`.claude/projects/-Users-me-app/${ID}/subagents/agent-a1.prefix.json`, 'HIGH', false],
+  [`.cursor/chats/abc/${ID}/meta.json`, 'HIGH', false],
+  [`.qwen/projects/p/subagents/${ID}/a.meta.json`, 'HIGH', false],
+  ['.qwen/tmp/0f0f0f0f/attachments/a.png', 'HIGH', false],
+  [`.copilot/session-state/${ID}/workspace.yaml`, 'HIGH', false],
+  [`.copilot/session-state/${ID}/files/logs/a.log`, 'HIGH', false],
+  // A database and the part of it not written into it yet
+  ['.local/share/opencode/opencode.db', 'HIGH', false],
+  ['.local/share/opencode/opencode.db-wal', 'HIGH', false],
+  ['.local/share/opencode/storage/message/ses_1/msg_1.json', 'HIGH', false],
+  ['.local/share/opencode/snapshot/p/objects/aa/b', 'PROTECTED', false],
+  ['.local/share/opencode/worktree/p/x/logs/results.log', 'HIGH', false],
+  ['.local/share/opencode/mcp-auth.json', 'PROTECTED', false],
+  ['.local/share/kilo/kilo.db', 'HIGH', false],
+  ['.local/share/goose/sessions/sessions.db-wal', 'HIGH', false],
+  [`.continue/sessions/${ID}.json`, 'HIGH', false],
+  [`.codeium/windsurf/cascade/${ID}.pb`, 'HIGH', false],
+  ['.codeium/windsurf/memories/a.pb', 'HIGH', false],
+  ['.cline/data/db/sessions.db', 'HIGH', false],
+  ['.cline/data/tasks/1700000000000/ui_messages.json', 'HIGH', false],
+  ['.cline/data/settings/providers.json', 'PROTECTED', false],
+  ['.cline/worktrees/ab12c/app/logs/results.log', 'HIGH', false],
   // What they write again is still offered
+  ['.local/share/opencode/log/a.log', 'REVIEW', true],
+  ['.copilot/logs/process-1.log', 'REVIEW', true],
+  ['.cline/data/logs/a.log', 'REVIEW', true],
   ['.factory/logs/droid.log', 'REVIEW', true],
   ['.kimi/logs/kimi.log', 'REVIEW', true],
   ['.vibe/logs/vibe.log', 'REVIEW', true],
@@ -154,8 +183,8 @@ for (const home of ['me', 'scratch/me', 'build', '.cache/logs', 'src/out']) {
   test(`DP1. What nobody makes again is never offered, what the app makes again still is (home folder ${home})`, () => {
     const homeDir = path.join(path.resolve(path.sep), 'Users', ...home.split('/'));
     const engine = new ClassificationEngine({ platformServices: new PlatformServices({ homeDir }) });
-    const folders = ['.gemini', '.claude', '.codex', '.cursor', '.lmstudio', '.ollama', '.local/share/claude', '.cache/lm-studio', `${APP}/Claude`, `${APP}/Code`, `${APP}/Ollama`, `${APP}/Jan`, `${APP}/com.openai.chat`,
-      '.kiro', '.factory', '.augment', '.kimi', '.vibe', '.pi', '.openclaw', '.grok', '.openhands', '.hermes', '.iflow', '.codebuddy', '.qoder', '.junie', '.letta', '.warp', '.cache/crush', '.local/share/amp',
+    const folders = ['.local/share/opencode', '.local/share/kilo', '.local/share/goose', '.gemini', '.claude', '.codex', '.cursor', '.lmstudio', '.ollama', '.local/share/claude', '.cache/lm-studio', `${APP}/Claude`, `${APP}/Code`, `${APP}/Ollama`, `${APP}/Jan`, `${APP}/com.openai.chat`,
+      '.kiro', '.factory', '.augment', '.kimi', '.vibe', '.pi', '.openclaw', '.grok', '.openhands', '.hermes', '.iflow', '.codebuddy', '.qoder', '.junie', '.letta', '.warp', '.copilot', '.qwen', '.cline', '.continue', '.codeium', '.cache/crush', '.local/share/amp',
       `${APP}/Zed`, `${APP}/Kiro`, `${APP}/kiro-cli`, `${APP}/amazon-q`, `${APP}/nomic.ai`, `${APP}/anythingllm-desktop`, 'Library/Group Containers/2BBY89MBSN.dev.warp'];
     const state = {
       application: { knownDataDirectories: folders.map((f) => ({ path: path.join(homeDir, ...f.split('/')) })) },

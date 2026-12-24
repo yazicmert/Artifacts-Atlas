@@ -379,6 +379,9 @@ test('work in a worktree an app made is work on its project, where Git’s own f
     net = await service.promptNetwork({ projectKey: 'latest' });
     assert.deepEqual(net.projects.map((p) => p.name), ['shop']);
     assert.deepEqual(told(net), [[CODEX_SAYS, ['cart.js']], ['Try it in a worktree', ['cart.js']]]);
+    // Wrapped tells the same: the work under its project
+    const wrapped = await service.wrappedView({});
+    assert.deepEqual([...new Set(wrapped.sessions.map((x) => x.project?.path))], [project]);
   } finally {
     service.sqliteStore.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });

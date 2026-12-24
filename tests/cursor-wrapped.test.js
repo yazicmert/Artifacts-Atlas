@@ -101,7 +101,7 @@ test('Cursor chats: prompts, tool calls, skills and Markdown files from its data
 test('Cursor tool calls map to the tools Wrapped counts', () => {
   assert.deepEqual(cursorToolCall('read_file', { target_file: 'a.md' }), { name: 'Read', input: { file_path: 'a.md' } });
   assert.deepEqual(cursorToolCall('edit_file_v2', { relativeWorkspacePath: 'a.ts', code_edit: 'x' }), { name: 'Edit', input: { file_path: 'a.ts', new_string: 'x' } });
-  assert.deepEqual(cursorToolCall('search_replace', { file_path: 'a.ts', old_string: 'q', new_string: 'r' }), { name: 'Edit', input: { file_path: 'a.ts', new_string: 'r' } });
+  assert.deepEqual(cursorToolCall('search_replace', { file_path: 'a.ts', old_string: 'q', new_string: 'r' }), { name: 'Edit', input: { file_path: 'a.ts', old_string: 'q', new_string: 'r' } });
   assert.deepEqual(cursorToolCall('write', { file_path: 'n.md', contents: '# N' }), { name: 'Write', input: { file_path: 'n.md', content: '# N' } });
   assert.deepEqual(cursorToolCall('run_terminal_cmd', { command: 'ls' }), { name: 'Bash', input: { command: 'ls' } });
   assert.deepEqual(cursorToolCall('grep_search', { query: 'secret' }), { name: 'grep_search', input: {} }, 'other tools keep only their name');

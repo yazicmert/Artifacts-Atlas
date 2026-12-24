@@ -12,7 +12,7 @@
       "maxDepth": 0,
       "container": "json",
       "messages": "history",
-      "session": { "id": ["sessionId", "$fileStem"] },
+      "session": { "id": ["sessionId", "$fileStem"], "folder": ["workspaceDirectory"] },
       "message": {
         "role": ["message.role"],
         "user": ["user"],
@@ -23,17 +23,8 @@
         "toolArgs": ["parsedArgs", "toolCall.function.arguments"],
         "toolFailed": { "field": "status", "values": ["errored", "canceled"] }
       },
-      "tools": {
-        "write": ["create_new_file"],
-        "edit": ["edit_existing_file", "single_find_and_replace", "multi_edit"],
-        "read": ["read_file", "read_file_range"],
-        "shell": ["run_terminal_command"]
-      },
-      "args": {
-        "path": ["filepath"],
-        "content": ["contents", "new_string", "changes"],
-        "command": ["command"]
-      }
+      "tools": { "write": ["create_new_file"], "edit": ["edit_existing_file", "single_find_and_replace", "multi_edit"], "read": ["read_file", "read_file_range"], "shell": ["run_terminal_command"] },
+      "args": { "path": ["filepath"], "content": ["contents", "new_string", "changes"], "command": ["command"] }
     }
   ]
 }

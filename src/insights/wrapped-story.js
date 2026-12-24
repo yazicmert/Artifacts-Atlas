@@ -16,10 +16,10 @@ const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n.toLocaleString
 
 function duration(ms) {
   const minutes = Math.round(Number(ms || 0) / 60000);
-  if (minutes < 1) return 'under a minute';
-  if (minutes < 60) return plural(minutes, 'minute');
+  if (minutes < 1) return 'less than a minute';
+  if (minutes < 60) return `about ${plural(minutes, 'minute')}`;
   const hours = Math.round(minutes / 6) / 10;
-  return `${hours.toLocaleString('en-US')} ${hours === 1 ? 'hour' : 'hours'}`;
+  return `about ${hours.toLocaleString('en-US')} ${hours === 1 ? 'hour' : 'hours'}`;
 }
 
 function shortCount(n) {
@@ -54,7 +54,7 @@ export function wrappedStory(w) {
   out.push({
     id: 'overall',
     title: 'Overall',
-    text: `You worked with ${app} in ${plural(n.sessionCount, 'session')}: ${plural(n.promptCount, 'prompt')} over about ${duration(n.activeMs)} of active time.`
+    text: `You worked with ${app} in ${plural(n.sessionCount, 'session')}: ${plural(n.promptCount, 'prompt')} over ${duration(n.activeMs)} of active time.`
   });
 
   // Where the prompts went: one project carrying most of them colors everything below
@@ -107,7 +107,7 @@ export function wrappedStory(w) {
     if (n.filesFolderGone) parts.push(`${count(n.filesFolderGone, 'was', 'were')} in project folders that are no longer where they were (moved, renamed or deleted), so what became of ${n.filesFolderGone === 1 ? 'it' : 'them'} is not known`);
     const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
     const many = n.filesInManySessions ? ` ${plural(n.filesInManySessions, 'file')} ${n.filesInManySessions === 1 ? 'was' : 'were'} worked on in more than one session.` : '';
-    out.push({ id: 'files', title: 'What stayed', text: `Of the ${plural(n.filesWritten, 'file')} it wrote, ${list}.${many}` });
+    out.push({ id: 'files', title: 'What stayed', text: `${n.filesWritten === 1 ? 'Of the one file' : `Of the ${plural(n.filesWritten, 'file')}`} it wrote, ${list}.${many}` });
   }
 
   // The request that took the most going back and forth

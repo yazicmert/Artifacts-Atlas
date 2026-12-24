@@ -215,9 +215,14 @@ internal sealed class ShellAction
     private static readonly string[] Known = new string[] { "scan", "scan-app", "new-files", "wrapped", "quarantine", "settings", "update" };
     internal readonly string Action;
     internal readonly string Name;
+    /// <summary>Which of several apps of that name; 0 when there is only one.</summary>
+    internal readonly long Twin;
 
-    internal ShellAction(string action, string name)
+    internal ShellAction(string action, string name) : this(action, name, 0) { }
+
+    internal ShellAction(string action, string name, long twin)
     {
+        Twin = twin;
         Action = action;
         Name = name ?? "";
     }
@@ -251,7 +256,9 @@ internal sealed class ShellAction
             if (c < 32 || c > 126 || c == '"' || c == '\\') { json.Append("\\u" + ((int)c).ToString("x4")); }
             else { json.Append(c); }
         }
-        return json.Append("\"}").ToString();
+        json.Append("\"");
+        if (Twin > 0) { json.Append(",\"twin\":").Append(Twin.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        return json.Append("}").ToString();
     }
 
     private static string FileIn(string dataDir)
