@@ -8,7 +8,7 @@
   --s-other: #c4c4bf;
   --mark: rgba(244, 114, 48, 0.2);
 }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --s1: #338ced;
     --s2: #e76624;

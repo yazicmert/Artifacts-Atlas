@@ -54,21 +54,35 @@
     requestAnimationFrame(frame);
   }
 
+  // Enough of it is in the window, or the window begins inside it: after a jump into the page or
+  // with the last lines of a block at the top edge, only a sliver may be there, and it is read
+  function isSeen(entry) {
+    if (!entry.isIntersecting) return false;
+    return entry.boundingClientRect.top < 0 || entry.intersectionRatio >= 0.18 || entry.intersectionRect.height >= 90;
+  }
+  var STEPS = [];
+  for (var n = 0; n <= 18; n++) STEPS.push(n / 100);
+
   var observer = new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
       var el = entry.target;
-      if (entry.isIntersecting) {
+      if (isSeen(entry)) {
         if (!el.classList.contains('in')) {
           el.classList.add('in');
           var dt = el.querySelector && el.querySelector(':scope > dt');
           if (dt && el.classList.contains('stat')) countUp(dt);
         }
-      } else if (entry.boundingClientRect.top > 0) {
+      } else if (!entry.isIntersecting && entry.boundingClientRect.top > 0) {
         // Scrolled back up past it: it leaves, and comes in again next time
         el.classList.remove('in');
         el.querySelectorAll && el.querySelectorAll('.waffle circle.lit').forEach(function (d) { d.classList.remove('lit'); });
       }
     });
-  }, { threshold: 0.18, rootMargin: '0px 0px -8% 0px' });
+  }, { threshold: STEPS, rootMargin: '0px 0px -8% 0px' });
   document.querySelectorAll('.reveal').forEach(function (el) { observer.observe(el); });
+
+  // On paper everything is there at once (style.css), with the numbers at their final value
+  window.addEventListener('beforeprint', function () {
+    document.querySelectorAll('dt[data-final]').forEach(function (dt) { dt.textContent = dt.getAttribute('data-final'); });
+  });
 })();

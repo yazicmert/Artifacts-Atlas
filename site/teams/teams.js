@@ -116,6 +116,7 @@
   var copy = document.getElementById('tm-copy');
   var said = document.getElementById('tm-said');
   var touched = false;
+  var made = '';
 
   function chosen() {
     var on = {};
@@ -136,7 +137,7 @@
   }
   function drawText() {
     // Words the visitor changed in the text are theirs: later choices leave them alone
-    if (!touched) text.value = answerText(answers());
+    if (!touched) text.value = made = answerText(answers());
     said.textContent = '';
   }
   function drawReport() {
@@ -167,5 +168,12 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(done, failed);
     else failed();
   });
-  drawReport();
+  // Coming back to the page or loading it again, a browser puts back what was ticked and written,
+  // before this ran or after it. Words that are not the ones made here are the visitor's.
+  function start() {
+    touched = text.value !== '' && text.value !== made && text.value !== answerText(answers());
+    drawReport();
+  }
+  window.addEventListener('pageshow', start);
+  start();
 })();

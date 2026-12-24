@@ -97,15 +97,17 @@
   }
 
   var pending = false;
+  var printing = false;
   function update() {
     pending = false;
+    if (printing) return;
     var rect = track.getBoundingClientRect();
     var span = rect.height - window.innerHeight;
     // 0 when the track's top reaches the top of the window, 1 when its end does
     var p = span > 0 ? Math.min(1, Math.max(0, -rect.top / span)) : 1;
     bar.style.transform = 'scaleX(' + p + ')';
-    // The last stretch holds the finished picture
-    render(Math.min(beats.length, Math.floor((p / 0.88) * beats.length + 0.0001)));
+    // The prompt is there from the start; the last stretch holds the finished picture
+    render(Math.max(1, Math.min(beats.length, Math.floor((p / 0.88) * beats.length + 0.0001))));
   }
   window.addEventListener('scroll', function () {
     if (!pending) {
@@ -114,5 +116,14 @@
     }
   }, { passive: true });
   window.addEventListener('resize', update);
+  // On paper nothing scrolls: the finished picture, then back to where the page was
+  window.addEventListener('beforeprint', function () {
+    printing = true;
+    render(beats.length);
+  });
+  window.addEventListener('afterprint', function () {
+    printing = false;
+    update();
+  });
   update();
 })();

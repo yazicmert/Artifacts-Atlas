@@ -36,14 +36,19 @@
   var text = document.getElementById('fb-text');
   var said = document.getElementById('fb-said');
   var touched = false;
+  var made = '';
 
   function picked(name) {
     return Array.prototype.map.call(form.querySelectorAll('input[name="' + name + '"]:checked'), function (i) { return i.value; });
   }
   function written(id) { return document.getElementById(id).value.trim(); }
+  function answers() {
+    return { why: picked('why'), tools: picked('tools'), size: picked('size')[0], best: picked('best')[0],
+      again: picked('again')[0], stopped: written('fb-stopped'), expected: written('fb-expected'), publish: document.getElementById('fb-publish').checked };
+  }
   function drawText() {
     // Words the visitor changed in the text are theirs: later choices leave them alone
-    if (!touched) text.value = answerText({ why: picked('why'), tools: picked('tools'), size: picked('size')[0], best: picked('best')[0], again: picked('again')[0], stopped: written('fb-stopped'), expected: written('fb-expected'), publish: document.getElementById('fb-publish').checked });
+    if (!touched) text.value = made = answerText(answers());
     said.textContent = '';
   }
   form.addEventListener('input', function (event) {
@@ -67,5 +72,12 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(done, failed);
     else failed();
   });
-  drawText();
+  // Coming back to the page or loading it again, a browser puts back what was ticked and written,
+  // before this ran or after it. Words that are not the ones made here are the visitor's.
+  function start() {
+    touched = text.value !== '' && text.value !== made && text.value !== answerText(answers());
+    drawText();
+  }
+  window.addEventListener('pageshow', start);
+  start();
 })();
