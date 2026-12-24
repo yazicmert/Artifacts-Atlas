@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MAX_NOTE_CHARS, promptReasoning, withoutKeys } from '../src/insights/prompt-reasoning.js';
-import { afterText, contextWords, firstRows, markedHtml, notesText, reasoningHtml } from '../src/ui/public/network-reasoning.js';
+import { afterText, contextWords, firstRows, markedHtml, notesText, reasoningHtml, stepPanels } from '../src/ui/public/network-reasoning.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
 /*
@@ -42,7 +42,9 @@ test('nothing is made up: a step without a note, no notes, a stop, a failed chan
   assert.equal(quiet.rows[1].context.failedChanges, 1);
   assert.deepEqual(quiet.rows[0].files.map((f) => f.name), ['a.js']);
   assert.equal(notesText(quiet, 'Codex'), 'What Codex wrote or thought for this prompt is not recorded.');
-  assert.ok(!reasoningHtml(quiet, { app: 'Codex', whole: false, escapeHtml: String, chip: (f) => f.name }).includes('<ol'));
+  // Its steps are shown all the same, and say that what it wrote is not in the record
+  assert.match(stepPanels(quiet, 1, { escapeHtml: String, chip: (f) => f.name }).got, /What it wrote here is not recorded/);
+  assert.ok(!reasoningHtml(promptReasoning({ text: 'x' }), { app: 'Codex', whole: false, escapeHtml: String, chip: (f) => f.name }).includes('data-vortex'));
   assert.equal(notesText({ notes: { said: 0, thought: 0, hidden: 3 } }, 'Codex'), 'Codex recorded that it thought, but not what: its text is not in the record.');
   assert.equal(promptReasoning({ text: 'x', notes: [note(1, 'half')], interrupted: true }).rows[0].answer, undefined);
   // How a command ended does not tell how the tests in it went
@@ -58,6 +60,22 @@ test('what looks like a key is left out, and a long note says how much of it is 
   assert.ok(!r.prompt.text.includes('abcdefghijklmnop'));
   const [n] = r.rows[0].notes;
   assert.ok(n.text.length <= MAX_NOTE_CHARS && n.more > 0 && r.cut === n.more);
+});
+
+test('beside the vortex: the step, what had come out by then, and where it is', () => {
+  const r = promptReasoning({
+    text: 'fix the cart', time: 0,
+    notes: [note(1, 'I look at the cart.'), note(5, 'Done.')],
+    calls: [call(2, 'change', { changed: ['/p/cart.js'] }), call(3, 'look', { read: ['/p/tax.js'] }), call(4, 'change', { changed: ['/p/tax.js', '/p/cart.js'] })]
+  });
+  const at = (k) => stepPanels(r, k, { escapeHtml: String, chip: (f, changed) => `[${f.name}${changed ? '*' : ''}]` });
+  assert.match(at(0).had, /Your prompt/);
+  assert.match(at(0).out, /No file changed yet/);
+  assert.deepEqual([at(1).out, at(2).out, at(3).out], ['[cart.js*]', '[cart.js*][tax.js*]', '[cart.js*][tax.js*]']);
+  assert.equal(at(2).had, '[tax.js]');
+  assert.match(at(3).got, /Its answer/);
+  assert.match(at(3).had, /Nothing new/);
+  assert.equal(at(1).label, 'Step 2 of 4 · after 2 s');
 });
 
 test('its words in the window', () => {

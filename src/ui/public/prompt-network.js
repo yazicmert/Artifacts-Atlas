@@ -15,7 +15,8 @@ import { afterNote, beforeNote, chainEnd, laterPrompts, promptChain } from './ne
 import { copyResume, noResumeText, resumeButton, resumeWhere, undoOfChange, undoText, unfinishedReasons } from './network-continue.js';
 import { CHAT_ROWS, MIN_COLUMNS, columnText, knewText, knowledgeChart, knowledgeText } from './network-knowledge.js';
 import { LATEST_FILES, LATEST_ROWS, latestNotes, latestWork } from './network-latest.js';
-import { markedHtml, reasoningHtml } from './network-reasoning.js';
+import { markedHtml, reasoningHtml, stepPanels } from './network-reasoning.js';
+import { mountVortex } from './network-vortex.js';
 import { RESULT_ROWS, matchRanges, searchNetwork, wordsOf } from './network-search.js';
 import { SKILL_ROWS, skillNote, skillSummary, useNote } from './network-skills.js';
 
@@ -396,6 +397,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   let allTop = false;
   // How the AI came from the opened prompt to what it did: { prompt, value, failed }, for as long as it is open
   let reasoning = null;
+  let vortex = null;
   // Where the page stood when a row was opened, to come back to
   let stood = 0;
   // What is looked for, and which of its lists are shown whole
@@ -856,9 +858,8 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     return used.length ? `<div class="net-used-skills"><span class="net-meta">${used.length === 1 ? 'Skill' : 'Skills'} it used</span>${used.map((s) => `<button type="button" class="word-chip net-hub" data-skill="${net.skills.findIndex((x) => x.name === s.name)}" title="${escapeHtml(useNote(s))}">${escapeHtml(s.name)}</button>`).join('')}</div>` : '';
   };
 
-  const reasoningBody = (i) => {
-    if (reasoning?.failed) return '<p class="insight-quiet">Its record could not be read.</p>';
-    if (!reasoning?.value) return '<p class="insight-quiet">Reading its record…</p>';
+  /** What a file of its steps is drawn as. */
+  const reasoningChip = (i) => {
     const p = net.prompts[i];
     // A file is a button where the network has it: by its key, or by its name when only one of this prompt's files has it
     const at = (f) => {
@@ -867,15 +868,40 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       const same = p.files.filter((l) => base(l.file) === f.name);
       return same.length === 1 ? same[0].file : -1;
     };
-    const chip = (f, changed) => {
+    return (f, changed) => {
       const k = at(f);
       if (k < 0) return `<span class="net-reason-file">${escapeHtml(f.name)}</span>`;
       const own = changed && loadChange && net.files[k].key && p.files.some((l) => l.file === k && l.changed);
       return `<button type="button" class="word-chip net-hub" ${own ? `data-change="${i}" data-change-file="${k}" aria-pressed="false"` : `data-file="${k}"`} title="${escapeHtml(net.files[k].name)}">${escapeHtml(f.name)}</button>`;
     };
-    return reasoningHtml(reasoning.value, { app: net.apps[p.app].name || 'The app', whole, escapeHtml, chip });
   };
-  const reasoningSection = (i) => (loadReasoning && !net.prompts[i].unread ? `<section class="net-reason-section" data-reasoning aria-live="polite"><h3 class="net-column-title">How it got there</h3><div>${reasoningBody(i)}</div></section>` : '');
+  const reasoningBody = (i) => {
+    if (reasoning?.failed) return '<p class="insight-quiet">Its record could not be read.</p>';
+    if (!reasoning?.value) return '<p class="insight-quiet">Reading its record…</p>';
+    return reasoningHtml(reasoning.value, { app: net.apps[net.prompts[i].app].name || 'The app', whole, listed: Boolean(reasoning.listed), escapeHtml, chip: reasoningChip(i) });
+  };
+  /** The picture of its steps starts, or stands where it stood when the view is drawn again. */
+  function startVortex(i) {
+    vortex?.stop();
+    vortex = null;
+    const box = root.querySelector('[data-vortex]');
+    if (!box || !reasoning?.value) return;
+    const mine = reasoning;
+    const how = { escapeHtml, chip: reasoningChip(i) };
+    vortex = mountVortex(box, {
+      reasoning: mine.value,
+      at: mine.at ?? null,
+      panels: (k) => stepPanels(mine.value, k, how),
+      onStep: (k) => {
+        mine.at = k;
+        mark();
+      }
+    });
+    box.parentElement.querySelector('.net-reason-list').addEventListener('toggle', (e) => {
+      mine.listed = e.target.open;
+    });
+  }
+  const reasoningSection = (i) => (loadReasoning && !net.prompts[i].unread ? `<section class="net-reason-section" data-reasoning><h3 class="net-column-title">How it got there</h3><div>${reasoningBody(i)}</div></section>` : '');
   /** The whole prompt, with the words that came up again; until it is read, its start. */
   const askedHtml = (i) => {
     const got = reasoning?.value?.prompt;
@@ -896,6 +922,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     if (!place) return;
     place.innerHTML = reasoningBody(i);
     root.querySelector('.net-asked .net-cell-text').innerHTML = askedHtml(i);
+    startVortex(i);
     mark();
     drawLinks();
   }
@@ -1251,6 +1278,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     root.innerHTML = back + (focus ? opened() : query ? resultsHtml() : { latest: latestHtml, knowledge: knowledgeHtml, story: storyHtml, skills: skillsHtml, history: () => history.filesHtml(net) }[view]?.() ?? figuresHtml() + overviewHtml());
     history.settle();
     if (focus?.kind === 'prompt' && !reasoning && loadReasoning && !net.prompts[focus.index].unread) readReasoning(focus.index);
+    else if (focus?.kind === 'prompt') startVortex(focus.index);
     // The step the user came for is shown at once
     if (focus?.kind === 'history') history.go(history.at());
     mark();

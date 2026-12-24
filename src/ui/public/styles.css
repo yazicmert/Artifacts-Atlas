@@ -3487,7 +3487,31 @@ button.viz-ranked-row {
 .net-knew ~ .net-story-note { margin-top: 24px; }
 .net-row.is-still { cursor: default; }
 /* How it got from the prompt to what it did: what it had in front of it, and what it made of it */
-.net-reason-section { max-width: 900px; margin-top: 22px; }
+.net-reason-section { margin-top: 22px; }
+.net-wrap:has(.net-vortex) { max-width: 1280px; }
+.net-vortex { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 1.35fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; height: clamp(540px, 74vh, 760px); margin: 14px 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.net-vortex canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
+.net-vortex canvas:active { cursor: grabbing; }
+.net-vortex h4 { margin: 0 0 8px; font-size: 11px; font-weight: 400; color: var(--ink-2); }
+.net-vortex-in { position: absolute; top: 12px; left: 0; right: 0; text-align: center; font-size: 11px; color: var(--ink-2); pointer-events: none; }
+.net-vortex-side { position: relative; align-self: start; max-height: 100%; padding: 18px 20px; overflow-y: auto; transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.net-vortex-side.is-had { text-align: right; }
+.net-vortex-side.is-had { grid-column: 1; grid-row: 1 / 3; }
+.net-vortex-side.is-got { grid-column: 3; grid-row: 1 / 3; }
+.net-vortex-side [data-flow-had] { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.net-vortex .word-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface-raised); }
+.net-vortex .net-reason-got.is-did { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.net-vortex .net-reason-got.is-did .net-reason-title { flex-basis: 100%; }
+.net-vortex-out { position: relative; grid-column: 2; grid-row: 2; justify-self: center; max-width: 100%; min-height: 58px; padding: 0 20px 12px; text-align: center; }
+.net-vortex-out h4 { margin-bottom: 5px; }
+.net-vortex-out [data-flow-out] { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.net-vortex-tools { position: relative; grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.net-vortex-tools input { flex: 1; min-width: 60px; accent-color: var(--ink); }
+.net-vortex-tools [data-flow="play"] { min-width: 86px; }
+.net-vortex-tools .net-meta { min-width: 150px; text-align: right; }
+@media (prefers-reduced-motion: reduce) { .net-vortex-side { transition: none; } }
+.net-reason-list { max-width: 900px; margin: 14px 0; }
+.net-reason-list summary { cursor: pointer; font-size: 12.5px; }
 .net-reason-heads,
 .net-reason { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 6px 28px; }
 .net-reason-heads { margin-top: 14px; padding-bottom: 6px; font-size: 11px; color: var(--ink-2); }
@@ -3513,6 +3537,16 @@ button.viz-ranked-row {
 .is-did .net-reason-when { display: inline; margin: 0 0 0 4px; }
 .net-reason-gap { padding: 8px 0; border-top: 1px solid var(--line); }
 .net-reason-gap .chip-btn { margin-left: -8px; }
+@container (max-width: 820px) {
+  .net-vortex { grid-template-columns: minmax(0, 1fr); grid-template-rows: 380px auto auto auto auto; height: auto; }
+  .net-vortex canvas { height: 400px; }
+  .net-vortex-out { grid-column: 1; grid-row: 2; }
+  .net-vortex-side { transition: none; }
+  .net-vortex-side.is-had { grid-column: 1; grid-row: 3; padding: 14px 20px 4px; text-align: left; }
+  .net-vortex-side [data-flow-had] { justify-content: flex-start; }
+  .net-vortex-side.is-got { grid-column: 1; grid-row: 4; min-height: 150px; align-self: start; padding-top: 10px; }
+  .net-vortex-tools { grid-column: 1; grid-row: 5; }
+}
 @container (max-width: 640px) {
   .net-reason-heads { display: none; }
   .net-reason { grid-template-columns: minmax(0, 1fr); }

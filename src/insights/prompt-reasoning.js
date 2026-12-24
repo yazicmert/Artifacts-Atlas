@@ -71,7 +71,8 @@ const cutTo = (text, max) => (text.length <= max ? { text } : { text: text.slice
  * name only, and its key when the network has it.
  *
  * A row is `{ kind: 'drew', context, notes, answer? }`, what it had in front of it since the row
- * before and what it wrote then, or `{ kind: 'did', context, files }`, the files it changed.
+ * before and what it wrote then, or `{ kind: 'did', context, files }`, the files it changed. `named`
+ * are the prompt's words that come up in the names of its files.
  */
 export function promptReasoning({ text = '', time = null, notes = [], calls = [], interrupted = false }, nameOf = (p) => ({ name: path.basename(p), key: null })) {
   const prompt = cutTo(withoutKeys(text), MAX_PROMPT_CHARS);
@@ -138,7 +139,12 @@ export function promptReasoning({ text = '', time = null, notes = [], calls = []
   const last = rows.at(-1);
   if (last?.kind === 'drew' && last.notes.length && last.notes.at(-1).kind === 'said' && !interrupted) last.answer = true;
   // A word of the prompt can also come up as the name of a file
-  for (const r of rows) for (const f of [...(r.context?.files || []), ...(r.files || [])]) for (const b of beginningsOf(f.name.replace(/([a-z])([A-Z])/g, '$1 $2'))) if (asked.has(b)) found.add(b);
+  for (const r of rows) {
+    const names = [...(r.context?.files || []), ...(r.files || [])].map((f) => f.name.replace(/([a-z])([A-Z])/g, '$1 $2')).join(' ');
+    const named = [...beginningsOf(names)].filter((b) => asked.has(b));
+    for (const b of named) found.add(b);
+    if (named.length) r.named = named;
+  }
   const kept = rows.length > MAX_ROWS ? [...rows.slice(0, MAX_ROWS - 1), rows.at(-1)] : rows;
   return {
     prompt: { text: prompt.text, ...(prompt.more ? { more: prompt.more } : {}), marks: marksIn(prompt.text, found) },
