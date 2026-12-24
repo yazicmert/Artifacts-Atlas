@@ -137,3 +137,33 @@ test('every page asks for the same version of a shared file', () => {
   for (const page of ['feedback', 'network', 'teams', 'wrapped']) assert.match(read(page, 'index.html'), /wrapped\.css\?v=/, page);
   for (const [name, all] of Object.entries(versions)) assert.equal(all.size, 1, `${name}: ${[...all]}`);
 });
+
+test('an address that is not there leads back into the site, from whatever folder it was in', () => {
+  const html = read('404.html');
+  assert.match(html, /<meta name="robots" content="noindex" \/>/);
+  const links = [...html.matchAll(/\b(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+  for (const link of links) {
+    assert.match(link, /^(\/|#|https:|mailto:)/, 'GitHub Pages shows this page at the address that was asked for');
+    if (!link.startsWith('/')) continue;
+    const file = link.split(/[?#]/)[0].slice(1);
+    assert.ok(fs.existsSync(path.join(site, file, file && !file.endsWith('/') ? '' : 'index.html')), link);
+  }
+  assert.equal(html.match(/<header|<div class="topbar">[\s\S]*?<\/details>/)[0].replace(/="\//g, '="../../'), read('legal', 'terms', 'index.html').match(/<header|<div class="topbar">[\s\S]*?<\/details>/)[0], 'the same menu as every page');
+});
+
+test('the Features menu is marked for its own pages, not for a link it holds only on a phone', () => {
+  const css = read('style.css');
+  const wide = css.slice(0, css.indexOf('@media (max-width: 640px)', css.indexOf('.nav-narrow {')));
+  assert.match(wide, /\.nav-more:has\(a:not\(\.nav-narrow\)\[aria-current="page"\]\) > summary/);
+  assert.doesNotMatch(wide, /\.nav-more:has\(\[aria-current="page"\]\)/);
+});
+
+test('the download buttons say what runs it: no Intel Mac', () => {
+  assert.match(read('index.html'), /class="hero-facts">[^<]*Apple silicon/);
+});
+
+test('the story shows no folder that a guide says is no longer written', () => {
+  const old = [...read('guides', 'claude-folder', 'index.html').matchAll(/<code>~\/\.claude\/([^<]+)<\/code><\/dt><dd>A folder current versions/g)].flatMap((m) => m[1].split(', '));
+  assert.ok(old.length);
+  for (const folder of old) assert.ok(!read('story.js').includes(`.claude/${folder}`), folder);
+});

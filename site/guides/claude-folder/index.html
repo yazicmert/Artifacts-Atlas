@@ -23,7 +23,7 @@
 <link rel="icon" href="../../favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-<link rel="stylesheet" href="../../style.css?v=36" />
+<link rel="stylesheet" href="../../style.css?v=37" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -91,12 +91,12 @@
   <h2>The short answer</h2>
   <ul>
     <li><strong>Do not delete the whole folder.</strong> Your settings, sign-in, skills and memory are in it, next to the leftovers.</li>
-    <li><strong>Much of it goes by itself.</strong> Claude Code deletes session records and most working files after 30 days. <code>cleanupPeriodDays</code> in <code>~/.claude/settings.json</code> changes that.</li>
+    <li><strong>Much of it goes by itself.</strong> Claude Code deletes session records and most working files after 30 days. <code>cleanupPeriodDays</code> in <code>~/.claude/settings.json</code> changes that. Two things stay: what you typed (<code>history.jsonl</code>) and the records of sessions you last continued in Claude’s desktop app.</li>
     <li><strong><code>projects/</code> is your history.</strong> It holds the record of each session. Without it you cannot go back to a session, and nothing says any more which prompt made a file.</li>
   </ul>
 
   <h2>What you set up</h2>
-  <p>Keep these: <code>settings.json</code>, <code>CLAUDE.md</code>, <code>keybindings.json</code>, <code>.credentials.json</code> (your sign-in, where the system has no keychain for it), <code>skills/</code>, <code>commands/</code>, <code>agents/</code> and <code>plugins/</code>. <code>history.jsonl</code> is what you typed, across all projects. <code>jobs/</code> holds background jobs: the files directly in a job’s folder are its record, its <code>tmp/</code> is working space.</p>
+  <p>Keep these: <code>settings.json</code>, <code>CLAUDE.md</code>, <code>keybindings.json</code>, <code>.credentials.json</code> (your sign-in, where the system has no keychain for it), <code>skills/</code>, <code>commands/</code>, <code>agents/</code>, <code>plugins/</code>, and <code>agent-memory/</code> and <code>daemon/</code>, which Claude Code’s documentation says to keep. <code>history.jsonl</code> is what you typed, across all projects. <code>jobs/</code> holds background jobs: the files directly in a job’s folder are its record, its <code>tmp/</code> is working space.</p>
 
   <h2>What each folder holds</h2>
 <!-- folders:claude -->

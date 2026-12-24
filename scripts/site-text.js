@@ -190,9 +190,10 @@ export function pageText(page, url) {
       if (!close && cells++) out.push(' | ');
     } else if (BLOCKS.has(name)) {
       if (close) out.push('\n\n');
+      after = '';
     } else if (INLINE.has(name)) {
       // Two marks side by side are two words
-      if (!close && after && name !== 'code') out.push(' ');
+      if (!close && after) out.push(attributes.includes('class="tag') ? ', ' : ' ');
       if (name === 'code') out.push('`');
       after = close ? name : '';
     }

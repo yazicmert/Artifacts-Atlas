@@ -23,7 +23,7 @@
 <link rel="icon" href="../../favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-<link rel="stylesheet" href="../../style.css?v=36" />
+<link rel="stylesheet" href="../../style.css?v=37" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -89,14 +89,14 @@
   <p class="lead">The files AI apps leave are a record of work. Here are seven questions they can answer, where Artifact Atlas shows the answer, and where the answer ends. All examples are invented.</p>
   <h2 id="space">1. Where did the space go?</h2>
   <p>Look at a session on the <strong>Map</strong>. It keeps apart what the prompt delivered, what was written elsewhere, and what the app keeps for the session. If the last two are much larger than the first, the space is in leftovers and not in your work.</p>
-  <figure class="reading"><figcaption>Example</figcaption><p>A session shows <em>output in projects 48 KB, scratch elsewhere 310 MB, kept by the app 12 MB</em>. The work itself is small. Nearly all of the space is what a command left outside the project.</p></figure>
+  <figure class="reading"><figcaption>Example</figcaption><p>A session shows <em>Its output 48 KB, Created elsewhere 310 MB, Kept by the app for it 12 MB</em>. The work itself is small. Nearly all of the space is what its tool calls left outside the project.</p></figure>
   <p class="not-said"><strong>What it does not say.</strong> The numbers are lower bounds. A command counts only when it names the file it makes.</p>
   <h2 id="growth">2. Is it growing, or does it clear itself?</h2>
   <p>Scan again after a week or two. <strong>Insights</strong> shows how much the app grew and in which sessions. Some folders empty themselves: a file’s details say when the app deletes it by itself, and when no file has stayed in its folder over the last scans.</p>
-  <figure class="reading"><figcaption>Example</figcaption><p>Leftovers fell by 2 GB in a month. The line says that most of it was your own cleanup, so the app may still be adding.</p></figure>
+  <figure class="reading"><figcaption>Example</figcaption><p>The summary in the menu bar, or beside the Windows clock, says <em>−2 GB after cleanup</em>. Most of the fall was your own cleanup, so the app may still be adding.</p></figure>
   <p class="not-said"><strong>What it does not say.</strong> Two scans compare only if they counted the same things. If you changed the permissions in between, the app claims no change.</p>
   <h2 id="remove">3. Can this go?</h2>
-  <p>Read two things together: the label, and what is lost without the file. <strong>Safe to remove</strong> means made again when needed. <strong>Review first</strong> means the answer depends on you. <strong>High risk</strong> means that it may exist only here. <strong>Why this label</strong> in the details lists what speaks for and against.</p>
+  <p>Read two things together: the label, and what is lost without the file. <strong>Safe to remove</strong> means made again when needed. <strong>Review first</strong> means the answer depends on you. <strong>High risk</strong> means that it may exist only here. <strong>Why “Review first”</strong> in the details lists what speaks for and against.</p>
   <figure class="reading"><figcaption>Example</figcaption><p><em>Review first: a cache in the app’s own folder, not changed for 40 days. Without it: you lose the pasted text when you recall such a prompt.</em> If you do not need old pastes, it can go.</p></figure>
   <p class="not-said"><strong>What it does not say.</strong> Old does not mean unneeded. And “no recorded origin” means that no record names the file, not that nobody needs it.</p>
   <h2 id="came-back">4. Which work came back?</h2>
@@ -104,7 +104,7 @@
   <figure class="reading"><figcaption>Example</figcaption><p>Of 41 files written in a week, 31 are still as they were left, and 8 were written again in a later session. Five of those eight belong to one page.</p></figure>
   <p class="not-said"><strong>What it does not say.</strong> A rewrite is not a mistake. Features grow, and plans change. Changes you make by hand are not recorded as anyone’s.</p>
   <h2 id="asking">5. Does it matter how you ask?</h2>
-  <p>The results in <strong>Wrapped</strong> compare changes that were asked for or done in different ways: with a file named, with a picture, with tests run at the end. A difference is shown only with at least 15 changes on each side, within one project and one size of change, when chance is an unlikely explanation and when both halves of the time agree.</p>
+  <p>The results in <strong>Wrapped</strong> compare changes that were asked for or done in different ways: with a file named, with a picture, with a command run at the end. A difference is shown only with at least 15 changes on each side, within one project and one size of change, when chance is an unlikely explanation and when both halves of the time agree.</p>
   <figure class="reading"><figcaption>Example</figcaption><p><em>Ran a command after its last write: 35% of the files were written again within a week, against 58% otherwise.</em> In this project the two went together.</p></figure>
   <p class="not-said"><strong>What it does not say.</strong> What caused it. Often there is no clear difference, and the app says that too. Nothing here grades you, your prompts or the model.</p>
   <h2 id="apps">6. Where did two apps meet?</h2>
@@ -113,7 +113,7 @@
   <p class="not-said"><strong>What it does not say.</strong> Why you switched, or which app did better. A file both apps changed is not split between them.</p>
   <h2 id="unfinished">7. What was left open?</h2>
   <p><strong>Left Unfinished</strong> in Network lists work whose last recorded test, build or check ended with an error, and prompts you stopped that nothing recorded went on with.</p>
-  <figure class="reading"><figcaption>Example</figcaption><p><em>The last test run ended with an error, 3 days ago.</em> The prompt gives you the command that opens its chat again.</p></figure>
+  <figure class="reading"><figcaption>Example</figcaption><p><em>Tests ended with an error, and no later run without one is recorded.</em> The prompt gives you the command that opens its chat again.</p></figure>
   <p class="not-said"><strong>What it does not say.</strong> That it is still broken. You may have fixed it by hand, and that is not recorded.</p>
   <h2 id="limits">What no scan can tell</h2>
   <ul>
