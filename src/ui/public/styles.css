@@ -3429,6 +3429,7 @@ button.viz-ranked-row {
 .net-all { margin-top: 10px; }
 .net-asked { max-width: 640px; }
 .net-asked .net-meta { margin: 0; }
+.net-part-title .net-meta { margin-left: 4px; }
 .net-asked .net-context { margin-top: 6px; white-space: normal; }
 .net-used-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .net-used-skills .net-meta { margin-right: 2px; }
