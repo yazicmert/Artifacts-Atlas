@@ -1,0 +1,110 @@
+/* The install page: three steps with a picture each. Colors come from style.css. */
+
+.in-head { display: grid; justify-items: center; gap: 16px; padding-block: 72px 44px; text-align: center; }
+.in-head h1 { max-width: 22ch; font-size: clamp(32px, 5vw, 50px); }
+.in-head h1:focus { outline: none; }
+.in-mark { width: 60px; height: 60px; }
+.in-mark svg { display: block; border-radius: 14px; }
+.install-page .tile { fill: #1b1b1a; }
+.install-page .in-mark .tile { stroke: var(--line-strong); }
+.pic .tile { stroke: var(--line-strong); stroke-width: 1.5; }
+
+.in-tabs { display: inline-flex; gap: 4px; margin-top: 10px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-sunken); }
+.in-tabs a { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 18px; border-radius: 999px; color: var(--ink-2); font-size: 15px; font-weight: 550; text-decoration: none; }
+.in-tabs a:hover { color: var(--ink); }
+.in-tabs .app-logo { width: 15px; height: 15px; }
+.js .in-tabs a[aria-current] { background: var(--surface-raised); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--line); }
+
+/* Without scripts every way is there, each under its name; with them, one at a time */
+.in-way { padding-bottom: 64px; scroll-margin-top: 90px; }
+.in-way > h2 { font-family: var(--font-display); font-size: 24px; font-weight: 620; letter-spacing: -0.02em; text-align: center; }
+.in-get { margin-top: 6px; color: var(--ink-2); font-size: 15px; text-align: center; overflow-wrap: anywhere; }
+.in-needs { color: var(--ink-3); }
+.in-needs::before { content: "· "; }
+
+.in-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 26px 0 0; padding: 0; list-style: none; }
+.in-step { display: flex; flex-direction: column; padding: 10px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface-raised); }
+.in-words { padding: 20px 14px 16px; }
+.in-n { color: var(--ink-3); font-family: var(--font-mono); font-size: 13px; }
+.in-words h3 { margin-top: 8px; font-size: 18px; font-weight: 620; letter-spacing: -0.012em; }
+.in-words p { margin-top: 6px; color: var(--ink-2); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.in-words strong { color: var(--ink); font-weight: 600; }
+.in-note { max-width: 68ch; margin: 24px auto 0; color: var(--ink-3); font-size: 14px; line-height: 1.6; text-align: center; text-wrap: pretty; }
+
+.in-other { display: block; width: fit-content; margin: 10px auto 0; }
+
+.in-after { display: grid; justify-items: center; gap: 12px; padding-block: 52px 88px; border-top: 1px solid var(--line); text-align: center; }
+.in-after h2 { font-family: var(--font-display); font-size: 22px; font-weight: 620; letter-spacing: -0.02em; }
+.in-after p { max-width: 62ch; color: var(--ink-2); font-size: 15.5px; line-height: 1.6; text-wrap: pretty; }
+.install-page main p a { color: var(--ink); text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.install-page main p a:hover { text-decoration-color: currentColor; }
+
+/* ---------- The pictures ---------- */
+
+.pic { display: block; width: 100%; height: auto; border-radius: 14px; background: var(--surface-sunken); }
+.pic .win, .pic .paper { fill: var(--surface-raised); stroke: var(--line-strong); }
+.pic .up { filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.12)); }
+.pic .soft { fill: var(--line); }
+.pic .on, .pic .pick { fill: var(--line); }
+.pic .press { fill: var(--ink); }
+.pic .ring { fill: none; stroke: var(--ink); stroke-width: 1.4; }
+.pic .line { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pic .thin { fill: none; stroke: var(--line-strong); }
+.pic .dash { fill: none; stroke: var(--ink-3); stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 5 6; }
+.pic .dim-line { stroke: var(--ink-3); }
+.pic .folder { fill: var(--line-strong); }
+.pic .tickline { fill: none; stroke: var(--ink-inverse); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pic text { fill: var(--ink-2); font-family: var(--font-sans); font-size: 11.5px; }
+.pic .strong { fill: var(--ink); font-weight: 600; }
+.pic .dim { fill: var(--ink-3); }
+.pic .small { font-size: 9.5px; }
+.pic .tiny { fill: var(--ink); font-size: 6.5px; font-weight: 700; }
+.pic .link { fill: var(--ink); text-decoration: underline; }
+.pic .inv { fill: var(--ink-inverse); font-weight: 600; }
+.pic .cursor path { fill: #1b1b1a; stroke: #ffffff; stroke-width: 1.3; stroke-linejoin: round; }
+.pic .carried { opacity: 0; }
+
+/* Played once, one picture after the other, and then they stand still */
+@media (prefers-reduced-motion: no-preference) {
+  .in-way .cursor { animation: in-come 0.9s 0.7s cubic-bezier(0.3, 0.7, 0.2, 1) backwards; }
+  .in-way .drop { animation: in-drop 0.5s 0.4s ease-out backwards; }
+  .in-way .drop .pick { animation: in-fade 0.25s 1.5s backwards; }
+  .in-way .carried { animation: in-carry 1.6s 2.1s cubic-bezier(0.5, 0, 0.2, 1); }
+  .in-way .flow { animation: in-flow 1.4s 0.5s linear; }
+  .in-way .cursor.c2, .in-way .cursor.s2 { animation-delay: 2.1s; }
+  .in-way .pick2 { animation: in-fade 0.25s 2.9s backwards; }
+  .in-way .cursor.c3, .in-way .cursor.s3 { animation-delay: 4.3s; }
+  .in-way .ask { animation: in-drop 0.5s 3.8s ease-out backwards; }
+  .in-way .tick { animation: in-fade 0.25s 3.8s backwards; }
+  .in-way .any2 { animation: in-drop 0.4s 2.7s ease-out backwards; }
+  .in-way .any3 { animation: in-drop 0.4s 4.4s ease-out backwards; }
+  .in-way .more2 { animation: in-fade 0.2s 2.2s backwards; }
+  .in-way .more3 { animation: in-fade 0.2s 3.9s backwards; }
+}
+
+@keyframes in-come { from { opacity: 0; transform: translate(-46px, 34px); } }
+@keyframes in-drop { from { opacity: 0; transform: translateY(-9px); } }
+@keyframes in-fade { from { opacity: 0; } }
+@keyframes in-flow { to { stroke-dashoffset: -44; } }
+@keyframes in-carry {
+  0% { opacity: 0; }
+  15% { opacity: 1; transform: none; }
+  80% { opacity: 1; transform: translateX(160px) scale(1); }
+  100% { opacity: 0; transform: translateX(160px); }
+}
+
+@media screen {
+  .js .in-way:not(.is-on) { display: none; }
+  .js .in-way > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+@media (max-width: 860px) {
+  .in-head { padding-block: 44px 32px; }
+  .in-steps { grid-template-columns: minmax(0, 1fr); max-width: 460px; margin-inline: auto; }
+  .in-way { padding-bottom: 48px; }
+}
+
+@media print {
+  .in-tabs { display: none; }
+  .in-step { break-inside: avoid; }
+}

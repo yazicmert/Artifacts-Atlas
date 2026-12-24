@@ -39,7 +39,7 @@ test('every page with a download loads the step, and its files exist', () => {
     for (const [, src] of [...html.matchAll(/(?:src|href)="([^"]*download-hold\.(?:js|css))\?v=\d+"/g)]) {
       assert.ok(fs.existsSync(path.resolve(path.dirname(page), src)), `${src} for ${page}`);
     }
-    assert.match(html, /<script src="[^"]*download-hold\.js\?v=\d+" defer>/, page);
+    assert.match(html, /<script src="[^"]*download-hold\.js\?v=\d+" defer[^>]*>/, page);
     assert.match(html, /<link rel="stylesheet" href="[^"]*download-hold\.css\?v=\d+"/, page);
   }
   assert.ok(withDownloads >= 1);
@@ -110,10 +110,43 @@ test('only simple signs of a program count, and an ordinary press is never one',
 test('the step sends nothing, keeps only what the privacy page says and promises nothing it cannot do', () => {
   const script = read('download-hold.js');
   assert.doesNotMatch(script, /fetch\(|XMLHttpRequest|sendBeacon|WebSocket|localStorage|document\.cookie|userAgent|canvas/i);
-  assert.equal((script.match(/sessionStorage\.setItem/g) || []).length, 1);
+  assert.equal((script.match(/sessionStorage\.setItem/g) || []).length, 2);
   const addresses = [...(script + read('download-hold.css')).matchAll(/https?:\/\/[^\s'"]+/g)].map((m) => m[0]);
   assert.deepEqual(addresses, [RELEASES]);
-  assert.match(read('legal', 'privacy', 'index.html'), /press-and-hold step[^.]*session storage/);
+  assert.match(read('legal', 'privacy', 'index.html'), /press-and-hold step[^.]*session storage[^.]*name of the file you chose/);
+  assert.doesNotMatch(read('install', 'install.js'), /fetch\(|XMLHttpRequest|sendBeacon|WebSocket|localStorage|setItem|document\.cookie|userAgent|navigator|https?:/i);
   const shown = script.slice(script.indexOf('var MARKUP'), script.indexOf('var ui = null'));
   assert.doesNotMatch(shown, /\b(verified|secure|safe|protected|bot|human)\b/i);
+});
+
+test('the install page starts what a download button asked for, once, and only a release file', () => {
+  const kept = {};
+  globalThis.sessionStorage = { getItem: (k) => kept[k] ?? null, removeItem: (k) => { delete kept[k]; } };
+  try {
+    const key = read('download-hold.js').match(/STARTING = '([^']+)'/)[1];
+    assert.equal(hold.takeStarting(), null);
+    kept[key] = 'ArtifactAtlas-macOS.dmg';
+    assert.deepEqual(hold.takeStarting(), { name: 'ArtifactAtlas-macOS.dmg', href: `${RELEASES}/download/ArtifactAtlas-macOS.dmg` });
+    assert.equal(hold.takeStarting(), null, 'a reload does not download it again');
+    for (const other of ['https://example.com/a.dmg', '../../x.exe', 'SHA256SUMS.txt']) {
+      kept[key] = other;
+      assert.equal(hold.takeStarting(), null, other);
+    }
+  } finally { delete globalThis.sessionStorage; }
+});
+
+test('every file the site offers has its steps on the install page, and works without the script', () => {
+  const page = read('install', 'index.html');
+  const ways = [...page.matchAll(/<section class="in-way[^"]*" id="([\w-]+)" data-file="([^"]+)">([\s\S]*?)<\/section>/g)];
+  const offered = new Set(hrefs(read('index.html')).map((href) => hold.downloadOf(href)?.name).filter(Boolean));
+  assert.deepEqual(ways.map((w) => w[2]).sort(), [...offered].sort());
+  for (const [, id, file, html] of ways) {
+    assert.equal((html.match(/<li class="in-step">/g) || []).length, 3, id);
+    assert.ok(hrefs(html).includes(`${RELEASES}/download/${file}`), id);
+  }
+  const ids = new Set(ways.map((w) => w[1]));
+  for (const href of hrefs(page).filter((h) => h.startsWith('#'))) assert.ok(ids.has(href.slice(1)), href);
+  const css = read('install', 'install.css');
+  assert.match(css, /\.js \.in-way:not\(\.is-on\) \{ display: none; \}/);
+  assert.match(read('index.html'), /<script src="download-hold\.js\?v=\d+" defer data-next="install\/">/);
 });

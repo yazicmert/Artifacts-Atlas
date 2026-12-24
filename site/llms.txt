@@ -14,6 +14,7 @@ Facts that are often asked for:
 ## Start here
 
 - [Home page](https://artifactatlas.muzaffermertyazici.engineer/): what the app shows, supported apps, guarantees, download and install
+- [Install](https://artifactatlas.muzaffermertyazici.engineer/install/): the steps for the disk image, the installer and the ZIPs
 - [What a scan can tell you](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/): seven questions the files can answer, and what each answer does not say
 - [The whole site as text](https://artifactatlas.muzaffermertyazici.engineer/llms-full.txt): every page in one file
 

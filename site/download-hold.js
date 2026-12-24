@@ -2,13 +2,16 @@
 // to the release files, so they work without this script, from the address bar and when copied; a
 // program that reads them is not stopped, and the page never says otherwise. Nothing is sent and
 // nothing about the visitor is looked at. That the step was passed is kept for this tab only
-// (sessionStorage), so it is asked once in a visit.
+// (sessionStorage), so it is asked once in a visit. A page that names the install page (data-next
+// on its script) goes there, and that page starts the download and shows the steps; for that the
+// file's name is kept in the same place until it is read, once.
 (function (root) {
   var HOLD_MS = 1700;
   // Two presses closer together than this are not made by a hand
   var MIN_GAP_MS = 50;
   var RELEASE_PAGE = 'https://github.com/yazicmert/Artifacts-Atlas/releases/latest';
   var KEPT_AS = 'atlas-download-hold';
+  var STARTING = 'atlas-download-starting';
 
   // ---------- Without the page, so it can be tested ----------
 
@@ -73,6 +76,16 @@
     };
   }
 
+  // The download another page of this tab asked to start, taken out as it is read
+  function takeStarting() {
+    var name = null;
+    try {
+      name = root.sessionStorage.getItem(STARTING);
+      root.sessionStorage.removeItem(STARTING);
+    } catch (e) { /* storage is off */ }
+    return name ? downloadOf(RELEASE_PAGE + '/download/' + name) : null;
+  }
+
   root.AtlasDownloadHold = {
     HOLD_MS: HOLD_MS,
     RELEASE_PAGE: RELEASE_PAGE,
@@ -80,12 +93,25 @@
     isPlainClick: isPlainClick,
     looksAutomated: looksAutomated,
     createHold: createHold,
-    createTwoPresses: createTwoPresses
+    createTwoPresses: createTwoPresses,
+    takeStarting: takeStarting,
+    // Set by the install page: what it does when a download starts there
+    onStart: null
   };
 
   // ---------- In the page ----------
 
   if (typeof document === 'undefined') return;
+  var next = document.currentScript && document.currentScript.getAttribute('data-next');
+
+  // To the install page, which starts this download; false where that cannot be
+  function goNext(download) {
+    if (!next) return false;
+    try { root.sessionStorage.setItem(STARTING, download.name); } catch (e) { return false; }
+    root.location.assign(next);
+    return true;
+  }
+
   // Without the dialog element the links stay as they are
   if (typeof HTMLDialogElement !== 'function' || !HTMLDialogElement.prototype.showModal || !root.PointerEvent) return;
 
@@ -220,7 +246,14 @@
       passed = true;
       try { root.sessionStorage.setItem(KEPT_AS, 'passed'); } catch (e) { /* asked again on the next page */ }
       markLinks();
-      show('done');
+      // Closed as the page is left: a way back to it does not find the dialog open
+      if (goNext(file)) return dialog.close();
+      var started = root.AtlasDownloadHold.onStart;
+      if (started) {
+        opener = null;
+        dialog.close();
+        started(file.name);
+      } else show('done');
       root.location.assign(file.href);
     }
 
@@ -330,10 +363,15 @@
   markLinks();
 
   document.addEventListener('click', function (event) {
-    if (passed || !isPlainClick(event) || !event.target.closest) return;
+    if (!isPlainClick(event) || !event.target.closest) return;
     var link = event.target.closest('a[href]');
     var download = link && downloadOf(link.href);
     if (!download) return;
+    if (passed) {
+      if (goNext(download)) event.preventDefault();
+      else if (root.AtlasDownloadHold.onStart) root.AtlasDownloadHold.onStart(download.name);
+      return;
+    }
     // Opened first, so a page where the dialog cannot open keeps its plain link
     ui = ui || build();
     ui.open(link, download);
