@@ -46,6 +46,7 @@ import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
 import { buildPromptNetwork, withoutWorktree } from './insights/prompt-network.js';
+import { appWorktrees, outOfWorktrees } from './discovery/app-worktrees.js';
 import { UNDO } from './insights/undo-reach.js';
 import { resumeCommand, toolOfSession } from './provenance/resume-command.js';
 import { previewOfText } from './insights/change-text.js';
@@ -511,7 +512,7 @@ export class ArtifactAtlasService {
       bulkFolders: scan.bulkFolders || []
     });
     // Before the labels: a file another app wrote too is a shared one
-    const keyOf = this.fileKeys();
+    const keyOf = this.fileKeys(this.worktreesOf({ workspaces, sessions: parsedRecords.sessions, peers, scan }));
     const linkedPeers = linkPeers({
       keyOf,
       peers,
@@ -1164,8 +1165,9 @@ export class ArtifactAtlasService {
   changedFiles() {
     if (this.changedFilesOf?.state === this.activeState) return this.changedFilesOf.files;
     const files = new Map();
+    const out = outOfWorktrees(this.worktreesOf());
     const add = (p, workspaceId) => {
-      const key = this.platformServices.pathKey(withoutWorktree(p));
+      const key = this.platformServices.pathKey(out(withoutWorktree(p)));
       (files.get(key) || files.set(key, []).get(key)).push(workspaceId || null);
     };
     const projectOf = new Map((this.activeState.sessions || []).map((s) => [s.id, s.workspaceId]));
@@ -1368,6 +1370,21 @@ export class ArtifactAtlasService {
       return { ...s, workspaceId: id };
     });
     for (const [id, p] of recordProjects) workspaces.set(id, p);
+    // For the network, a session in a worktree an app made worked on the project it is of
+    const worktrees = network ? this.worktreesOf() : new Map();
+    if (network) {
+      const out = outOfWorktrees(worktrees);
+      const moved = new Map();
+      for (const w of [...workspaces.values()]) {
+        const project = w.canonicalPath ? out(withoutWorktree(w.canonicalPath + path.sep)).slice(0, -1) : null;
+        if (!project || project === w.canonicalPath) continue;
+        workspaces.delete(w.id);
+        const known = [...workspaces.values()].find((x) => x.canonicalPath === project);
+        if (!known) workspaces.set(recordProjectKey(project), { id: recordProjectKey(project), name: path.basename(project), canonicalPath: project });
+        moved.set(w.id, { workspaceId: known ? known.id : recordProjectKey(project), ranIn: w.canonicalPath });
+      }
+      for (const list of [placed, fromHistory.sessions]) for (const [i, s] of list.entries()) if (moved.has(s.workspaceId)) list[i] = { ...s, ...moved.get(s.workspaceId) };
+    }
     // Two folders of one name are told apart by the folder they are in
     const shownNames = distinctNames([...workspaces.values()]);
     for (const [id, name] of shownNames) if (name !== workspaces.get(id).name) workspaces.set(id, { ...workspaces.get(id), name });
@@ -1410,7 +1427,7 @@ export class ArtifactAtlasService {
       const transcriptPath = candidate && isCursorAgentTranscript(candidate) && this.platformServices.isWithinAuthorizedRoots(candidate, roots) ? candidate : null;
       if (!dbPath && !transcriptPath) return null;
       const ws = workspaces.get(s.workspaceId);
-      return { dbPath, transcriptPath, cwd: ws ? ws.canonicalPath : null };
+      return { dbPath, transcriptPath, cwd: s.ranIn || (ws ? ws.canonicalPath : null) };
     };
     const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES, peers: peerWriteHistory(this.activeState) });
     const missingFolders = [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p));
@@ -1533,7 +1550,7 @@ export class ArtifactAtlasService {
       };
       for (const flow of wrapped.sessions) Object.assign(flow, appOf(flow.sessionId));
       const folders = (projectKey ? [workspaces.get(projectKey)] : networkProjects.map((p) => workspaces.get(p.id))).filter((w) => w?.canonicalPath);
-      const keyOf = this.fileKeys();
+      const keyOf = this.fileKeys(worktrees);
       const ownFiles = new Set(wrapped.sessions.flatMap((s) => (s.links || []).filter((l) => l.kind === 'changed').map((l) => keyOf(l.path))));
       const matcher = this.projectMatcher(folders, [...workspaces.values()], ownFiles, keyOf);
       // This app's sessions started elsewhere that changed files here: only those prompts
@@ -1639,7 +1656,7 @@ export class ArtifactAtlasService {
     const changes = (sessions[0]?.links || []).filter((l) => l.kind === 'changed' && l.turn === turn && opened.keyOf(l.path) === key);
     return {
       withheld: false,
-      changes: changes.map((l) => ({ at: l.time, by: l.how, subagent: Boolean(l.subagent), copy: withoutWorktree(l.path) !== l.path, text: l.text ? previewOfText(l.text) : null }))
+      changes: changes.map((l) => ({ at: l.time, by: l.how, subagent: Boolean(l.subagent), copy: opened.keyOf.copy(l.path), text: l.text ? previewOfText(l.text) : null }))
     };
   }
 
@@ -1686,7 +1703,8 @@ export class ArtifactAtlasService {
     };
     const spelled = (flow) => ({
       ...flow,
-      links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path) })),
+      // A change in a worktree says nothing about the lines of the project's own copy
+      links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path), ...(l.change && keyOf.copy(l.path) ? { change: null } : {}) })),
       calls: (flow.calls || []).map((c) => ({ ...c, changed: c.changed.map(spell), read: c.read.map(spell) }))
     });
     // Of a session started in one of these projects: its work outside them. Who else changed such
@@ -1696,10 +1714,23 @@ export class ArtifactAtlasService {
   }
 
   /**
-   * The one key of a file, however an app wrote its path: links in it followed, a worktree Claude
-   * Code made taken as its project, and one spelling (pathKey). `file` is the path before that.
+   * The worktrees Codex and Cursor made for the sessions of a scan and of the other apps added to
+   * it (discovery/app-worktrees.js). Git's files are read only with the dependency-folders
+   * permission that scan had.
    */
-  fileKeys() {
+  worktreesOf({ workspaces, sessions, peers, scan } = this.activeState) {
+    if (!scan?.scope?.dependencyFolders) return new Map();
+    const folders = new Set([...(workspaces || []).map((w) => w.canonicalPath), ...(sessions || []).map((s) => s.recordFolder), ...(peers || []).flatMap((p) => p.sessions.map((s) => s.folder))]);
+    return appWorktrees(folders, this.platformServices);
+  }
+
+  /**
+   * The one key of a file, however an app wrote its path: links in it followed, a worktree an app
+   * made taken as its project (`worktrees`, besides Claude Code's), and one spelling (pathKey).
+   * `file` is the path before that, and `copy` whether the path is in such a worktree.
+   */
+  fileKeys(worktrees = new Map()) {
+    const out = outOfWorktrees(worktrees);
     const memo = new Map();
     const folders = new Map();
     // What is gone still has its place, by the folder that is there
@@ -1719,13 +1750,14 @@ export class ArtifactAtlasService {
     const look = (p) => {
       let found = memo.get(p);
       if (!found) {
-        const file = real(path.resolve(withoutWorktree(p)));
+        const file = real(path.resolve(out(withoutWorktree(p))));
         memo.set(p, (found = { file, key: this.platformServices.pathKey(file) }));
       }
       return found;
     };
     const keyOf = (p) => look(p).key;
     keyOf.file = (p) => look(p).file;
+    keyOf.copy = (p) => out(withoutWorktree(p)) !== p;
     return keyOf;
   }
 

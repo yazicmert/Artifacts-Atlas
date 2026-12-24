@@ -8,6 +8,7 @@ import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { stretchesOf, sharedProjects } from '../src/graph/peer-links.js';
 import { peerAppsFor, peerAppOf } from '../src/discovery/peer-apps.js';
+import { appWorktrees } from '../src/discovery/app-worktrees.js';
 import { fileStory, laterText, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
 
 /*
@@ -314,6 +315,70 @@ test('one file written two ways is one file: accents, case, a link to the folder
     assert.equal(keyOf(path.join(link, 'shop', 'gone', 'x.js')), keyOf(path.join(project, 'gone', 'x.js')), 'also where nothing is any more');
     assert.equal(keyOf(path.join(project, '\u00d6dev', 'a.js')), keyOf(path.join(project, 'O\u0308dev', 'a.js')));
     assert.notEqual(keyOf(path.join(project, 'cart.ts')), key);
+  } finally {
+    service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('work in a worktree an app made is work on its project, where Git’s own files say so', async () => {
+  const { root, home, project } = madeHome();
+  const put = (p, text) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, text);
+  };
+  // The project's Git folder and a worktree Codex made of it; a folder of that name Git does not list
+  const tree = path.join(home, '.codex', 'worktrees', 'ab12', 'shop');
+  const git = path.join(project, '.git', 'worktrees', 'shop');
+  put(path.join(git, 'HEAD'), 'ref: refs/heads/try\n');
+  put(path.join(git, 'commondir'), '../..\n');
+  put(path.join(git, 'gitdir'), `${path.join(tree, '.git')}\n`);
+  put(path.join(tree, '.git'), `gitdir: ${git}\n`);
+  put(path.join(tree, 'cart.js'), 'x');
+  const stray = path.join(home, '.codex', 'worktrees', 'cd34', 'shop');
+  put(path.join(stray, '.git'), `gitdir: ${path.join(project, '.git', 'worktrees', 'gone')}\n`);
+  const id = '44444444-1111-4111-8111-111111111111';
+  const at = (m) => new Date(T0 + m * MIN).toISOString();
+  const lines = [
+    { timestamp: at(200), type: 'session_meta', payload: { id, cwd: tree, thread_source: 'user', source: 'exec' } },
+    { timestamp: at(200), type: 'event_msg', payload: { type: 'user_message', message: 'Try it in a worktree' } },
+    { timestamp: at(201), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'FileChange', id: 'w1', status: 'completed', changes: { [path.join(tree, 'cart.js')]: { type: 'update', unified_diff: '@@ -1 +1 @@\n-a\n+b\n', move_path: null } } } } }
+  ];
+  put(path.join(home, '.codex', 'sessions', '2026', '11', '01', `rollout-2026-11-01T13-20-00-${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  // A session Claude Code ran in a worktree of its own
+  const own = path.join(project, '.claude', 'worktrees', 'side');
+  put(path.join(own, 'theme.css'), 'x');
+  const b = { sessionId: '55555555-1111-4111-8111-111111111111', cwd: own };
+  put(path.join(home, '.claude', 'projects', 'shop-side', `${b.sessionId}.jsonl`), [
+    { ...b, type: 'user', timestamp: at(300), origin: { kind: 'human' }, message: { role: 'user', content: 'Side work' } },
+    { ...b, type: 'assistant', timestamp: at(301), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'c9', name: 'Write', input: { file_path: path.join(own, 'theme.css'), content: 'x' } }] } }
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+  const told = (net) => net.prompts.map((p) => [p.text, p.files.filter((f) => f.changed).map((f) => net.files[f.file].name)]);
+  try {
+    assert.deepEqual([...appWorktrees([tree, path.join(tree, 'src'), stray, project], service.platformServices)], [[tree, project]]);
+    const claude = { bundlePath: 'atlas-known:claude', peerApps: ['codex'] };
+    const codex = { bundlePath: 'atlas-known:codex' };
+    // Without the permission for dependency and Git folders no Git file is read
+    await service.scanAndAnalyze(claude);
+    let net = await service.promptNetwork({ projectKey: 'latest', peerPrompts: ['codex'] });
+    assert.deepEqual(net.projects.map((p) => p.name), ['shop']);
+    assert.deepEqual(told(net), [[CLAUDE_SAYS, ['cart.js']], [CODEX_SAYS, ['cart.js']], ['Side work', ['theme.css']]]);
+    await service.scanAndAnalyze({ ...claude, scanScope: { dependencyFolders: true } });
+    net = await service.promptNetwork({ projectKey: 'latest', peerPrompts: ['codex'] });
+    assert.deepEqual(told(net), [[CLAUDE_SAYS, ['cart.js']], [CODEX_SAYS, ['cart.js']], ['Try it in a worktree', ['cart.js']], ['Side work', ['theme.css']]]);
+    // Its lines are those of another copy
+    assert.equal(net.files.find((f) => f.name === 'cart.js').lines?.runs.some((r) => r.prompt === 2) || false, false);
+    const change = await service.promptChange({ sessionId: net.prompts[2].sessionId, turn: net.prompts[2].turn, file: net.files.find((f) => f.name === 'cart.js').key, peerPrompts: ['codex'] });
+    assert.deepEqual(change.changes.map((c) => c.copy), [true]);
+    // A scan of the app itself: one project, not one more for each worktree
+    await service.scanAndAnalyze(codex);
+    assert.equal((await service.promptNetwork({ projectKey: 'latest' })).projects.length, 2);
+    await service.scanAndAnalyze({ ...codex, scanScope: { dependencyFolders: true } });
+    net = await service.promptNetwork({ projectKey: 'latest' });
+    assert.deepEqual(net.projects.map((p) => p.name), ['shop']);
+    assert.deepEqual(told(net), [[CODEX_SAYS, ['cart.js']], ['Try it in a worktree', ['cart.js']]]);
   } finally {
     service.sqliteStore.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
