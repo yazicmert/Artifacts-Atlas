@@ -1140,7 +1140,7 @@ export class ArtifactAtlasService {
   menuSummary({ now = Date.now(), picture = null, update = null, check = null, live = false } = {}) {
     const apps = this.sqliteStore
       .listScannedApplications()
-      .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id, 100) }));
+      .map((a) => ({ name: a.name, bundleId: a.bundleId, twin: a.twin, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id, 100) }));
     const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
     return buildMenuSummary(apps, quarantine, { now, picture, update, check, live });
   }

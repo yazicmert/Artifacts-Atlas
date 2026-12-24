@@ -6693,7 +6693,7 @@ async function syncShellMenu() {
 /* An item chosen in one of those menus, or an app's row in the summary: the same as the window's
    own button for it, with the same questions. A dialog that is open is not swept away: it may be
    in the middle of a decision. */
-async function handleShellAction({ action, name = '', bundleId = null } = {}) {
+async function handleShellAction({ action, name = '', bundleId = null, twin = null } = {}) {
   // Chosen while the window was still opening
   await uiState.ready;
   // Asked before anything else, so nothing below waits and a second click finds the first one's scan
@@ -6701,7 +6701,7 @@ async function handleShellAction({ action, name = '', bundleId = null } = {}) {
   const ofApp = action === 'scan-app' || action === 'new-files';
   if (ofApp) {
     try {
-      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId })).app;
+      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId, twin })).app;
     } catch (err) {
       showToast(`Could not scan ${name || 'that app'}: ${err.message}`);
       return;

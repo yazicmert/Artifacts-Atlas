@@ -32,7 +32,7 @@ const isDatabaseSide = (filePath) => /-(shm|journal)$/.test(filePath);
 export class LiveActivity {
   /**
    * @param {Object} o
-   * @param {{name: string, bundleId: string|null, folders: string[], isRecord: Function, left?: boolean}[]} o.apps
+   * @param {{name: string, bundleId: string|null, twin?: number|null, folders: string[], isRecord: Function, left?: boolean}[]} o.apps
    *   `left`: not watched, because the system would ask or Linux would start
    * @param {(folder: string) => string|null} [o.realPath] where a folder really is; null: not watched
    * @param {string} o.dataDir where `live.json` goes; never watched itself
@@ -47,9 +47,9 @@ export class LiveActivity {
     this.watchers = [];
     const before = readLive(dataDir);
     const recent = before && this.startedAt - Date.parse(before.at) < TAKE_OVER_MS ? before.apps : [];
-    this.apps = apps.map(({ name, bundleId = null, folders, isRecord, left = false }) => {
-      const was = recent.find((a) => a.name === name && (a.bundleId || null) === bundleId);
-      const app = { name, bundleId, isRecord, recordAt: Date.parse(was?.recordAt || '') || null, records: new Map(), files: new Set(), made: 0, more: false, pending: new Set(), watched: false };
+    this.apps = apps.map(({ name, bundleId = null, twin = null, folders, isRecord, left = false }) => {
+      const was = recent.find((a) => a.name === name && (a.bundleId || null) === bundleId && (a.twin ?? null) === twin);
+      const app = { name, bundleId, twin, isRecord, recordAt: Date.parse(was?.recordAt || '') || null, records: new Map(), files: new Set(), made: 0, more: false, pending: new Set(), watched: false };
       if (!left) for (const folder of outermost(folders)) this.follow(app, folder, watch);
       return app;
     });
@@ -123,6 +123,7 @@ export class LiveActivity {
       apps: this.apps.map((a) => ({
         name: a.name,
         bundleId: a.bundleId,
+        twin: a.twin,
         watched: a.watched,
         recordAt: iso(a.recordAt),
         // Where one file holds many sessions they cannot be told apart

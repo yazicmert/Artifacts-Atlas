@@ -77,6 +77,8 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
         app,
         name: String(name || 'App').slice(0, 80),
         bundleId: typeof bundleId === 'string' && bundleId.length <= 100 && BUNDLE_ID.test(bundleId) ? bundleId : null,
+        // Which of several apps of this name; null when there is only one
+        twin: Number.isInteger(app.twin) ? app.twin : null,
         scannedAt: last.scannedAt,
         bytes: totalOf(last),
         // The size without project folders, which the change below is of; null when the scan did

@@ -19,7 +19,7 @@ const WAIT_MS = 60_000;
 /** An app's name as the menus have it, so a name that comes back is compared the same way. */
 export const nameOf = (value) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '');
 
-/** One line from the launcher as `{ action, name }`, or null for anything that is not a known action. */
+/** One line from the launcher as `{ action, name }` (`twin`: which of several apps of that name), or null for anything that is not a known action. */
 export function parseShellAction(line) {
   const text = String(line || '').trim();
   if (!text.startsWith(SHELL_ACTION_PREFIX) || text.length > 2000) return null;
@@ -32,14 +32,16 @@ export function parseShellAction(line) {
   if (!raw || !SHELL_ACTIONS.includes(raw.action)) return null;
   const ofApp = raw.action === 'scan-app' || raw.action === 'new-files';
   const name = ofApp ? nameOf(raw.name) : '';
-  return ofApp && !name ? null : { action: raw.action, name };
+  const twin = ofApp && Number.isInteger(raw.twin) && raw.twin > 0 && raw.twin <= 100 ? { twin: raw.twin } : {};
+  return ofApp && !name ? null : { action: raw.action, name, ...twin };
 }
 
 /** The state as the menus get it: known fields only, whatever the window sent. */
 export function shellState({ recent = [], scanning = null, update = null, menuBar = false, closing = false } = {}) {
   return {
     version: 1,
-    recent: (Array.isArray(recent) ? recent : []).map(nameOf).filter(Boolean).slice(0, MAX_RECENT_APPS),
+    // One item a name: two alike could not be told apart there
+    recent: [...new Set((Array.isArray(recent) ? recent : []).map(nameOf).filter(Boolean))].slice(0, MAX_RECENT_APPS),
     scanning: nameOf(scanning) || null,
     update: typeof update === 'string' && /^\d+(\.\d+){1,3}$/.test(update) ? update : null,
     menuBar: menuBar === true,

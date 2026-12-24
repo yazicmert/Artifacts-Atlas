@@ -634,9 +634,13 @@ export class SQLiteStore {
     this.db.prepare('DELETE FROM scan_history WHERE scan_id = ?').run(scanId);
   }
 
-  /** The applications with kept scan summaries, most recently scanned first. */
+  /**
+   * The applications with kept scan summaries, most recently scanned first. Two can have the same
+   * name (a program and a Store app on Windows, which has no bundle identifiers): `twin` numbers
+   * them, always the same way, so the summary never takes one for the other.
+   */
   listScannedApplications(limit = 20) {
-    return this.db
+    const apps = this.db
       .prepare(
         `SELECT h.application_id AS id, a.name AS name, a.bundle_id AS bundleId, a.bundle_path AS bundlePath, a.adapter_id AS adapterId,
                 a.known_data_directories_json AS dataDirectories, MAX(h.scanned_at) AS lastAt
@@ -644,6 +648,16 @@ export class SQLiteStore {
           GROUP BY h.application_id ORDER BY lastAt DESC LIMIT ?`
       )
       .all(limit);
+    const alike = new Map();
+    for (const app of apps) {
+      const key = `${String(app.name).trim()}|${app.bundleId || ''}`;
+      (alike.get(key) || alike.set(key, []).get(key)).push(app.id);
+    }
+    for (const ids of alike.values()) ids.sort();
+    return apps.map((app) => {
+      const ids = alike.get(`${String(app.name).trim()}|${app.bundleId || ''}`);
+      return { ...app, twin: ids.length > 1 ? ids.indexOf(app.id) + 1 : null };
+    });
   }
 
   /** Summaries of earlier scans of an application, newest first. */
