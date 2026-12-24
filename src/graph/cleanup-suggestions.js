@@ -148,9 +148,11 @@ export function summarizeSuggestions(state, { minDays = SUGGESTION_DEFAULT_DAYS,
   const context = suggestionContext(state, { minDays, now, history });
   const candidates = [];
   const leftOut = [];
+  let recentCount = 0;
   for (const a of state.artifacts || []) {
     const reason = whyNotSuggested(a, context);
     if (!reason) candidates.push(a);
+    else if (reason === 'recent' || reason === 'opened' || reason === 'running') recentCount += 1;
     else if (reason === 'kept' || reason === 'put-back') leftOut.push(a);
   }
   const groups = groupSuggestions(state, candidates);
@@ -164,6 +166,8 @@ export function summarizeSuggestions(state, { minDays = SUGGESTION_DEFAULT_DAYS,
     otherGroups: groups.length - shown.length,
     count: groups.reduce((s, g) => s + g.count, 0),
     bytes: groups.reduce((s, g) => s + g.bytes, 0),
-    leftOut: history ? groupLeftOut(leftOut, history) : []
+    leftOut: history ? groupLeftOut(leftOut, history) : [],
+    // Files it would suggest but for the time they were last used
+    recentCount
   };
 }

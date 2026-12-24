@@ -680,6 +680,10 @@ export function createAtlasServer(options = {}) {
   };
   const installedBundles = () => {
     const bundles = [];
+    const definitions = activeService().appDefinitions().definitions;
+    // Whether its prompts can be read: by its own adapter, or by a definition of files that can be
+    const readsPrompts = (app, profile) =>
+      ['claude', 'codex', 'cursor'].includes(profile?.id) || definitionsForApplication(app, definitions).some((d) => d.records.some((r) => r.container !== 'opaque'));
     const seen = new Set();
     const add = (name, bundlePath, description, bundleId = null, dataOnly = null, knownProfile = null) => {
       if (seen.has(bundlePath)) {
@@ -699,6 +703,7 @@ export function createAtlasServer(options = {}) {
         isKnownAIApp: Boolean(profile && (profile.ai || extensions.length > 0)),
         aiExtensions: extensions,
         profileId: profile ? profile.id : null,
+        readsPrompts: readsPrompts({ name, bundleId }, profile),
         // Not an installed app: only a data folder of a known one was found (shown as evidence)
         dataOnly: Boolean(dataOnly),
         evidencePath: dataOnly ? dataOnly.location : null

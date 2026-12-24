@@ -4,7 +4,7 @@ import { createApplicationModel, createWorkspaceModel } from '../models/entities
 import {
   discoverApplicationFootprint,
   KNOWN_APP_PROFILES,
-  profileDisplayName
+  nameByData
 } from './app-footprint.js';
 import { describeWindowsApplication } from './windows-apps.js';
 
@@ -153,7 +153,7 @@ export class ApplicationDiscovery {
         throw new Error(`Unknown application: ${ref}`);
       }
       return this.buildApplication({
-        name: (!this.platformServices.isWindowsLayout && profile.dataName) || profileDisplayName(profile),
+        name: nameByData(profile, this.platformServices),
         bundleId: null,
         reference: ref,
         executablePath: null,
