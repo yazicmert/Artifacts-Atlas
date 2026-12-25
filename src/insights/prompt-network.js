@@ -26,6 +26,7 @@ import path from 'node:path';
 import { NO_PROMPT, lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
 import { workedAtOnce } from './at-once.js';
 import { withoutCopies } from './copied-prompts.js';
+import { handOvers, isNote } from './hand-overs.js';
 import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
 import { skillsOfPrompt, skillsOver } from './network-skills.js';
 import { projectKnowledge } from './project-knowledge.js';
@@ -207,6 +208,9 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
   const appAt = new Map();
   // The instruction files a session's record says were loaded into it
   const loaded = new Map();
+  // When each began, and every time a note was read or changed (hand-overs.js)
+  const begun = new Map();
+  const notes = [];
   const appOf = (flow) => {
     const { key, name } = flow.app || { key: 'own', name: null };
     if (!appAt.has(key)) {
@@ -227,6 +231,8 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
     for (const [i, to] of flow.copies || []) sameWork.set(workOf(nth, i), workOf(to.nth, to.turn));
     if (flow.likely) apps[app].likely = true;
     loaded.set(flow.sessionId, [...new Set((flow.numbers?.docs || []).filter((d) => d.loaded).map((d) => withoutWorktree(d.path)))]);
+    const began = flow.prompts?.[0]?.time;
+    if (typeof began === 'number') begun.set(flow.sessionId, began);
     const byTurn = new Map();
     const left = UNDO[flow.tool]?.reach === 'edits' ? leftByRewind(flow.links) : new Map();
     for (const l of flow.links || []) {
@@ -235,6 +241,7 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
       const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
       if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
       if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: l.whose ? NO_PROMPT : `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null, after: l.change?.after || null });
+      if (!l.whose && isNote(file)) notes.push({ file, of: `${nth}|${l.turn}`, kind: l.kind, at: (l.kind === 'changed' ? l.change?.at : null) ?? l.time, subagent: Boolean(l.subagent), likely, order: l.order ?? 0 });
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
       const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, sure: new Set(), likely: true, subagent: true, readAt: null, changedAt: null, times: [], spans: [] }).get(file);
       e[l.kind] += 1;
@@ -409,6 +416,9 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
   const told = [...prompts.map((p, i) => ({ p, i })), ...copied.filter((c) => place.has(c.of)).map(({ of, ...c }) => ({ p: { ...prompts[place.get(of)], ...c }, i: place.get(of) }))].sort((a, b) => a.i - b.i);
   const knowledge = oneProject ? knowledgeOf(told, { inProject: (file, p) => isInside(p.place, file), loadedOf: (id) => loaded.get(id) || [] }) : null;
   const headAt = new Map(prompts.map((p, i) => [p.of, i]));
+  // What one chat wrote down and another one, or its own later part, opened after
+  const inCopy = new Set(copied.map((c) => `${c.sessionId}|${c.of}`));
+  const handed = handOvers(notes.filter((e) => headAt.has(e.of)).map(({ of, ...e }) => ({ ...e, prompt: headAt.get(of) })), prompts, { loadedOf: (id) => loaded.get(id) || [], begunAt: (id) => begun.get(id) ?? null, holds: (id, of) => inCopy.has(`${id}|${of}`) });
   const view = {
     apps,
     prompts: shown.map((i) => {
@@ -489,6 +499,13 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
     const once = isHere(file) ? inOrder(changes) : null;
     if (once?.length) chains.set(file, { once, chain: lineChain(once.map((c) => ({ id: c.of, place: c.place }))) });
   }
+  // A prompt that is not shown keeps its app and its time
+  const passed = (i) => ({ prompt: shownAt.get(i) ?? null, app: prompts[i].app });
+  view.handed = {
+    files: handed.files.map(({ file, passes, ...f }) => ({ ...f, file: indexOf(file), passes: passes.map((x) => ({ ...x, from: passed(x.from), to: passed(x.to) })) })),
+    quiet: handed.quiet.map(indexOf),
+    untimed: handed.untimed
+  };
   const atOnce = workedAtOnce(touches);
   for (const [p, i] of fileAt) {
     const met = atOnce.get(p);
