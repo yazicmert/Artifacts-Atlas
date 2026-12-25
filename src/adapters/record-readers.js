@@ -461,7 +461,7 @@ function rangeOf(e) {
   if (!r || typeof r !== 'object' || typeof text !== 'string') return null;
   const lines = text.replace(/\r/g, '').split('\n');
   const size = lines.reduce((n, l) => n + l.length, lines.length - 1);
-  return [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn, lines.length - 1, lines.at(-1).length, size, lines.length > 1 && !lines[0]];
+  return [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn, lines.length - 1, lines.at(-1).length, size];
 }
 
 /** The path of an address VS Code wrote, to hold two against each other: `/c:/a` is `C:\a`. */
@@ -583,10 +583,11 @@ const COPILOT_CREATES = new Set(['create_file', 'copilot_createFile']);
 
 /**
  * Where in their files a request's calls made their changes, from the ranges VS Code recorded
- * (numbers only): a new file's length, and what Copilot replaced. A patch and a rewritten file
- * replace all of it, which says nothing of what changed. VS Code gives each call one group a file
- * and names no call in it: they are matched in order, only when there is one for each. Gives each
- * call its `places`, and the files something else was done to.
+ * (numbers only) and the old and new text of the call itself: a new file's length, and what Copilot
+ * replaced. A patch and a rewritten file replace all of it, which says nothing of what changed.
+ * VS Code gives each call one group a file and names no call in it: they are matched in order, only
+ * when there is one for each. Gives each call its `places` (marks and numbers), and the files
+ * something else was done to.
  */
 function placeCalls(calls, groups, { failed, toolCall }) {
   const byFile = new Map();
@@ -606,9 +607,11 @@ function placeCalls(calls, groups, { failed, toolCall }) {
       const edits = at[i].edits.flat();
       let place = null;
       if (COPILOT_REPLACES.has(call.name)) {
+        // Held against each other in placeOfRanges, which gives marks and numbers only
+        const plain = (text) => (typeof text === 'string' ? text.replace(/\r/g, '') : null);
         const args = resolveArgs(call.args) || {};
         const all = Array.isArray(args.replacements) ? args.replacements : [args];
-        place = placeOfRanges(edits, all.map((r) => (typeof r?.newString === 'string' ? r.newString.replace(/\r/g, '').length : -1)));
+        place = placeOfRanges(edits, all.map((r) => ({ before: plain(r?.oldString), after: plain(r?.newString) })));
       } else if (COPILOT_CREATES.has(call.name) && edits.length === 1 && edits[0]?.[0] === 1 && edits[0][1] === 1) place = { whole: edits[0][4] + (edits[0][5] ? 1 : 0) };
       if (place) (call.places ||= []).push({ path: file, place });
     });

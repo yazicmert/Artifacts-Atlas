@@ -11,9 +11,9 @@ import { readRecordFile } from '../src/adapters/record-formats.js';
 import { placeText } from '../src/ui/public/change-panel.js';
 
 /*
- * Copilot Chat's changes in VS Code: which lines a prompt changed, from the ranges and line counts
- * VS Code recorded and never from a line's text (AGENTS.md rule 6). A line may stay unknown; it
- * must never be given to a prompt that did not change it.
+ * Copilot Chat's changes in VS Code: which lines a prompt changed, from the ranges VS Code recorded
+ * and the old and new text of the call itself, of which only marks and numbers are left (AGENTS.md
+ * rule 6). A line may stay unknown; it must never be given to a prompt that did not change it.
  */
 
 /** A replacement as Copilot's tool makes it: what old and new share at both ends is cut off. */
@@ -31,25 +31,51 @@ function editOf(file, oldText, newText, cut = true) {
   const [endLineNumber, endColumn] = point(at + oldText.length - tail);
   return { range: { startLineNumber, startColumn, endLineNumber, endColumn }, text: newText.slice(head, newText.length - tail) };
 }
-const numbers = ({ range: r, text }) => [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn, text.split('\n').length - 1, text.split('\n').at(-1).length, text.length, text.startsWith('\n')];
-const placeFor = (file, before, after, cut = true) => placeOfRanges([numbers(editOf(file, before, after, cut))], [after.length]);
+const numbers = ({ range: r, text }) => [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn, text.split('\n').length - 1, text.split('\n').at(-1).length, text.length];
+const placeFor = (file, before, after, cut = true) => placeOfRanges([numbers(editOf(file, before, after, cut))], [{ before, after }]);
 const marks = (place) => place.hunks.map((h) => h.marks).join('|');
 
-test('what follows from the numbers is said, and the rest stays unknown', () => {
+test('the texts of a call say which lines of its range stayed', () => {
   const file = 'one\n  two\n  three\nfour\n';
   assert.equal(marks(placeFor(file, '  two\n', '  TWO\n')), '-+', 'one line');
-  assert.equal(marks(placeFor(file, 'one\n  two', 'one\nmore\n  two')), '+', 'a line put between two');
-  assert.equal(marks(placeFor(file, '  two\n  three\n', '  three\n')), '??!', 'which of two alike lines stayed is not recorded');
-  assert.equal(marks(placeFor(file, 'one\n  two', 'one\n  new\n  two')), '?+!', 'the new line is sure, its neighbor is not');
-  assert.equal(marks(placeFor(file, 'four', 'four\nfifth')), '?!+', 'after the end of a line');
-  assert.equal(marks(placeFor(file, 'one\n  two\n', 'a\n  b\n')), '??!!', 'several lines by several');
+  assert.deepEqual(placeFor(file, 'one\n  two', 'one\n  new\n  two').hunks, [{ oldStart: 1, oldLines: 0, newStart: 2, newLines: 1, marks: '+' }], 'a line put between two alike');
+  assert.equal(marks(placeFor(file, '  two\n  three\n', '  three\n')), '-', 'one of two alike');
+  assert.equal(marks(placeFor(file, 'one\n  two\n  three\nfour', 'one!\n  two\n  three\nfour!')), '-+  -+', 'those between the first and the last change');
+  // What stands in the line after the text is not known: "four" can be a whole line, or not
+  assert.equal(marks(placeFor(file, 'four', 'four\nfifth')), '?!+');
+  // Begun inside a line: how much stands before it is known, not what
+  assert.equal(marks(placeFor(file, 'two\n  three', 'new\n  two\n  three')), '?+!');
+  assert.equal(marks(placeFor(file, 'two\n  three', 'new\n   two\n  three')), '-++', 'another indent is another line');
+});
+
+test('without texts that fit the range, only what the numbers say', () => {
+  const file = 'one\n  two\n  three\nfour\n';
+  const range = (before, after) => numbers(editOf(file, before, after));
+  assert.equal(marks(placeOfRanges([range('  two\n', '  TWO\n')])), '-+');
+  assert.equal(marks(placeOfRanges([range('one\n  two', 'one\nmore\n  two')])), '+');
+  for (const texts of [[], [{ before: null, after: null }], [{ before: 'other\n  two', after: 'other\n  NEW\n  two!' }]]) assert.equal(marks(placeOfRanges([range('one\n  two\n  three', 'one!\n  two\n  three!')], texts)), '???!!!');
   // An older version records the whole text of the call, with the lines around the change
   assert.equal(marks(placeFor(file, 'one\n  two\n  three', 'one\n  TWO\n  three', false)), '???!!!');
-  for (const bad of [[[1, 1, 1]], [null], [[2, 1, 1, 1, 0, 0, 0, false]], [[1, 1, 1, 1, 0, 0, 0, false]], []]) assert.equal(placeOfRanges(bad, [3]), null);
+  // Two of its texts fit the range and say otherwise
+  const texts = [{ before: 'ab\nx\ncd', after: 'aB\nx\nCd' }, { before: 'ab\ny\ncd', after: 'aB\nx\nCd' }];
+  const [first, second] = texts.map((t) => numbers(editOf('ab\nx\ncd\n', 'ab\nx\ncd', t.after)));
+  assert.deepEqual(first, second);
+  assert.equal(marks(placeOfRanges([first], [texts[0]])), '-+ -+');
+  assert.equal(marks(placeOfRanges([first], texts)), '???!!!');
+  for (const bad of [[[1, 1, 1]], [null], [[2, 1, 1, 1, 0, 0, 0]], [[1, 1, 1, 1, 0, 0, 0]], [[1, 1, 1, 1, 0, 0, '1']], []]) assert.equal(placeOfRanges(bad), null);
   // Several in one call come from the bottom up; in another order nothing is said
-  const [top, low] = [numbers(editOf(file, 'one', 'ONE')), numbers(editOf(file, 'four', 'FOUR'))];
-  assert.deepEqual(placeOfRanges([low, top], [3, 4]).hunks.map((h) => [h.oldStart, h.newStart]), [[1, 1], [4, 4]]);
-  assert.equal(placeOfRanges([top, low], [3, 4]), null);
+  const [top, low] = [range('one', 'ONE'), range('four', 'FOUR')];
+  assert.deepEqual(placeOfRanges([low, top]).hunks.map((h) => [h.oldStart, h.newStart]), [[1, 1], [4, 4]]);
+  assert.equal(placeOfRanges([top, low]), null);
+});
+
+test('a text the tool found only by likeness: the lines it kept are not said to have stayed', () => {
+  // The file has "keep( 1 )", the call "keep(1)" in both its texts: the tool wrote the call's
+  const [before, after] = ['start\nkeep(1)\nend;', 'START\nkeep(1)\nend.'];
+  assert.equal(marks(placeOfRanges([[1, 1, 3, 5, 2, 4, after.length]], [{ before, after }])), '???!!!');
+  // With lines around the change the tool cuts whole ones, and the range looks like an exact one
+  const around = (t) => `top\n${t}\nlow`;
+  assert.equal(marks(placeOfRanges([[2, 1, 4, 5, 2, 4, after.length]], [{ before: around(before), after: around(after) }])), '???!!!');
 });
 
 test('a line is given only to the prompt that changed it, over many edits', () => {
@@ -74,7 +100,13 @@ test('a line is given only to the prompt that changed it, over many edits', () =
       const text = (list) => list.map((l) => l.text).join('\n');
       if (!now.length || text(old) === text(now)) continue;
       const file = `${text(lines)}\n`;
-      changes.push({ id, place: placeFor(file, text(old), text(now), cut) });
+      // Some calls begin at the first letter of a line, or end before its last one
+      const begin = rnd(3) || !old[0].text.startsWith('  ') || !now[0].text.startsWith('  ') ? 0 : 2;
+      const end = rnd(3) || old.at(-1).text.at(-1) !== now.at(-1).text.at(-1) ? undefined : -1;
+      const [before, after] = [old, now].map((list) => text(list).slice(begin, end));
+      const at = text(lines.slice(0, from)).length + (from ? 1 : 0) + begin;
+      if (!before || before === after || file.indexOf(before) !== at) continue;
+      changes.push({ id, place: placeFor(file, before, after, cut) });
       lines = [...lines.slice(0, from), ...now, ...lines.slice(from + old.length)];
     }
     const { runs, length } = lineOrigins(changes);
@@ -88,7 +120,7 @@ test('a line is given only to the prompt that changed it, over many edits', () =
     // A link only where a line was surely taken out
     for (const l of lineChain(changes).links) assert.ok(l.own <= l.lines && l.lines > 0);
   }
-  assert.ok(told / all > 0.5, `${told} of ${all}`);
+  assert.ok(told / all > 0.7, `${told} of ${all}`);
 });
 
 test('of a change no line of which is sure, where it was made is still said', () => {
@@ -155,9 +187,20 @@ test('a chat in VS Code: its lines are told from the ranges, in the file and in 
   for (const log of [false, true]) {
     const got = linesAfter([{ calls: [create(one)] }, { calls: [replace(one, 'SECRET b\nSECRET c', 'SECRET b\nSECRET new\nSECRET c')] }, { calls: [replace(two, 'SECRET a', 'SECRET A')] }], { log });
     assert.equal(got.places.length, 3);
-    // The line after the new one begins like it: which of the two is the old one is not recorded
-    assert.deepEqual([got.file.lines.length, says(got)], [4, [[1, 'Request 2'], [1, 'Request 0'], [1, 'Request 1'], [1, null]]]);
+    // The line after the new one begins like it: the call's own texts say which of the two is new
+    assert.deepEqual([got.file.lines.length, says(got)], [4, [[1, 'Request 2'], [1, 'Request 0'], [1, 'Request 1'], [1, 'Request 0']]]);
   }
+});
+
+test('several replacements in one call, also with the line ends of Windows', () => {
+  const one = 'SECRET a\nSECRET b\nSECRET c\nSECRET d\nSECRET e\n';
+  const top = ['SECRET a\nSECRET b\nSECRET c', 'SECRET A\nSECRET b\nSECRET C'];
+  const low = ['SECRET d\nSECRET e', 'SECRET d\nSECRET e\nSECRET f'];
+  const crlf = (t) => t.replace(/\n/g, '\r\n');
+  const edits = [editOf(one, ...low), editOf(one, ...top)].map((e) => ({ ...e, text: crlf(e.text) }));
+  const call = { name: 'multi_replace_string_in_file', file: F, args: { replacements: [top, low].map(([o, n]) => ({ filePath: F, oldString: crlf(o), newString: crlf(n) })) }, edits };
+  const got = linesAfter([{ calls: [create(crlf(one))] }, { calls: [call] }]);
+  assert.deepEqual([got.file.lines.length, says(got)], [6, [[1, 'Request 1'], [1, 'Request 0'], [1, 'Request 1'], [1, 'Request 0'], [1, null], [1, 'Request 1']]]);
 });
 
 test('what the record leaves open is not filled in', () => {
