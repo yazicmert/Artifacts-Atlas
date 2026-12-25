@@ -26,11 +26,13 @@ test('how a Codex call ended', () => {
       [{ type: 'input_text', text: 'Exit code: 1\nWall time: 0 seconds\nOutput:\n' }]
     ],
     running: ['Chunk ID: a1b2\nWall time: 10.0 seconds\nProcess running with session ID 71\nOutput:\n'],
-    null: [
+    ok: [
       '{"output":"x","metadata":{"exit_code":0}}',
       'Exit code: 0\nWall time: 0.4 seconds\nOutput:\nProcess exited with code 1',
       // What a command printed says nothing of how it ended
-      'Wall time: 0.1 seconds\nProcess exited with code 0\nOutput:\n{"exit_code": 1, "success": false}',
+      'Wall time: 0.1 seconds\nProcess exited with code 0\nOutput:\n{"exit_code": 1, "success": false}'
+    ],
+    null: [
       '{"success2": 1}', 'const a = 1;\nExit code: 1', '{"name":"demo","exit_codes":[1]', 'Success. Updated the following files:\nM a.js', '', null, undefined, 7
     ]
   };
@@ -133,6 +135,30 @@ test('the scan does not call a write that did not happen a write', async () => {
         service.sqliteStore.close();
       }
     }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('how a long command of Codex ended is told by the call that waited for it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-codex-waits-'));
+  try {
+    let n = 0;
+    const add = (type, payload) => ({ timestamp: new Date(Date.parse('2026-11-10T09:00:00Z') + ++n * 1000).toISOString(), type, payload });
+    const call = (id, name, args, output) => [add('response_item', { type: 'function_call', name, call_id: id, arguments: JSON.stringify(args) }), add('response_item', { type: 'function_call_output', call_id: id, output })];
+    const still = (k) => `Chunk ID: 1\nWall time: 10 seconds\nProcess running with session ID ${k}\nOutput:\n`;
+    const ended = (code) => `Chunk ID: 2\nWall time: 4 seconds\nProcess exited with code ${code}\nOutput:\nx`;
+    const sid = '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f608';
+    const file = path.join(root, `rollout-2026-11-10T09-00-00-${sid}.jsonl`);
+    fs.writeFileSync(file, [
+      add('session_meta', { id: sid, cwd: root }), add('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Test it' }] }),
+      ...call('a', 'exec_command', { cmd: 'npm test' }, still(4)), ...call('b', 'write_stdin', { session_id: 4, chars: '' }, still(4)), ...call('c', 'write_stdin', { session_id: 4, chars: '' }, ended(1)),
+      ...call('d', 'exec_command', { cmd: 'npm run build' }, still(5)), ...call('e', 'write_stdin', { session_id: 5, chars: '' }, ended(0)),
+      ...call('f', 'exec_command', { cmd: 'npm test' }, still(6))
+    ].map((x) => JSON.stringify(x)).join('\n') + '\n');
+    const got = readTurns(file, { withLinks: true });
+    assert.deepEqual(got.calls.filter((c) => c.kind === 'command' && c.labels.length).map((c) => [c.labels, c.failed, c.untold]), [[['test'], true, []], [['build'], false, []], [['test'], false, ['test']]]);
+    assert.ok(got.calls.filter((c) => !c.labels?.length).every((c) => !c.failed), 'waiting is no failed call');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

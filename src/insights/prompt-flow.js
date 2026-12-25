@@ -29,7 +29,7 @@ import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexCallEnd, codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCallEnd, codexRunningSession, codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import { hunksOfDiff, placeOfDiff, placeOfHunks, withoutWorktree } from './line-origins.js';
 import { notesIn } from '../adapters/ai-notes.js';
@@ -659,6 +659,18 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // Codex: a script that calls tools (`exec`), until what it did is recorded beside it. A script
   // whose version recorded nothing counts by the patch written in it, else as one call
   const scripts = new Map();
+  // Commands that were still at work when they were answered, by the number Codex gave them, and
+  // the later calls that ask how they went
+  const running = new Map();
+  const polls = new Map();
+  const endOfRun = (id, failed) => {
+    if (failed && toolById.has(id)) toolById.get(id).isError = true;
+    const call = callById.get(id);
+    if (call && 'untoldAtFirst' in call) {
+      call.untold = call.untoldAtFirst;
+      delete call.untoldAtFirst;
+    }
+  };
   let codexChild = null;
   let codexModel = null;
   const closeScripts = (callId = null) => {
@@ -683,7 +695,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     // A call of its own already counted: only whether it failed
     const known = item.id ? toolById.get(item.id) : null;
     if (known) {
-      if (item.failed) known.isError = true;
+      if (item.kind === 'command') endOfRun(item.id, item.failed);
+      else if (item.failed) known.isError = true;
       else if (item.kind === 'files') addItemPlaces(item, time);
       return;
     }
@@ -855,6 +868,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         const args = parseArgs(payload.arguments ?? payload.input);
         const isShell = CODEX_SHELL_TOOLS.has(String(payload.name || ''));
+        if (payload.name === 'write_stdin' && running.has(String(args.session_id))) polls.set(payload.call_id, running.get(String(args.session_id)));
         const patch = isShell ? codexShellPatch(payload, args) : null;
         if (patch) addTool('apply_patch', { input: patch.patch, workdir: patch.workdir }, payload.call_id, time, false);
         else addTool(payload.name, args, payload.call_id, time, false, isShell ? codexShellCommand(payload, args) : null);
@@ -866,10 +880,17 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         closeScripts(String(payload.call_id));
         const tool = toolById.get(payload.call_id);
         const end = codexCallEnd(payload.output);
-        if (tool && end === 'failed') tool.isError = true;
-        // Answered before it ended: how it ended is not in this record
-        const call = end === 'running' ? callById.get(payload.call_id) : null;
-        if (call) call.untold = call.labels;
+        // The answer of a call that only waits for an earlier command tells how that one ended
+        const waited = polls.get(payload.call_id);
+        if (waited && (end === 'ok' || end === 'failed')) endOfRun(waited, end === 'failed');
+        else if (tool && end === 'failed') tool.isError = true;
+        else if (end === 'running' && !waited) {
+          // Answered before it ended: how it ended may come with a later call, or not at all
+          const run = codexRunningSession(payload.output);
+          if (run) running.set(run, payload.call_id);
+          const call = callById.get(payload.call_id);
+          if (call) Object.assign(call, { untoldAtFirst: call.untold, untold: call.labels });
+        }
       } else if (payload.type === 'token_count' && payload.info && payload.info.total_token_usage) {
         // Codex keeps a running total: the last one is the session's
         const u = payload.info.total_token_usage;

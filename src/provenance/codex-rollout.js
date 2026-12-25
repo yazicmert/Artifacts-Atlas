@@ -203,8 +203,8 @@ const NOT_DONE = /^(?:apply_patch verification failed|patch rejected|exec_comman
 const OUTPUT_HEAD = /^(?:Exit code: -?\d+|Chunk ID: .*|Wall time: .*|Process .*|Total output lines: .*|Original token count: .*|\s*)$/;
 
 /**
- * How a call ended, from what Codex wrote above its output: `failed`, `running` (a command that
- * was still at work when it was answered) or null. The output itself is not looked at, so a
+ * How a call ended, from what Codex wrote above its output: `failed`, `ok`, `running` (a command that
+ * was still at work when it was answered) or null when that is not said. The output itself is not looked at, so a
  * file that is shown and names an exit code says nothing.
  */
 export function codexCallEnd(output) {
@@ -221,7 +221,7 @@ export function codexCallEnd(output) {
   if (out && typeof out === 'object') {
     if (out.success === false) return 'failed';
     const code = out.metadata?.exit_code ?? out.exit_code;
-    if (Number.isInteger(code)) return code === 0 ? null : 'failed';
+    if (Number.isInteger(code)) return code === 0 ? 'ok' : 'failed';
     out = typeof out.content === 'string' ? out.content : typeof out.output === 'string' ? out.output : '';
   }
   if (typeof out !== 'string') return null;
@@ -230,10 +230,17 @@ export function codexCallEnd(output) {
   for (const line of text.split('\n')) {
     if (!OUTPUT_HEAD.test(line)) break;
     const code = /^(?:Exit code:|Process exited with code) (-?\d+)/.exec(line);
-    if (code) return Number(code[1]) === 0 ? null : 'failed';
+    if (code) return Number(code[1]) === 0 ? 'ok' : 'failed';
     if (/^Process running with session ID/.test(line)) return 'running';
   }
   return null;
+}
+
+/** The number a command still at work can be asked by later (`write_stdin`), or null. */
+export function codexRunningSession(output) {
+  const text = Array.isArray(output) ? output.find((x) => typeof x?.text === 'string')?.text : output?.content ?? output;
+  if (typeof text !== 'string' || codexCallEnd(text) !== 'running') return null;
+  return /^Process running with session ID (\d+)/m.exec(text)?.[1] ?? null;
 }
 
 /** A completed change written as the patch it was, so its lines are counted like any other's. */
