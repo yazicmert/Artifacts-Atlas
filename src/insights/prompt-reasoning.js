@@ -4,7 +4,8 @@
  * them. Read only for the one prompt the user opens, for display, and kept nowhere (AGENTS.md
  * rule 6). Pure: it works on the notes and calls prompt-flow.js gives with `notesOf`.
  *
- * It shows what stands in the record and adds no reading of its own. A note follows what was
+ * It shows what stands in the record, whole and letter for letter (only what looks like a key is
+ * left out, and said so in its place), and adds no reading of its own. A note follows what was
  * looked at before it; that it follows from it is for the person to judge. Written thinking is
  * what the AI put down, which need not be all that led to its answer, and the view says so. A
  * step without a note says so and is never filled in. Which words of the prompt come up again is
@@ -13,7 +14,8 @@
 import path from 'node:path';
 import { fold, isStopword } from './prompt-flow.js';
 
-export const MAX_NOTE_CHARS = 4000;
+// Far more than an AI writes at once: a text is shown whole and as it stands in the record
+export const MAX_NOTE_CHARS = 200_000;
 export const MAX_PROMPT_CHARS = 3000;
 export const MAX_ROWS = 300;
 const RUNS = new Set(['test', 'build', 'check']);
@@ -109,17 +111,6 @@ function matcherOf(text) {
   return { count, known, marks: (t) => wordsOf(t).map(([from, to, w]) => [from, to, known(w)]).filter(([, , k]) => k) };
 }
 
-/** Its words without the marks of Markdown, which are not drawn here. */
-const plain = (text) =>
-  text
-    .replace(/^```.*$/gm, '')
-    .replace(/^#{1,6} +/gm, '')
-    .replace(/\[([^\]\n]{1,400})\]\([^)\s]{1,2000}\)/g, '$1')
-    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-
 const cutTo = (text, max) => (text.length <= max ? { text } : { text: text.slice(0, max).replace(/\s+\S*$/, ''), more: text.length - max });
 
 /**
@@ -194,10 +185,10 @@ export function promptReasoning({ text = '', time = null, notes = [], calls = []
         unplaced += 1;
         continue;
       }
-      const { text: shown, more = 0 } = cutTo(plain(withoutKeys(note.text)), MAX_NOTE_CHARS);
+      const { text: shown, more = 0 } = cutTo(withoutKeys(note.text), MAX_NOTE_CHARS);
       cutAny += more;
       const last = rows.at(-1);
-      const told = { kind: note.kind, text: shown, marks: asked.marks(shown), ...(more ? { more } : {}) };
+      const told = { kind: note.kind, text: shown, ...(note.summary ? { summary: true } : {}), marks: asked.marks(shown), ...(more ? { more } : {}) };
       if (!context && last && last.kind === 'drew' && last.notes.length) take(last).notes.push(told);
       else {
         const row = { kind: 'drew', after: since(note.time), context, notes: [told] };

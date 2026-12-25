@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { MAX_NOTE_CHARS, MAX_ROWS, promptReasoning, sameWord, withoutKeys } from '../src/insights/prompt-reasoning.js';
 import { afterText, contextWords, firstRows, markedHtml, notesText, reasoningHtml, stepPanels } from '../src/ui/public/network-reasoning.js';
+import { notesIn, withNoteBlocks } from '../src/adapters/ai-notes.js';
+import { analyzeSessionFlow } from '../src/insights/prompt-flow.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
 /*
@@ -22,8 +24,8 @@ test('what it had in front of it, what it wrote then, and what it changed, in or
     calls: [call(2, 'look', { read: ['/p/src/cart.js'] }), call(3, 'look'), call(6, 'change', { changed: ['/p/src/tax.js'] }), call(7, 'change', { changed: ['/p/src/cart.js'] }), call(8, 'command', { labels: ['test'], failed: true })]
   });
   assert.deepEqual(r.rows.map((x) => [x.kind, x.context?.files.map((f) => f.name) || null, (x.notes || x.files).map((n) => n.text || n.name)]), [
-    ['drew', null, ['I look at the total first.']],
-    ['drew', ['cart.js'], ['Totals and tax come from one place.']],
+    ['drew', null, ['I look at the **total** first.']],
+    ['drew', ['cart.js'], ['Totals and `tax` come from one place.']],
     ['did', null, ['tax.js', 'cart.js']],
     ['drew', [], ['Done.']]
   ]);
@@ -51,6 +53,42 @@ test('nothing is made up: a step without a note, no notes, a stop, a failed chan
   assert.deepEqual(promptReasoning({ calls: [call(1, 'command', { labels: ['test'], untold: ['test'] })] }).rows[0].context.runs, [{ kind: 'test', failed: false, untold: true }]);
 });
 
+test('a text is shown whole and letter for letter, and a summary of a thought is called one', () => {
+  const text = `# Plan\n\n\n1. \`tax.js\`  first, **then** [the cart](cart.js)\n\`\`\`js\n  const total = 1;\n\`\`\`\n${'It adds up. '.repeat(1000)}end`;
+  const r = promptReasoning({ text: 'fix the total', notes: [note(1, text, 'thought'), { ...note(2, 'Short'), kind: 'thought', summary: true }] });
+  assert.equal(r.rows[0].notes[0].text, text);
+  const { got } = stepPanels(r, 0, { escapeHtml: String, chip: (f) => f.name });
+  assert.equal(got.replace(/<mark class="net-found">|<\/mark>/g, '').includes(`<p>${text}</p>`), true);
+  assert.match(got, /Thought, kept as a summary<\/span><p>Short/);
+  assert.ok(!/Show All|…/.test(got));
+});
+
+test('a thought and its summary are both told, each once, also where Codex writes them twice', () => {
+  assert.deepEqual(notesIn([{ type: 'reasoning', content: [{ type: 'reasoning_text', text: 'RAW' }], summary: [{ type: 'summary_text', text: 'A' }, { type: 'summary_text', text: 'B' }] }]).map((n) => [n.text, n.summary || false]), [['RAW', false], ['A', true], ['B', true]]);
+  assert.deepEqual(notesIn([{ type: 'reasoning', summary: [], encrypted_content: 'x' }]), [{ kind: 'thought', text: '', before: 0 }]);
+  assert.deepEqual(notesIn({ subject: 'Cart', description: 'I look.' }, 'thought').map((n) => n.text), ['Cart\nI look.']);
+  // As the block a reader makes of it, and read again
+  const [, block] = withNoteBlocks([{ type: 'tool_use' }], [{ kind: 'thought', text: 'A', before: 1, summary: true }]);
+  assert.deepEqual(notesIn([block]), [{ kind: 'thought', text: 'A', before: 0, summary: true }]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-codex-notes-'));
+  const file = path.join(dir, 'rollout-2026-01-02T10-00-00-11111111-2222-4333-8444-555555555555.jsonl');
+  let ms = 0;
+  const line = (type, payload) => JSON.stringify({ timestamp: `2026-01-02T10:00:00.${String((ms += 1)).padStart(3, '0')}Z`, type, payload });
+  fs.writeFileSync(file, [
+    line('session_meta', { id: '11111111-2222-4333-8444-555555555555', cwd: '/p' }),
+    line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Fix the cart' }] }),
+    line('response_item', { type: 'reasoning', summary: [{ type: 'summary_text', text: '**One**' }, { type: 'summary_text', text: '**Two**' }], encrypted_content: 'x' }),
+    line('event_msg', { type: 'agent_reasoning', text: '**One**' }),
+    line('event_msg', { type: 'agent_reasoning', text: '**Two**' }),
+    line('event_msg', { type: 'item_completed', item: { type: 'Reasoning', id: 'r', summary_text: ['**One**', '**Two**'], raw_content: [] } }),
+    line('response_item', { type: 'function_call', name: 'shell', arguments: '{"command":["bash","-lc","ls"]}', call_id: 'c1' }),
+    line('response_item', { type: 'reasoning', summary: [{ type: 'summary_text', text: '**One**' }] })
+  ].join('\n'));
+  const { notes } = analyzeSessionFlow(file, { withLinks: true, notesOf: 0 });
+  assert.deepEqual(notes.map((n) => [n.kind, n.text, n.summary]), [['thought', '**One**', true], ['thought', '**Two**', true], ['thought', '**One**', true]]);
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('what looks like a key is left out, and a long note says how much of it is missing', () => {
   const text = `Use sk-abcdefghijklmnop1234 and API_KEY="abc123def456" now, AKIAABCDEFGHIJKLMNOP, ghp_${'a1'.repeat(15)}\n-----BEGIN RSA PRIVATE KEY-----\nMII\n-----END RSA PRIVATE KEY-----`;
   const out = withoutKeys(text);
@@ -59,7 +97,7 @@ test('what looks like a key is left out, and a long note says how much of it is 
   for (const key of ['hunter2', 'abcDEF', 'b2b2']) assert.ok(!more.includes(key), key);
   assert.equal(withoutKeys('See http://a.b/c:d, Basic information about everything'), 'See http://a.b/c:d, Basic information about everything');
   assert.equal(withoutKeys('The token: refreshed on login. A secret = nothing'), 'The token: refreshed on login. A secret = nothing');
-  const r = promptReasoning({ text: `sk-abcdefghijklmnop1234`, notes: [note(1, 'word '.repeat(MAX_NOTE_CHARS))] });
+  const r = promptReasoning({ text: `sk-abcdefghijklmnop1234`, notes: [note(1, 'word '.repeat(MAX_NOTE_CHARS / 4))] });
   assert.ok(!r.prompt.text.includes('abcdefghijklmnop'));
   const [n] = r.rows[0].notes;
   assert.ok(n.text.length <= MAX_NOTE_CHARS && n.more > 0 && r.cut === n.more);

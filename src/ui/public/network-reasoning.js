@@ -9,7 +9,6 @@
  */
 import { cameOut, vortexHtml } from './network-vortex.js';
 
-const NOTE_START = 420;
 const ROWS_FIRST = 11;
 const CHIPS = 6;
 
@@ -65,23 +64,15 @@ export function notesText(r, app) {
   return `${has} in the record, in order.${hidden ? ` ${some(hidden, 'more thought')} ${hidden === 1 ? 'is' : 'are'} recorded without ${hidden === 1 ? 'its' : 'their'} text.` : ''}`;
 }
 
-/** A text with the words that also stand in the prompt marked; `from` and `to` cut a part out of it. */
-export function markedHtml(text, marks, escapeHtml, from = 0, to = text.length) {
+/** A text with the words that also stand in the prompt marked. */
+export function markedHtml(text, marks, escapeHtml) {
   let out = '';
-  let last = from;
+  let last = 0;
   for (const [a, b] of marks) {
-    if (a < from || b > to) continue;
     out += `${escapeHtml(text.slice(last, a))}<mark class="net-found">${escapeHtml(text.slice(a, b))}</mark>`;
     last = b;
   }
-  return out + escapeHtml(text.slice(last, to));
-}
-
-/** Where a long note is cut at first: at the end of a word, outside a marked one. */
-export function noteCut(text) {
-  if (text.length <= NOTE_START * 1.3) return text.length;
-  const space = text.slice(0, NOTE_START).search(/\s\S*$/);
-  return space > NOTE_START / 2 ? space : NOTE_START;
+  return out + escapeHtml(text.slice(last));
 }
 
 /** The rows that are shown at first, the last one always with them: what it came to stands there. */
@@ -97,11 +88,9 @@ export function firstRows(rows, whole) {
 function stepParts(r, rows, k, { escapeHtml, chip, gap = false }) {
   const row = rows[k];
   const chips = (files, changed) => `${files.slice(0, CHIPS).map((f) => chip(f, changed)).join('')}${files.length > CHIPS ? `<span class="net-meta">and ${some(files.length - CHIPS, 'more file')}</span>` : ''}`;
-  const note = (n, answer = false) => {
-    const end = noteCut(n.text);
-    const rest = end < n.text.length;
-    return `<div class="net-note is-${n.kind}">${answer ? '<span class="net-reason-title">Its answer</span>' : `<span class="net-meta">${n.kind === 'thought' ? 'Thought' : 'Wrote'}</span>`}<p>${markedHtml(n.text, n.marks, escapeHtml, 0, end)}${rest ? `<span class="net-note-dots">…</span><span class="net-note-rest" hidden>${markedHtml(n.text, n.marks, escapeHtml, end)}${n.more ? ` … (${num(n.more)} more letters not shown)` : ''}</span>` : ''}</p>${rest ? '<button type="button" class="chip-btn net-note-more" data-note-more aria-expanded="false">Show All of It</button>' : ''}</div>`;
-  };
+  // Whole and as it stands in the record, its Markdown included
+  const note = (n, answer = false) =>
+    `<div class="net-note is-${n.kind}">${answer ? '<span class="net-reason-title">Its answer</span>' : `<span class="net-meta">${n.kind === 'said' ? 'Wrote' : n.summary ? 'Thought, kept as a summary' : 'Thought'}</span>`}<p>${markedHtml(n.text, n.marks, escapeHtml)}</p>${n.more ? `<span class="net-meta">${num(n.more)} more letters not shown</span>` : ''}</div>`;
   const words = contextWords(row.context);
   const files = row.context?.files || [];
   const had = files.length || words.length
@@ -134,7 +123,7 @@ export function stepPanels(r, k, how) {
 }
 
 /** What is said below the steps. */
-const footText = (r) => `${r.words.found ? 'Underlined words stand in your prompt too, found by their letters, so some can be missing or wrong. ' : ''}What an AI writes down is what it said, which need not be all that led it there. Read from the record of this one prompt, shown here only and kept nowhere.${r.left ? ` ${some(r.left, 'step')} in between not shown.` : ''}`;
+const footText = (r) => `Each text is shown whole and as it stands in the record; only what looks like a key is hidden, and its place says so. ${r.words.found ? 'The underlines are Atlas\'s: those words stand in your prompt too, found by their letters, so some can be missing or wrong. ' : ''}What an AI writes down need not be all that led it there, and some services give an app only a summary of a thought, which the record does not always say. Read from the record of this one prompt, shown here only and kept nowhere.${r.left ? ` ${some(r.left, 'step')} in between not shown.` : ''}`;
 
 /** The same steps as a list. */
 export function stepListHtml(r, { whole, escapeHtml, chip }) {

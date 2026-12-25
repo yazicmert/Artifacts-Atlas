@@ -1065,7 +1065,7 @@ These are the steps the app recorded. An opened prompt also shows what the AI wr
 
 #### How it got there
 
-Above its steps, an opened prompt shows how the AI got from your words to its changes: the files it had in front of it, what it wrote or thought then, and what it changed next. It is drawn as a vortex: your words go in at the top, each ring is a step, and the changed files come out below. Play it, step through it, turn it, or read the steps as a list. Read when you open the prompt, not kept. Some apps record that the AI thought, but not what, and it says so.
+Above its steps, an opened prompt shows how the AI got from your words to its changes: the files it had in front of it, what it wrote or thought then, and what it changed next. It is drawn as a vortex: your words go in at the top, each ring is a step, and the changed files come out below. Play it, step through it, turn it, or read the steps as a list. Read when you open the prompt, not kept. Each text is shown whole and as it stands in the record, with only what looks like a key hidden. Some apps record that the AI thought, but not what, or only a summary of it, and it says so.
 
 #### What it knew of the project
 

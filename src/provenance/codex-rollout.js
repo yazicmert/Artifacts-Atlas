@@ -182,18 +182,21 @@ export function codexCompletedItem(payload) {
 /**
  * What Codex wrote in a line of its rollout, as notes (ai-notes.js): for the one prompt the user
  * opens in the Network view only. It writes most of them more than once (as an item, an event
- * and a finished item); the caller keeps each text once. A thought it keeps encrypted, without a
- * summary, is told by an empty text.
+ * and a finished item); the caller keeps each text once. Of a thought it mostly keeps a summary,
+ * in parts, and says so; the thought itself only for some models. One it keeps encrypted, without
+ * a summary, is told by an empty text.
  */
 export function codexNotes(payload) {
+  const thoughtNotes = (content, summary) => notesIn([{ type: 'reasoning', content, summary }]).filter((n) => n.text);
   if (!payload || typeof payload !== 'object') return [];
   if (payload.type === 'message' && payload.role === 'assistant') return notesIn(payload.content);
   if (payload.type === 'reasoning') return notesIn([payload]);
   if (payload.type === 'agent_message') return notesIn(payload.message);
-  if (payload.type === 'agent_reasoning') return notesIn(payload.text, 'thought');
+  if (payload.type === 'agent_reasoning') return thoughtNotes([], payload.text);
+  if (payload.type === 'agent_reasoning_raw_content') return thoughtNotes(payload.text, []);
   const item = payload.type === 'item_completed' && payload.item && typeof payload.item === 'object' ? payload.item : null;
   if (item?.type === 'AgentMessage') return notesIn(item.content);
-  if (item?.type === 'Reasoning') return notesIn(Array.isArray(item.summary_text) ? item.summary_text.join('\n\n') : item.summary_text, 'thought');
+  if (item?.type === 'Reasoning') return thoughtNotes(item.raw_content, item.summary_text);
   return [];
 }
 
