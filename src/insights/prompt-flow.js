@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, shellMovesVersions } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, gitPlaces, shellMovesVersions } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -449,6 +449,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // the app writes its id on what a prompt led to, also on a subagent's records; without one
   // it is the prompt before it
   const linked = [];
+  // Files Git put in place for a command (`git merge`): changed on the disk, and by no prompt
+  const gitPlaced = [];
+  const gitOf = new Map();
   // What the AI wrote for the one prompt that was asked for, each text once
   const notes = [];
   const seenNotes = new Map();
@@ -558,7 +561,16 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       const lines = n && Number.isFinite(n.added) && Number.isFinite(n.removed) ? n.added + n.removed : null;
       const target = resolveTarget(local(p), cwd);
       const place = lines === null ? null : made.has(p) ? { whole: n.added } : placeOfHunks(hunksOf.get(p), { context: DIFF_CONTEXT, counts: n });
-      const link = addLink(target, 'changed', 'command', id, time, subagent, lines, callTurn.get(id) || at, place);
+      const turn = callTurn.get(id) || at;
+      const byGit = gitOf.get(id);
+      if (byGit === 'only') {
+        if (target && turn) gitPlaced.push({ turn, path: target, time, change: { place, at: time, call: id || null } });
+        return;
+      }
+      // Something else in the command may have written it, or Git: which one is not recorded, nor
+      // how many of the lines
+      const link = addLink(target, 'changed', 'command', id, time, subagent, byGit ? null : lines, turn, place);
+      if (link && byGit) Object.assign(link, { likely: true, byGit: true });
       setText(link, () => {
         const text = textOfHunks(hunksOf.get(p));
         return text && made.has(p) ? { ...text, before: 'new' } : text;
@@ -597,6 +609,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     } else if (kind === 'shell' && !fromLinux) {
       const sh = shell || commandOf(name, input);
       if (!sh || typeof sh.script !== 'string') return;
+      if (id && keepsParts && !shell) gitOf.set(id, gitPlaces(sh.script, { powershell: sh.powershell }));
       const base = typeof sh.workdir === 'string' && path.isAbsolute(sh.workdir) ? sh.workdir : sh.workdir && cwd ? path.resolve(cwd, sh.workdir) : cwd;
       // Any file a command reads in Claude Code's own records; Markdown only in other apps'
       const reads = shell || !keepsParts ? shellMarkdownReads : shellFileReads;
@@ -866,6 +879,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   };
 
+  const ownRecords = new Set();
   const readFile = (filePath, subagentFile) => {
     for (const buf of recordLines(filePath, { maxLine: MAX_PARSED_LINE })) {
       if (buf.length === 0) continue;
@@ -893,7 +907,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           if (!subagentFile && typeof record.cwd === 'string') cwd = local(record.cwd);
           continue;
         }
-        seenRecords.add(record.uuid);
+        ownRecords.add(record.uuid);
       }
       // A subagent's records (in its own file, or in the main one in older transcripts) add
       // skills, Markdown files and writes, never prompts
@@ -923,6 +937,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   }
 
+  for (const id of ownRecords) seenRecords.add(id);
+
   // A skill the session wrote or changed is read to work on it
   const written = new Set(writes.map((w) => w.path));
   for (const e of events) if (e.kind === 'skill' && (e.via === 'read' || e.via === 'shell') && written.has(e.where)) e.looked = true;
@@ -947,6 +963,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     links: linked
       .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
+    // A change in a worktree is one to another copy of the file
+    gitPlaced: gitPlaced.filter((g) => withoutWorktree(g.path) === g.path).map((g) => ({ ...g, turn: indexOfTurn.get(g.turn) })),
     calls: calls.map((c) => toldCall(c)),
     notes,
     // Each skill used, with the prompt it was used for
@@ -1251,7 +1269,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
     // The first prompt of a chat has nothing before it to correct, whatever its words
-    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {}),
+    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, gitPlaced: read.gitPlaced, calls: read.calls, skillUses: read.skillUses } : {}),
     ...(notesOf !== null ? { notes: read.notes } : {})
   };
 }

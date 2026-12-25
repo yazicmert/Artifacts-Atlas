@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildWrapped, readTurns } from '../src/insights/prompt-flow.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
+import { gitPlaces } from '../src/provenance/shell-outputs.js';
 import { withoutCopies } from '../src/insights/copied-prompts.js';
 import { cursorTranscriptRecord } from '../src/insights/cursor-records.js';
 import { readSessionFirstPrompt, userTextOfRecord } from '../src/provenance/session-prompt.js';
@@ -105,4 +106,30 @@ test('the same words at another time, or of another app, are another prompt', ()
 test('each prompt keeps its place in its own chat, which is how it is asked for', (t) => {
   const [chat] = chats(t, { one: [prompt(0, 'a'), prompt(1, [picture]), prompt(2, 'b')] });
   assert.deepEqual(readTurns(chat.sourcePath, { withLinks: true }).turns.map((x) => x.text), ['a', '[image]', 'b']);
+});
+
+test('what Git alone put in place is no prompt\'s, and what it may have put there is likely', async (t) => {
+  const command = (min, line, files, id = `g${min}`) => [
+    { type: 'assistant', uuid: `u${++n}`, timestamp: at(min), cwd: PROJECT, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: line } }] } },
+    { type: 'user', uuid: `u${++n}`, timestamp: at(min), cwd: PROJECT, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, toolUseResult: { bashEditDiff: { files: files.map((name) => ({ filePath: f(name), hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] })), changedFiles: files.map(f), changedLines: files.map(() => ({ added: 1, removed: 1 })) } } }
+  ];
+  const [chat] = chats(t, { one: [
+    prompt(0, 'Make the cart'), ...command(1, 'node build-cart.js', ['cart.js']),
+    prompt(10, 'Bring in the other work'), ...command(11, 'git fetch -q origin && git merge --no-edit origin/main 2>/dev/null | tail -3; npm test', ['cart.js', 'list.js']),
+    prompt(20, 'Bring it in and round'), ...command(21, 'git merge other && node round.js', ['cart.js'])
+  ] });
+  const net = await networkOf([chat]);
+  const links = net.prompts.map((p) => p.files.map((x) => [net.files[x.file].name, x.changed, x.likely, Boolean(x.byGit), x.lines]));
+  assert.deepEqual(links, [[['cart.js', 1, false, false, 2]], [], [['cart.js', 1, true, true, null]]].filter((x, i) => i !== 1 || net.prompts.length === 3));
+  assert.deepEqual(changedBy(net), { 'cart.js': 2 });
+  const cart = net.files.find((x) => x.name === 'cart.js');
+  assert.equal(cart.lines, undefined, 'the line that stands there came with a merge: no prompt is named for it');
+  assert.deepEqual(cart.chain.links, []);
+});
+
+test('whether Git alone changed the files of a command', () => {
+  const told = (c) => gitPlaces(c);
+  for (const c of ['git merge --no-edit main', 'cd shop && git checkout -- src | cat', 'git pull -q; git status --short; echo "$(git rev-parse HEAD)"', 'git stash -q; npm test; git stash pop -q', 'if git merge main > /dev/null 2>&1; then echo ok; fi', 'sed -n 1,3p a.js; git reset --hard']) assert.equal(told(c), 'only', c);
+  for (const c of ['git merge main && node write.js', 'git checkout main; echo x > a.js', "sed -i 's/a/b/' a.js; git merge main", 'git apply fix.diff; git checkout b.js', 'git merge main; eslint --fix src', 'X=$(node make.js); git pull', 'git merge main; bash fix.sh']) assert.equal(told(c), 'mixed', c);
+  for (const c of ['git status', 'git commit -qam "merge the lists"', 'git checkout -b new', 'node merge.js', 'git add -A && git push', 'git log --merge', '']) assert.equal(told(c), null, c);
 });

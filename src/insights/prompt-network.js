@@ -23,7 +23,7 @@
  * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */
 import path from 'node:path';
-import { lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
+import { NO_PROMPT, lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
 import { workedAtOnce } from './at-once.js';
 import { withoutCopies } from './copied-prompts.js';
 import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
@@ -149,7 +149,7 @@ function inOrder(changes) {
     return !key || (!seen.has(key) && seen.add(key));
   });
   // Undone, or changed by hand before it was kept: from then on nothing is known of its lines
-  const lost = once.filter((c) => c.after).map((c) => ({ of: '', at: Math.max(c.at, c.after), place: null }));
+  const lost = once.filter((c) => c.after).map((c) => ({ of: NO_PROMPT, at: Math.max(c.at, c.after), place: null }));
   return [...once, ...lost].sort((a, b) => a.at - b.at);
 }
 
@@ -234,23 +234,28 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
       const named = l.kind === 'read' && l.how === 'command';
       const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
       if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
-      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null, after: l.change?.after || null });
+      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: l.byGit ? NO_PROMPT : `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null, after: l.change?.after || null });
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
       const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [], spans: [] }).get(file);
       e[l.kind] += 1;
       const kept = l.kind === 'changed' && left.get(`${l.turn}|${l.path}`);
       if (kept) e.left = kept;
       if (!likely) e.likely = false;
+      if (l.byGit) e.byGit = true;
       if (!l.subagent) e.subagent = false;
       if (l.kind === 'changed' && l.lines !== null) e.lines = (e.lines || 0) + l.lines;
       const when = l.kind === 'read' ? 'readAt' : 'changedAt';
       if (l.time !== null && (e[when] === null || l.time < e[when])) e[when] = l.time;
       if (l.time !== null && l.kind === 'changed') {
         e.times.push(l.time);
+        // Work Git brought in was not written over another chat's just now
+        if (l.byGit) continue;
         const at = l.change?.at ?? l.time;
         e.spans.push([at, Math.max(at, l.until ?? at)]);
       }
     }
+    // What Git put in place moves the lines of others, and they are no prompt's
+    for (const g of flow.gitPlaced || []) (changesOf.get(g.path) || changesOf.set(g.path, []).get(g.path)).push({ of: NO_PROMPT, app, place: g.change?.place || null, at: g.change?.at ?? g.time, call: g.change?.call || null, after: null });
     const ofTurn = (list, i) => (list || []).filter((x) => x.turn === i);
     const callsByTurn = new Map();
     for (const c of flow.calls || []) (callsByTurn.get(c.turn) || callsByTurn.set(c.turn, []).get(c.turn)).push(c);
@@ -405,7 +410,7 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
         unread: p.unread,
         timed: p.timed,
         text: p.unread ? null : promptExcerpt(p.text, EXCERPT_CHARS),
-        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.turns ? { turns: e.turns } : {}), ...(e.left ? { left: e.left } : {}) })),
+        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.likely && e.byGit ? { byGit: true } : {}), ...(e.turns ? { turns: e.turns } : {}), ...(e.left ? { left: e.left } : {}) })),
         tried: [...triedBy(p)].map(([file, n]) => ({ file: indexOf(file), n })),
         // The skills it used, with the files that changed after each (network-skills.js)
         skills: p.skills.map((s) => ({ ...s, files: s.files.map(indexOf) })),
@@ -470,7 +475,7 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
     const met = atOnce.get(p);
     if (met) files[i].atOnce = { ...met, prompts: met.prompts.map((of) => shownOf.get(of)).filter((k) => k !== undefined).sort((a, b) => a - b) };
     // Of a file several apps changed: those whose record gives no lines, or gives them in no way read here
-    const by = changesOf.get(p) || [];
+    const by = (changesOf.get(p) || []).filter((c) => c.of !== NO_PROMPT);
     const unplaced = new Set(by.map((c) => c.app)).size > 1 ? [...new Set(by.map((c) => c.app))].filter((a) => !by.some((c) => c.app === a && c.place)).sort((a, b) => a - b) : [];
     if (unplaced.length) files[i].unplaced = unplaced;
     files[i].readBy = readBy.get(p) || 0;

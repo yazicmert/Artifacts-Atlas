@@ -214,7 +214,7 @@ export function sceneNote(net, scene) {
   const fixes = scene.entries.slice(1).filter((e) => !e.again && net.prompts[e.prompt].correction).length;
   return [
     lines ? `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'} changed` : '',
-    links.length && links.every((l) => l.likely) ? 'likely' : '',
+    links.length && links.every((l) => l.likely) ? likelyWord({ byGit: links.every((l) => l.byGit) }) : '',
     !tries ? '' : tries === 1 ? 'one try to change a file ended with an error' : `${tries} tries to change a file ended with an error`,
     fixes ? `${fixes} ${fixes === 1 ? 'prompt seems a correction' : 'prompts seem corrections'}` : '',
     runAtEnd(run),
@@ -307,6 +307,9 @@ export function unplacedText(net, i) {
   return `Which lines ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} changed is not known here, so lines cannot be told apart by app.`;
 }
 
+/** Why a link is only likely: Git put files in place in the same command, or the app's records are only recognised. */
+const likelyWord = (l) => (l.byGit ? 'likely, Git put files in place in the same command' : 'likely');
+
 /** What a prompt did to the file, in words. */
 export function storyNote(net, e) {
   const p = net.prompts[e.prompt];
@@ -314,7 +317,7 @@ export function storyNote(net, e) {
   const own = lines ? lineRanges(lines).get(e.prompt) : null;
   const did = !e.link ? 'tried to change it, which ended with an error' : e.link.lines ? `changed it, ${e.link.lines.toLocaleString('en-US')} ${e.link.lines === 1 ? 'line' : 'lines'}` : 'changed it';
   return [
-    did + (e.link?.likely ? ' (likely)' : ''),
+    did + (e.link?.likely ? ` (${likelyWord(e.link)})` : ''),
     own ? `the last to change ${rangeText(own)}` : '',
     e.link && e.tried ? 'one try ended with an error' : '',
     e.run ? (e.run.failed ? `${RUN_WORDS[e.run.kind][1]} after it ended with an error` : `then ${RUN_WORDS[e.run.kind][0]}${e.run.untold ? ', result not recorded' : ''}`) : '',
@@ -479,7 +482,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     [
       l.changed ? (l.lines ? `${plural(l.lines, 'line')}` : 'changed') : '',
       l.changed && l.read ? 'looked at too' : '',
-      l.likely ? 'likely' : '',
+      l.likely ? likelyWord(l) : '',
       l.subagent ? 'by a subagent' : ''
     ].filter(Boolean).join(', ');
   const column = (title, rows, more, empty) =>

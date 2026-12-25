@@ -41,7 +41,8 @@ export function skillsOfPrompt(uses, links) {
     s.ways[u.via] = (s.ways[u.via] || 0) + 1;
     if (u.subagent) s.subagent += 1;
     for (const l of links) {
-      if (l.kind !== 'changed' || !isAfter(l, u)) continue;
+      // Nor what Git may have brought in with work done elsewhere
+      if (l.kind !== 'changed' || l.byGit || !isAfter(l, u)) continue;
       const file = withoutWorktree(l.path);
       if (!s.files.includes(file)) s.files.push(file);
     }
