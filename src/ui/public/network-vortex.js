@@ -531,8 +531,6 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     label();
   });
   box.addEventListener('click', (e) => {
-    // A long note that opens needs the room above it
-    if (e.target.closest('[data-note-more]')) requestAnimationFrame(beside);
     const what = e.target.closest('[data-flow]')?.dataset.flow;
     if (!what) return;
     if (what === 'play') {

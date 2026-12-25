@@ -3546,10 +3546,10 @@ button.viz-ranked-row {
 .net-reason.is-did .net-reason-got { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .net-reason.is-did .word-chip { background: var(--surface); }
 .net-note + .net-note { margin-top: 12px; }
-.net-note p { max-width: 62ch; margin: 2px 0 0; font-size: 13.5px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.net-note p { max-width: 62ch; margin: 2px 0 0; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .net-note.is-thought p { color: var(--ink-2); }
-.net-note.is-thought .net-found { color: var(--ink); }
-.net-note-more { margin: 4px 0 0 -8px; }
+/* Only the line is Atlas's: the letters stay as the AI wrote them */
+.net-note .net-found { font-weight: inherit; }
 .net-reason-when,
 .net-reason-aside { display: block; margin-top: 6px; }
 .net-reason-also { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -3566,7 +3566,7 @@ button.viz-ranked-row {
   .net-vortex-side { transition: none; }
   .net-vortex-side.is-had { grid-column: 1; grid-row: 4; padding: 14px 20px 4px; text-align: left; }
   .net-vortex-side [data-flow-had] { justify-content: flex-start; }
-  .net-vortex-side.is-got { grid-column: 1; grid-row: 5; min-height: 150px; align-self: start; padding-top: 10px; }
+  .net-vortex-side.is-got { grid-column: 1; grid-row: 5; min-height: 150px; max-height: 60vh; align-self: start; padding-top: 10px; }
 }
 @container (max-width: 640px) {
   .net-reason-heads { display: none; }

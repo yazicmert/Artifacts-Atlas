@@ -468,14 +468,16 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // What the AI wrote for the one prompt that was asked for, each text once
   const notes = [];
   const seenNotes = new Map();
-  const addNote = ({ kind, text }, time) => {
+  const addNote = ({ kind, text, summary }, time, again = false) => {
     const key = text ? `${kind}|${text}` : null;
     // Recorded twice is written once: at the same moment, or with nothing in between. The same
     // words again after another step were written again
     const before = key ? seenNotes.get(key) : null;
     if (before && (before.order === order || before.time === time)) return;
-    notes.push({ kind, text, time, order: ++order });
-    if (key) seenNotes.set(key, { order, time });
+    // Codex writes a thought's parts, then all of them again: only notes stand in between
+    if (before && again && order - before.order === notes.length - before.count) return;
+    notes.push({ kind, text, time, order: ++order, ...(summary ? { summary } : {}) });
+    if (key) seenNotes.set(key, { order, time, count: notes.length });
   };
   // The order things stand in the record, for those of the same moment
   let order = 0;
@@ -821,7 +823,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     const asked = notesOf !== null && withLinks && !subagent && !codexChild && at !== null && turns[notesOf] === at && record.isApiErrorMessage !== true && message?.model !== '<synthetic>';
     const askedReply = asked && message && record.type === 'assistant';
     if (askedReply && typeof message.content === 'string') for (const n of notesIn(message.content)) addNote(n, time);
-    if (asked && payload) for (const n of codexNotes(payload)) addNote(n, time);
+    if (asked && payload) for (const n of codexNotes(payload)) addNote(n, time, true);
 
     // Claude Code: tool calls and token use on assistant records, results on user records
     if (message && Array.isArray(message.content)) {

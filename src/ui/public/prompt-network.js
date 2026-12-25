@@ -1430,15 +1430,6 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     if (!el || !net) return;
     if (el.dataset.resume !== undefined) return void pressResume(el);
     if (el.dataset.change !== undefined) return void pressChange(el);
-    if (el.dataset.noteMore !== undefined) {
-      const note = el.closest('.net-note');
-      const shown = el.getAttribute('aria-expanded') !== 'true';
-      note.querySelector('.net-note-rest').hidden = !shown;
-      note.querySelector('.net-note-dots').hidden = shown;
-      el.setAttribute('aria-expanded', shown);
-      el.textContent = shown ? 'Show Less' : 'Show All of It';
-      return void drawLinks();
-    }
     if (el.dataset.found !== undefined) {
       allFound.add(el.dataset.found);
       // The rows of the list the button stands under, which is one of several with several apps
