@@ -470,6 +470,9 @@ function rangeOf(e) {
   return [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn, lines.length - 1, lines.at(-1).length, size];
 }
 
+/** How many edits a group holds. */
+const editCount = (edits) => (Array.isArray(edits) ? edits.reduce((n, batch) => n + (Array.isArray(batch) ? batch.length : 1), 0) : 0);
+
 /** The path of an address VS Code wrote, to hold two against each other: `/c:/a` is `C:\a`. */
 const pathKey = (p) => (typeof p === 'string' && p ? p.replace(/\\/g, '/').replace(/^\/(?=[a-z]:)/i, '').replace(/^[A-Z]:/, (d) => d.toLowerCase()) : null);
 
@@ -518,8 +521,10 @@ function pruneRequest(req, withText, withNotes = false) {
             exit: p.exit ?? p.toolSpecificData?.terminalCommandState?.exitCode,
             command: typeof p.command === 'string' ? p.command : p.toolSpecificData?.kind === 'terminal' ? p.toolSpecificData.commandLine?.original : undefined
           }
-        : withText && p && p.kind === 'textEditGroup'
-          ? { kind: p.kind, file: p.file ?? (p.isExternalEdit ? null : pathKey(p.uri?.path)), edits: (Array.isArray(p.edits) ? p.edits : []).map((batch) => (Array.isArray(batch) ? batch.map(rangeOf) : [null])) }
+        : p && (p.kind === 'notebookEditGroup' || (p.kind === 'textEditGroup' && !withText))
+          ? { kind: p.kind, file: p.file ?? (p.isExternalEdit ? null : pathKey(p.uri?.path)), count: Math.max(p.count || 0, editCount(p.edits)) }
+        : p && p.kind === 'textEditGroup'
+          ? { kind: p.kind, file: p.file ?? (p.isExternalEdit ? null : pathKey(p.uri?.path)), count: editCount(p.edits), edits: (Array.isArray(p.edits) ? p.edits : []).map((batch) => (Array.isArray(batch) ? batch.map(rangeOf) : [null])) }
         : withNotes && p && (p.kind === undefined || p.kind === 'thinking' || p.kind === 'markdownContent')
           ? { kind: p.kind, note: true, value: p.kind === 'markdownContent' ? p.content?.value ?? p.value : Array.isArray(p.value) ? p.value.join('') : p.value }
           : null
@@ -627,6 +632,39 @@ function placeCalls(calls, groups, { failed, toolCall }) {
   return other;
 }
 
+/**
+ * What Copilot's replacements did, from the edits VS Code recorded beside them. A call that ended
+ * with an error can have changed some of its files: it is told as the change of those. And one that
+ * did not find its text made no edit, which older versions record without an error; asked only
+ * where the chat records edits at all, by the file's name, since a path can be written two ways.
+ */
+function settleReplaces(calls, groups, failed, recordsEdits) {
+  const nameOf = (file) => String(file).split('/').pop().toLowerCase();
+  const filesOf = (c) => {
+    const args = resolveArgs(c.args) || {};
+    return (Array.isArray(args.replacements) ? args.replacements : [args]).filter((r) => r && typeof r === 'object' && pathKey(r.filePath));
+  };
+  const replaces = calls.filter((c) => COPILOT_REPLACES.has(c.name));
+  const worked = new Set(calls.filter((c) => !failed.has(c.callId)).flatMap((c) => filesOf(c).map((r) => pathKey(r.filePath))));
+  const edited = new Set(groups.filter((g) => g.file).map((g) => nameOf(g.file)));
+  for (const c of replaces) {
+    const all = filesOf(c);
+    if (failed.has(c.callId)) {
+      if (!Array.isArray((resolveArgs(c.args) || {}).replacements)) continue;
+      const done = new Map();
+      for (const r of all) {
+        const key = pathKey(r.filePath);
+        const of = worked.has(key) ? [] : groups.filter((g) => g.kind === 'textEditGroup' && g.file === key);
+        if (of.length === 1 && of[0].count) (done.get(key) || done.set(key, { count: of[0].count, list: [] }).get(key)).list.push(r);
+      }
+      if (!done.size) continue;
+      // With fewer edits than replacements it is not recorded which of them were made
+      c.args = { replacements: [...done.values()].flatMap(({ count, list }) => (count === list.length ? list : [{ filePath: list[0].filePath }])) };
+      failed.delete(c.callId);
+    } else if (recordsEdits && all.length && !all.some((r) => edited.has(nameOf(pathKey(r.filePath))))) failed.add(c.callId);
+  }
+}
+
 /** From `time` on nothing is known of these files' lines: said with the last change made to each. */
 function loseLines(out, files, time) {
   for (const key of files) {
@@ -665,6 +703,8 @@ function readVscodeChat(file, { withText, withNotes, toolCall }) {
   // The folder the window had open, from the workspace's own file: that address only
   const cwd = workspaceFolderOf(path.join(path.dirname(path.dirname(file)), 'workspace.json'));
   const out = [];
+  const groupsOf = (q) => q.response.filter((p) => p?.kind === 'textEditGroup' || p?.kind === 'notebookEditGroup');
+  const recordsEdits = root.requests.some((q) => q && groupsOf(q).length);
   for (const q of root.requests) {
     if (!q) continue;
     const time = isoTime(q.timestamp) || start;
@@ -684,6 +724,7 @@ function readVscodeChat(file, { withText, withNotes, toolCall }) {
     const ended = q.modelState.completedAt > Date.parse(time || '') ? isoTime(q.modelState.completedAt) : null;
     const madeAt = new Map(parts.map((p) => [p.toolCallId, isoTime(p.completedAt ?? p.startedAt)]));
     calls = calls.map((c) => ({ ...c, time: madeAt.get(c.callId) || null, until: ended }));
+    settleReplaces(calls, groupsOf(q), failed, recordsEdits);
     if (withText) loseLines(out, placeCalls(calls, q.response.filter((p) => p?.kind === 'textEditGroup'), { failed, toolCall }), ended || time);
     const a = assistantRecord(sid, time, cwd, {
       calls,
