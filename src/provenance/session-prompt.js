@@ -91,6 +91,20 @@ export function userTextOfRecord(record) {
 }
 
 /**
+ * The text of a prompt the person typed while Claude Code was still at work on an earlier one,
+ * or ''. It is no user message then: the app hands it to the AI between two of its steps and
+ * records it as an attachment. The end of a background task and another agent's message are
+ * recorded the same way; those are not the person's. For the Network view only (AGENTS.md rule 6).
+ */
+export function queuedTextOfRecord(record) {
+  const a = record && !record.isSidechain && !record.isMeta && record.type === 'attachment' ? record.attachment : null;
+  if (!a || a.type !== 'queued_command' || a.isMeta || (a.commandMode !== undefined && a.commandMode !== 'prompt') || isAddedByApp(a)) return '';
+  const text = textOfContent(a.prompt);
+  if (APP_MESSAGE.test(text)) return '';
+  return cleanPromptText(text) || (isPictureAlone(a.prompt) ? IMAGE_ONLY_PROMPT : '');
+}
+
+/**
  * @param {object} session a session model (externalSessionId, sourcePath)
  * @returns {{available: boolean, text?: string, truncated?: boolean, reason?: string}}
  */

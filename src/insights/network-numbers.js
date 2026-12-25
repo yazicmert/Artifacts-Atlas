@@ -30,6 +30,31 @@ const maybeNot = (e) => Boolean(e.likely && e.whose);
 const dayOf = (t) => new Date(t).toDateString();
 
 /**
+ * A prompt with those written while the AI was still at work on it, as one: which of them a
+ * change was for is not recorded, and going on with a file is not coming back to it. `at` is the
+ * place of the first one in `prompts`.
+ */
+function rounds(prompts) {
+  const out = new Map();
+  prompts.forEach((p, at) => {
+    const key = p.round ?? at;
+    const r = out.get(key);
+    if (!r) return out.set(key, { ...p, at });
+    if (r.files === prompts[r.at].files) r.files = new Map(r.files);
+    for (const [file, e] of p.files) {
+      const own = r.files.get(file);
+      const changes = [own, e].filter((x) => x?.changed);
+      // Of one that may be another's and one that is surely its own, only the sure one counts
+      const sure = changes.filter((x) => !maybeNot(x));
+      if (!changes.length) continue;
+      const kept = sure.length ? sure : changes;
+      r.files.set(file, { ...kept[0], times: kept.flatMap((x) => (x.times.length ? x.times : (x === own ? r : p).timed ? [(x === own ? r : p).time] : [])) });
+    }
+  });
+  return [...out.values()];
+}
+
+/**
  * @param {Array<{time: number|null, timed: boolean, app: number, unread: boolean, files: Map<string, {changed: number, times: number[]}>}>} prompts
  *   as buildPromptNetwork orders them
  * @param {{isHere?: (p: string) => boolean, folderOf?: (p: string) => string}} options
@@ -43,7 +68,8 @@ export function networkNumbers(prompts, { isHere = () => true, folderOf = () => 
   const sizes = [];
   // Changes Git or another command may have made instead: which is not recorded
   let unsure = 0;
-  prompts.forEach((p, prompt) => {
+  rounds(prompts).forEach((p) => {
+    const prompt = p.at;
     const all = [...p.files].filter(([, e]) => e.changed);
     const changed = all.filter(([, e]) => !maybeNot(e));
     unsure += all.length - changed.length;
@@ -128,7 +154,7 @@ export function placeNumbers(chains, prompts, promptOf) {
     // A stretch of work without its prompts can be several of them: nothing is counted there
     const known = places
       .filter(({ ids }) => !ids.some((id) => prompts[promptOf.get(id)]?.unread))
-      .map(({ from, to, ids }) => ({ file, from, to, prompts: ids.filter((id) => promptOf.has(id)).length }))
+      .map(({ from, to, ids }) => ({ file, from, to, prompts: new Set(ids.filter((id) => promptOf.has(id)).map((id) => prompts[promptOf.get(id)].round ?? id)).size }))
       .filter((p) => p.prompts > 1);
     if ([...by].some(([id, b]) => b.unplaced && promptOf.has(id))) out.unplaced += 1;
     if (known.length) out.files += 1;

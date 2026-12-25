@@ -259,6 +259,13 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
     // What Git put in place moves the lines of others, and they are no prompt's
     for (const g of flow.gitPlaced || []) (changesOf.get(g.path) || changesOf.set(g.path, []).get(g.path)).push({ of: NO_PROMPT, app, place: g.change?.place || null, at: g.change?.at ?? g.time, call: g.change?.call || null, after: null });
     const ofTurn = (list, i) => (list || []).filter((x) => x.turn === i);
+    // A prompt and those written while the AI was still at work on it are one round: which of
+    // them a change was for is not recorded, so what counts by prompt counts the round
+    const heads = [];
+    (flow.prompts || []).forEach((p, i) => heads.push(p.during && i ? heads[i - 1] : i));
+    const roundOf = (i) => (flow.copies?.has(heads[i]) ? ((c) => `${c.nth}|${c.turn}`)(flow.copies.get(heads[i])) : `${nth}|${heads[i]}`);
+    // The rest of its round: a skill it used was still at work there
+    const restOf = (list, i) => (list || []).filter((x) => x.turn >= i && heads[x.turn] === heads[i]);
     const callsByTurn = new Map();
     for (const c of flow.calls || []) (callsByTurn.get(c.turn) || callsByTurn.set(c.turn, []).get(c.turn)).push(c);
     (flow.prompts || []).forEach((p, i) => {
@@ -271,14 +278,20 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
       apps[app][flow.unread ? 'unread' : 'prompts'] += 1;
-      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, place: flow.project?.path || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], skills: flow.skillUses?.some((u) => u.turn === i) ? skillsOfPrompt(ofTurn(flow.skillUses, i), ofTurn(flow.links, i)) : [], work: sameWork.get(workOf(nth, i)) ?? workOf(nth, i), correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
+      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, place: flow.project?.path || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], skills: flow.skillUses?.some((u) => u.turn === i) ? skillsOfPrompt(ofTurn(flow.skillUses, i), restOf(flow.links, i)) : [], work: sameWork.get(workOf(nth, i)) ?? workOf(nth, i), correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction), during: Boolean(p.during), round: roundOf(i) });
     });
   }
   // Oldest first; without times, in the order of their session
   prompts.forEach((p, i) => (p.position = i));
   prompts.sort((a, b) => (a.time ?? 0) - (b.time ?? 0) || a.position - b.position);
 
-  for (const p of prompts) p.way = pathOfCalls(p.calls, p.files);
+  const ranLater = new Set();
+  for (const p of [...prompts].reverse()) {
+    p.way = pathOfCalls(p.calls, p.files);
+    // Tests that ran after the next prompt of the round was written ran after this one's changes too
+    if (ranLater.has(p.round)) p.way.unchecked = false;
+    if (p.way.parts.some((x) => RUNS.has(x.kind))) ranLater.add(p.round);
+  }
   const unfinished = unfinishedWork(prompts.map((p) => ({ ...p, parts: p.way.parts, wentOn: wentOn.has(p.of) })));
 
   const changedBy = new Map();
@@ -338,7 +351,8 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
     let last = null;
     for (const ev of list) {
       // Without both times, which app came first is not known
-      if (last && (prompts[last.i].app === prompts[ev.i].app || (last.timed && ev.timed))) {
+      // Within a round the AI went on: it did not come back
+      if (last && prompts[last.i].round !== prompts[ev.i].round && (prompts[last.i].app === prompts[ev.i].app || (last.timed && ev.timed))) {
         const key = `${last.i}-${ev.i}`;
         const s = back.get(key) || back.set(key, { from: last.i, to: ev.i, changed: [], read: [] }).get(key);
         s[ev.changed ? 'changed' : 'read'].push(file);
@@ -394,6 +408,7 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
   const place = new Map(prompts.map((p, i) => [p.of, i]));
   const told = [...prompts.map((p, i) => ({ p, i })), ...copied.filter((c) => place.has(c.of)).map(({ of, ...c }) => ({ p: { ...prompts[place.get(of)], ...c }, i: place.get(of) }))].sort((a, b) => a.i - b.i);
   const knowledge = oneProject ? knowledgeOf(told, { inProject: (file, p) => isInside(p.place, file), loadedOf: (id) => loaded.get(id) || [] }) : null;
+  const headAt = new Map(prompts.map((p, i) => [p.of, i]));
   const view = {
     apps,
     prompts: shown.map((i) => {
@@ -423,6 +438,8 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
         context: p.context,
         compactions: p.compactions,
         afterCompaction: p.afterCompaction,
+        // Written while the AI was at work on an earlier one, and which that was, where it is shown
+        ...(p.during ? { during: true, round: shownAt.get(headAt.get(p.round)) ?? null } : {}),
         // What its chat had open before it, and how it came by its files (project-knowledge.js)
         ...(knowledge?.knew.has(i) ? { knew: knowledge.knew.get(i) } : {}),
         path: { ...way, parts: parts.map((x) => ({ ...x, files: x.files.map(indexOf), ...(x.did ? { did: { ...x.did, looked: x.did.looked.length } } : {}) })), cutAt: cut ? half : null, cut }

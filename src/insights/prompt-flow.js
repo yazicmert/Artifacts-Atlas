@@ -23,7 +23,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
+import { queuedTextOfRecord, userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
 import { codexShellCommand, codexShellPatch, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, gitPlaces, shellMovesVersions } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
@@ -391,6 +391,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (notesOf !== null && current && turns[notesOf] === current) notes.push({ kind: 'summary', text: '', time, order: ++order });
     if (current && trigger === 'auto') current.compactions = (current.compactions || 0) + 1;
   };
+  // Codex names when it begins and ends to work: what the person writes in between is one more
+  // prompt of the same turn. `null` while it is not at work
+  let codexPrompts = null;
   const startTurn = (turn) => {
     current = { ...turn, afterCompaction: compactedSincePrompt };
     compactedSincePrompt = false;
@@ -506,6 +509,14 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (id) callById.set(id, c);
   };
   const turnOfPrompt = new Map();
+  // The prompt a subagent was started for: the app writes the id of the prompt it had begun with,
+  // also when the person typed another one before the subagent was started
+  const startOfAgent = new Map();
+  const roundOf = (turn) => {
+    let i = turns.indexOf(turn);
+    while (i > 0 && turns[i].during) i -= 1;
+    return i;
+  };
   const callTurn = new Map();
   let at = null;
   let subagentTurn = null;
@@ -523,7 +534,11 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (id && at && !pendingCommand && !turnOfPrompt.has(id)) turnOfPrompt.set(id, at);
       return;
     }
-    if (id && turnOfPrompt.has(id)) subagentTurn = turnOfPrompt.get(id);
+    if (id && turnOfPrompt.has(id)) {
+      const asked = turnOfPrompt.get(id);
+      const start = startOfAgent.get(record.agentId);
+      subagentTurn = start && start !== asked && roundOf(start) === roundOf(asked) ? start : asked;
+    }
     at = record.isSidechain && !inSubagentFile ? current : subagentTurn || turnBefore(time);
   };
   // `change` says where a change was in the file (line-origins.js) and when it was done; a change
@@ -770,6 +785,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (record.type === 'session_meta' && codexChild === null) codexChild = isCodexSubagentMeta(payload);
       const text = codexChild ? '' : userTextOfRecord(record);
       if (payload && isCodexInterruption(payload) && current) current.interrupted = true;
+      if (payload?.type === 'task_started' || payload?.type === 'turn_started') codexPrompts = 0;
+      else if (payload?.type === 'task_complete' || payload?.type === 'turn_complete' || payload?.type === 'turn_aborted') codexPrompts = null;
       if (text && payload) closeScripts();
       if (text) {
         if (INTERRUPT_TEXT.test(text)) {
@@ -778,11 +795,16 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           // Codex writes one prompt twice, as a message and as an event: counted once
           if (keepsParts && hasPicture(payload)) current.picture = true;
         } else if (payload) {
-          startTurn({ text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel });
+          startTurn({ text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel, ...(codexPrompts ? { during: true } : {}) });
+          if (codexPrompts !== null) codexPrompts += 1;
         } else {
           startTurn({ text, time, tools: [], interrupted: false, picture: keepsParts ? hasPicture(record.message || record) : null, outputTokens: 0, model: null });
         }
       }
+      // Typed while the AI was at work: its own prompt from where the AI got it. What the AI does
+      // from there on can still be for the earlier one, which the record does not tell
+      const queued = withLinks && keepsParts ? queuedTextOfRecord(record) : '';
+      if (queued) startTurn({ text: queued, time, tools: [], interrupted: false, picture: hasPicture({ content: record.attachment.prompt }), outputTokens: 0, model: null, ...(current ? { during: true } : {}) });
     }
 
     if (withLinks) placeRecord(record, time, subagent);
@@ -810,7 +832,11 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
           addEditPlace(record.toolUseResult, block.tool_use_id, time);
-          if (typeof record.toolUseResult?.agentId === 'string') agentOf.set(block.tool_use_id, record.toolUseResult.agentId);
+          const agent = record.toolUseResult?.agentId;
+          if (typeof agent === 'string') {
+            agentOf.set(block.tool_use_id, agent);
+            if (!startOfAgent.has(agent) && callTurn.get(block.tool_use_id)) startOfAgent.set(agent, callTurn.get(block.tool_use_id));
+          }
         }
         if (!subagent && block.type === 'tool_result' && block.tool_use_id) {
           const tool = toolById.get(block.tool_use_id);
@@ -1303,7 +1329,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
     // The first prompt of a chat has nothing before it to correct, whatever its words
-    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, gitPlaced: read.gitPlaced, calls: read.calls, skillUses: read.skillUses } : {}),
+    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction), ...(t.during ? { during: true } : {}) })), links: read.links, gitPlaced: read.gitPlaced, calls: read.calls, skillUses: read.skillUses } : {}),
     ...(notesOf !== null ? { notes: read.notes } : {})
   };
 }
