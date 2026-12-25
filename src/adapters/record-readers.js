@@ -6,8 +6,9 @@
  *
  * Every reader gives Claude-shaped records, as record-formats.js does for definitions: the
  * person's text (only with `withText`), and tool calls by name with only the arguments
- * genericToolCall keeps (a path, the text a write carries, a command). The AI's text, its
- * thinking and tool results are never read: from a database, SQL takes out only the fields
+ * genericToolCall keeps (a path, the text a write carries, a command). Tool results are never
+ * read, and the AI's own text and thinking only when asked for with `withNotes` (ai-notes.js: the
+ * one prompt the user opens, for display): from a database, SQL takes out only the fields
  * named here (`json_extract`), so the rest of a row never reaches this process. Where a row can
  * only be read whole (Zed's packed threads, OpenClaw's event lines) it is parsed in memory, like a
  * line of a log, and these fields are taken from it at once (record-readers-tools.js).
@@ -18,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { workspaceFolderOf } from '../graph/belongs-to.js';
 import { fileURLToPath } from 'node:url';
+import { noteOf, notesIn } from './ai-notes.js';
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
 import { TOOL_READERS } from './record-readers-tools.js';
 
@@ -28,6 +30,13 @@ const OPENCODE_TOOLS = {
   args: { path: ['path', 'filePath'], content: ['content', 'newString'], command: ['command'], workdir: ['workdir'] }
 };
 
+/** The notes of each message, from its parts in order. */
+function partNotes(rows, into) {
+  const parts = new Map();
+  for (const p of rows) (parts.get(p.message_id) || parts.set(p.message_id, []).get(p.message_id)).push(p);
+  for (const [id, list] of parts) into.set(id, notesIn(list));
+}
+
 /**
  * OpenCode's database (anomalyco/opencode): the V2 tables (`session_v2`, `session_message`,
  * `session_part`, 2.x) and the V1 tables (`session`, `message`, `part`, 1.2 to 1.19, which V2
@@ -35,7 +44,7 @@ const OPENCODE_TOOLS = {
  * tables in `kilo.db`. The person's text is a user message's `text` (V2) or its text parts that
  * the app did not add itself (V1); tool calls are tool parts' name and `state.input`.
  */
-function readOpencode(file, { withText, sessionId: only, toolCall }) {
+function readOpencode(file, { withText, withNotes, sessionId: only, toolCall }) {
   return withDatabase(file, (db) => {
     const tables = tablesOf(db);
     const out = [];
@@ -71,6 +80,15 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
         if (!calls.has(p.message_id)) calls.set(p.message_id, Object.assign([], { inline: true }));
         calls.get(p.message_id).push(p);
       }
+      // Its text and thinking, each before the calls that came after it
+      const notes = new Map();
+      if (withNotes) {
+        const value = (col) => `json_extract(${col}, '$.type') AS type, CASE WHEN json_extract(${col}, '$.type') <> 'tool' THEN json_extract(${col}, '$.text') END AS text`;
+        const inParts = tables.has('session_part') ? pick(`SELECT message_id, type, CASE WHEN type <> 'tool' THEN json_extract(${json('data')}, '$.text') END AS text FROM session_part WHERE type IN ('text', 'reasoning', 'tool')${where('session_id')} ORDER BY message_id, ordinal`, param) : [];
+        const inside = pick(`SELECT m.id AS message_id, ${value('j.value')} FROM session_message m, json_each(${json('m.data')}, '$.content') j WHERE m.type = 'assistant'${where('m.session_id')}`, param);
+        const own = new Set(inParts.map((p) => p.message_id));
+        partNotes([...inParts, ...inside.filter((p) => !own.has(p.message_id))], notes);
+      }
       const text = withText ? `json_extract(${json('data')}, '$.text')` : `CASE WHEN length(json_extract(${json('data')}, '$.text')) > 0 THEN '-' END`;
       for (const m of pick(
         `SELECT id, session_id, type, time_created, ${text} AS text,
@@ -90,7 +108,8 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
               usage: { input: num(m.ti), output: num(m.tout), cacheRead: num(m.tcr) },
               model: m.model,
               toolCall,
-              tools
+              tools,
+              notes: notes.get(m.id)
             });
         if (r) out.push(r);
       }
@@ -101,6 +120,18 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
       if (sessions.size) {
         const texts = new Map();
         const calls = new Map();
+        const notes = new Map();
+        if (withNotes && tables.has('part')) {
+          partNotes(
+            pick(
+              `SELECT p.message_id, json_extract(${json('p.data')}, '$.type') AS type, CASE WHEN json_extract(${json('p.data')}, '$.type') <> 'tool' THEN json_extract(${json('p.data')}, '$.text') END AS text FROM part p JOIN message m ON m.id = p.message_id
+               WHERE json_extract(${json('p.data')}, '$.type') IN ('text', 'reasoning', 'tool') AND json_extract(${json('m.data')}, '$.role') = 'assistant'${where('p.session_id')}
+               ORDER BY p.message_id, p.id`,
+              param
+            ),
+            notes
+          );
+        }
         if (tables.has('part')) {
           const text = withText ? `json_extract(${json('p.data')}, '$.text')` : `CASE WHEN length(json_extract(${json('p.data')}, '$.text')) > 0 THEN '-' END`;
           for (const p of pick(
@@ -144,7 +175,8 @@ function readOpencode(file, { withText, sessionId: only, toolCall }) {
                   usage: { input: num(m.ti), output: num(m.tout), cacheRead: num(m.tcr) },
                   model: m.model,
                   toolCall,
-                  tools
+                  tools,
+                  notes: notes.get(m.id)
                 })
               : null;
           if (r) out.push(r);
@@ -181,7 +213,7 @@ function gooseCall(name, args) {
  * an assistant message's `toolRequest` name and arguments, and only whether a tool response
  * failed.
  */
-function readGooseDb(file, { withText, sessionId: only, toolCall }) {
+function readGooseDb(file, { withText, withNotes, sessionId: only, toolCall }) {
   return withDatabase(file, (db) => {
     const tables = tablesOf(db);
     if (!tables.has('sessions') || !tables.has('messages')) return [];
@@ -201,9 +233,9 @@ function readGooseDb(file, { withText, sessionId: only, toolCall }) {
       `SELECT m.id AS mid, m.session_id, m.role, m.created_timestamp AS t, json_extract(j.value, '$.type') AS type, ${text} AS text,
          coalesce(json_extract(${json('m.metadata_json')}, '$.userVisible'), 1) AS visible,
          json_extract(j.value, '$.id') AS cid, json_extract(j.value, '$.toolCall.status') AS status,
-         json_extract(j.value, '$.toolCall.value.name') AS name, json_extract(j.value, '$.toolCall.value.arguments') AS args
+         json_extract(j.value, '$.toolCall.value.name') AS name, json_extract(j.value, '$.toolCall.value.arguments') AS args${withNotes ? ", json_extract(j.value, '$.thinking') AS thinking" : ''}
        FROM messages m, ${items}
-       WHERE ((m.role = 'user' AND json_extract(j.value, '$.type') = 'text') OR (m.role = 'assistant' AND json_extract(j.value, '$.type') = 'toolRequest'))${where('m.session_id')}
+       WHERE ((m.role = 'user' AND json_extract(j.value, '$.type') = 'text') OR (m.role = 'assistant' AND json_extract(j.value, '$.type') IN ('toolRequest'${withNotes ? ", 'text', 'thinking', 'redactedThinking'" : ''})))${where('m.session_id')}
        ORDER BY m.session_id, m.id`
     ).all(...param);
     const out = [];
@@ -222,7 +254,8 @@ function readGooseDb(file, { withText, sessionId: only, toolCall }) {
         if (own && m.visible !== 0) r = userRecord(m.session_id, time, cwd, group.map((g) => g.text).filter((t) => typeof t === 'string').join('\n'));
       } else {
         r = assistantRecord(m.session_id, time, cwd, {
-          calls: group.map((g) => ({ ...gooseCall(g.name, g.args), callId: g.cid, failed: g.status === 'error' })),
+          notes: withNotes ? notesIn(group.map((g) => ({ type: g.type, text: g.type === 'thinking' ? g.thinking : g.text }))) : null,
+          calls: group.filter((g) => g.type === 'toolRequest').map((g) => ({ ...gooseCall(g.name, g.args), callId: g.cid, failed: g.status === 'error' })),
           toolCall,
           tools: GOOSE_TOOLS,
           failed
@@ -235,7 +268,7 @@ function readGooseDb(file, { withText, sessionId: only, toolCall }) {
 }
 
 /** Goose's older session files: a first line about the session, then one message a line. */
-function readGooseJsonl(file, { withText, toolCall }) {
+function readGooseJsonl(file, { withText, withNotes, toolCall }) {
   const sid = path.basename(file, path.extname(file));
   const out = [];
   let cwd = null;
@@ -264,7 +297,7 @@ function readGooseJsonl(file, { withText, toolCall }) {
       r = userRecord(sid, time, cwd, withText ? text : text.trim() ? '-' : '');
     } else if (m.role === 'assistant') {
       const calls = items.filter((c) => c.type === 'toolRequest').map((c) => ({ ...gooseCall(c.toolCall?.value?.name, c.toolCall?.value?.arguments), callId: c.id, failed: c.toolCall?.status === 'error' }));
-      r = assistantRecord(sid, time, cwd, { calls, toolCall, tools: GOOSE_TOOLS, failed });
+      r = assistantRecord(sid, time, cwd, { calls, toolCall, tools: GOOSE_TOOLS, failed, notes: withNotes ? notesIn(items) : null });
     }
     if (r) out.push(r);
   }
@@ -343,11 +376,11 @@ function antigravityConversationId(file) {
  * `transcript.jsonl`: a step a line, `{ step_index, source, type, status, created_at, content,
  * tool_calls }`. Taken: the person's request of a USER_INPUT step, the names and kept arguments
  * of a PLANNER_RESPONSE's tool calls, its model, times, and whether a result step says ERROR.
- * Never the AI's text, its thinking or a result's content. Written from its documentation and
+ * Never a result's content; the AI's text only with `withNotes`. Written from its documentation and
  * public descriptions; a field that is not there gives nothing. Steps may be written out of order
  * or again: the last line of a step counts.
  */
-function readAntigravityTranscript(file, { withText, toolCall }) {
+function readAntigravityTranscript(file, { withText, withNotes, toolCall }) {
   const sid = antigravityConversationId(file);
   if (!sid) return [];
   const steps = new Map();
@@ -365,6 +398,7 @@ function readAntigravityTranscript(file, { withText, toolCall }) {
       step.text = withText ? text : text ? '-' : '';
     } else if (s.type === 'PLANNER_RESPONSE') {
       step.model = typeof s.model === 'string' ? s.model : null;
+      if (withNotes) step.notes = [...notesIn(s.thinking, 'thought'), ...notesIn(s.content)];
       step.calls = (Array.isArray(s.tool_calls) ? s.tool_calls : [])
         .filter((c) => c && typeof c === 'object' && typeof c.name === 'string')
         .map((c) => ({ name: c.name, args: antigravityArgs(c.args) }));
@@ -393,7 +427,8 @@ function readAntigravityTranscript(file, { withText, toolCall }) {
         calls: step.calls.map((c, n) => ({ ...c, failed: matched && results[n].error })),
         model: step.model,
         toolCall,
-        tools: ANTIGRAVITY_TOOLS
+        tools: ANTIGRAVITY_TOOLS,
+        notes: step.notes
       });
     }
     if (r) out.push(r);
@@ -415,13 +450,16 @@ const VSCODE_CHAT_TOOLS = {
 
 const CHAT_FOLDERS = new Set(['chatSessions', 'emptyWindowChatSessions', 'transferredChatSessions']);
 
+/** What Copilot wrote in one round, before the calls it made in it. */
+const roundNotes = (r) => [...(Array.isArray(r?.thinking) ? r.thinking : [r?.thinking]).flatMap((t) => (t && typeof t === 'object' ? notesIn([{ type: 'thinking', text: Array.isArray(t.text) ? t.text.join('') : t.text }]) : notesIn(t, 'thought'))), ...notesIn(r?.response)];
+
 /**
  * One request kept with only what is read later: its prompt (or a mark without text), times,
  * model, token counts, state, and its tool calls (from Copilot's record of them, else VS Code's
  * tool invocation parts). Parts that are not read become null, so a later change addressed by
  * index still lands on the part it names.
  */
-function pruneRequest(req, withText) {
+function pruneRequest(req, withText, withNotes = false) {
   if (!req || typeof req !== 'object' || Array.isArray(req)) return null;
   const msg = req.message;
   const text = typeof msg === 'string' ? msg : msg && typeof msg.text === 'string' ? msg.text : '';
@@ -437,7 +475,7 @@ function pruneRequest(req, withText) {
     modelTotals: Array.isArray(req.modelTotals) ? req.modelTotals.map((t) => ({ inputTokens: num(t?.inputTokens), cachedTokens: num(t?.cachedTokens), outputTokens: num(t?.outputTokens) })) : undefined,
     message: { text: withText ? text : text.trim() ? '-' : '' },
     result: Array.isArray(rounds)
-      ? { metadata: { toolCallRounds: rounds.map((r) => ({ toolCalls: (Array.isArray(r?.toolCalls) ? r.toolCalls : []).map((c) => ({ name: c?.name, arguments: c?.arguments, id: c?.id })) })) } }
+      ? { metadata: { toolCallRounds: rounds.map((r) => ({ toolCalls: (Array.isArray(r?.toolCalls) ? r.toolCalls : []).map((c) => ({ name: c?.name, arguments: c?.arguments, id: c?.id })), ...(withNotes ? { notes: r?.notes || roundNotes(r) } : {}) })) } }
       : {},
     response: (Array.isArray(req.response) ? req.response : []).map((p) =>
       p && p.kind === 'toolInvocationSerialized'
@@ -450,7 +488,9 @@ function pruneRequest(req, withText) {
             exit: p.exit ?? p.toolSpecificData?.terminalCommandState?.exitCode,
             command: typeof p.command === 'string' ? p.command : p.toolSpecificData?.kind === 'terminal' ? p.toolSpecificData.commandLine?.original : undefined
           }
-        : null
+        : withNotes && p && (p.kind === undefined || p.kind === 'thinking' || p.kind === 'markdownContent')
+          ? { kind: p.kind, note: true, value: p.kind === 'markdownContent' ? p.content?.value ?? p.value : Array.isArray(p.value) ? p.value.join('') : p.value }
+          : null
     )
   };
 }
@@ -476,12 +516,12 @@ function getAt(root, keys) {
 /**
  * A session from VS Code's change log (chatSessionOperationLog.ts): `kind` 0 the whole object,
  * 1 set a value at a path, 2 push to an array at a path (after cutting it to `i`), 3 delete.
- * Requests are cut down after each change (pruneRequest), so the AI's text is not kept.
+ * Requests are cut down after each change (pruneRequest), so no text but the asked-for is kept.
  */
-function replayChatLog(file, withText) {
+function replayChatLog(file, withText, withNotes) {
   let root = null;
   const prune = (r) => {
-    if (r && Array.isArray(r.requests)) r.requests = r.requests.map((q) => pruneRequest(q, withText));
+    if (r && Array.isArray(r.requests)) r.requests = r.requests.map((q) => pruneRequest(q, withText, withNotes));
     return r;
   };
   for (const e of jsonLinesOf(file)) {
@@ -507,8 +547,8 @@ function replayChatLog(file, withText) {
     }
     // The request this change touched, cut down again
     if (keys[0] === 'requests' && Array.isArray(root.requests)) {
-      if (keys.length === 1) root.requests = root.requests.map((q) => pruneRequest(q, withText));
-      else if (Number.isInteger(keys[1])) root.requests[keys[1]] = pruneRequest(root.requests[keys[1]], withText);
+      if (keys.length === 1) root.requests = root.requests.map((q) => pruneRequest(q, withText, withNotes));
+      else if (Number.isInteger(keys[1])) root.requests[keys[1]] = pruneRequest(root.requests[keys[1]], withText, withNotes);
     }
   }
   return root;
@@ -522,10 +562,10 @@ function replayChatLog(file, withText) {
  * come from Copilot's own record of them (`result.metadata.toolCallRounds`), else from the tool
  * invocations in the response, by name.
  */
-function readVscodeChat(file, { withText, toolCall }) {
+function readVscodeChat(file, { withText, withNotes, toolCall }) {
   if (!CHAT_FOLDERS.has(path.basename(path.dirname(file)))) return [];
   let root;
-  if (file.endsWith('.jsonl')) root = replayChatLog(file, withText);
+  if (file.endsWith('.jsonl')) root = replayChatLog(file, withText, withNotes);
   else {
     const st = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!st || !st.isFile() || st.size > MAX_LOG_BYTES) return [];
@@ -536,7 +576,7 @@ function readVscodeChat(file, { withText, toolCall }) {
         return null;
       }
     })());
-    root = raw && typeof raw === 'object' ? { sessionId: raw.sessionId, creationDate: raw.creationDate, requests: Array.isArray(raw.requests) ? raw.requests.map((q) => pruneRequest(q, withText)) : null } : null;
+    root = raw && typeof raw === 'object' ? { sessionId: raw.sessionId, creationDate: raw.creationDate, requests: Array.isArray(raw.requests) ? raw.requests.map((q) => pruneRequest(q, withText, withNotes)) : null } : null;
   }
   if (!root || !Array.isArray(root.requests)) return [];
   const sid = typeof root.sessionId === 'string' && root.sessionId ? root.sessionId : path.basename(file, path.extname(file));
@@ -551,7 +591,7 @@ function readVscodeChat(file, { withText, toolCall }) {
       const u = userRecord(sid, time, cwd, q.message.text);
       if (u) out.push(u);
     }
-    const parts = q.response.filter(Boolean);
+    const parts = q.response.filter((p) => p && !p.note);
     const failed = new Set(parts.filter((p) => p.failed).map((p) => p.toolCallId));
     const exits = new Map(parts.map((p) => [p.toolCallId, p.exit]));
     const rounds = q.result.metadata?.toolCallRounds || [];
@@ -559,6 +599,7 @@ function readVscodeChat(file, { withText, toolCall }) {
     if (!calls.length) calls = parts.map((p) => ({ name: p.toolId, args: p.command ? { command: p.command } : null, callId: p.toolCallId }));
     const a = assistantRecord(sid, time, cwd, {
       calls,
+      notes: withNotes ? requestNotes(q, rounds) : null,
       usage: chatUsage(q),
       model: q.modelId,
       toolCall,
@@ -574,6 +615,32 @@ function readVscodeChat(file, { withText, toolCall }) {
     }
   }
   return out;
+}
+
+/** What it wrote for one request, in order: from Copilot's rounds, else from the reply's parts. */
+function requestNotes(q, rounds) {
+  const notes = [];
+  let before = 0;
+  for (const r of rounds) {
+    for (const n of r.notes || []) notes.push({ ...n, before });
+    before += r.toolCalls.length;
+  }
+  // The rounds end with the last call: what came after it stands in the reply only
+  const shown = [];
+  let calls = 0;
+  for (const p of q.response) {
+    if (p && !p.note) calls += 1;
+    else if (p && typeof p.value === 'string') {
+      const kind = p.kind === 'thinking' ? 'thought' : 'said';
+      const last = shown.at(-1);
+      if (last && last.kind === kind && last.before === calls) last.text += p.value;
+      else shown.push({ kind, text: p.value, before: calls });
+    }
+  }
+  const own = shown.map((n) => noteOf(n.kind, n.text, n.before)).filter((n) => n.text);
+  if (!notes.length) return own;
+  const known = new Set(notes.map((n) => n.text));
+  return [...notes, ...own.filter((n) => n.before === calls && !known.has(n.text)).map((n) => ({ ...n, before }))];
 }
 
 /**

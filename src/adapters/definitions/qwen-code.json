@@ -16,6 +16,7 @@
         "role": ["type"],
         "user": ["user"],
         "assistant": ["assistant"],
+        "reply": ["message.parts"],
         "skip": [
           "subtype",
           "agentId",
@@ -47,6 +48,8 @@
         "role": ["type"],
         "user": ["user"],
         "assistant": ["qwen"],
+        "reply": ["content"],
+        "thinking": ["thoughts"],
         "text": ["content"],
         "time": ["timestamp"],
         "model": ["model"],

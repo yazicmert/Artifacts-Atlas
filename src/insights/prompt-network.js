@@ -9,7 +9,7 @@
  *
  * The path of a prompt is its calls in order, like ones together: looked, changed, ran tests, a
  * build or a check (known from the command's label only, shellCommandKinds). It is what the app
- * did, never what it thought: its text and thinking are not read. Which prompts are one piece of
+ * did, never what it thought: its text and thinking are not read here (prompt-reasoning.js does, for the one prompt that is opened). Which prompts are one piece of
  * work is an estimate (groupSteps in prompt-flow.js), as in Wrapped.
  *
  * What it does not draw: that two files were changed by the same prompt. On real work such
@@ -26,6 +26,7 @@ import path from 'node:path';
 import { lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
 import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
 import { skillsOfPrompt, skillsOver } from './network-skills.js';
+import { projectKnowledge } from './project-knowledge.js';
 import { UNDO, leftByRewind } from './undo-reach.js';
 import { unfinishedWork } from './unfinished.js';
 import { promptExcerpt } from '../provenance/session-prompt.js';
@@ -106,6 +107,9 @@ export function pathOfCalls(calls, files) {
   return { parts, other, calls: calls.length, ms: times.length > 1 ? Math.max(...times) - Math.min(...times) : null, unchecked };
 }
 
+/** The files later chats opened again most, as many as the window lists. */
+const MAX_REOPENED = 8;
+
 /** A file saved this much after its last recorded change was changed by something else since. */
 const SAVED_LATER_MS = 2 * 60 * 1000;
 
@@ -183,6 +187,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
 
   const apps = [];
   const appAt = new Map();
+  // The instruction files a session's record says were loaded into it
+  const loaded = new Map();
   const appOf = (flow) => {
     const { key, name } = flow.app || { key: 'own', name: null };
     if (!appAt.has(key)) {
@@ -196,6 +202,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   for (const [nth, flow] of flows.entries()) {
     const app = appOf(flow);
     if (flow.likely) apps[app].likely = true;
+    loaded.set(flow.sessionId, [...new Set((flow.numbers?.docs || []).filter((d) => d.loaded).map((d) => withoutWorktree(d.path)))]);
     const byTurn = new Map();
     const left = UNDO[flow.tool]?.reach === 'edits' ? leftByRewind(flow.links) : new Map();
     for (const l of flow.links || []) {
@@ -341,6 +348,9 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   // The numbers count every prompt; a row leads to its prompt or file where that is shown
   const stats = networkNumbers(prompts, { isHere, folderOf: (p) => path.dirname(p) });
   const shownOf = new Map(shown.map((i, n) => [prompts[i].of, n]));
+  // How each app came to know the project: only where one is shown, as chats of others know others
+  const oneProject = new Set(prompts.map((p) => p.place)).size === 1 && prompts[0].place;
+  const knowledge = oneProject ? projectKnowledge(prompts, { inProject: (file, p) => isInside(p.place, file), loadedOf: (id) => loaded.get(id) || [] }) : null;
   const view = {
     apps,
     prompts: shown.map((i) => {
@@ -370,6 +380,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         context: p.context,
         compactions: p.compactions,
         afterCompaction: p.afterCompaction,
+        // What its chat had open before it, and how it came by its files (project-knowledge.js)
+        ...(knowledge?.knew.has(i) ? { knew: knowledge.knew.get(i) } : {}),
         path: { ...way, parts: parts.map((x) => ({ ...x, files: x.files.map(indexOf), ...(x.did ? { did: { ...x.did, looked: x.did.looked.length } } : {}) })), cutAt: cut ? half : null, cut }
       };
     }),
@@ -425,6 +437,12 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     if (moments.length) files[i].moments = moments;
     if (chain) files[i].chain = chainOf(chain, shownOf);
   }
+  view.knowledge = (knowledge?.apps || []).map((a) => ({
+    ...a,
+    reopened: a.reopened.slice(0, MAX_REOPENED).filter((r) => r.n > 1 || a.reopened.length <= MAX_REOPENED).map((r) => ({ file: indexOf(r.file), n: r.n })),
+    points: a.points.map((p) => ({ ...p, prompt: shownAt.get(p.prompt) ?? null })),
+    chats: a.chats.map((c) => ({ ...c, first: shownAt.get(c.first) ?? null, text: promptExcerpt(prompts[c.first].text, 120), loaded: c.loaded.map(nameOf), wrote: c.wrote.filter((w) => shownAt.has(w.prompt)).map((w) => ({ file: indexOf(w.file), prompt: shownAt.get(w.prompt) })) }))
+  }));
   view.skills = skillsOver(prompts).map((s) => {
     const own = s.prompts.filter((i) => shownAt.has(i));
     return { ...s, promptCount: s.prompts.length, prompts: own.map((i) => shownAt.get(i)) };

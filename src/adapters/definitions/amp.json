@@ -21,6 +21,7 @@
         "role": ["role"],
         "user": ["user"],
         "assistant": ["assistant"],
+        "reply": ["content"],
         "text": ["content"],
         "time": ["meta.sentAt", "timestamp", "usage.timestamp"],
         "model": ["usage.model"],

@@ -864,7 +864,7 @@
         button('demo-textlink back', '‹ All Prompts', () => openPrompt(null)),
         h('p', 'demo-asked', p.text), h('span', 'demo-muted', '10 Nov · neural-search-engine'),
         h('h4', 'demo-colhead', 'What it did, in order'),
-        note(`${p.calls}. These are its steps, not its thoughts: what the app wrote or reasoned is not read.`),
+        note(`${p.calls}. In the app you also see what the AI wrote and thought between these steps, where the record has it.`),
         h('ol', 'demo-path', ...p.path.map(([title, list]) => h('li', title === 'Changed' ? 'changed' : null, h('span', null, title), ...list.map((f) => h('span', 'demo-chip', baseName(NET_FILES[f][0])))))),
         note('No test, build or check is recorded after its last change.'),
         p.after ? h('h4', 'demo-colhead', 'Later prompts that came back to its files') : null,

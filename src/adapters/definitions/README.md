@@ -196,6 +196,7 @@ read from those details.
 | `usage` | Token counts of an AI message: `input`, `output` and `cacheRead`, each a list of fields that are added up. Set `inputHoldsCacheRead` to `true` when the input count already includes the cached tokens. |
 | `toolCalls` | The field holding a message's list of tool calls. |
 | `toolName`, `toolArgs` | The fields of a tool call that hold its name and its arguments. |
+| `reply`, `thinking` | Fields of an AI message that hold what the AI wrote and its thinking: a text, or a list of parts. Read only for the one prompt you open in the Network view, shown there and kept nowhere. |
 | `toolFailed` | A field of a tool call, and the values that mean it failed. |
 | `toolId` | The field of a tool call that holds its ID. |
 | `toolResult` | For an app that writes a result apart from its call: `{ "in": …, "id": …, "field": …, "values": [...] }`. `in` is the message's list with the results (left out when the message itself is the result), `id` the field with the call's ID, `field` and `values` what means the call failed (`true` and `false` are written as text). Nothing else of a result is read. |

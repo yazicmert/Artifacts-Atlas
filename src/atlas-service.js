@@ -50,6 +50,7 @@ import { appWorktrees, outOfWorktrees } from './discovery/app-worktrees.js';
 import { UNDO } from './insights/undo-reach.js';
 import { resumeCommand, toolOfSession } from './provenance/resume-command.js';
 import { previewOfText } from './insights/change-text.js';
+import { promptReasoning } from './insights/prompt-reasoning.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { workResults } from './insights/work-results.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
@@ -1439,7 +1440,7 @@ export class ArtifactAtlasService {
       ...s,
       cursor: cursorOf(s),
       // An application without an adapter: its records, read as the scan recognised them
-      readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
+      readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? (options = {}) => recordsOfSession(s, { ...options, definitions: this.scanDefinitions || undefined }) : null,
       // A title made up from the session ID says nothing; the window names it by its prompt
       title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
     });
@@ -1665,6 +1666,28 @@ export class ArtifactAtlasService {
   }
 
   /**
+   * How the AI worked its way from one prompt to what it did: what it looked at, wrote, thought
+   * and did, in order (prompt-reasoning.js). The only place where what an AI wrote is read
+   * (AGENTS.md rule 6): now, of the one prompt the user opened, and kept nowhere. The window names
+   * the prompt as the network it shows does; another app's only while the user allows its prompts.
+   */
+  async promptReasoning({ sessionId, turn, peerPrompts = [] } = {}) {
+    const opened = this.openedNetwork;
+    if (!opened || opened.state !== this.activeState) throw new Error('NETWORK_NOT_OPEN');
+    const session = opened.sessions.get(sessionId);
+    if (!session || !Number.isSafeInteger(turn) || turn < 0) throw new Error('UNKNOWN_PROMPT');
+    if (session.peer && !(peerPrompts.includes(session.peer) && (this.activeState.peers || []).some((p) => p.key === session.peer))) throw new Error('UNKNOWN_PROMPT');
+    const { sessions } = await buildWrapped([session.source], { platformServices: this.platformServices, withLinks: true, notesOf: turn });
+    const flow = sessions[0];
+    const prompt = flow?.prompts?.[turn];
+    if (!prompt) throw new Error('UNKNOWN_PROMPT');
+    // A file is named by its name only, and by its key where the window has it already
+    const known = new Map([...opened.files].map(([key, p]) => [opened.keyOf(p), key]));
+    const nameOf = (p) => ({ name: path.basename(p), key: known.get(opened.keyOf(p)) || null });
+    return promptReasoning({ text: prompt.text, time: prompt.time, interrupted: prompt.interrupted, notes: flow.notes, calls: flow.calls.filter((c) => c.turn === turn), changed: flow.links.filter((l) => l.turn === turn && l.kind === 'changed').map((l) => l.path) }, nameOf);
+  }
+
+  /**
    * Which of the projects shown (`folders`) a file or a session's folder belongs to.
    *
    * A project can hold others (a session started in the home folder makes one of it). Work in an
@@ -1803,7 +1826,7 @@ export class ArtifactAtlasService {
               const transcript = [r.sourcePath, r.transcriptPath].find((p) => p && isCursorAgentTranscript(p) && allowed(p)) || null;
               session.cursor = { dbPath: db && allowed(db) ? db : null, transcriptPath: transcript, cwd: s.folder };
             }
-            session.readRecords = r.recordSource ? () => recordsOfSession(session, { definitions: this.scanDefinitions || undefined }) : null;
+            session.readRecords = r.recordSource ? (options = {}) => recordsOfSession(session, { ...options, definitions: this.scanDefinitions || undefined }) : null;
             return session;
           });
         const wrapped = await buildWrapped(sources, { platformServices: this.platformServices, signal, from, to, withLinks: true });
