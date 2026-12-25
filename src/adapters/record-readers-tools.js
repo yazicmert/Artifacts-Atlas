@@ -18,6 +18,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { noteOf, notesIn } from './ai-notes.js';
+import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
 
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'target_file', 'cwd', 'workdir'];
@@ -47,11 +48,12 @@ const APP_BLOCK = /^\s*<(system-reminder|system_reminder|environment_context|env
 /** The person's text in a message body: its text parts, without the blocks the app added. */
 function personText(content, { types = ['text', 'input_text'] } = {}) {
   if (typeof content === 'string') return APP_BLOCK.test(content) ? '' : content.trim();
-  return list(content)
+  const words = list(content)
     .filter((p) => isObject(p) && typeof p.text === 'string' && (p.type === undefined || types.includes(p.type)) && !APP_BLOCK.test(p.text))
     .map((p) => p.text.trim())
     .filter(Boolean)
     .join('\n');
+  return words || (isPictureAlone(content) ? IMAGE_ONLY_PROMPT : '');
 }
 
 /** The person's text, or a mark in its place for the scan, which keeps no text. */

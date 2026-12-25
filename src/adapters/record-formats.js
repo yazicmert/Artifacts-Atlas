@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cursorTranscriptRecord } from '../insights/cursor-records.js';
+import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
 import { recordLines } from '../provenance/record-lines.js';
 import { notesIn, withNoteBlocks } from './ai-notes.js';
 import { findDefinition } from './app-definitions.js';
@@ -320,7 +321,7 @@ function fromClaudeShape(o, sessionId, withNotes = false) {
   const base = { sessionId: o.sessionId || o.session_id || sessionId, ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}), timestamp: isoTime(o.timestamp, o.createdAt) };
   if (o.type === 'user') {
     if (o.isMeta || o.isSidechain || o.isCompactSummary) return null;
-    const content = Array.isArray(o.message.content)
+    const content = isPictureAlone(o.message.content) ? IMAGE_ONLY_PROMPT : Array.isArray(o.message.content)
       ? o.message.content.filter((b) => b && (b.type === 'text' || b.type === 'tool_result'))
       : textOf(o.message.content);
     return { ...base, type: 'user', message: { role: 'user', content } };
@@ -338,7 +339,7 @@ function fromChatShape(o, sessionId, withNotes = false) {
   if (!o || typeof o !== 'object') return null;
   const base = { sessionId, timestamp: isoTime(o.timestamp, o.created_at, o.createdAt, o.time) };
   if (o.role === 'user') {
-    const text = textOf(o.content).trim();
+    const text = textOf(o.content).trim() || (isPictureAlone(o.content) ? IMAGE_ONLY_PROMPT : '');
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
   }
   const notes = withNotes && o.role === 'assistant' ? [...notesIn(o.reasoning_content ?? o.reasoning, 'thought'), ...notesIn(o.content)] : [];
@@ -362,7 +363,7 @@ const fromCursorShape = (o, sessionId, withNotes = false) => cursorTranscriptRec
  */
 function userTextOf(m, msg) {
   const raw = msg.text && msg.text.length ? firstPath(m, msg.text) : undefined;
-  if (!msg.textTags) return textOf(raw).trim();
+  if (!msg.textTags) return textOf(raw).trim() || (isPictureAlone(raw) ? IMAGE_ONLY_PROMPT : '');
   const parts = Array.isArray(raw) ? raw.map((p) => textOf([p])) : [textOf(raw)];
   const found = [];
   for (const part of parts) {

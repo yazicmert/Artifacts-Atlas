@@ -20,6 +20,7 @@ import path from 'node:path';
 import { workspaceFolderOf } from '../graph/belongs-to.js';
 import { fileURLToPath } from 'node:url';
 import { noteOf, notesIn } from './ai-notes.js';
+import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
 import { TOOL_READERS } from './record-readers-tools.js';
 import { placeOfRanges } from '../insights/line-origins.js';
@@ -146,6 +147,11 @@ function readOpencode(file, { withText, withNotes, sessionId: only, toolCall }) 
             if (!texts.has(p.message_id)) texts.set(p.message_id, []);
             texts.get(p.message_id).push(p.text);
           }
+          for (const p of pick(
+            `SELECT DISTINCT p.message_id FROM part p JOIN message m ON m.id = p.message_id
+             WHERE json_extract(${json('p.data')}, '$.type') = 'file' AND json_extract(${json('p.data')}, '$.mime') LIKE 'image/%' AND json_extract(${json('m.data')}, '$.role') = 'user'${where('p.session_id')}`,
+            param
+          )) if (!texts.get(p.message_id)?.some((t) => t.trim())) texts.set(p.message_id, [IMAGE_ONLY_PROMPT]);
           for (const p of pick(
             `SELECT message_id, json_extract(${json('data')}, '$.tool') AS name, json_extract(${json('data')}, '$.state.input') AS input, json_extract(${json('data')}, '$.state.status') AS status, json_extract(${json('data')}, '$.state.metadata.exit') AS exit
              FROM part WHERE json_extract(${json('data')}, '$.type') = 'tool'${where('session_id')} ORDER BY message_id, id`,
@@ -295,7 +301,7 @@ function readGooseJsonl(file, { withText, withNotes, toolCall }) {
     if (m.role === 'user') {
       if (m.metadata?.userVisible === false) continue;
       const text = items.filter((c) => c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n');
-      r = userRecord(sid, time, cwd, withText ? text : text.trim() ? '-' : '');
+      r = userRecord(sid, time, cwd, !text.trim() && isPictureAlone(items) ? IMAGE_ONLY_PROMPT : withText ? text : text.trim() ? '-' : '');
     } else if (m.role === 'assistant') {
       const calls = items.filter((c) => c.type === 'toolRequest').map((c) => ({ ...gooseCall(c.toolCall?.value?.name, c.toolCall?.value?.arguments), callId: c.id, failed: c.toolCall?.status === 'error' }));
       r = assistantRecord(sid, time, cwd, { calls, toolCall, tools: GOOSE_TOOLS, failed, notes: withNotes ? notesIn(items) : null });
@@ -480,6 +486,8 @@ function pruneRequest(req, withText, withNotes = false) {
   if (!req || typeof req !== 'object' || Array.isArray(req)) return null;
   const msg = req.message;
   const text = typeof msg === 'string' ? msg : msg && typeof msg.text === 'string' ? msg.text : '';
+  // That a picture was attached, nothing else of what was
+  const picture = (Array.isArray(req.variableData?.variables) ? req.variableData.variables : []).some((v) => v?.kind === 'image');
   const rounds = req.result?.metadata?.toolCallRounds;
   return {
     timestamp: req.timestamp,
@@ -490,7 +498,7 @@ function pruneRequest(req, withText, withNotes = false) {
     // How full the context was, and what the whole reply used by model: numbers only
     contextUsage: req.contextUsage && typeof req.contextUsage === 'object' ? { currentTokens: num(req.contextUsage.currentTokens), tokenLimit: num(req.contextUsage.tokenLimit) } : undefined,
     modelTotals: Array.isArray(req.modelTotals) ? req.modelTotals.map((t) => ({ inputTokens: num(t?.inputTokens), cachedTokens: num(t?.cachedTokens), outputTokens: num(t?.outputTokens) })) : undefined,
-    message: { text: withText ? text : text.trim() ? '-' : '' },
+    message: { text: !text.trim() && picture ? IMAGE_ONLY_PROMPT : withText ? text : text.trim() ? '-' : '' },
     // When the reply was complete: by then every change of it was made
     modelState: { completedAt: req.modelState?.completedAt },
     result: Array.isArray(rounds)

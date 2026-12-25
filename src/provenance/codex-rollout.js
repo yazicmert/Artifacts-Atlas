@@ -2,6 +2,7 @@ import { notesIn } from '../adapters/ai-notes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as zlib from 'node:zlib';
+import { IMAGE_ONLY_PROMPT } from './picture-prompt.js';
 
 /**
  * What Codex's session files (rollouts) hold beyond plain lines: Codex in the terminal, and the
@@ -73,7 +74,6 @@ const AGENTS_START = /^\s*# AGENTS\.md instructions\b[\s\S]*?<\/INSTRUCTIONS>\s*
 const REQUEST_HEADING = /^## My request for Codex:[ \t]*$/m;
 /** Where an attached picture was, with its number and the path of its copy. */
 const IMAGE_MARK = /<image\b[^>]*>|<\/image>|\[Image #\d+\]/g;
-export const IMAGE_ONLY_PROMPT = '[image]';
 
 /** A part without the blocks Codex put before the person's words. */
 function withoutAdded(text) {

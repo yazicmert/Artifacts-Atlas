@@ -6,7 +6,7 @@
  */
 import path from 'node:path';
 import { promptExcerpt } from '../provenance/session-prompt.js';
-import { IMAGE_ONLY_PROMPT } from '../provenance/codex-rollout.js';
+import { IMAGE_ONLY_PROMPT } from '../provenance/picture-prompt.js';
 import { findingText, wrappedStory, WRAPPED_GLOSSARY } from './wrapped-story.js';
 
 export const WRAPPED_DAY_CHOICES = [7, 30, 90, 365];

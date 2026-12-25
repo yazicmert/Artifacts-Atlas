@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { cursorUserQuery } from '../insights/cursor-records.js';
 import { codexUserText, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE } from './codex-rollout.js';
+import { IMAGE_ONLY_PROMPT, isPictureAlone } from './picture-prompt.js';
 
 /**
  * Reads the first prompt of a session straight from its transcript, for display only.
@@ -69,7 +70,8 @@ export function userTextOfRecord(record) {
   if (record.message && record.message.role === 'user' && record.type !== 'assistant') {
     if (isAddedByApp(record)) return '';
     const text = textOfContent(record.message.content);
-    return APP_MESSAGE.test(text) ? '' : cleanPromptText(text);
+    if (APP_MESSAGE.test(text)) return '';
+    return cleanPromptText(text) || (isPictureAlone(record.message.content) ? IMAGE_ONLY_PROMPT : '');
   }
   // Codex rollout: { type: 'response_item', payload: { type: 'message', role: 'user', content } },
   // without what Codex adds as a user message (AGENTS.md, the environment, a skill's body)
@@ -95,11 +97,16 @@ export function userTextOfRecord(record) {
 export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS, records = null } = {}) {
   // A session of an application without an adapter: its records, read by record-formats.js
   if (records) {
+    let picture = null;
     try {
       for (const record of records) {
         const text = userTextOfRecord(record);
-        if (text) return { available: true, text: text.slice(0, maxChars), truncated: text.length > maxChars };
+        const found = text ? { available: true, text: text.slice(0, maxChars), truncated: text.length > maxChars } : null;
+        // The words after a picture say more of what the session is about
+        if (text && text !== IMAGE_ONLY_PROMPT) return found;
+        picture ||= found;
       }
+      if (picture) return picture;
     } catch {
       return { available: false, reason: 'TRANSCRIPT_NOT_READABLE' };
     }
@@ -148,6 +155,7 @@ function findFirstPrompt(fd, wantedId, maxChars, next = null) {
   const chunk = Buffer.alloc(CHUNK_BYTES);
   let position = 0;
   let pending = Buffer.alloc(0);
+  let picture = null;
   while (position < MAX_BYTES) {
     const read = next ? next(chunk) : fs.readSync(fd, chunk, 0, Math.min(CHUNK_BYTES, MAX_BYTES - position), position);
     const atEnd = read === 0;
@@ -159,11 +167,12 @@ function findFirstPrompt(fd, wantedId, maxChars, next = null) {
       const line = pending.subarray(0, end).toString('utf8');
       pending = pending.subarray(Math.min(pending.length, end + 1));
       const found = promptOfLine(line, wantedId, maxChars);
-      if (found) return found;
+      if (found && found.text !== IMAGE_ONLY_PROMPT) return found;
+      picture ||= found;
     }
     if (atEnd) break;
   }
-  return { available: false, reason: 'NO_PROMPT_IN_TRANSCRIPT' };
+  return picture || { available: false, reason: 'NO_PROMPT_IN_TRANSCRIPT' };
 }
 
 function promptOfLine(rawLine, wantedId, maxChars) {

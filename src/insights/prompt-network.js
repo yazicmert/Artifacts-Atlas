@@ -25,6 +25,7 @@
 import path from 'node:path';
 import { lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
 import { workedAtOnce } from './at-once.js';
+import { withoutCopies } from './copied-prompts.js';
 import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
 import { skillsOfPrompt, skillsOver } from './network-skills.js';
 import { projectKnowledge } from './project-knowledge.js';
@@ -108,6 +109,16 @@ export function pathOfCalls(calls, files) {
   return { parts, other, calls: calls.length, ms: times.length > 1 ? Math.max(...times) - Math.min(...times) : null, unchecked };
 }
 
+/** projectKnowledge over the prompts and the copies of them, told by the place of each prompt (`i`). */
+function knowledgeOf(told, how) {
+  const { apps, knew } = projectKnowledge(told.map((t) => t.p), how);
+  const at = (k) => told[k].i;
+  return {
+    knew: new Map([...knew].map(([k, v]) => [at(k), v])),
+    apps: apps.map((a) => ({ ...a, points: a.points.map((x) => ({ ...x, prompt: at(x.prompt) })), chats: a.chats.map((c) => ({ ...c, first: at(c.first), wrote: c.wrote.map((w) => ({ ...w, prompt: at(w.prompt) })) })) }))
+  };
+}
+
 /** The files later chats opened again most, as many as the window lists. */
 const MAX_REOPENED = 8;
 
@@ -181,8 +192,12 @@ const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep)
  *   `savedAt` when it was last saved (null when not known), `keyOf` the name a changed file is
  *   asked for by when the user opens a change of it
  */
-export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, savedAt = () => null, keyOf = null, wanted = null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
+export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = (p) => path.basename(p), statusOf = () => null, isHere = () => true, savedAt = () => null, keyOf = null, wanted = null, maxPrompts = MAX_NETWORK_PROMPTS } = {}) {
   const prompts = [];
+  // A chat continued as another one begins with a copy of it: each prompt counts once
+  const flows = withoutCopies(sessions);
+  const copied = [];
+  const wentOn = new Set();
   // A file a command only names is taken when it is in the session's project, or when a record
   // names it too: a word that merely looks like a file name stays out
   const recorded = new Set();
@@ -204,8 +219,12 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   const changesOf = new Map();
   // And each prompt's work on it, to tell where two chats were at work at once
   const touches = [];
+  const workOf = (nth, i) => `${flows[nth].sessionId}|${flows[nth].prompts[i].work ?? i}`;
   for (const [nth, flow] of flows.entries()) {
     const app = appOf(flow);
+    // Going on with a copied prompt's work is going on with that work
+    const sameWork = new Map();
+    for (const [i, to] of flow.copies || []) sameWork.set(workOf(nth, i), workOf(to.nth, to.turn));
     if (flow.likely) apps[app].likely = true;
     loaded.set(flow.sessionId, [...new Set((flow.numbers?.docs || []).filter((d) => d.loaded).map((d) => withoutWorktree(d.path)))]);
     const byTurn = new Map();
@@ -238,11 +257,14 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     (flow.prompts || []).forEach((p, i) => {
       const asked = typeof p.time === 'number' && !flow.unread ? p.time : null;
       for (const [file, e] of byTurn.get(i) || []) if (e.spans.length) touches.push({ file, app, session: flow.sessionId, prompt: `${nth}|${i}`, copy: asked === null ? null : `${asked}|${p.text}`, asked, begun: e.readAt, changes: e.spans });
+      const copy = flow.copies?.get(i);
+      if (copy && i < flow.prompts.length - 1) wentOn.add(`${copy.nth}|${copy.turn}`);
+      if (copy) return copied.push({ of: `${copy.nth}|${copy.turn}`, sessionId: flow.sessionId, place: flow.project?.path || null });
       if (flow.onlyTurns && !flow.onlyTurns.has(i)) return;
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
       apps[app][flow.unread ? 'unread' : 'prompts'] += 1;
-      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, place: flow.project?.path || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], skills: flow.skillUses?.some((u) => u.turn === i) ? skillsOfPrompt(ofTurn(flow.skillUses, i), ofTurn(flow.links, i)) : [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
+      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, place: flow.project?.path || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], skills: flow.skillUses?.some((u) => u.turn === i) ? skillsOfPrompt(ofTurn(flow.skillUses, i), ofTurn(flow.links, i)) : [], work: sameWork.get(workOf(nth, i)) ?? workOf(nth, i), correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
     });
   }
   // Oldest first; without times, in the order of their session
@@ -250,7 +272,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   prompts.sort((a, b) => (a.time ?? 0) - (b.time ?? 0) || a.position - b.position);
 
   for (const p of prompts) p.way = pathOfCalls(p.calls, p.files);
-  const unfinished = unfinishedWork(prompts.map((p) => ({ ...p, parts: p.way.parts })));
+  const unfinished = unfinishedWork(prompts.map((p) => ({ ...p, parts: p.way.parts, wentOn: wentOn.has(p.of) })));
 
   const changedBy = new Map();
   let changing = 0;
@@ -361,7 +383,10 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   const shownOf = new Map(shown.map((i, n) => [prompts[i].of, n]));
   // How each app came to know the project: only where one is shown, as chats of others know others
   const oneProject = new Set(prompts.map((p) => p.place)).size === 1 && prompts[0].place;
-  const knowledge = oneProject ? projectKnowledge(prompts, { inProject: (file, p) => isInside(p.place, file), loadedOf: (id) => loaded.get(id) || [] }) : null;
+  // A chat that began as a copy had open what the first one had: there its prompts are told again
+  const place = new Map(prompts.map((p, i) => [p.of, i]));
+  const told = [...prompts.map((p, i) => ({ p, i })), ...copied.filter((c) => place.has(c.of)).map(({ of, ...c }) => ({ p: { ...prompts[place.get(of)], ...c }, i: place.get(of) }))].sort((a, b) => a.i - b.i);
+  const knowledge = oneProject ? knowledgeOf(told, { inProject: (file, p) => isInside(p.place, file), loadedOf: (id) => loaded.get(id) || [] }) : null;
   const view = {
     apps,
     prompts: shown.map((i) => {

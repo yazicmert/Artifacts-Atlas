@@ -338,11 +338,14 @@ function subagentFiles(transcriptPath) {
  * `textOf` (with `withLinks`) says for which file the changes carry their text too (change-text.js):
  * only for the one change the user opened, for display. Without it no text of a file leaves here.
  *
+ * `seenRecords` holds the names of the records other chats already gave: a chat continued as another
+ * begins with a copy of them, and what was counted once is not counted again.
+ *
  * `notesOf` (with `withLinks`) is the one prompt, by its place in the session, whose notes and
  * thinking are given too (prompt-reasoning.js): only the prompt the user opened, for display.
  * Without it nothing the AI wrote leaves here.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null, notesOf = null } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -885,6 +888,13 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (!record || typeof record !== 'object') continue;
       const recordSession = record.sessionId || record.session_id;
       if (sessionId && recordSession && String(recordSession) !== String(sessionId)) continue;
+      if (seenRecords && typeof record.uuid === 'string') {
+        if (seenRecords.has(record.uuid)) {
+          if (!subagentFile && typeof record.cwd === 'string') cwd = local(record.cwd);
+          continue;
+        }
+        seenRecords.add(record.uuid);
+      }
       // A subagent's records (in its own file, or in the main one in older transcripts) add
       // skills, Markdown files and writes, never prompts
       if (!subagentFile && record.isSidechain) {
@@ -1174,8 +1184,8 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf, notesOf });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf, notesOf, seenRecords });
   const grouped = groupSteps(read.turns);
   // For the network also by the files commands changed, which the app lists itself
   const workOf = new Map();
@@ -1410,6 +1420,9 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   const withNotes = notesOf !== null;
   const flows = [];
   let agentSessions = 0;
+  // The network counts a copied prompt once by itself (copied-prompts.js): a prompt is asked for
+  // there by its place in its chat, which has to stay
+  const seenRecords = withLinks ? null : new Set();
   // Cursor's chats share one database: opened read-only once, closed at the end
   const cursorStores = new Map();
   const cursorStore = (dbPath) => {
@@ -1421,7 +1434,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, ...(fileOutcome ? { fileOutcome } : {}) };
+      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, seenRecords, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript
