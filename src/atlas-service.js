@@ -34,6 +34,7 @@ import { normalizeScanScope } from './platform/permissions.js';
 import { readSessionFirstPrompt, promptExcerpt } from './provenance/session-prompt.js';
 import { computePromptCosts } from './graph/prompt-costs.js';
 import { summarizeScanForHistory, compareScans } from './graph/scan-history.js';
+import { changedSince } from './graph/changed-files.js';
 import { folderTrends } from './graph/folder-history.js';
 import { belongings } from './graph/belongs-to.js';
 import { fileFacts } from './graph/file-facts.js';
@@ -45,6 +46,9 @@ import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
 import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
 import { buildPromptNetwork, withoutWorktree } from './insights/prompt-network.js';
+import { appWorktrees, outOfWorktrees } from './discovery/app-worktrees.js';
+import { UNDO } from './insights/undo-reach.js';
+import { resumeCommand, toolOfSession } from './provenance/resume-command.js';
 import { previewOfText } from './insights/change-text.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { workResults } from './insights/work-results.js';
@@ -56,7 +60,7 @@ import { combinedDefinitions, definitionsForApplication, findDefinition } from '
 import { findKnownAppProfile } from './discovery/app-footprint.js';
 import { readInstalledExtensions } from './discovery/editor-extensions.js';
 import { extensionHomesFor, readingOfExtensionHome } from './discovery/extension-homes.js';
-import { PEER_APPS, peerAppOf, peerAppsFor } from './discovery/peer-apps.js';
+import { PEER_APPS, isEditorApplication, peerAppOf, peerAppsFor } from './discovery/peer-apps.js';
 import { linkPeers, peerActivity, peerFromRecords, peerWriteHistory } from './graph/peer-links.js';
 import { extensionOfSession, extensionsWithSessions } from './graph/editor-extensions.js';
 import { readSkillSources, skillHomesOfProfile, skillUseBySource } from './insights/skill-sources.js';
@@ -170,15 +174,14 @@ export class ArtifactAtlasService {
   async scanAndAnalyze(params = {}) {
     this.lastProgress = null;
     this.scanInProgress = true;
-    // A cancelled scan leaves the app as it was, including which application it showed
-    const shownApplication = this.activeState.application;
+    const run = (this.scanRun = {});
+    // Until it is done the scan changes nothing of what is shown, also not which application it is:
+    // cancelled or failed, everything is as it was
     try {
       return await this.runScanAndAnalyze(params);
-    } catch (err) {
-      if (err.message === 'SCAN_CANCELLED') this.activeState.application = shownApplication;
-      throw err;
     } finally {
-      this.scanInProgress = false;
+      // A refresh that gave way to a scan the user started does not end that one
+      if (this.scanRun === run) this.scanInProgress = false;
     }
   }
 
@@ -193,9 +196,18 @@ export class ArtifactAtlasService {
     // Keys of other coding apps whose session records the user added, to tell apart who wrote what
     // in projects they share (peer-apps.js)
     peerApps = [],
+    // The same for a scan of an editor, which the user is asked about apart
+    editorPeerApps = [],
+    // Only the folders given, without an application: else the one shown (or identified before) is scanned
+    folderOnly = false,
     // Asked with the folders that could not be read: resolves to 'retry', 'skip' or 'skip-all'.
     // Only the window passes it; without it unreadable folders are recorded and skipped.
-    onPermissionNeeded = null
+    onPermissionNeeded = null,
+    // The scan now shown, made again by itself (monitoring/folder-follow.js): it asks nothing and
+    // leaves what is shown untouched until it is done
+    refresh = false,
+    // A refresh with no window open (monitoring/background-check.js): only its numbers are kept
+    background = false
   }) {
     const scope = normalizeScanScope(scanScope);
     if (this.currentScanAbortController) {
@@ -204,9 +216,9 @@ export class ArtifactAtlasService {
     this.currentScanAbortController = new AbortController();
     const signal = this.currentScanAbortController.signal;
 
-    let application = this.activeState.application;
+    let application = folderOnly ? null : this.activeState.application;
     if (bundlePath) {
-      application = this.identifyApplication(bundlePath);
+      application = this.applicationDiscovery.identifyApplication(bundlePath);
     }
     // A folder that could not be read waits for the user: allowed and tried again, or skipped
     let skipAllDenied = typeof onPermissionNeeded !== 'function';
@@ -223,7 +235,7 @@ export class ArtifactAtlasService {
     };
     while (bundlePath && application && (application.unreadableContainers || []).length > 0 && !skipAllDenied) {
       if ((await askPermission(application.unreadableContainers)) !== 'retry') break;
-      application = this.identifyApplication(bundlePath);
+      application = this.applicationDiscovery.identifyApplication(bundlePath);
     }
 
     // The folders some of an editor's AI extensions keep their sessions in, when the user added
@@ -339,7 +351,8 @@ export class ArtifactAtlasService {
     // apart from this scan's own sessions (peer-links.js). They widen nothing that is listed
     const peers = [];
     const peersFailed = [];
-    for (const peer of peerAppsFor(application, this.platformServices).filter((p) => (peerApps || []).includes(p.key))) {
+    const addedPeers = (isEditorApplication(application) ? editorPeerApps : peerApps) || [];
+    for (const peer of peerAppsFor(application, this.platformServices).filter((p) => addedPeers.includes(p.key))) {
       const before = this.lastProgress;
       try {
         const records = await this.adapterRegistry.getAdapterById(peer.adapterId).parseProvenanceRecordsAsync(
@@ -466,6 +479,7 @@ export class ArtifactAtlasService {
     const enterPhase = async (phase) => {
       this.lastProgress = { ...(this.lastProgress || {}), phase, currentPath: null };
       await new Promise((resolve) => setImmediate(resolve));
+      // Up to the end, so a refresh never replaces what the user has begun to work on
       // Cancelled: stop here and keep what was shown before; a half scan is never analysed
       if (signal.aborted) throw new Error('SCAN_CANCELLED');
     };
@@ -500,7 +514,7 @@ export class ArtifactAtlasService {
       bulkFolders: scan.bulkFolders || []
     });
     // Before the labels: a file another app wrote too is a shared one
-    const keyOf = this.fileKeys();
+    const keyOf = this.fileKeys(this.worktreesOf({ workspaces, sessions: parsedRecords.sessions, peers, scan }));
     const linkedPeers = linkPeers({
       keyOf,
       peers,
@@ -542,7 +556,7 @@ export class ArtifactAtlasService {
     await enterPhase('saving');
 
     // Persist snapshot in SQLite (the per-file index follows in the background, below)
-    this.sqliteStore.saveSnapshot({
+    if (!background) this.sqliteStore.saveSnapshot({
       application,
       workspaces,
       sessions: parsedRecords.sessions,
@@ -556,6 +570,7 @@ export class ArtifactAtlasService {
     });
 
     this.scanDefinitions = definitions;
+    const refreshed = refresh && !background ? { growth: this.activeState.growth, scan: this.activeState.scan } : null;
     this.activeState = {
       application,
       workspaces,
@@ -580,18 +595,35 @@ export class ArtifactAtlasService {
     this.activeState.promptCosts = computePromptCosts(this.activeState);
 
     // Compared with the previous scan of this application, then kept for the next one
-    const summary = summarizeScanForHistory(this.activeState);
-    // The newest earlier scan that counted the same things; else the newest, to say why not
-    const earlier = this.sqliteStore.listScanSummaries(summary.applicationId, 20).filter((s) => !s.cancelled);
+    const summary = { ...summarizeScanForHistory(this.activeState), ...(refresh ? { refresh: true } : {}) };
+    // The newest earlier scan that counted the same things; else the newest, to say why not.
+    // "Since the last scan" means one the user started: a refresh is compared with what the scan it
+    // refreshes was compared with, and is itself passed over by the next one
+    const all = this.sqliteStore.listScanSummaries(summary.applicationId, 100).filter((s) => !s.cancelled);
+    const since = refreshed?.growth?.previousScannedAt || null;
+    const earlier = refreshed ? all.filter((s) => since && s.scannedAt <= since) : all.some((s) => !s.refresh) ? all.filter((s) => !s.refresh) : all;
     const previous = earlier.find((s) => s.scope === summary.scope) || earlier[0] || null;
     this.activeState.growth = { ...compareScans(previous, summary), history: [] };
+    if (background) {
+      // What the panel says is new, since the last scan the user started
+      const { since: from, total, newFiles, newBytes } = changedSince(this.activeState, { limit: 0 });
+      if (from) summary.changed = { since: from, files: total, newFiles, newBytes };
+    }
     // Names for the sessions that grew: their stored title, or their ID (never prompt text)
     const sessionById = new Map((this.activeState.sessions || []).map((s) => [s.id, s]));
     for (const s of this.activeState.growth.sessions || []) {
       const session = sessionById.get(s.sessionId);
       s.label = session ? sessionLabel(session) : 'Session';
     }
-    if (scan.status !== 'CANCELLED') this.sqliteStore.saveScanSummary(summary);
+    if (scan.status !== 'CANCELLED') {
+      this.sqliteStore.saveScanSummary(summary);
+      // Of a day's refreshes the last one is kept
+      // (with what was moved to the Quarantine since, which the summary of that scan holds)
+      const replaced = background ? all : all.filter((s) => s.scanId === refreshed?.scan?.id);
+      for (const s of replaced) {
+        if (s.refresh && !s.movedBytes && s.scannedAt.slice(0, 10) === summary.scannedAt.slice(0, 10)) this.sqliteStore.deleteScanSummary(s.scanId);
+      }
+    }
     this.activeState.growth.history = this.sqliteStore
       .listScanSummaries(summary.applicationId, 12)
       .filter((s) => s.scope === summary.scope)
@@ -1107,12 +1139,12 @@ export class ArtifactAtlasService {
   }
 
   /** The numbers of the summary in the menu bar and beside the clock (graph/menu-summary.js). */
-  menuSummary({ now = Date.now(), picture = null, update = null } = {}) {
+  menuSummary({ now = Date.now(), picture = null, update = null, check = null, live = false } = {}) {
     const apps = this.sqliteStore
       .listScannedApplications()
-      .map((a) => ({ name: a.name, bundleId: a.bundleId, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id, 100) }));
+      .map((a) => ({ name: a.name, bundleId: a.bundleId, twin: a.twin, bundlePath: a.bundlePath, summaries: this.sqliteStore.listScanSummaries(a.id, 100) }));
     const quarantine = this.sqliteStore.quarantineOverview({ limit: 0, minAgeDays: this.quarantineWaits.manualDays, now });
-    return buildMenuSummary(apps, quarantine, { now, picture, update });
+    return buildMenuSummary(apps, quarantine, { now, picture, update, check, live });
   }
 
   /** What a file is, why it has its label and whether it is suggested, for the details pane; null for anything but a file. */
@@ -1135,8 +1167,9 @@ export class ArtifactAtlasService {
   changedFiles() {
     if (this.changedFilesOf?.state === this.activeState) return this.changedFilesOf.files;
     const files = new Map();
+    const out = outOfWorktrees(this.worktreesOf());
     const add = (p, workspaceId) => {
-      const key = this.platformServices.pathKey(withoutWorktree(p));
+      const key = this.platformServices.pathKey(out(withoutWorktree(p)));
       (files.get(key) || files.set(key, []).get(key)).push(workspaceId || null);
     };
     const projectOf = new Map((this.activeState.sessions || []).map((s) => [s.id, s.workspaceId]));
@@ -1276,7 +1309,11 @@ export class ArtifactAtlasService {
 
   /** Puts back every file of one cleanup that is still held; files whose place is taken stay. */
   restoreQuarantineBatch({ batchId }) {
-    const entries = this.sqliteStore.listQuarantineEntries('QUARANTINED').filter((e) => e.batchId === batchId);
+    // By path, so a database is back before the files beside it
+    const entries = this.sqliteStore
+      .listQuarantineEntries('QUARANTINED')
+      .filter((e) => e.batchId === batchId)
+      .sort((a, b) => (a.originalPath < b.originalPath ? -1 : 1));
     let restored = 0;
     let kept = 0;
     // One look-up table, not a search of every file per entry
@@ -1339,6 +1376,19 @@ export class ArtifactAtlasService {
       return { ...s, workspaceId: id };
     });
     for (const [id, p] of recordProjects) workspaces.set(id, p);
+    // A session in a worktree an app made worked on the project it is of
+    const worktrees = this.worktreesOf();
+    const moved = new Map();
+    const out = outOfWorktrees(worktrees);
+    for (const w of [...workspaces.values()]) {
+      const project = w.canonicalPath ? out(withoutWorktree(w.canonicalPath + path.sep)).slice(0, -1) : null;
+      if (!project || project === w.canonicalPath) continue;
+      workspaces.delete(w.id);
+      const known = [...workspaces.values()].find((x) => x.canonicalPath === project);
+      if (!known) workspaces.set(recordProjectKey(project), { id: recordProjectKey(project), name: path.basename(project), canonicalPath: project });
+      moved.set(w.id, { workspaceId: known ? known.id : recordProjectKey(project), ranIn: w.canonicalPath });
+    }
+    for (const list of [placed, fromHistory.sessions]) for (const [i, s] of list.entries()) if (moved.has(s.workspaceId)) list[i] = { ...s, ...moved.get(s.workspaceId) };
     // Two folders of one name are told apart by the folder they are in
     const shownNames = distinctNames([...workspaces.values()]);
     for (const [id, name] of shownNames) if (name !== workspaces.get(id).name) workspaces.set(id, { ...workspaces.get(id), name });
@@ -1381,10 +1431,10 @@ export class ArtifactAtlasService {
       const transcriptPath = candidate && isCursorAgentTranscript(candidate) && this.platformServices.isWithinAuthorizedRoots(candidate, roots) ? candidate : null;
       if (!dbPath && !transcriptPath) return null;
       const ws = workspaces.get(s.workspaceId);
-      return { dbPath, transcriptPath, cwd: ws ? ws.canonicalPath : null };
+      return { dbPath, transcriptPath, cwd: s.ranIn || (ws ? ws.canonicalPath : null) };
     };
     const history = writeHistory(this.activeState.operations || [], this.activeState.sessions || [], { writeTypes: WRITE_OPERATION_TYPES, peers: peerWriteHistory(this.activeState) });
-    const missingFolders = [...workspaces.values()].map((w) => w.canonicalPath).filter((p) => p && !fs.existsSync(p));
+    const missingFolders = [...[...workspaces.values()].map((w) => w.canonicalPath), ...[...moved.values()].map((m) => m.ranIn)].filter((p) => p && !fs.existsSync(p));
     const sourceOf = (s) => ({
       ...s,
       cursor: cursorOf(s),
@@ -1491,6 +1541,7 @@ export class ArtifactAtlasService {
       return path.basename(p);
     };
     for (const d of wrapped.numbers.docs.files) d.name = shownName(d.path);
+    for (const s of wrapped.numbers.skills) s.places = s.places.map((x) => ({ name: workspaces.get(x.workspaceId)?.name || null, calls: x.calls })).sort((a, b) => b.calls - a.calls);
     if (network) {
       // Several apps in one network: the scanned one, or each extension of an editor, and those
       // the user added (peer-links.js). What a recognised record names as written is likely
@@ -1499,11 +1550,11 @@ export class ArtifactAtlasService {
       const ownKey = peerAppOf(this.activeState.application)?.key || 'own';
       const appOf = (id) => {
         const ext = extensions.length ? extensionOfSession(sessionById.get(id)) : null;
-        return { app: ext ? { key: ext.key, name: ext.name } : { key: ownKey, name: this.activeState.application?.name || 'This app' }, likely: recognised.has(id) };
+        return { app: ext ? { key: ext.key, name: ext.name } : { key: ownKey, name: this.activeState.application?.name || 'This app' }, likely: recognised.has(id), tool: toolOfSession(sessionById.get(id)) };
       };
       for (const flow of wrapped.sessions) Object.assign(flow, appOf(flow.sessionId));
       const folders = (projectKey ? [workspaces.get(projectKey)] : networkProjects.map((p) => workspaces.get(p.id))).filter((w) => w?.canonicalPath);
-      const keyOf = this.fileKeys();
+      const keyOf = this.fileKeys(worktrees);
       const ownFiles = new Set(wrapped.sessions.flatMap((s) => (s.links || []).filter((l) => l.kind === 'changed').map((l) => keyOf(l.path))));
       const matcher = this.projectMatcher(folders, [...workspaces.values()], ownFiles, keyOf);
       // This app's sessions started elsewhere that changed files here: only those prompts
@@ -1550,6 +1601,13 @@ export class ArtifactAtlasService {
         onlyFromHistory: wrapped.sessions.length > 0 && wrapped.sessions.every((s) => s.fromPromptHistory),
         retention: wrapped.retention ? { defaultDays: wrapped.retention.defaultDays, setting: wrapped.retention.setting } : null
       };
+      // How to open each session shown again in its own tool, and what that tool's undo reaches
+      wrapped.network.sessions = {};
+      for (const { sessionId, unread } of wrapped.network.prompts) {
+        if (unread || wrapped.network.sessions[sessionId] || !opened.sessions.has(sessionId)) continue;
+        const { source } = opened.sessions.get(sessionId);
+        wrapped.network.sessions[sessionId] = { resume: resumeCommand(source, { platform: this.platformServices.platform }), undo: UNDO[toolOfSession(source)] || null };
+      }
       wrapped.network.openFile = storyOf ? [...opened.files].find(([, p]) => keyOf(p) === keyOf(storyOf))?.[0] || null : null;
       this.openedNetwork = opened;
     }
@@ -1602,7 +1660,7 @@ export class ArtifactAtlasService {
     const changes = (sessions[0]?.links || []).filter((l) => l.kind === 'changed' && l.turn === turn && opened.keyOf(l.path) === key);
     return {
       withheld: false,
-      changes: changes.map((l) => ({ at: l.time, by: l.how, subagent: Boolean(l.subagent), copy: withoutWorktree(l.path) !== l.path, text: l.text ? previewOfText(l.text) : null }))
+      changes: changes.map((l) => ({ at: l.time, by: l.how, subagent: Boolean(l.subagent), copy: opened.keyOf.copy(l.path), text: l.text ? previewOfText(l.text) : null }))
     };
   }
 
@@ -1647,10 +1705,12 @@ export class ArtifactAtlasService {
       }
       return spelling.get(key);
     };
+    const spellCall = (c) => ({ ...c, changed: c.changed.map(spell), read: c.read.map(spell), ...(c.agent ? { agent: c.agent.map(spellCall) } : {}) });
     const spelled = (flow) => ({
       ...flow,
-      links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path) })),
-      calls: (flow.calls || []).map((c) => ({ ...c, changed: c.changed.map(spell), read: c.read.map(spell) }))
+      // A change in a worktree says nothing about the lines of the project's own copy
+      links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path), ...(l.change && keyOf.copy(l.path) ? { change: null } : {}) })),
+      calls: (flow.calls || []).map(spellCall)
     });
     // Of a session started in one of these projects: its work outside them. Who else changed such
     // a file is not looked up, so its story would have holes
@@ -1659,10 +1719,23 @@ export class ArtifactAtlasService {
   }
 
   /**
-   * The one key of a file, however an app wrote its path: links in it followed, a worktree Claude
-   * Code made taken as its project, and one spelling (pathKey). `file` is the path before that.
+   * The worktrees Codex and Cursor made for the sessions of a scan and of the other apps added to
+   * it (discovery/app-worktrees.js). Git's files are read only with the dependency-folders
+   * permission that scan had.
    */
-  fileKeys() {
+  worktreesOf({ workspaces, sessions, peers, scan } = this.activeState) {
+    if (!scan?.scope?.dependencyFolders) return new Map();
+    const folders = new Set([...(workspaces || []).map((w) => w.canonicalPath), ...(sessions || []).map((s) => s.recordFolder), ...(peers || []).flatMap((p) => p.sessions.map((s) => s.folder))]);
+    return appWorktrees(folders, this.platformServices);
+  }
+
+  /**
+   * The one key of a file, however an app wrote its path: links in it followed, a worktree an app
+   * made taken as its project (`worktrees`, besides Claude Code's), and one spelling (pathKey).
+   * `file` is the path before that, and `copy` whether the path is in such a worktree.
+   */
+  fileKeys(worktrees = new Map()) {
+    const out = outOfWorktrees(worktrees);
     const memo = new Map();
     const folders = new Map();
     // What is gone still has its place, by the folder that is there
@@ -1682,13 +1755,14 @@ export class ArtifactAtlasService {
     const look = (p) => {
       let found = memo.get(p);
       if (!found) {
-        const file = real(path.resolve(withoutWorktree(p)));
+        const file = real(path.resolve(out(withoutWorktree(p))));
         memo.set(p, (found = { file, key: this.platformServices.pathKey(file) }));
       }
       return found;
     };
     const keyOf = (p) => look(p).key;
     keyOf.file = (p) => look(p).file;
+    keyOf.copy = (p) => out(withoutWorktree(p)) !== p;
     return keyOf;
   }
 
@@ -1723,7 +1797,7 @@ export class ArtifactAtlasService {
           .filter((s) => allowed(s.record.sourcePath))
           .map((s) => {
             const r = s.record;
-            const session = { id: s.id, externalSessionId: r.externalSessionId, sourcePath: r.sourcePath, recordSource: r.recordSource, startedAt: s.startedAt, endedAt: s.endedAt };
+            const session = { id: s.id, externalSessionId: r.externalSessionId, sourcePath: r.sourcePath, adapterId: r.adapterId, recordSource: r.recordSource, startedAt: s.startedAt, endedAt: s.endedAt };
             if (r.adapterId === 'cursor-ide') {
               const db = cursorGlobalDbFor(r.sourcePath);
               const transcript = [r.sourcePath, r.transcriptPath].find((p) => p && isCursorAgentTranscript(p) && allowed(p)) || null;
@@ -1743,7 +1817,7 @@ export class ArtifactAtlasService {
           opened?.set(`${peer.key}:${s.id}`, { source: sources.find((x) => x.id === s.id), peer: peer.key });
           // A session of another folder: only its prompts that touched these projects
           const kept = home ? null : new Set(flow.links.filter((l) => projectOf(l.path)).map((l) => l.turn));
-          flows.push({ ...flow, links: flow.links.filter((l) => !elsewhere(l.path)), app, sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });
+          flows.push({ ...flow, links: flow.links.filter((l) => !elsewhere(l.path)), app, tool: toolOfSession(sources.find((x) => x.id === s.id)), sessionId: `${peer.key}:${s.id}`, project: shown(project), likely: Boolean(s.record.recordSource), onlyTurns: kept });
         }
       }
       for (const s of here) {

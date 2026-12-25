@@ -11,7 +11,7 @@
  */
 export const SHELL_STATE_PREFIX = 'ATLAS_SHELL:';
 export const SHELL_ACTION_PREFIX = 'ATLAS_SHELL_ACTION:';
-export const SHELL_ACTIONS = Object.freeze(['scan', 'scan-app', 'wrapped', 'quarantine', 'settings', 'update']);
+export const SHELL_ACTIONS = Object.freeze(['scan', 'scan-app', 'new-files', 'wrapped', 'quarantine', 'settings', 'update']);
 export const MAX_RECENT_APPS = 3;
 // An action waits this long for a window that is still opening
 const WAIT_MS = 60_000;
@@ -19,7 +19,7 @@ const WAIT_MS = 60_000;
 /** An app's name as the menus have it, so a name that comes back is compared the same way. */
 export const nameOf = (value) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '');
 
-/** One line from the launcher as `{ action, name }`, or null for anything that is not a known action. */
+/** One line from the launcher as `{ action, name }` (`twin`: which of several apps of that name), or null for anything that is not a known action. */
 export function parseShellAction(line) {
   const text = String(line || '').trim();
   if (!text.startsWith(SHELL_ACTION_PREFIX) || text.length > 2000) return null;
@@ -30,15 +30,18 @@ export function parseShellAction(line) {
     return null;
   }
   if (!raw || !SHELL_ACTIONS.includes(raw.action)) return null;
-  const name = raw.action === 'scan-app' ? nameOf(raw.name) : '';
-  return raw.action === 'scan-app' && !name ? null : { action: raw.action, name };
+  const ofApp = raw.action === 'scan-app' || raw.action === 'new-files';
+  const name = ofApp ? nameOf(raw.name) : '';
+  const twin = ofApp && Number.isInteger(raw.twin) && raw.twin > 0 && raw.twin <= 100 ? { twin: raw.twin } : {};
+  return ofApp && !name ? null : { action: raw.action, name, ...twin };
 }
 
 /** The state as the menus get it: known fields only, whatever the window sent. */
 export function shellState({ recent = [], scanning = null, update = null, menuBar = false, closing = false } = {}) {
   return {
     version: 1,
-    recent: (Array.isArray(recent) ? recent : []).map(nameOf).filter(Boolean).slice(0, MAX_RECENT_APPS),
+    // One item a name: two alike could not be told apart there
+    recent: [...new Set((Array.isArray(recent) ? recent : []).map(nameOf).filter(Boolean))].slice(0, MAX_RECENT_APPS),
     scanning: nameOf(scanning) || null,
     update: typeof update === 'string' && /^\d+(\.\d+){1,3}$/.test(update) ? update : null,
     menuBar: menuBar === true,

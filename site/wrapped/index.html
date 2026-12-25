@@ -26,8 +26,8 @@
 <link rel="icon" href="../favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
-<link rel="stylesheet" href="../style.css?v=33" />
-<link rel="stylesheet" href="wrapped.css?v=4" />
+<link rel="stylesheet" href="../style.css?v=37" />
+<link rel="stylesheet" href="wrapped.css?v=5" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -60,13 +60,24 @@
       <span class="wordmark-name">Artifact Atlas</span>
     </a>
     <nav class="topnav" aria-label="Site">
-      <a class="optional" href="../#insights">Insights</a>
-      <a href="./" aria-current="page">Wrapped</a>
-      <a class="optional" href="../network/">Network</a>
-      <a class="optional" href="../#supported">Supported apps</a>
-      <a class="optional" href="../#install">Download</a>
-      <a href="../permissions/">Permissions</a>
-      <a class="optional" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <details class="nav-more">
+        <summary>Features</summary>
+        <div class="nav-panel">
+          <a href="../#insights"><strong>Insights</strong><span>What grew, and what can go</span></a>
+          <a href="../wrapped/" aria-current="page"><strong>Wrapped</strong><span>How the work went</span></a>
+          <a href="../network/"><strong>Network</strong><span>What each prompt changed</span></a>
+          <a href="../#editor-ai"><strong>AI inside VS Code</strong><span>Each extension on its own</span></a>
+          <a href="../#in-your-chat"><strong>In your chat</strong><span>Ask Claude Code, Codex or Cursor</span></a>
+          <a href="../#supported"><strong>Supported apps</strong><span>And any other app</span></a>
+          <a href="../permissions/"><strong>Permissions</strong><span>What it can read</span></a>
+          <a href="../teams/"><strong>For teams</strong><span>An idea, with an example report</span></a>
+          <a class="nav-narrow" href="../guides/"><strong>Guides</strong><span>What the files can tell you</span></a>
+          <a class="nav-narrow" href="https://github.com/yazicmert/Artifacts-Atlas"><strong>GitHub</strong><span>Free, open source</span></a>
+        </div>
+      </details>
+      <a class="nav-wide" href="../guides/">Guides</a>
+      <a class="nav-wide" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <a class="nav-get" href="../#install">Download</a>
     </nav>
   </div>
 </div>
@@ -93,7 +104,7 @@
         <div><dd data-n="3">84%</dd><dt>of the files it wrote still as last left</dt></div>
       </dl>
       <div class="tale-chart">
-        <p class="chart-title" id="weeks-title">Sessions by week and project</p>
+        <p class="chart-title" id="weeks-title">Sessions by the week they began in and by project</p>
         <div class="weeks" id="weeks" role="img" aria-label="Sessions per week over thirteen weeks, from 28 September to 21 December, by project. The table below has every number.">
           <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:42%"><i class="s1" style="flex-grow:1"></i><i class="s3" style="flex-grow:4"></i></span></span><span class="wk-label">28 Sep</span></div>
           <div class="wk"><span class="wk-track"><span class="wk-stack" style="height:58%"><i class="s1" style="flex-grow:2"></i><i class="s3" style="flex-grow:5"></i></span></span><span class="wk-label">5 Oct</span></div>
@@ -220,7 +231,7 @@
   <section class="part" id="made">
     <div class="part-head">
       <h2>What it wrote, and with what</h2>
-      <p>Lines by language, the skills your sessions used, and the Markdown files they loaded, read or wrote. For Claude Code, Codex and Copilot Chat also how full the model’s context was when it answered, and how often older messages were replaced by a summary.</p>
+      <p>Lines by language, the skills your sessions used and in which projects, and the Markdown files they loaded, read or wrote. For Claude Code, Codex and Copilot Chat also how full the model’s context was when it answered, and how often older messages were replaced by a summary.</p>
     </div>
     <div class="three">
       <div><h3>Languages</h3><ul class="ranks"><li><span class="rk-name">TypeScript</span><span class="rk-num">12,235 lines</span><span class="rk-track"><i style="width:100%"></i></span></li><li><span class="rk-name">Python</span><span class="rk-num">6,992 lines</span><span class="rk-track"><i style="width:57%"></i></span></li><li><span class="rk-name">CSS</span><span class="rk-num">5,635 lines</span><span class="rk-track"><i style="width:46%"></i></span></li><li><span class="rk-name">Swift</span><span class="rk-num">4,151 lines</span><span class="rk-track"><i style="width:34%"></i></span></li><li><span class="rk-name">HTML</span><span class="rk-num">3,417 lines</span><span class="rk-track"><i style="width:28%"></i></span></li></ul><p class="foot">35,197 lines in all, 3 more languages: Markdown, SQL, JSON.</p></div>
@@ -324,6 +335,18 @@
     </div>
   </section>
 
+  <section class="part part-side" id="share">
+    <div class="part-head">
+      <h2>A picture to share</h2>
+      <p>At the end of Wrapped, Artifact Atlas draws what the app keeps on your computer. The bigger the size, the more boxes there are to carry.</p>
+      <p>On it are the app's name, the date of the scan and numbers: no prompt, project or file name. You save it, and you decide who sees it. Artifact Atlas sends it nowhere.</p>
+    </div>
+    <figure class="share-picture">
+      <img src="share.webp" width="1080" height="1350" loading="lazy" decoding="async" alt="The picture: a small figure made from the Artifact Atlas mark carries ten boxes. Claude Code on my computer, 16.2 GB kept by the app, without project folders or AI models. 4,812 files, 102 sessions." />
+      <figcaption>Example, invented numbers.</figcaption>
+    </figure>
+  </section>
+
   <section class="real" aria-label="Wrapped in the app">
     <figure>
       <div class="window">
@@ -353,7 +376,7 @@
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="../#install">Download</a><a href="../#insights">Insights</a><a href="./" aria-current="page">Wrapped</a><a href="../network/">Network</a><a href="../#editor-ai">AI in VS Code</a><a href="../#supported">Supported apps</a><a href="../permissions/">Permissions</a><a href="../teams/">For teams</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="../#install">Download</a><a href="../install/">How to install</a><a href="../#insights">Insights</a><a href="./" aria-current="page">Wrapped</a><a href="../network/">Network</a><a href="../#editor-ai">AI in VS Code</a><a href="../#supported">Supported apps</a><a href="../permissions/">Permissions</a><a href="../guides/">Guides</a><a href="../teams/">For teams</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="../feedback/">Feedback</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="../legal/privacy/">Privacy</a><a href="../legal/terms/">Terms</a><a href="../legal/notices/">Notices</a></nav>
   </div>
@@ -361,7 +384,7 @@
 </footer>
 <script src="example.js?v=1" defer></script>
 <script src="wrapped.js?v=1" defer></script>
-<script src="../motion.js?v=25" defer></script>
-<script src="../header.js?v=26" defer></script>
+<script src="../motion.js?v=27" defer></script>
+<script src="../header.js?v=27" defer></script>
 </body>
 </html>

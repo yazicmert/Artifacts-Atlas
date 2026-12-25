@@ -83,6 +83,49 @@ final class ArtifactAtlasCoreTests: XCTestCase {
         )
     }
 
+    /// What a check without a window found, and what it left to the window.
+    func testMenuSummarySaysWhatIsNewAndWhenItLooksAgain() throws {
+        let json = Self.menuSummaryJSON.replacingOccurrences(of: "\"version\":1", with: "\"version\":1,\"check\":{\"everyMinutes\":60,\"at\":\"2026-01-10T11:30:00.000Z\",\"needWindow\":[\"ChatGPT\"]}")
+        let summary = try XCTUnwrap(MenuSummary.decode(Data(json.utf8)))
+        XCTAssertEqual(MenuSummaryText.needWindow(summary), "Open the window to refresh ChatGPT")
+        let check = try XCTUnwrap(summary.check)
+        let now = try XCTUnwrap(MenuSummary.date("2026-01-10T12:00:00.000Z"))
+        XCTAssertFalse(check.isDue(startedAt: nil, now: now))
+        XCTAssertTrue(check.isDue(startedAt: nil, now: now.addingTimeInterval(1800)))
+        // One that was started and did not finish is not tried again at once
+        XCTAssertFalse(check.isDue(startedAt: now, now: now.addingTimeInterval(1800)))
+        XCTAssertFalse(MenuSummary.Check(everyMinutes: 0, at: nil, needWindow: []).isDue(startedAt: nil, now: now))
+        // A file written before, and an app without new files
+        let old = try XCTUnwrap(MenuSummary.decode(Data(Self.menuSummaryJSON.utf8)))
+        XCTAssertNil(old.check)
+        XCTAssertNil(MenuSummaryText.needWindow(old))
+        XCTAssertNil(MenuSummaryText.newFiles(old.apps[0]))
+        var app = Self.app("Cline", [Self.gb, 2 * Self.gb])
+        app.changed = MenuSummary.NewFiles(since: "2026-01-08T10:00:00.000Z", newFiles: 340, newBytes: Self.gb)
+        XCTAssertEqual(MenuSummaryText.detail(app, now: now), "2 hr ago \u{00B7} 340 new files")
+        XCTAssertEqual(MenuSummaryText.leftovers(app), [MenuSummaryText.Line(name: "New since Jan 8", value: "340 files, 1 GB")])
+        XCTAssertEqual(MenuSummaryTarget.newFiles(name: "Cline", bundleId: nil).request, ShellRequest("new-files", name: "Cline"))
+    }
+
+    private static let liveJSON = "{\"version\":1,\"at\":\"2026-01-10T11:59:30.000Z\",\"since\":\"2026-01-10T11:00:00.000Z\",\"apps\":[{\"name\":\"Cline\",\"bundleId\":null,\"watched\":true,\"recordAt\":\"2026-01-10T11:59:28.000Z\",\"sessions\":2,\"files\":1240,\"newFiles\":3,\"atLeast\":false},{\"name\":\"ChatGPT\",\"bundleId\":null,\"watched\":true,\"recordAt\":null,\"sessions\":0,\"files\":1,\"newFiles\":0,\"atLeast\":false}]}"
+
+    /// Which app is at work, from the file the backend renews.
+    func testLiveActivitySaysWhoIsAtWorkAndNothingOnceNobodyLooks() throws {
+        let now = try XCTUnwrap(MenuSummary.date("2026-01-10T12:00:00.000Z"))
+        let live = try XCTUnwrap(LiveActivity.decode(Data(Self.liveJSON.utf8), now: now))
+        let cline = Self.app("Cline", [Self.gb]), chatGPT = Self.app("ChatGPT", [Self.gb])
+        XCTAssertEqual(MenuSummaryText.detail(cline, now: now, live: live.app(cline)), "Working now \u{00B7} 1,240 files written")
+        XCTAssertEqual(MenuSummaryText.working(live.app(cline), now: now.addingTimeInterval(180)), "At work 3 min ago \u{00B7} 1,240 files written")
+        XCTAssertNil(MenuSummaryText.working(live.app(cline), now: now.addingTimeInterval(700)))
+        // Files alone do not say that it is at work
+        XCTAssertEqual(MenuSummaryText.detail(chatGPT, now: now, live: live.app(chatGPT)), MenuSummaryText.detail(chatGPT, now: now))
+        XCTAssertEqual(MenuSummaryText.liveLines(live, cline, now: now).map { $0.value }, ["2", "1,240 files, 3 new"])
+        XCTAssertEqual(MenuSummaryText.liveLines(live, chatGPT, now: now).map { $0.value }, ["1 file"])
+        XCTAssertNil(live.app(Self.app("Cline", [Self.gb], bundleId: "com.example.other")))
+        XCTAssertNil(LiveActivity.decode(Data(Self.liveJSON.utf8), now: now.addingTimeInterval(300)))
+        XCTAssertNil(MenuSummary.decode(Data(Self.menuSummaryJSON.utf8))?.live)
+    }
+
     func testMenuSummaryHeadlineClaimsOnlyWhatIsKnown() throws {
         let one = MenuSummaryText.headline(Self.summary([Self.app("Antigravity", [Self.gb], removable: 2 * Self.gb), Self.app("Claude", [Self.gb])]))
         XCTAssertEqual(one, MenuSummaryText.Headline(isAmount: true, title: "2 GB", detail: "In Antigravity \u{00B7} 1 not checked yet"))
@@ -299,6 +342,10 @@ final class ArtifactAtlasCoreTests: XCTestCase {
             Self.app("Claude", [72 * Self.gb, 73 * Self.gb, 66 * Self.gb, 64 * Self.gb], cleanedUp: true),
             Self.app("Visual Studio Code Insiders", [2 * Self.gb, 1023 * Self.mb], removable: 953 * Self.mb)
         ]
+        var fresh = Self.app("Cline", [2 * Self.gb, 3 * Self.gb], removable: Self.gb, logo: "cline", parts: [MenuSummary.Part(id: "sessions", bytes: 3 * Self.gb)], leftovers: 3 * Self.gb)
+        fresh.changed = MenuSummary.NewFiles(since: "2026-01-08T10:00:00.000Z", newFiles: 1340, newBytes: Self.gb)
+        var checked = Self.summary([fresh, Self.app("ChatGPT", [Self.gb])])
+        checked.check = MenuSummary.Check(everyMinutes: 60, at: nil, needWindow: ["ChatGPT"])
         let states: [(name: String, summary: MenuSummary?, update: String?, opened: String?)] = [
             ("two", MenuSummary.decode(Data(Self.menuSummaryJSON.utf8)), nil, nil),
             ("six", Self.summary(six, more: 3, held: Self.gb), nil, nil),
@@ -307,13 +354,16 @@ final class ArtifactAtlasCoreTests: XCTestCase {
             ("six-open-old", Self.summary(six, more: 3, held: Self.gb), nil, "Cline|"),
             ("one", Self.summary([Self.app("Cline", [284 * Self.mb], removable: 0)]), nil, nil),
             ("unknown", Self.summary([Self.app("Cline", [284 * Self.mb])]), nil, nil),
+            ("refresh", checked, nil, "Cline|"),
+            ("refreshing", checked, nil, nil),
+            ("live", checked, nil, "Cline|"),
             ("empty", nil, nil, nil),
             ("empty-update", nil, "0.37.0", nil)
         ]
         let previews = ProcessInfo.processInfo.environment["ATLAS_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
         for (name, shown, update, opened) in states {
             for scheme in [ColorScheme.dark, .light] {
-                let view = MenuSummaryView(summary: shown, now: now, update: update, opened: opened, icon: { MenuSummaryPicture.image(for: $0, dataDirectory: FileManager.default.temporaryDirectory) }, onOpen: { _ in }, onQuit: {})
+                let view = MenuSummaryView(summary: shown, live: name == "live" ? LiveActivity.decode(Data(Self.liveJSON.utf8), now: now) : nil, now: now, update: update, isRefreshing: name == "refresh" ? false : name == "refreshing" ? true : nil, opened: opened, icon: { MenuSummaryPicture.image(for: $0, dataDirectory: FileManager.default.temporaryDirectory) }, onOpen: { _ in }, onQuit: {})
                     .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
                     .environment(\.colorScheme, scheme)
                 let renderer = ImageRenderer(content: view)

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { markBox, placeMarks, shortLabel } from '../src/ui/public/map-layout.js';
+import { firstAngle, markBox, placeMarks, shortLabel } from '../src/ui/public/map-layout.js';
 
 const marks = (n) => [
   { id: 'app', radius: 30, minRadius: 14, pinned: true, labelWidth: 220, labelHeight: 41 },
@@ -38,4 +38,13 @@ test('M3. A long name is shortened in the middle and keeps its ending', () => {
   const s = shortLabel('rollout-2026-01-01T10-00-00-0199aaaa-bbbb.jsonl');
   assert.equal(s.length, 34);
   assert.ok(s.startsWith('rollout-2026') && s.endsWith('.jsonl') && s.includes('…'));
+});
+
+test('a few marks never stand straight above or below the middle, where a line runs through a label', () => {
+  for (let n = 1; n <= 8; n++) {
+    const from = firstAngle(n);
+    for (let i = 0; i < n; i++) assert.ok(Math.abs(Math.cos(from + (i / n) * Math.PI * 2)) > 0.15, `${n} marks, mark ${i + 1}`);
+  }
+  const two = placeMarks([{ id: 'app', radius: 32, labelWidth: 90, labelHeight: 40, pinned: true }, ...['a', 'b'].map((id) => ({ id, radius: 18, labelWidth: 80, labelHeight: 40 }))], { width: 900, height: 600 });
+  assert.ok(Math.abs(two.positions.get('a').y) < 1 && Math.abs(two.positions.get('b').y) < 1 && two.positions.get('a').x < 0);
 });

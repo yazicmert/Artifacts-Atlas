@@ -124,7 +124,13 @@ export function windowsSwapScript() {
 param([string]$InstallDir, [string]$StagedDir, [int]$AppPid, [string]$Staging, [string]$Relaunch, [string]$RunningDir)
 $ErrorActionPreference = 'Stop'
 $Log = Join-Path $Staging 'update.log'
-function Write-Log([string]$Line) { Add-Content -LiteralPath $Log -Value $Line -Encoding UTF8 }
+# Another program may hold the log for a moment (a virus scanner, whoever reads it). A line that
+# cannot be written must never stop an update halfway
+function Write-Log([string]$Line) {
+  for ($try = 0; $try -lt 40; $try++) {
+    try { Add-Content -LiteralPath $Log -Value $Line -Encoding UTF8 -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 50 }
+  }
+}
 Write-Log ("update started " + (Get-Date -Format o))
 
 $Entries = @(${WINDOWS_INSTALL_ENTRIES.map((e) => `'${e}'`).join(', ')})

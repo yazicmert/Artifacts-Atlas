@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>What is in the ~/.codex folder, and what can go — Artifact Atlas</title>
+<meta name="description" content="What Codex keeps in each folder of ~/.codex, in the terminal and in the ChatGPT desktop app, what you lose without it, and what can go." />
+<link rel="canonical" href="https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/" />
+<meta name="robots" content="max-image-preview:large" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Artifact Atlas" />
+<meta property="og:title" content="What is in the ~/.codex folder, and what can go — Artifact Atlas" />
+<meta property="og:description" content="What Codex keeps in each folder of ~/.codex, in the terminal and in the ChatGPT desktop app, what you lose without it, and what can go." />
+<meta property="og:url" content="https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/" />
+<meta property="og:image" content="https://artifactatlas.muzaffermertyazici.engineer/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Artifact Atlas beside its map of the files one AI app left on disk, grouped by kind, with a color for how safe each is to remove." />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="../../favicon.ico" sizes="48x48" />
+<link rel="icon" href="../../favicon-192.png" sizes="192x192" type="image/png" />
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="../../favicon-96.png" sizes="96x96" type="image/png" />
+<link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
+<link rel="stylesheet" href="../../style.css?v=37" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Artifact Atlas",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Guides",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/guides/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "The ~/.codex folder",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/"
+    }
+  ]
+}
+</script>
+</head>
+<body class="doc">
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="wordmark" href="../../" aria-label="Artifact Atlas home">
+      <svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor">
+        <path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" />
+        <circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" />
+      </svg>
+      <span class="wordmark-name">Artifact Atlas</span>
+    </a>
+    <nav class="topnav" aria-label="Site">
+      <details class="nav-more">
+        <summary>Features</summary>
+        <div class="nav-panel">
+          <a href="../../#insights"><strong>Insights</strong><span>What grew, and what can go</span></a>
+          <a href="../../wrapped/"><strong>Wrapped</strong><span>How the work went</span></a>
+          <a href="../../network/"><strong>Network</strong><span>What each prompt changed</span></a>
+          <a href="../../#editor-ai"><strong>AI inside VS Code</strong><span>Each extension on its own</span></a>
+          <a href="../../#in-your-chat"><strong>In your chat</strong><span>Ask Claude Code, Codex or Cursor</span></a>
+          <a href="../../#supported"><strong>Supported apps</strong><span>And any other app</span></a>
+          <a href="../../permissions/"><strong>Permissions</strong><span>What it can read</span></a>
+          <a href="../../teams/"><strong>For teams</strong><span>An idea, with an example report</span></a>
+          <a class="nav-narrow" href="../../guides/" aria-current="page"><strong>Guides</strong><span>What the files can tell you</span></a>
+          <a class="nav-narrow" href="https://github.com/yazicmert/Artifacts-Atlas"><strong>GitHub</strong><span>Free, open source</span></a>
+        </div>
+      </details>
+      <a class="nav-wide" href="../../guides/" aria-current="page">Guides</a>
+      <a class="nav-wide" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <a class="nav-get" href="../../#install">Download</a>
+    </nav>
+  </div>
+</div>
+<main>
+  <nav class="crumbs"><a href="../../">Artifact Atlas</a> / <a href="../">Guides</a> / The ~/.codex folder</nav>
+  <h1 class="page-title">What is in the ~/.codex folder, and what can go</h1>
+  <p class="lead">Codex keeps its settings, the record of every session and its working files in <code>~/.codex</code>, on Windows <code>%USERPROFILE%\.codex</code>. Codex in the terminal and in the ChatGPT desktop app share it.</p>
+
+  <h2>The short answer</h2>
+  <ul>
+    <li><strong>Do not delete the whole folder.</strong> <code>config.toml</code>, <code>auth.json</code> (your sign-in), <code>AGENTS.md</code>, <code>skills/</code> and <code>prompts/</code> are in it.</li>
+    <li><strong><code>sessions/</code> is your history.</strong> Each file is one session. Without it you cannot go back to that session.</li>
+    <li><strong>Look at <code>worktrees/</code> with care.</strong> A worktree is a working copy of a project and may hold changes that were never committed. Remove it with Git or in the app.</li>
+  </ul>
+
+  <h2>What each folder holds</h2>
+<!-- folders:codex -->
+  <section class="places">
+    <h3><i class="dot protected" aria-hidden="true"></i>Protected</h3>
+    <p>Settings, and notes or scripts that may be yours. The app does not move them.</p>
+    <dl>
+      <div><dt><code>~/.codex/memories/</code></dt><dd>What Codex remembers from earlier chats. <span>Without it: you lose that memory.</span></dd></div>
+      <div><dt><code>~/.codex/hooks/</code></dt><dd>Scripts or files for Codex’s hooks, usually written by you. <span>Without it: a hook in your settings may need it.</span></dd></div>
+      <div><dt><code>~/.codex/.sandbox-secrets/</code></dt><dd>Secrets of the sandbox Codex runs commands in on Windows. <span>Without it: the sandbox may stop working until it is set up again.</span></dd></div>
+      <div><dt><code>~/.codex/automations/</code></dt><dd>Automations you set up in Codex. <span>Without it: you lose what you set up; it is not made again.</span></dd></div>
+      <div><dt><code>~/.codex/themes/</code></dt><dd>A color theme you added to Codex. <span>Without it: you lose the theme.</span></dd></div>
+      <div><dt><code>~/.codex/shell_snapshots/</code></dt><dd>Your shell’s aliases and functions, kept for the commands Codex runs in a session. <span>Without it: codex makes a new one for a new session.</span></dd></div>
+    </dl>
+  </section>
+  <section class="places">
+    <h3><i class="dot high" aria-hidden="true"></i>High risk</h3>
+    <p>Records, and things that exist only here. Nobody makes them again.</p>
+    <dl>
+      <div><dt><code>~/.codex/worktrees/</code></dt><dd>In a working copy of a project. It may hold changes that were never committed. <span>Without it: you lose work that may exist nowhere else. Remove the worktree with Git or in the app instead. The ChatGPT desktop app keeps the 15 newest worktrees Codex made, unless you set another number, and saves a snapshot before it deletes one.</span></dd></div>
+      <div><dt><code>~/.codex/sessions/, archived_sessions/</code></dt><dd>The record of a session: the conversation and what was done in it. <span>Without it: you can no longer go back to that session, and its files lose their link to it.</span></dd></div>
+      <div><dt><code>~/.codex/history.jsonl</code></dt><dd>The history Codex keeps of what you typed. <span>Without it: you lose that history; it is not made again.</span></dd></div>
+      <div><dt><code>~/.codex/packages/standalone/</code></dt><dd>Part of Codex itself: an installed version of the program. <span>Without it: codex may stop working until it is installed again.</span></dd></div>
+      <div><dt><code>~/.codex/logs_….sqlite</code></dt><dd>A database Codex writes its own log to. <span>Without it: you lose that log.</span></dd></div>
+    </dl>
+  </section>
+  <section class="places">
+    <h3><i class="dot review" aria-hidden="true"></i>Review first</h3>
+    <p>Often no longer needed, but look before they go.</p>
+    <dl>
+      <div><dt><code>~/.codex/attachments/</code></dt><dd>Pictures and text you attached to a chat. <span>Without it: you lose the attachments when you look back at the chat. One may be the only copy.</span></dd></div>
+      <div><dt><code>~/.codex/vendor_imports/skills/</code></dt><dd>The list of skills Codex offers to install, fetched from the internet. <span>Without it: you lose the list, until Codex fetches it again.</span></dd></div>
+      <div><dt><code>~/.codex/.tmp/, tmp/</code></dt><dd>Codex’s own temporary folder. <span>Without it: a running session may still use it.</span></dd></div>
+    </dl>
+  </section>
+  <section class="places">
+    <h3><i class="dot safe" aria-hidden="true"></i>Safe to remove</h3>
+    <p>Made again when they are needed, or no longer used.</p>
+    <dl>
+      <div><dt><code>~/.codex/log/</code></dt><dd>Codex’s own log files. <span>Without it: you lose those logs.</span></dd></div>
+    </dl>
+  </section>
+<!-- /folders -->
+  <p class="note">The descriptions and labels come from the table Artifact Atlas itself uses. A label depends on the file as well as its folder; these are for a typical older file. What the app’s maker does not document is described as it was seen, and a new version can change it.</p>
+
+  <h2>See how big yours is</h2>
+  <p>On a Mac, this lists the folders by size:</p>
+<pre>du -sh ~/.codex/* | sort -h</pre>
+  <p>It says how much, not whose. <a href="../../">Artifact Atlas</a> shows which session and which prompt the files belong to where a record says so, and moves what you choose to a Quarantine first, so it can be put back.</p>
+  <h2>Source</h2>
+  <p><a href="https://learn.chatgpt.com/">Codex’s documentation</a>, and what Codex was seen to write. Seen another folder there? <a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Tell us</a>.</p>
+</main>
+
+<footer>
+  <div class="footer-inner footer-rich">
+    <div class="footer-brand">
+      <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
+      <p>Know which AI session made a file before you delete it.</p>
+    </div>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../install/">How to install</a><a href="../../#insights">Insights</a><a href="../../wrapped/">Wrapped</a><a href="../../network/">Network</a><a href="../../#editor-ai">AI in VS Code</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a><a href="../../guides/">Guides</a><a href="../../teams/">For teams</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="../../feedback/">Feedback</a></nav>
+    <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
+  </div>
+  <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
+</footer>
+<script src="../../header.js?v=27" defer></script>
+<script src="../../motion.js?v=27" defer></script>
+</body>
+</html>

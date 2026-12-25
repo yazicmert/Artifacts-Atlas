@@ -71,6 +71,82 @@ function createPersistentService() {
   });
 }
 
+/** Stops when the app that started this process goes away or closes its input. */
+function followParent(stop) {
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+  process.on('SIGHUP', stop);
+  if (hasFlag('--watch-stdin')) {
+    process.stdin.resume();
+    process.stdin.on('end', stop);
+    process.stdin.on('close', stop);
+  }
+  const parentPid = Number(parseFlagValue('--parent-pid', process.env.ATLAS_PARENT_PID || 0));
+  if (parentPid > 0) {
+    const timer = setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch {
+        clearInterval(timer);
+        stop();
+      }
+    }, 1500);
+    timer.unref();
+  }
+}
+
+/**
+ * artifact-atlas check: scans the apps scanned before once more, writes their numbers for the
+ * summary in the menu bar or beside the clock, and ends (monitoring/background-check.js). Started
+ * by the app while its window is closed. It opens no port.
+ */
+async function runCheck() {
+  try {
+    // Behind whatever the user is doing
+    os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {
+    // As it is
+  }
+  const { service, checkScannedApps } = createAtlasServer({
+    homeDir: parseFlagValue('--home', null),
+    dataDir: parseFlagValue('--data-dir', process.env.ATLAS_DATA_DIR || null),
+    backgroundCheck: true
+  });
+  let stopped = false;
+  followParent(() => {
+    stopped = true;
+    service.cancelActiveScan();
+    // A scan that is stopped ends at its next step; what it had is not kept
+    setTimeout(() => process.exit(0), 1000).unref();
+  });
+  const result = await checkScannedApps({ isStopped: () => stopped });
+  service.sqliteStore.close();
+  process.exit(result || stopped ? 0 : 3);
+}
+
+/**
+ * artifact-atlas live: says which of the apps in the summary is at work now, until the app that
+ * started it closes its input (monitoring/live-activity.js). Started by the app while its window
+ * is closed and the user has it on. It opens no port, scans nothing and reads no file.
+ */
+function runLive() {
+  const { service, startLive } = createAtlasServer({
+    homeDir: parseFlagValue('--home', null),
+    dataDir: parseFlagValue('--data-dir', process.env.ATLAS_DATA_DIR || null),
+    backgroundCheck: true
+  });
+  const live = startLive();
+  service.sqliteStore.close();
+  if (!live) process.exit(3);
+  // The watchers alone do not keep it running
+  const stay = setInterval(() => {}, 2 ** 30);
+  followParent(() => {
+    clearInterval(stay);
+    live.close();
+    process.exit(0);
+  });
+}
+
 async function runServe() {
   const rawPort = parseFlagValue('--port', process.env.PORT ?? '4310');
   const port = Number(rawPort);
@@ -80,8 +156,6 @@ async function runServe() {
   // of it at once, so nothing started from here gets it.
   const apiToken = process.env.ATLAS_API_TOKEN || null;
   delete process.env.ATLAS_API_TOKEN;
-  const parentPid = Number(parseFlagValue('--parent-pid', process.env.ATLAS_PARENT_PID || 0));
-  const watchStdin = hasFlag('--watch-stdin');
 
   const windowsShell = process.env.ATLAS_WINDOWS_SHELL === '1';
   const { server, demoEnv, sessionToken, shutdown, shell, publishShell } = createAtlasServer({
@@ -102,31 +176,11 @@ async function runServe() {
     process.exit(0);
   };
 
-  process.on('SIGTERM', gracefulExit);
-  process.on('SIGINT', gracefulExit);
-  process.on('SIGHUP', gracefulExit);
-
   if (windowsShell) {
     readline.createInterface({ input: process.stdin }).on('line', (line) => shell.receive(line));
   }
 
-  if (watchStdin) {
-    process.stdin.resume();
-    process.stdin.on('end', gracefulExit);
-    process.stdin.on('close', gracefulExit);
-  }
-
-  if (parentPid > 0) {
-    const timer = setInterval(() => {
-      try {
-        process.kill(parentPid, 0);
-      } catch {
-        clearInterval(timer);
-        gracefulExit();
-      }
-    }, 1500);
-    timer.unref();
-  }
+  followParent(gracefulExit);
 
   // Always bind strictly to loopback 127.0.0.1 (Requirement 8)
   server.listen(port, '127.0.0.1', () => {
@@ -457,6 +511,13 @@ if (command === 'serve') {
   runCliQuarantine().then((code) => {
     process.exitCode = code;
   });
+} else if (command === 'check') {
+  runCheck().catch((err) => {
+    console.error(`The check did not finish: ${err.message}`);
+    process.exit(1);
+  });
+} else if (command === 'live') {
+  runLive();
 } else if (command === 'leftovers') {
   runCliLeftovers().then((code) => {
     process.exitCode = code;

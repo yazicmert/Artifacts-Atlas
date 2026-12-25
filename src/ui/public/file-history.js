@@ -176,6 +176,10 @@ export function createFileHistory({ root, openStep, escapeHtml, plural, words })
     /** Where the user is, to come back to. */
     at: () => now?.at ?? 0,
     more: () => (rows += HISTORY_MORE),
+    /** The Preview was closed: the step the user is on opens it again. */
+    closed: () => {
+      if (now) now.open = false;
+    },
     /** Another view, or another file: nothing asked for before may still arrive. */
     leave: () => {
       now = null;

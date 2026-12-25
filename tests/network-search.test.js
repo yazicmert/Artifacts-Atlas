@@ -26,10 +26,10 @@ test('files by their own name first, prompts newest first, and work without its 
     files: [file('cart/notes.md', 9), file('src/old-cart.ts', 5), file('src/cart.ts', 2), file('src/cart.css', 4), file('README.md')],
     prompts: [{ text: 'Build the cart' }, { text: null, unread: true }, { text: 'Fix the total of the cart' }, { text: 'Colors' }]
   };
-  assert.deepEqual(searchNetwork(net, 'cart'), { files: [3, 2, 1, 0], prompts: [2, 0] });
-  assert.deepEqual(searchNetwork(net, 'cart total'), { files: [], prompts: [2] }, 'every word has to be there');
+  assert.deepEqual(searchNetwork(net, 'cart'), { files: [3, 2, 1, 0], prompts: [2, 0], skills: [] });
+  assert.deepEqual(searchNetwork(net, 'cart total'), { files: [], prompts: [2], skills: [] }, 'every word has to be there');
   assert.deepEqual(searchNetwork(net, 'src cart.ts').files, [2, 1]);
-  assert.deepEqual(searchNetwork(net, '  '), { files: [], prompts: [] });
+  assert.deepEqual(searchNetwork(net, '  '), { files: [], prompts: [], skills: [] });
 });
 
 test('a file on the map leads to its story, in its project, also when it is an old one', async () => {

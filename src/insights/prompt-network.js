@@ -23,8 +23,11 @@
  * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */
 import path from 'node:path';
-import { lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
-import { networkNumbers } from './network-numbers.js';
+import { lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
+import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
+import { skillsOfPrompt, skillsOver } from './network-skills.js';
+import { UNDO, leftByRewind } from './undo-reach.js';
+import { unfinishedWork } from './unfinished.js';
 import { promptExcerpt } from '../provenance/session-prompt.js';
 import { isMarkdownPath } from './written-content.js';
 
@@ -42,32 +45,58 @@ export { withoutWorktree };
 /**
  * A prompt's calls as the parts of its path: like calls in a row are one part. `files` are the
  * files the prompt is linked to, so a word in a command that is no such file stays out.
- * @returns {{parts: Array<{kind: string, calls: number, failed: number, files: string[]}>, other: number, calls: number, ms: number|null, unchecked: boolean}}
+ * `untold` counts the runs whose result the record does not hold (shellCommandRuns), and
+ * `mixed` those whose command ended with an error that may be of something else in it. Work given
+ * to an agent stays one part: `files` are those it changed, `did` what else it did.
+ * @returns {{parts: Array<{kind: string, calls: number, failed: number, untold?: number, mixed?: number, did?: object, files: string[]}>, other: number, calls: number, ms: number|null, unchecked: boolean}}
  */
 export function pathOfCalls(calls, files) {
   const parts = [];
   let other = 0;
   const kept = (list) => [...new Set(list.map(withoutWorktree))].filter((f) => files.has(f));
-  const add = (kind, list, failed) => {
+  const add = (kind, list, failed, untold = false, mixed = false) => {
     const last = parts[parts.length - 1];
     // Tests that failed and tests that did not are two parts: what came between them is the point
-    const same = last && last.kind === kind && (!RUNS.has(kind) || Boolean(last.failed) === failed);
+    const same = last && last.kind === kind && (!RUNS.has(kind) || (Boolean(last.failed) === failed && Boolean(last.untold) === untold));
     const part = same ? last : { kind, calls: 0, failed: 0, files: [] };
     if (!same) parts.push(part);
     part.calls += 1;
     if (failed) part.failed += 1;
+    if (untold) part.untold = (part.untold || 0) + 1;
+    if (mixed) part.mixed = (part.mixed || 0) + 1;
     for (const f of list) if (!part.files.includes(f)) part.files.push(f);
+    return part;
+  };
+  // An agent's own calls in short: how many files it looked at, and what it ran, last outcome last
+  const addAgent = (part, own) => {
+    const its = pathOfCalls(own, files);
+    const did = (part.did ||= { looked: [], runs: [], commands: 0, web: 0 });
+    for (const p of its.parts) {
+      if (p.kind === 'change') for (const f of p.files) if (!part.files.includes(f)) part.files.push(f);
+      if (p.kind === 'look') for (const f of p.files) if (!did.looked.includes(f)) did.looked.push(f);
+      if (p.kind === 'command') did.commands += p.calls;
+      if (p.kind === 'web') did.web += p.calls;
+      if (RUNS.has(p.kind)) did.runs = [...did.runs.filter((r) => r.kind !== p.kind), { kind: p.kind, failed: p.failed > 0, untold: Boolean(p.untold) }];
+    }
   };
   for (const c of calls) {
     const changed = kept(c.changed);
     const read = kept(c.read);
     if (c.kind === 'other') other += 1;
-    else if (c.kind !== 'command') add(c.kind, c.kind === 'change' ? changed : read, c.failed && c.kind === 'change');
+    else if (c.kind !== 'command') {
+      const part = add(c.kind, c.kind === 'change' ? changed : read, c.failed && c.kind === 'change');
+      if (c.agent) addAgent(part, c.agent);
+    }
     else {
       // One command may change files and then test them. An error is of the last thing it ran
       const does = [...(changed.length ? ['change'] : []), ...c.labels];
       if (!does.length) does.push(read.length ? 'look' : 'command');
-      does.forEach((kind, i) => add(kind, kind === 'change' ? changed : kind === 'look' ? read : [], c.failed && i === does.length - 1 && kind !== 'look'));
+      does.forEach((kind, i) => {
+        const last = i === does.length - 1;
+        // Whether what ran before it had one too is not in the record either
+        const untold = RUNS.has(kind) && (Boolean(c.untold?.includes(kind)) || (c.endUntold && !c.failed) || (c.failed && (!last || Boolean(c.unclear?.includes(kind)))));
+        add(kind, kind === 'change' ? changed : kind === 'look' ? read : [], c.failed && last && kind !== 'look' && !untold, untold, untold && c.failed);
+      });
     }
   }
   const times = calls.map((c) => c.time).filter((t) => t !== null);
@@ -114,12 +143,30 @@ function momentsOf(once, shownOf) {
     .map(({ id, ...m }) => ({ prompt: id, ...m }));
 }
 
+/**
+ * What became of each shown prompt's lines in a file, for its chain: `links` from the prompt whose
+ * lines (or what stood in their place) were taken out to the one that did it, and by prompt
+ * (`of`) what is not recorded about it. A prompt that is not shown is left out and counted
+ * (`elsewhere`). `places`: lines more than one prompt changed, top to bottom.
+ */
+function chainOf(chain, shownOf) {
+  const shown = (id) => shownOf.get(id) ?? null;
+  const links = chain.links.map((l) => ({ ...l, from: shown(l.from), to: shown(l.to) }));
+  const elsewhere = new Map();
+  for (const l of links) for (const [one, other] of [[l.from, l.to], [l.to, l.from]]) if (one !== null && other === null) elsewhere.set(one, (elsewhere.get(one) || 0) + 1);
+  return {
+    links: links.filter((l) => l.from !== null && l.to !== null),
+    of: [...chain.by].filter(([id]) => shown(id) !== null).map(([id, b]) => ({ ...b, prompt: shown(id), lost: b.lost !== null, lostBy: b.lost === null ? null : shown(b.lost), elsewhere: elsewhere.get(shown(id)) || 0 })),
+    places: chain.places.map(({ from, to, ids }) => ({ from, to, prompts: ids.map(shown).filter((x) => x !== null), more: ids.filter((id) => shown(id) === null).length }))
+  };
+}
+
 const isInside = (dir, p) => Boolean(dir) && p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 
 /**
  * @param {Array<object>} flows sessions as buildWrapped gives them with `withLinks`, each with
  *   `project: {name, path}|null`, `app: {key, name}`, `likely` when its records are recognised
- *   and not verified, `unread` for a stretch of work without its prompt, and `onlyTurns` (a Set)
+ *   and not verified, `tool` whose records it is (resume-command.js), `unread` for a stretch of work without its prompt, and `onlyTurns` (a Set)
  *   when only some of its prompts belong here
  * @param {{from?: number|null, to?: number|null, nameOf?: (p: string) => string, statusOf?: (p: string) => string|null, isHere?: (p: string) => boolean, maxPrompts?: number}} options
  *   `isHere`: whether what is shown knows everyone who changed this file, so apps can meet in it;
@@ -150,6 +197,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     const app = appOf(flow);
     if (flow.likely) apps[app].likely = true;
     const byTurn = new Map();
+    const left = UNDO[flow.tool]?.reach === 'edits' ? leftByRewind(flow.links) : new Map();
     for (const l of flow.links || []) {
       const file = withoutWorktree(l.path);
       const named = l.kind === 'read' && l.how === 'command';
@@ -159,6 +207,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
       const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [] }).get(file);
       e[l.kind] += 1;
+      const kept = l.kind === 'changed' && left.get(`${l.turn}|${l.path}`);
+      if (kept) e.left = kept;
       if (!likely) e.likely = false;
       if (!l.subagent) e.subagent = false;
       if (l.kind === 'changed' && l.lines !== null) e.lines = (e.lines || 0) + l.lines;
@@ -166,6 +216,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       if (l.time !== null && (e[when] === null || l.time < e[when])) e[when] = l.time;
       if (l.time !== null && l.kind === 'changed') e.times.push(l.time);
     }
+    const ofTurn = (list, i) => (list || []).filter((x) => x.turn === i);
     const callsByTurn = new Map();
     for (const c of flow.calls || []) (callsByTurn.get(c.turn) || callsByTurn.set(c.turn, []).get(c.turn)).push(c);
     (flow.prompts || []).forEach((p, i) => {
@@ -173,12 +224,15 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
       apps[app][flow.unread ? 'unread' : 'prompts'] += 1;
-      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
+      prompts.push({ time, timed: typeof p.time === 'number', app, unread: Boolean(flow.unread), order: i, of: `${nth}|${i}`, sessionId: flow.sessionId, project: flow.project?.name || null, place: flow.project?.path || null, text: p.text, files: byTurn.get(i) || new Map(), calls: callsByTurn.get(i) || [], skills: flow.skillUses?.some((u) => u.turn === i) ? skillsOfPrompt(ofTurn(flow.skillUses, i), ofTurn(flow.links, i)) : [], work: `${flow.sessionId}|${p.work ?? i}`, correction: Boolean(p.correction), interrupted: Boolean(p.interrupted), context: p.context || null, compactions: p.compactions || 0, afterCompaction: Boolean(p.afterCompaction) });
     });
   }
   // Oldest first; without times, in the order of their session
   prompts.forEach((p, i) => (p.position = i));
   prompts.sort((a, b) => (a.time ?? 0) - (b.time ?? 0) || a.position - b.position);
+
+  for (const p of prompts) p.way = pathOfCalls(p.calls, p.files);
+  const unfinished = unfinishedWork(prompts.map((p) => ({ ...p, parts: p.way.parts })));
 
   const changedBy = new Map();
   let changing = 0;
@@ -264,8 +318,11 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   // The other prompts of a piece of work belong to its line, also those that named no file
   const works = new Map();
   prompts.forEach((p, i) => (works.get(p.work) || works.set(p.work, []).get(p.work)).push(i));
-  const shownWorks = new Set([...latest, ...trying].map((i) => prompts[i].work));
-  const shown = [...new Set([...latest, ...trying, ...[...shownWorks].flatMap((w) => works.get(w))])].sort((a, b) => a - b);
+  const open = unfinished.map((u) => u.prompt);
+  // And those that used a skill, also when they changed nothing
+  const skilled = prompts.map((p, i) => i).filter((i) => prompts[i].skills.some((s) => s.uses)).slice(-maxPrompts);
+  const shownWorks = new Set([...latest, ...trying, ...open, ...skilled].map((i) => prompts[i].work));
+  const shown = [...new Set([...latest, ...trying, ...open, ...skilled, ...[...shownWorks].flatMap((w) => works.get(w))])].sort((a, b) => a - b);
   const workIds = new Map([...shownWorks].map((w, i) => [w, i]));
   const shownAt = new Map(shown.map((i, n) => [i, n]));
   const fileAt = new Map();
@@ -288,7 +345,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     apps,
     prompts: shown.map((i) => {
       const p = prompts[i];
-      const way = pathOfCalls(p.calls, p.files);
+      const way = p.way;
       const half = MAX_PATH_PARTS / 2;
       const cut = Math.max(0, way.parts.length - MAX_PATH_PARTS);
       const parts = cut ? [...way.parts.slice(0, half), ...way.parts.slice(-half)] : way.parts;
@@ -302,8 +359,10 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         unread: p.unread,
         timed: p.timed,
         text: p.unread ? null : promptExcerpt(p.text, EXCERPT_CHARS),
-        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.turns ? { turns: e.turns } : {}) })),
+        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.turns ? { turns: e.turns } : {}), ...(e.left ? { left: e.left } : {}) })),
         tried: [...triedBy(p)].map(([file, n]) => ({ file: indexOf(file), n })),
+        // The skills it used, with the files that changed after each (network-skills.js)
+        skills: p.skills.map((s) => ({ ...s, files: s.files.map(indexOf) })),
         work: works.get(p.work).length > 1 ? workIds.get(p.work) : null,
         correction: p.correction,
         interrupted: p.interrupted,
@@ -311,7 +370,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
         context: p.context,
         compactions: p.compactions,
         afterCompaction: p.afterCompaction,
-        path: { ...way, parts: parts.map((x) => ({ ...x, files: x.files.map(indexOf) })), cutAt: cut ? half : null, cut }
+        path: { ...way, parts: parts.map((x) => ({ ...x, files: x.files.map(indexOf), ...(x.did ? { did: { ...x.did, looked: x.did.looked.length } } : {}) })), cutAt: cut ? half : null, cut }
       };
     }),
     files,
@@ -340,17 +399,45 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       notShown: withFiles.length - latest.length
     }
   };
+  // Work that seems unfinished, the newest first. A file of it saved after its last recorded
+  // change was changed by hand or by another program since, and may be done
+  const lastChange = new Map();
+  for (const p of prompts) for (const [file, e] of p.files) if (e.changed) for (const t of e.times.length ? e.times : [p.time ?? 0]) lastChange.set(file, Math.max(t, lastChange.get(file) ?? 0));
+  view.unfinished = unfinished
+    .map((u) => {
+      const changed = new Set(works.get(prompts[u.prompt].work).flatMap((k) => [...prompts[k].files].filter(([, e]) => e.changed).map(([file]) => file)));
+      return { ...u, prompt: shownAt.get(u.prompt), savedLater: [...changed].some((file) => (savedAt(file) ?? 0) > lastChange.get(file) + SAVED_LATER_MS) };
+    })
+    .reverse();
+  // Each file apps or prompts are known to have changed, once: its changes in their order, and
+  // who changed whose lines
+  const chains = new Map();
+  for (const [file, changes] of changesOf) {
+    const once = isHere(file) ? inOrder(changes) : null;
+    if (once?.length) chains.set(file, { once, chain: lineChain(once.map((c) => ({ id: c.of, place: c.place }))) });
+  }
   for (const [p, i] of fileAt) {
     files[i].readBy = readBy.get(p) || 0;
-    const once = changesOf.has(p) && isHere(p) ? inOrder(changesOf.get(p)) : null;
+    const { once = null, chain = null } = chains.get(p) || {};
     const lines = !files[i].gone && !files[i].folderGone ? linesOf(once, shownOf, savedAt(p)) : null;
     if (lines) files[i].lines = lines;
     const moments = momentsOf(once, shownOf);
     if (moments.length) files[i].moments = moments;
+    if (chain) files[i].chain = chainOf(chain, shownOf);
   }
+  view.skills = skillsOver(prompts).map((s) => {
+    const own = s.prompts.filter((i) => shownAt.has(i));
+    return { ...s, promptCount: s.prompts.length, prompts: own.map((i) => shownAt.get(i)) };
+  });
+  // In numbers: places several prompts changed, and how many prompts a piece of work had
+  const promptOf = new Map(prompts.map((p, i) => [p.of, i]));
+  const spots = placeNumbers(new Map([...chains].map(([file, c]) => [file, c.chain])), prompts, promptOf);
+  const work = workNumbers(prompts);
   const placed = (rows) => rows.map(({ file, ...row }) => ({ ...row, name: nameOf(file), file: fileAt.get(file) ?? null }));
   view.stats = {
     files: { ...stats.files, top: placed(stats.files.top) },
+    places: { ...spots, top: placed(spots.top) },
+    work: { ...work, longest: work.longest.filter((w) => shownAt.has(w.prompt)).map((w) => ({ ...w, prompt: shownAt.get(w.prompt) })) },
     again: { ...stats.again, longest: placed(stats.again.longest) },
     reach: { ...stats.reach, widest: stats.reach.widest.filter((w) => shownAt.has(w.prompt)).map((w) => ({ ...w, prompt: shownAt.get(w.prompt) })) }
   };

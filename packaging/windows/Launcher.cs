@@ -4,7 +4,8 @@
 // window of its own (Microsoft Edge or Chrome in app mode, with a separate profile kept in
 // the app's data folder), and stops the backend when that window is closed. With the
 // notification area summary on (Settings), it stays there after the window is closed, with
-// the backend stopped. It never starts any program other than the bundled runtime and the
+// the backend stopped; the summary's numbers are then looked at again only when the user presses
+// Refresh there, or as often as they chose in Settings. It never starts any program other than the bundled runtime and the
 // browser.
 //
 // Written for the C# compiler that ships with Windows (.NET Framework 4), so it avoids
@@ -154,6 +155,11 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
     private Icon updateDot;
     private bool dotShown;
     private Tray tray;
+    private readonly System.Windows.Forms.Timer checkTimer = new System.Windows.Forms.Timer();
+    private SummaryWork check;
+    private SummaryWork live;
+    private int liveStarts;
+    private DateTime checkStartedAt;
     private bool starting;
     private bool quitting;
     internal int ExitCode;
@@ -173,6 +179,9 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
         ShellAction.Take(dataDir); // one left by a start that never got through
         signalWait = ThreadPool.RegisterWaitForSingleObject(signal, delegate { Post(OnSignal); }, null, Timeout.Infinite, false);
         taskbarTimer.Tick += delegate { ClaimWindows(); };
+        checkTimer.Interval = 60000;
+        checkTimer.Tick += delegate { CheckIfDue(); StartLive(); };
+        checkTimer.Start();
     }
 
     private void Post(MethodInvoker work)
@@ -201,6 +210,8 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
             if (action != null) { backend.Send(action); }
             return;
         }
+        // The window scans for itself
+        StopCheck();
         starting = true;
         Backend started;
         try { started = new Backend(node, cli, dataDir, OnState); }
@@ -289,8 +300,56 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
             Quit();
             return;
         }
-        // Only the summary stays: nothing is scanned, checked or deleted meanwhile
+        // Only the summary stays: nothing is deleted meanwhile, and nothing scanned unless the
+        // user asks for it there or chose a time for it
         StopBackend();
+        liveStarts = 0;
+        StartLive();
+    }
+
+    /// <summary>Only while no window is open: the window has buttons of its own.</summary>
+    public bool CanRefresh { get { return backend == null && !starting && !quitting; } }
+    public bool IsRefreshing { get { return check != null; } }
+
+    public void RefreshNumbers()
+    {
+        if (!CanRefresh || check != null || tray == null) { return; }
+        checkStartedAt = DateTime.UtcNow;
+        try { check = new SummaryWork("check", node, cli, dataDir, delegate(SummaryWork from) { Post(delegate { OnChecked(from); }); }); }
+        catch (Exception) { check = null; } // the summary keeps its numbers
+    }
+
+    private void CheckIfDue()
+    {
+        if (!CanRefresh || check != null || tray == null) { return; }
+        MenuSummary summary = MenuSummary.Load(dataDir);
+        if (summary != null && summary.IsCheckDue(checkStartedAt, DateTime.UtcNow)) { RefreshNumbers(); }
+    }
+
+    /// <summary>Says which app is at work, while the user has that on. One that cannot be kept running is not started for ever.</summary>
+    private void StartLive()
+    {
+        if (!CanRefresh || live != null || tray == null || liveStarts >= 5) { return; }
+        MenuSummary summary = MenuSummary.Load(dataDir);
+        if (summary == null || !summary.Live) { return; }
+        liveStarts++;
+        try { live = new SummaryWork("live", node, cli, dataDir, delegate(SummaryWork from) { Post(delegate { if (from == live) { live = null; } }); }); }
+        catch (Exception) { live = null; }
+    }
+
+    private void OnChecked(SummaryWork from)
+    {
+        if (from != check) { return; }
+        check = null;
+        if (tray != null) { tray.NumbersChanged(); }
+    }
+
+    private void StopCheck()
+    {
+        SummaryWork running = check, looking = live;
+        check = live = null;
+        if (running != null) { running.Stop(); }
+        if (looking != null) { looking.Stop(); }
     }
 
     private void ShowWindow()
@@ -386,6 +445,7 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
     {
         if (quitting) { return; }
         quitting = true;
+        StopCheck();
         if (tray != null) { tray.Dispose(); tray = null; }
         // Closing the window from here, when the user quits from the notification area
         if (window != null && !window.HasExited)
@@ -402,6 +462,8 @@ internal sealed class DesktopApp : ApplicationContext, ITrayOwner
         {
             signalWait.Unregister(null);
             taskbarTimer.Dispose();
+            checkTimer.Dispose();
+            StopCheck();
             if (tray != null) { tray.Dispose(); }
             if (updateDot != null) { UpdateMark.Free(updateDot); }
             StopBackend();

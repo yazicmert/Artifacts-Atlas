@@ -31,7 +31,10 @@ Summary beside the clock
   Off until you turn it on in Settings > General. Click the icon to see what can be removed
   and each app's size at your last scans; click an app there to see what takes its space and
   to scan it again. With it on, the icon stays when you close the window; choose Quit there
-  to quit.
+  to quit. While the window is closed, Refresh scans the apps in the list again and shows how
+  many files are new. Settings > General can do that by itself every few hours. It removes
+  nothing. Turn on "Show which app is at work now" there to see in the list which app is
+  writing its session records and how many files it has written in its own folders.
 
 Something wrong, or an idea?
   Settings > Help makes a report from what you write and shows all of it. You submit it on

@@ -1,0 +1,2098 @@
+# Artifact Atlas
+
+> A free, open source app for macOS and Windows that shows which files AI apps (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, VS Code extensions and others) leave on a computer, which session and prompt made them where a record says so, and removes leftovers through a Quarantine that can be undone. It runs on the user's computer, has no account and no telemetry, and reads nothing until the user allows it.
+
+Facts that are often asked for:
+
+- Systems: macOS 14 or later on Apple silicon, Windows 10 or 11 (64-bit). MIT license. No price.
+- A link between a file and a session is Recorded (a tool call wrote that exact path), Likely (indirect evidence) or Unknown. A matching time alone never makes a link.
+- Each file has a label: Safe to remove, Review first, High risk or Protected. It is decided by where the file is and how it is used, never by its extension alone.
+- Nothing is deleted directly. Files move to the Quarantine and can be put back; permanent deletion needs a list the user confirmed and a wait of at least 7 days.
+- Scanned apps are never started. Prompts are read in memory to be shown in the window and are never stored. Network use is limited to the update check and an update the user clicks.
+- It does not rate prompts, people or models, and does not say why something happened.
+
+This file holds the text of every page of the site, made from the pages themselves. The short version is https://artifactatlas.muzaffermertyazici.engineer/llms.txt
+
+---
+
+# Find and clean up the files AI apps leave — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/
+
+## Know which AI session made a file before you delete it.
+
+See the files Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made them when a record shows it, and remove the leftovers safely.
+
+[Download for macOS](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg) [Download for Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe)
+
+Free and open source. macOS 14 or later on Apple silicon, Windows 10 and 11. Your files stay on your computer.
+
+### How to read the map
+
+Two keys for what you see in the window above: the style of a line and the color of a mark.
+
+#### How a link is known
+
+Every line on the map says how a file is tied to a session.
+
+- Recorded: A tool call of the session wrote this exact file.
+- Likely: Indirect evidence, such as the session’s ID in the file’s path, or a command of the session that names the file as its output.
+
+- Unknown: Nothing ties it to a session. A matching time is never enough.
+
+#### Cleanup risk
+
+Decided by where a file lives and how it is used, never by its extension alone.
+
+- Safe to remove: Caches, logs and temporary files in a tool’s own folders.
+- Review first: Build outputs, a background job’s temp files, and files shared by several sessions.
+
+- High risk: Session records, chats and prompt history, an editor’s local history, model weights and checkpoints.
+- Protected: Source code, Git data, credentials, your own project files, an editor’s settings and the files it has not saved yet.
+
+What a folder holds, one by one: [~/.claude](https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/) and [~/.codex](https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/).
+
+### One prompt. Everything behind it.
+
+While you talk to a coding assistant, it writes your code and quietly leaves more on disk.
+
+Conversation
+
+On your disk
+
+1 prompt
+
+An illustration with example numbers. A scan shows the real ones for your computer.
+
+### What grew, and what can go
+
+After a scan, the Insights tab says where the space went and what you can do about it. [How to read a scan](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/)
+
+#### Space you get back
+
+The app suggests the folders it left untouched and lists the safe files that went unused for 30 days or more, and shows by how much your free space would grow.
+
+Used Back after the wait, 9 GB Free now, 62 GB
+
+Example numbers. What you confirm goes to the Quarantine in one step and is deleted after 7 days, or a longer wait you choose, unless the app makes it again. A folder you put files back from is not suggested again unless you ask.
+
+#### Review first, by folder
+
+Thousands of files to check become a few folders, each with one decision: move it or keep it.
+
+- `jobs/*/tmp` 1,204 files
+- `web-app/dist` 386 files
+- `shell-snapshots` 97 files
+
+#### What changed since last time
+
+How much each app grew, and in which sessions.
+
+- Claude Code +1.8 GB
+- Codex +420 MB
+- Cursor −160 MB
+
+#### What is new since your last scan
+
+Turn it on, and Atlas notices the files an app adds while you work and scans again once things are quiet. With the window closed it can look every few hours, as often as you choose. It removes nothing by itself.
+
+#### Projects two apps share
+
+Claude Code, Codex, Cursor and Antigravity in one project: add the other app after a scan, and each file is counted once, by who wrote it. Files its open sessions worked on stay where they are.
+
+Six more things it shows
+
+#### Worktrees and build outputs
+
+Second copies of your projects, and what a build can make again.
+
+#### Identical files
+
+The same content in different places, found when you ask.
+
+#### Shared caches
+
+What npx, uv, browser tools and model downloads take up, and the command that clears each.
+
+#### A summary at hand
+
+What can be removed, what takes each app's space and how its leftovers changed over about a week and up to a month, in the Mac's menu bar or beside the Windows clock. Refresh looks again without opening the window, and it can show which app is at work now. Off until you turn it on.
+
+#### From the app's icon
+
+The Dock icon's menu, or the taskbar's on Windows, scans an app again and opens Wrapped, the Quarantine or Settings. A mark on the icon says when a new version is out.
+
+#### Take it with you
+
+A page and a spreadsheet of the scan, without your prompts. A spread selection lists its folders, and you open the one you want.
+
+### How the work went
+
+Wrapped tells your sessions back to you: what you worked on, where it got stuck and what became of the files, in a few plain sentences.
+
+[See what Wrapped shows](https://artifactatlas.muzaffermertyazici.engineer/wrapped/)
+
+Sessions per week web-app api
+
+Example numbers. In the app, a week or a project opens that period, and the story is told again for it.
+
+#### Where it got stuck
+
+The requests that took the most rounds, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.
+
+#### What became of the files
+
+Still as it was left, rewritten in a later session or by another app, changed while no session ran, or gone.
+
+#### Skills and notes
+
+Which skills and Markdown files your sessions used, where the skills came from, and which installed ones no session called.
+
+#### Results that hold up
+
+How a change was asked for, set against files written again and failed tool calls. A difference is shown only when it is unlikely to be chance, and never as a cause.
+
+Your prompts are read in memory when you open the view and shown only in the window. None of their text is stored.
+
+### What each prompt changed
+
+Network lists your newest prompts with the files each changed, the lines as they were before and after, and where one app took over from another. Several apps that worked on one project are told as one story.
+
+[See what Network shows](https://artifactatlas.muzaffermertyazici.engineer/network/)
+
+#### One prompt, step by step
+
+What the app looked at, what it changed, when it ran tests or a build, and what ended with an error.
+
+#### One file, from first to last
+
+Every prompt that changed it, in order, with the app that did it and the tries that failed.
+
+Another app joins the story only when you add it, and its prompts show only if you allow that too. The steps are what the records say; what the AI wrote or thought is not read.
+
+
+#### Claude Code 7 Dec
+
+Began with cart.ts, CartPage.tsx and cart.css.
+
+Build the cart page with a running total and a remove button.
+
+1 more prompt
+
+The total is wrong when I remove an item, fix it.7 Dec · 1 changed
+
+256 lines changed · 1 prompt seems a correction · ran tests at the end
+
+
+#### Codex 7 Dec
+
+Took over cart.ts from Claude Code, 5 hours later.
+
+Split the cart into smaller functions and keep how it works.
+
+1 more prompt
+
+Tests fail, still broken. Fix the import.7 Dec · 1 changed
+
+49 lines changed · 1 prompt seems a correction · ran tests at the end
+
+
+#### Antigravity 8 Dec
+
+Took over CartPage.tsx and cart.css from Claude Code.
+
+Make the cart look right on a phone.
+
+58 lines changed · likely
+
+Each app has a lane. A band shows files passing from one to another; the more files, the wider. Example with an invented project.
+
+### In your editor, and in your chat
+
+#### AI inside VS Code
+
+One editor, many assistants. A scan of VS Code, VS Code Insiders or VSCodium tells its AI extensions apart by the folder each file is in: GitHub Copilot, Claude Code, Codex, Cline, Roo Code, Kilo Code, Gemini Code Assist and others.
+
+#### What each one left
+
+The map opens by extension, and the Insights tab shows its size, its chats and where its files are.
+
+#### Versions left behind
+
+Earlier versions the editor no longer uses, by its own list, move to the Quarantine after your review. Data of an extension that is no longer installed is marked.
+
+#### Its own Wrapped
+
+Compare the extensions side by side, or open one with its own timeline, projects and story.
+
+#### Sessions kept elsewhere
+
+Some extensions, such as Claude Code and Codex, keep their sessions outside the editor. After the scan the app offers to add those folders, for one map and one Wrapped.
+
+Wrapped shows prompts for Copilot Chat, Cline, Roo Code and Kilo Code in the editor’s folders. The checkpoints Cline, Roo Code and Kilo Code keep are Git repositories: they are shown, and never moved one file at a time.
+
+#### From inside your AI app
+
+Clone the repository and open it in your coding AI. The artifact-atlas skill loads on its own: ask what it left on your disk, and it answers in the chat.
+
+```
+# once
+git clone https://github.com/yazicmert/Artifacts-Atlas
+cd Artifacts-Atlas
+# then, in Claude Code, Codex or Cursor
+What have you left on my disk?
+```
+
+#### It asks first
+
+Nothing is read until you say yes in the chat.
+
+#### Numbers, not prompts
+
+Totals, cleanup risk, kinds and the sessions that left the most, drawn as bars in the chat. Paths only when you ask; conversation text never.
+
+#### It only looks
+
+Nothing is written, moved or deleted. Cleanup stays in the app, through the Quarantine.
+
+Needs Node.js 22.13 or newer. Its answer becomes part of your chat, and so goes to the AI provider you are talking to.
+
+### Supported apps
+
+And any other app, found by its identifier and name.
+
+#### Traced to the tool call
+
+Each file a session’s tool call wrote is linked to that session and the tool call, and sessions are listed with the prompt that started them.
+
+- Claude Code
+- Claude Code view
+- Codex CLI and ChatGPT
+- Cursor agent chats
+
+#### Sessions and prompts
+
+Recognised from each app’s own records, as its source or documentation describes them, and listed with their prompts. Not yet checked against every version. They count as likely and never link a file to a session.
+
+- Antigravity
+- Gemini CLI
+- GitHub Copilot CLI
+- Copilot Chat in VS Code
+- Cline in editors
+- Roo Code in editors
+- Kilo Code in editors
+- OpenCode
+- Goose
+- Qwen Code
+- Kiro
+- Zed agent threads
+- Warp agent chats
+- Mistral Vibe
+- Kimi CLI and Kimi Code
+- Grok command line
+- Amp
+- OpenHands
+- OpenClaw
+- Pi
+- Hermes Agent
+- CodeBuddy
+- Qoder
+- Ollama its own window
+- Factory Droid
+- Auggie
+- iFlow
+- Continue
+- Jan
+
+#### Sessions counted, never opened
+
+Their conversation files are encoded, or in a format the app says not to rely on, so they are never opened: each file counts as one session, with its dates.
+
+- ChatGPT Classic
+- Windsurf Cascade now Devin Desktop
+- LM Studio
+- GPT4All
+
+#### Found by their data
+
+Located through their known data folders. Any other app is found by its identifier and name.
+
+- VS Code Insiders and VSCodium too
+- Trae
+- Perplexity
+- Junie command line
+- Cherry Studio
+- Amazon Q command line
+- AnythingLLM
+- Crush
+- Letta
+- Aider
+- Msty
+- and any other app
+
+Another app that keeps its chats in JSON files can be added in Settings → Session records of other apps: a small definition file says where its records are and which fields hold what. A definition only reads inside the app’s own folders, and what it finds counts as likely, never as recorded. On Windows, Claude Code and Codex inside WSL are read from the Linux homes you add in Settings.
+
+Logos are trademarks of their owners, shown only to name the apps. Artifact Atlas is not affiliated with these companies.
+
+### What it guarantees
+
+#### Reads, never runs
+
+Apps are identified from their metadata. Nothing you scan is ever started.
+
+#### Stays on your computer
+
+No account, no upload. The network is used only to check for updates and to download one when you click. Files that iCloud Drive or OneDrive keeps online only are not downloaded.
+
+#### Keeps conversations private
+
+Prompts are read when you open a session, Wrapped or Network, shown in the window, and never stored.
+
+#### Asks before it scans
+
+Nothing on your disk is read until you [allow it](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/), and you choose what is counted.
+
+#### Never guesses a link
+
+A file is tied to a session only by the session’s own record, its ID in the file’s path or a command that names the file, never by a matching time.
+
+#### Quarantine before deletion
+
+Everything can be put back first. Nothing is deleted without a list you confirmed and a wait.
+
+### AI use in numbers
+
+From published surveys. Each grid is 100 people; the filled dots are the share the survey found.
+
+- 84%: of developers use or plan to use AI tools in their work, up from 76% a year earlier. [Stack Overflow Developer Survey 2025](https://survey.stackoverflow.co/2025/ai)
+- 51%: of professional developers use AI tools every day. [Stack Overflow Developer Survey 2025](https://survey.stackoverflow.co/2025/ai)
+
+- 85%: of developers regularly use AI tools for coding, in a survey of 24,534 developers. [JetBrains State of Developer Ecosystem 2025](https://blog.jetbrains.com/research/2025/10/state-of-developer-ecosystem-2025/)
+- 90%: of technology professionals use AI at work, among nearly 5,000 surveyed. [DORA State of AI-assisted Software Development 2025](https://cloud.google.com/resources/content/2025-dora-ai-assisted-software-development-report)
+
+- 1.1M: public GitHub repositories import an LLM SDK, up 178% in one year. [GitHub Octoverse 2025](https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/)
+- 66%: of developers use an AI coding assistant or agent, and 73% of those use it daily. [Stack Overflow Developer Survey 2026](https://stackoverflow.co/company/press/archive/stack-overflow-annual-developer-survey-ai-trust-conditional)
+
+Each figure is quoted as its source published it. The surveys ask different questions of different people, so the figures are not comparable with each other. Retrieved November 2026.
+
+#### And what it leaves on disk, as the tools document it
+
+30 days is how long Claude Code keeps session records by default ([settings reference](https://code.claude.com/docs/en/settings-reference)). One local model, Llama 3.1, takes 4.9 to 243 GB, from its smallest build to its largest ([Ollama library](https://ollama.com/library/llama3.1)).
+
+### See what your AI apps left behind.
+
+One scan shows the files, and the prompt that made them when a record says so.
+
+#### macOS
+
+14 or later, Apple silicon
+
+- Open the disk image and drag ArtifactAtlas into Applications.
+- Open it from Applications. The first time, macOS asks whether to open an app downloaded from the internet: choose Open.
+
+Signed with a Developer ID and notarized by Apple, so that question also says Apple checked it for malicious software. Also as a [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.zip).
+
+[Download for macOS](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg)
+
+#### Windows
+
+10 or 11, 64-bit
+
+- Run ArtifactAtlas-Windows-Setup.exe. It installs the app for your account only, with a Start Menu shortcut.
+- At Windows protected your PC, choose More info, then Run anyway.
+
+Not yet signed with a certificate, hence the warning. No administrator rights needed. Uninstall it from Settings → Apps; your data and Quarantine stay. Prefer nothing installed? Extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start ArtifactAtlas.exe.
+
+[Download for Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe)
+
+[The steps with pictures](https://artifactatlas.muzaffermertyazici.engineer/install/), also for the ZIPs. The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the [release page](https://github.com/yazicmert/Artifacts-Atlas/releases/latest) and in [SHA256SUMS.txt](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt). Prefer to build it yourself? [Run from source](https://github.com/yazicmert/Artifacts-Atlas#run-from-source).
+
+Something wrong, or an idea? Settings → Help in the app makes a report from what you write and shows its full text. You read it, change it, and submit it on GitHub yourself, or copy it; the app sends nothing. You can also [open an issue on GitHub](https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose) directly.
+
+---
+
+# Wrapped: how the work with your AI went — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/wrapped/
+
+Wrapped · a view in Artifact Atlas
+
+## Your AI sessions, told back to you.
+
+Coding apps keep a record of your sessions on your disk. Wrapped reads those records and says in plain words what you worked on, where it got stuck and what became of the files.
+
+[Get Artifact Atlas](https://artifactatlas.muzaffermertyazici.engineer/#install) [What happens to your prompts](https://artifactatlas.muzaffermertyazici.engineer/wrapped/#your-prompts)
+
+### An example of Wrapped
+
+Claude Code in all recorded time
+
+102
+- sessions:
+
+409
+- prompts:
+
+41 h 29 min
+- active time:
+
+84%
+- of the files it wrote still as last left:
+
+Sessions by the week they began in and by project
+
+28 Sep
+
+5 Oct
+
+12 Oct
+
+19 Oct
+
+26 Oct
+
+2 Nov
+
+9 Nov
+
+16 Nov
+
+23 Nov
+
+30 Nov
+
+7 Dec
+
+14 Dec
+
+21 Dec
+
+web-app garden-shop recipe-notes
+
+Pick a week or a project, and the story is told again for it. The arrow keys move between weeks.
+
+You worked with Claude Code in 102 sessions: 409 prompts over about 41.5 hours of active time.
+
+- Where it went: Your prompts went to 3 projects; web-app had the most (48%).
+- How requests went: A request usually took one follow-up prompt. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.
+
+- What stayed: Of the 164 files it wrote, 138 are still as they were last left, 3 were rewritten later by another app you added to the scan, 16 were changed by you or another program while no session ran and 7 are gone. 108 files were worked on in more than one session.
+- Where it got stuck: The request that took the most rounds was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.
+
+- Say it up front: You often added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.
+- What it wrote: It wrote 35,197 lines in 8 languages, TypeScript the most (35%).
+
+Show the weeks as a table
+
+- Week | web-app | garden-shop | recipe-notes | Sessions
+- 28 Sep – 4 Oct 2026 | 1 | 0 | 4 | 5
+- 5 Oct – 11 Oct 2026 | 2 | 0 | 5 | 7
+- 12 Oct – 18 Oct 2026 | 1 | 2 | 3 | 6
+- 19 Oct – 25 Oct 2026 | 3 | 3 | 2 | 8
+- 26 Oct – 1 Nov 2026 | 2 | 5 | 1 | 8
+- 2 Nov – 8 Nov 2026 | 3 | 6 | 0 | 9
+- 9 Nov – 15 Nov 2026 | 2 | 2 | 0 | 4
+- 16 Nov – 22 Nov 2026 | 5 | 4 | 1 | 10
+- 23 Nov – 29 Nov 2026 | 7 | 4 | 1 | 12
+- 30 Nov – 6 Dec 2026 | 8 | 2 | 0 | 10
+- 7 Dec – 13 Dec 2026 | 6 | 1 | 2 | 9
+- 14 Dec – 20 Dec 2026 | 7 | 3 | 1 | 11
+- 21 Dec – 27 Dec 2026 | 3 | 0 | 0 | 3
+
+An example: the projects and prompts are invented. The numbers and the sentences are what the app made of them.
+
+### Where it got stuck
+
+Prompts that carry on with the same work count as one request. Wrapped shows the requests that took the most rounds, and how each round went.
+
+- Show delivery dates at checkout
+
+Wrote one file and changed two. The first test run failed, the second passed.
+
+- Still wrong, Sundays are in the list and we do not deliver then
+
+Read as a correction: “still” next to “wrong”.
+
+- Mobile shows an empty box, still not right
+
+Read as a correction. You stopped this reply before it finished.
+
+- Stop there. Keep the page as it was, only change the list on mobile
+
+Belongs to the same request, because it follows a stop.
+
+- The holidays are missing, it does not work for 25 December
+
+Read as a correction: “does not work”.
+
+5 prompts, 3 corrections, 1 stop, 2 failed tool calls. Added only after the first prompt: sundays list deliver mobile shows empty box
+
+Prompts it took per request
+
+117 1
+
+79 2
+
+31 3
+
+9 4–5
+
+6+
+
+No correction With a correction
+
+Show as a table
+
+- Prompts | Requests | With a correction
+- 1 | 117 | 0
+- 2 | 79 | 26
+- 3 | 31 | 28
+- 4–5 | 9 | 8
+- 6+ | 0 | 0
+
+#### An estimate, and it says so
+
+A correction is read from clear wording in English or Turkish. It can be wrong both ways: “Add an undo button” counts as one, because of “undo”, and “I do not like the colour” does not.
+
+The words you often added late are listed too. Saying them at the start may save a round.
+
+### 29 comparisons. One held up.
+
+Wrapped sets how a change was asked for and done against what became of it: files written again within a week, failed tool calls, working time and tokens. In this example, one difference passed every test.
+
+#### Ran a command after its last write: files written again less often
+
+35% of the files were written again within a week, against 58% otherwise.
+
+Ran a command after its last write 35% 211 changes
+
+Ended with the write 58% 144 changes
+
+#### What a difference has to pass
+
+- At least 15 changes on each side.
+- Compared within one project and one size of change.
+- Rarely as large when the same changes are shuffled.
+- The same direction in the earlier and the later half of the work.
+
+It says what went together, never what caused what. If nothing holds up, it says that instead.
+
+Some of what was compared. The app lists all of it.
+
+- Compared | Measured | With | Without | Result
+- Ran a command after its last write | Files written again | 35% | 58% | Differs
+- A file named in the prompt | Files written again | 52% | 42% | No clear difference
+- Prompts of more than 8 words | Files written again | 50% | 41% | No clear difference
+- Used a skill | Files written again | 52% | 43% | No clear difference
+- Used a skill | Failed tool calls | 4% | 7% | No clear difference
+- The later half of the time | Working time | 4 min | 5 min | No clear difference
+- Read a file before writing | Files written again | – | – | Not enough changes
+
+### What became of the files
+
+For each file it wrote, Wrapped compares the last save with every write your sessions recorded. In this example, the older the week, the less is still as it was left.
+
+Week of 2 Nov 7% still as left
+
+Week of 16 Nov 43% still as left
+
+Week of 7 Dec 51% still as left
+
+Week of 14 Dec 76% still as left
+
+- Still as last left: The last save is the last write a session recorded.
+- Rewritten in a later session: Another session recorded a write to it.
+
+- Rewritten by another app: Codex, for example, if you added its records to a scan of Claude Code.
+- Changed outside sessions: Saved while no session ran, by you or another program.
+
+- Gone: The file is not there any more. If its whole project folder moved, it says that.
+
+Show as a table
+
+- Week | Files written | As left | Later session | Another app | Outside sessions | Gone
+- 2 Nov – 8 Nov 2026 | 27 | 2 | 24 | 0 | 0 | 1
+- 16 Nov – 22 Nov 2026 | 53 | 23 | 25 | 0 | 2 | 3
+- 7 Dec – 13 Dec 2026 | 35 | 18 | 11 | 1 | 3 | 2
+- 14 Dec – 20 Dec 2026 | 41 | 31 | 2 | 2 | 4 | 2
+
+### What it wrote, and with what
+
+Lines by language, the skills your sessions used and in which projects, and the Markdown files they loaded, read or wrote. For Claude Code, Codex and Copilot Chat also how full the model’s context was when it answered, and how often older messages were replaced by a summary.
+
+#### Languages
+
+- TypeScript 12,235 lines
+- Python 6,992 lines
+- CSS 5,635 lines
+- Swift 4,151 lines
+- HTML 3,417 lines
+
+35,197 lines in all, 3 more languages: Markdown, SQL, JSON.
+
+#### Skills
+
+- write-tests 28×
+- tidy-css 14×
+- release-notes 8×
+- recipe-units 7×
+
+6 installed. No session used accessibility and check-links. The app also shows where each skill came from.
+
+#### Instructions and notes
+
+- web-app/CLAUDE.md loaded in 50 sessions
+- garden-shop/CLAUDE.md loaded in 32 sessions
+- recipe-notes/notes/recipe-import.md read 1× · written 6×
+- recipe-notes/notes/meal-plan.md written 5×
+
+What the files say is not shown, only their names, counts and the headings it wrote.
+
+### Every prompt, and the files it touched
+
+Wrapped tells how the work went. The Network view, next to it, shows where: which files each prompt looked at and changed, step by step, and where one app took over from another.
+
+- Follow one prompt through its steps, with the tests that ran and the tries that failed.
+- Follow one file through every prompt that changed it.
+- See Claude Code, Codex, Cursor and Antigravity in one story, if you add them.
+
+[See what Network shows](https://artifactatlas.muzaffermertyazici.engineer/network/)
+
+### One editor, a Wrapped for each assistant
+
+After a scan of VS Code, each AI extension with sessions has its own story, timeline and projects.
+
+Claude Code and Codex keep their sessions outside the editor. They are named here, and read only if you add their folders to the scan.
+
+- GitHub Copilot 64 prompts 18 sessions · 1.7 prompts per request · 7 corrections
+- Cline 41 prompts 9 sessions · 2.4 prompts per request · 6 corrections
+- Roo Code 12 prompts 4 sessions · 1.5 prompts per request · 1 correction
+
+Not in this scan
+
+- Claude Code keeps its sessions in ~/.claude
+- Codex keeps its sessions in ~/.codex
+
+Example numbers.
+
+### Which apps it can read
+
+How much Wrapped can say depends on what an app writes down.
+
+#### Prompts, tool calls and files
+
+The full story, from records that name each file a tool call wrote.
+
+- Claude Code
+- Codex
+- Cursor
+
+#### As much as their records hold
+
+Recognised from each app’s own format. Not yet checked against every version.
+
+- Gemini CLI
+- Copilot
+- Cline
+- OpenCode
+- Zed
+- Antigravity
+- [See all supported apps](https://artifactatlas.muzaffermertyazici.engineer/#supported)
+
+#### Dates and files only
+
+Conversations kept in encoded files, which are never opened. Wrapped shows when they were and which files belong to them.
+
+- ChatGPT Classic
+- Windsurf Cascade
+- GPT4All
+
+### What happens to your prompts
+
+They are read when you open Wrapped or Network, in memory, on your computer. Close the window and they are gone from the app.
+
+- In the record | What Wrapped does with it
+- What you typed | Read and shown in the window: short excerpts, corrections, added words.
+- What the AI answered or thought | Not used and not shown.
+- Commands it ran | Checked for the files they name and for tests, builds and checks. The command is not shown.
+- Text it wrote into files | Counted in lines. Of a Markdown file, the headings are shown.
+
+None of this text is stored, and none of it is sent anywhere. The app’s only requests are for its own updates, and you can turn that check off.
+
+#### What it does not claim
+
+- It does not rate you, the AI or the work.
+- It does not know why something happened.
+- A file that only a command changed is not in the results, since no write was recorded. The view says how many prompts that may concern.
+- Only a file’s last save is known, not the ones before it.
+
+#### Keep more than a month
+
+Claude Code deletes a session’s record 30 days after it was last used. To look further back, let it keep them longer, in ~/.claude/settings.json:
+
+```
+{ "cleanupPeriodDays": 365 }
+```
+
+For sessions already deleted, Wrapped shows what is left in the prompt history: what you typed and when, without files or tool calls.
+
+### A picture to share
+
+At the end of Wrapped, Artifact Atlas draws what the app keeps on your computer. The bigger the size, the more boxes there are to carry.
+
+On it are the app's name, the date of the scan and numbers: no prompt, project or file name. You save it, and you decide who sees it. Artifact Atlas sends it nowhere.
+
+Example, invented numbers.
+
+Artifact Atlas
+
+The same example in the app.
+
+### See your own.
+
+Install Artifact Atlas, scan the app you work with, and open the Wrapped tab. Free, open source, for macOS and Windows.
+
+[Get Artifact Atlas](https://artifactatlas.muzaffermertyazici.engineer/#install) [What it can read](https://artifactatlas.muzaffermertyazici.engineer/permissions/)
+
+---
+
+# Network: which prompt changed which file — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/network/
+
+Network · a view in Artifact Atlas
+
+## See what each prompt did to your files.
+
+Coding apps record every file they open and change. Network reads those records and shows which files a prompt looked at and changed, which later prompt came back to them, and where one app took over from another.
+
+[Get Artifact Atlas](https://artifactatlas.muzaffermertyazici.engineer/#install) [What it reads](https://artifactatlas.muzaffermertyazici.engineer/network/#your-prompts)
+
+### Several apps, one project
+
+You start something in Claude Code, go on in Codex and leave the styling to Antigravity. Under Between Apps, Network tells that as one story, from the first change to the last.
+
+3 files here were changed by more than one app. Files passed between them 8 times, [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) the most, 4 times.
+
+
+#### Claude Code 7 Dec
+
+Began with [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file), [CartPage.tsx](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) and [cart.css](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file).
+
+Build the cart page with a running total and a remove button.
+
+1 more prompt
+
+The total is wrong when I remove an item, fix it.7 Dec · 1 changed
+
+256 lines changed · 1 prompt seems a correction · ran tests at the end
+
+
+#### Codex 7 Dec
+
+Took over [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Claude Code, 5 hours later.
+
+Split the cart into smaller functions and keep how it works.
+
+1 more prompt
+
+Tests fail, still broken. Fix the import.7 Dec · 1 changed
+
+49 lines changed · 1 prompt seems a correction · ran tests at the end
+
+
+#### Antigravity 8 Dec
+
+Took over [CartPage.tsx](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) and [cart.css](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Claude Code.
+
+Make the cart look right on a phone.
+
+58 lines changed · likely
+
+
+#### Claude Code 8 Dec – 9 Dec
+
+Took over [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Codex and [CartPage.tsx](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Antigravity.
+
+Keep the cart after a reload.
+
+1 more prompt
+
+Add the delivery price to the total.9 Dec · 1 changed
+
+
+#### Codex 9 Dec
+
+Took over [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Claude Code, 18 minutes later.
+
+Rename the cart type everywhere.
+
+8 lines changed · ran a code check at the end
+
+
+#### Claude Code 9 Dec
+
+Took over [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Codex, 18 minutes later.
+
+Add the delivery price to the total.
+
+ran tests at the end · still the prompt from before
+
+
+#### Antigravity 10 Dec
+
+Took over [CartPage.tsx](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Claude Code, 2 days later. Also changed [cart.css](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file).
+
+Match the buttons to the design file.
+
+29 lines changed · likely
+
+
+#### Claude Code 10 Dec
+
+Tried to change [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file).
+
+Use the new price list in the cart.
+
+one try to change a file ended with an error · you stopped it
+
+#### A lane for each app
+
+An app keeps its color and its mark wherever it appears. A ring is a stretch of work: what it changed, what you asked for, and how it ended.
+
+#### A band where files pass on
+
+It leaves the app that changed the files last and ends at the one that took them over. The more files, the wider the band.
+
+#### Two apps at once
+
+On 9 December, Codex changed cart.ts while Claude Code was still busy with a prompt. That prompt is told in two parts, one before and one after.
+
+#### What did not work
+
+A dashed ring changed nothing: the app tried, and its record says the change ended with an error.
+
+### The whole story of one file
+
+Open a file to read every prompt that changed it, in order: which app, how many lines, whether tests ran afterwards, and the tries that failed.
+
+Where Claude Code's or Codex's records say it, a strip above the story shows the file from its first line to its last, and which prompt changed each part last. Lines the records do not tell are shown as not known.
+
+Rest the pointer on a file, and the Preview opens at the side with the lines a prompt changed in it, before and after, even if the file is different today. It goes when the pointer leaves; a click keeps it open. This works as long as the app still has the session's record, and as far as the record holds the text. The words that changed stand out, made wider it can show before and after side by side, and either side can be copied. It is read at that moment, shown in the window and not kept. Files that by their name can hold keys or passwords stay closed.
+
+File History goes through a file's recorded changes one at a time, from the first to the last, and shows where in the file each one was, where the record says so. To find the file, type part of its name, a word from the start of a prompt or the name of a skill, or choose it on the map.
+
+Follow one file cart.ts passed 4 times CartPage.tsx passed 3 times cart.css passed once
+
+#### cart.ts
+
+Claude Code changed it 5 times and Codex changed it 3 times. It passed from one app to another 4 times.
+
+
+##### Claude Code
+
+- Build the cart page with a running total and a remove button.7 Dec · changed it, 120 lines · tests after it ended with an error
+- The total is wrong when I remove an item, fix it.7 Dec · changed it, 12 lines · then ran tests · seems a correction
+
+
+##### Codex
+
+- Split the cart into smaller functions and keep how it works.7 Dec · changed it, 46 lines · tests after it ended with an error
+- Tests fail, still broken. Fix the import.7 Dec · changed it, 3 lines · then ran tests · seems a correction
+
+
+##### Claude Code
+
+- Keep the cart after a reload.8 Dec · changed it, 18 lines · then ran a build
+- Add the delivery price to the total.9 Dec · changed it
+
+
+##### Codex
+
+- Rename the cart type everywhere.9 Dec · changed it, 8 lines · then ran a code check
+
+
+##### Claude Code
+
+- Add the delivery price to the total.9 Dec · changed it · then ran tests · still the same prompt
+- Use the new price list in the cart.10 Dec · tried to change it, which ended with an error · you stopped it
+
+#### CartPage.tsx
+
+Claude Code changed it twice and Antigravity changed it twice. It passed from one app to another 3 times.
+
+
+##### Claude Code
+
+- Build the cart page with a running total and a remove button.7 Dec · changed it, 84 lines · tests after it ended with an error
+
+
+##### Antigravity
+
+- Make the cart look right on a phone.8 Dec · changed it, 22 lines (likely)
+
+
+##### Claude Code
+
+- Keep the cart after a reload.8 Dec · changed it, 9 lines · then ran a build
+
+
+##### Antigravity
+
+- Match the buttons to the design file.10 Dec · changed it, 17 lines (likely)
+
+#### cart.css
+
+Claude Code changed it once and Antigravity changed it twice. It passed from one app to another once.
+
+
+##### Claude Code
+
+- Build the cart page with a running total and a remove button.7 Dec · changed it, 40 lines · tests after it ended with an error
+
+
+##### Antigravity
+
+- Make the cart look right on a phone.8 Dec · changed it, 36 lines (likely)
+- Match the buttons to the design file.10 Dec · changed it, 12 lines (likely)
+
+### The same project in numbers
+
+Links and Numbers shows up to six figures, four of them for this project. The other two count the places in files that more than one prompt changed, and how many prompts a piece of work had. Each opens what it is made of, and a file or prompt listed there leads to its own story. They count and do not judge: a file changed often can have been hard to get right, or simply be where the work was.
+
+- 4 of 6 files were changed by more than one prompt: Opens the files prompts came back to the most: by how many prompts, on how many days and by which apps.
+- 22 hours typically between one change of a file and the next: Opens how long it took each time: within an hour, a day, a week or later, and the files with the longest waits.
+
+- 2 files changed by a typical prompt that changed any: Opens how far prompts spread: one file, two to five, or more, and those that changed the most.
+- 8 times a file passed from one app to another: Opens who took files over from whom, how often and how soon.
+
+Counted from what the apps recorded. What you changed by hand, or another program did, is not in it.
+
+### One prompt, step by step
+
+Network opens on your newest prompts, day by day, with the files each changed and whether its last test, build or check ended with an error. Links and Numbers draws them beside their files. Search for a prompt or pick one to follow its chain, file by file: whose lines it changed, and which later prompts changed its lines, where the records say it. Below that is what the app did for it, in order.
+
+7 of 7 prompts changed files, 9 files in all. 4 came back to a file an earlier prompt had changed.
+
+Prompts, newest first The share link should copy with one click 2 changed Links to a saved search should open for the whole team 2 changed Show the result count next to each saved search 2 changed, 1 looked at Write down how saved searches work in docs/search.md 1 changed, 2 looked at Name a search when it is saved 2 changed The list is empty after a reload, still not saved 2 changed Let people save a search and open it again 3 changed, 2 looked at Files
+
+ShareLink.tsx src
+
+routes.ts src
+
+search.css src/styles
+
+search.md docs
+
+SavedSearches.tsx src
+
+search.ts src/api
+
+saved.ts src/api
+
+store.ts src
+
+SearchPage.tsx src
+
+What it did, in order
+
+Let people save a search and open it again
+
+10 tool calls over 8 min
+
+- Looked at `SearchPage.tsx` `search.ts` `store.ts`
+- Changed `SavedSearches.tsx` `saved.ts` `SearchPage.tsx`
+- Ran tests ended with an error
+- Changed `saved.ts again`
+- Ran tests
+- Ran a build
+
+Came back to its files later: “The list is empty after a reload, still not saved” and “Name a search when it is saved”.
+
+The list is empty after a reload, still not saved
+
+4 tool calls over 2 min
+
+- Looked at `store.ts`
+- Changed `saved.ts` `store.ts`
+- Ran tests
+
+Name a search when it is saved
+
+2 tool calls over under a minute
+
+- Changed `SavedSearches.tsx` `search.css`
+
+No test, build or check is recorded after its last change.
+
+Came back to its files later: “Show the result count next to each saved search” and “The share link should copy with one click”.
+
+Write down how saved searches work in docs/search.md
+
+3 tool calls over 2 min
+
+- Looked at `SavedSearches.tsx` `saved.ts`
+- Changed `search.md`
+
+Show the result count next to each saved search
+
+5 tool calls over 4 min
+
+- Looked at `search.md likely` `search.ts`
+- Changed `search.ts` `SavedSearches.tsx`
+- Ran a code check
+
+Links to a saved search should open for the whole team
+
+4 tool calls over 2 min
+
+- Looked at `routes.ts`
+- Changed `routes.ts` `ShareLink.tsx`
+- Ran tests
+
+Came back to its files later: “The share link should copy with one click”.
+
+The share link should copy with one click
+
+3 tool calls over 3 min
+
+- Changed `ShareLink.tsx` `search.css`
+- Ran tests
+
+Changed Looked at Likely looked at, from a command Came back to its file
+
+These are the steps the app recorded, not its thoughts: what it wrote or reasoned is not read.
+
+#### Prompts that belong together
+
+An opened prompt also lists the piece of work around it: what started it and what seems to be a correction. That is an estimate, from the wording, the time and the files they share.
+
+#### Whether it was tested, and what was left
+
+Network says when tests, a build or a code check ran, and whether they ended with an error. One list holds the work whose last run did, or that you stopped and nothing went on with. Some of it may be done: what you did by hand is not recorded.
+
+#### Which skill was used where
+
+Skills lists each skill with the prompts and projects that used it, how it was started, and the files that changed after it in the same prompt. It says when they changed, not why.
+
+#### Back to the chat that did it
+
+For apps that can open a chat by its ID, such as Claude Code, Codex and Gemini CLI, you copy the command and paste it into a terminal. For Claude Code it also says which changes `/rewind` would likely leave.
+
+#### How much the model had in front of it
+
+Where the app records it, you see how many tokens there were when it began to answer, and whether older messages were replaced by a summary while it worked.
+
+#### Files everything passes through
+
+A file changed by a fifth of the prompts or more would join everything with everything. Such files are listed apart, and you can still open each one.
+
+### You decide which apps are in it
+
+A scan of one app shows that app. Another one joins only when you say so, and what you asked it is a second question.
+
+
+#### Scan an app
+
+Network shows its prompts and their files. For most people that is all there is to do.
+
+
+#### Add another
+
+If you also use Claude Code, Codex, Cursor or Antigravity, Network offers to add it and scans again. From its records it keeps only file paths and times, in memory.
+
+
+#### Show its prompts
+
+Until you allow it, you see that the app worked on a file, not what you asked. Allowed, its prompts are read when you open Network, and never kept.
+
+
+#### Take it back
+
+Hide an app’s prompts or leave the app out, at any time, at the end of the view.
+
+Codex, added
+
+
+#### Codex 7 Dec
+
+Took over [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Claude Code, 5 hours later.
+
+What you asked it is not shown
+
+Codex, with its prompts shown
+
+
+#### Codex 7 Dec
+
+Took over [cart.ts](https://artifactatlas.muzaffermertyazici.engineer/network/#one-file) from Claude Code, 5 hours later.
+
+Split the cart into smaller functions and keep how it works.
+
+1 more prompt
+
+Tests fail, still broken. Fix the import.7 Dec · 1 changed
+
+49 lines changed · 1 prompt seems a correction · ran tests at the end
+
+### What it reads, and what it cannot know
+
+Records are read when you open Network, in memory, on your computer. No prompt text is stored, and none of it is sent anywhere.
+
+- In the record | What Network does with it
+- What you typed | Read and shown in the window, as an excerpt.
+- Files its tools opened and changed | Named and drawn, with the number of lines where the record has it.
+- Commands it ran | Checked for the files they name and for tests, builds and checks. The command and its output are not shown.
+- What the AI answered or thought | Not used and not shown.
+
+#### What it cannot know
+
+- What you changed by hand, or another program did in between, is not in the records.
+- Why a change failed, or why you went on in another app, is not recorded either, so Network does not guess.
+- Who had a file first is told only where both apps recorded the time. A prompt without one is listed apart.
+- Whether two files belong together is not claimed, even if they often change in the same prompt.
+
+#### When it says “likely”
+
+A file that only a command named is likely. So is what Antigravity changed: Atlas recognises its records but has not verified them.
+
+#### Other apps
+
+Any app whose session records Atlas can read has a Network of its own. Only the four above can be told in one story. [See the supported apps](https://artifactatlas.muzaffermertyazici.engineer/#supported)
+
+Artifact Atlas
+
+The same example in the app. The project and its prompts are invented.
+
+### Follow your own files.
+
+Install Artifact Atlas, scan the app you work with, and open the Network tab. Free, open source, for macOS and Windows.
+
+[Get Artifact Atlas](https://artifactatlas.muzaffermertyazici.engineer/#install) [See what Wrapped shows](https://artifactatlas.muzaffermertyazici.engineer/wrapped/)
+
+---
+
+# Install Artifact Atlas on a Mac or Windows PC
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/install/
+
+## Install Artifact Atlas
+
+Three steps, and it is open.
+
+### macOS
+
+Not downloaded yet? [Download ArtifactAtlas-macOS.dmg](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg) macOS 14 or later, Apple silicon
+
+- 1
+
+#### Open the disk image
+
+Click ArtifactAtlas-macOS.dmg in your browser’s downloads.
+
+- 2
+
+#### Drag it to Applications
+
+Drag the ArtifactAtlas icon onto the Applications folder.
+
+- 3
+
+#### Open it from Applications
+
+The first time, macOS asks whether to open an app downloaded from the internet. Choose Open.
+
+Open the copy in Applications, not the one in the disk image. Then eject the disk image: you no longer need it. Signed with a Developer ID and notarized by Apple. [Have the ZIP instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#mac-zip)
+
+### macOS, from the ZIP
+
+Not downloaded yet? [Download ArtifactAtlas-macOS.zip](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.zip) macOS 14 or later, Apple silicon
+
+- 1
+
+#### Unpack the ZIP
+
+Click ArtifactAtlas-macOS.zip in your browser’s downloads. Safari may have unpacked it already.
+
+- 2
+
+#### Drag it to Applications
+
+Drag ArtifactAtlas from your Downloads folder into Applications.
+
+- 3
+
+#### Open it from Applications
+
+The first time, macOS asks whether to open an app downloaded from the internet. Choose Open.
+
+Signed with a Developer ID and notarized by Apple. [Have the disk image instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#mac)
+
+### Windows
+
+Not downloaded yet? [Download ArtifactAtlas-Windows-Setup.exe](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe) Windows 10 or 11, 64-bit
+
+- 1
+
+#### Run the installer
+
+Click ArtifactAtlas-Windows-Setup.exe in your browser’s downloads.
+
+- 2
+
+#### Let Windows run it
+
+At Windows protected your PC, choose More info, then Run anyway.
+
+- 3
+
+#### Finish and open it
+
+Leave Launch Artifact Atlas ticked and choose Finish. Later, start it from the Start Menu.
+
+The app is not yet signed with a certificate, hence the warning. It installs for your account only and needs no administrator rights. [Have the ZIP instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#windows-zip)
+
+### Windows, from the ZIP
+
+Not downloaded yet? [Download ArtifactAtlas-Windows.zip](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) Windows 10 or 11, 64-bit
+
+- 1
+
+#### Extract the ZIP
+
+Right-click ArtifactAtlas-Windows.zip and choose Extract All.
+
+- 2
+
+#### Open ArtifactAtlas.exe
+
+It is in the extracted folder. Keep it beside the app and runtime folders: it needs them.
+
+- 3
+
+#### Let Windows run it
+
+At Windows protected your PC, choose More info, then Run anyway.
+
+The app is not yet signed with a certificate, hence the warning. Nothing is installed: to remove it, delete the folder. [Have the installer instead?](https://artifactatlas.muzaffermertyazici.engineer/install/#windows)
+
+### When it opens
+
+The app starts with sample data. It reads your files only after you allow it, and it [says what each permission is for](https://artifactatlas.muzaffermertyazici.engineer/permissions/). After your first scan, [What a scan can tell you](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/) helps you read it.
+
+Does it not start? [Open an issue on GitHub](https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose). To check your download first, compare it with [SHA256SUMS.txt](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt).
+
+---
+
+# Guides: what AI apps keep, and what it tells you — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/guides/
+
+## Guides
+
+What AI apps keep on your computer, what can go, and what you can learn from it. The guides use the same words and labels as the app.
+
+- [What a scan can tell you: Seven questions your files can answer, how to read each answer, and what it does not say.](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/)
+- [The ~/.claude folder: What Claude Code keeps in each folder, what is lost without it, and what it deletes by itself.](https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/)
+- [The ~/.codex folder: The same for Codex, in the terminal and in the ChatGPT desktop app.](https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/)
+
+Reading this with an AI? [llms.txt](https://artifactatlas.muzaffermertyazici.engineer/llms.txt) is a short map of the site, and [llms-full.txt](https://artifactatlas.muzaffermertyazici.engineer/llms-full.txt) holds the text of every page in one file.
+
+---
+
+# What a scan of your AI apps can tell you — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/
+
+## What a scan can tell you
+
+The files AI apps leave are a record of work. Here are seven questions they can answer, where Artifact Atlas shows the answer, and where the answer ends. All examples are invented.
+
+### 1. Where did the space go?
+
+Look at a session on the Map. It keeps apart what the prompt delivered, what was written elsewhere, and what the app keeps for the session. If the last two are much larger than the first, the space is in leftovers and not in your work.
+
+Example
+
+A session shows Its output 48 KB, Created elsewhere 310 MB, Kept by the app for it 12 MB. The work itself is small. Nearly all of the space is what its tool calls left outside the project.
+
+What it does not say. The numbers are lower bounds. A command counts only when it names the file it makes.
+
+### 2. Is it growing, or does it clear itself?
+
+Scan again after a week or two. Insights shows how much the app grew and in which sessions. Some folders empty themselves: a file’s details say when the app deletes it by itself, and when no file has stayed in its folder over the last scans.
+
+Example
+
+The summary in the menu bar, or beside the Windows clock, says −2 GB after cleanup. Most of the fall was your own cleanup, so the app may still be adding.
+
+What it does not say. Two scans compare only if they counted the same things. If you changed the permissions in between, the app claims no change.
+
+### 3. Can this go?
+
+Read two things together: the label, and what is lost without the file. Safe to remove means made again when needed. Review first means the answer depends on you. High risk means that it may exist only here. Why “Review first” in the details lists what speaks for and against.
+
+Example
+
+Review first: a cache in the app’s own folder, not changed for 40 days. Without it: you lose the pasted text when you recall such a prompt. If you do not need old pastes, it can go.
+
+What it does not say. Old does not mean unneeded. And “no recorded origin” means that no record names the file, not that nobody needs it.
+
+### 4. Which work came back?
+
+Wrapped shows what became of the files a session wrote: still as left, rewritten later, changed outside sessions, or gone. When the same few files are rewritten again and again, that is where the work was hard, or simply where the work was. In Network, open one of them to read which prompts changed it, in order.
+
+Example
+
+Of 41 files written in a week, 31 are still as they were left, and 8 were written again in a later session. Five of those eight belong to one page.
+
+What it does not say. A rewrite is not a mistake. Features grow, and plans change. Changes you make by hand are not recorded as anyone’s.
+
+### 5. Does it matter how you ask?
+
+The results in Wrapped compare changes that were asked for or done in different ways: with a file named, with a picture, with a command run at the end. A difference is shown only with at least 15 changes on each side, within one project and one size of change, when chance is an unlikely explanation and when both halves of the time agree.
+
+Example
+
+Ran a command after its last write: 35% of the files were written again within a week, against 58% otherwise. In this project the two went together.
+
+What it does not say. What caused it. Often there is no clear difference, and the app says that too. Nothing here grades you, your prompts or the model.
+
+### 6. Where did two apps meet?
+
+If Claude Code, Codex, Cursor or Antigravity worked in one project, add the other app after a scan. Each file is then counted once, and Network tells who took over which files from whom, from the times both apps recorded.
+
+Example
+
+Claude Code began `cart.ts`, and Codex changed it five hours later. The band between them in the story is that one file.
+
+What it does not say. Why you switched, or which app did better. A file both apps changed is not split between them.
+
+### 7. What was left open?
+
+Left Unfinished in Network lists work whose last recorded test, build or check ended with an error, and prompts you stopped that nothing recorded went on with.
+
+Example
+
+Tests ended with an error, and no later run without one is recorded. The prompt gives you the command that opens its chat again.
+
+What it does not say. That it is still broken. You may have fixed it by hand, and that is not recorded.
+
+### What no scan can tell
+
+- Why. Records say what was done and when. What the AI wrote or thought is not read.
+- What is no longer there. Claude Code deletes session records after 30 days by default. Files whose record is gone have an unknown origin.
+- Whether it was good. No number here measures the quality of code, or yours.
+
+To try the reading on sample data first, open the app and stay in the sample: nothing on your disk is read until you [allow it](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/).
+
+---
+
+# What is in the ~/.claude folder, and what can go — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/
+
+## What is in the ~/.claude folder, and what can go
+
+Claude Code keeps its settings, the record of every session and its working files in one folder: `~/.claude`, on Windows `%USERPROFILE%\.claude`.
+
+### The short answer
+
+- Do not delete the whole folder. Your settings, sign-in, skills and memory are in it, next to the leftovers.
+- Much of it goes by itself. Claude Code deletes session records and most working files after 30 days. `cleanupPeriodDays` in `~/.claude/settings.json` changes that. Two things stay: what you typed (`history.jsonl`) and the records of sessions you last continued in Claude’s desktop app.
+- `projects/` is your history. It holds the record of each session. Without it you cannot go back to a session, and nothing says any more which prompt made a file.
+
+### What you set up
+
+Keep these: `settings.json`, `CLAUDE.md`, `keybindings.json`, `.credentials.json` (your sign-in, where the system has no keychain for it), `skills/`, `commands/`, `agents/`, `plugins/`, and `agent-memory/` and `daemon/`, which Claude Code’s documentation says to keep. `history.jsonl` is what you typed, across all projects. `jobs/` holds background jobs: the files directly in a job’s folder are its record, its `tmp/` is working space.
+
+### What each folder holds
+
+#### Protected
+
+Settings, and notes or scripts that may be yours. The app does not move them.
+
+- `~/.claude/plans/`: Plans written in plan mode. Without it: nothing Claude Code needs; the text of the plans themselves. Goes by itself after 30 days.
+- `~/.claude/dev-mods/`: Mods Claude wrote for you during a session. Without it: you lose those mods, unless you installed or copied them. Goes by itself after 30 days.
+
+- `~/.claude/session-env/`: Environment variables your hooks saved for a session. Without it: you lose those variables for that session. Goes by itself after 30 days.
+- `~/.claude/backups/`: Earlier versions of Claude Code’s settings file (.claude.json). Without it: you lose the copies you could restore your settings from. Goes by itself after 30 days.
+
+- `~/.claude/feedback/drafts/`: Feedback drafts you have not sent. Without it: you lose those drafts. Goes by itself after 30 days.
+- `~/.claude/usage-data/`: Reports made by /insights and the numbers behind them. Without it: you lose past reports; the numbers are worked out again. Goes by itself after 30 days.
+
+- `~/.claude/cache/changelog.md`: A copy of the list of changes shown by /release-notes. Without it: nothing. It is fetched again.
+- `~/.claude/agent-memory/`: What a subagent remembers between sessions. Without it: you lose that memory. Claude Code says to keep it.
+
+- `~/.claude/themes/, output-styles/, workflows/`: Something you set up: a theme, an output style or a saved workflow. Without it: you lose what you set up; it is not made again.
+- `~/.claude/hooks/`: Scripts or files in a hooks folder, usually written by you for Claude Code’s hooks. Without it: a hook in your settings may need it.
+
+#### High risk
+
+Records, and things that exist only here. Nobody makes them again.
+
+- `~/.claude/projects/<project>/<session>.jsonl`: The record of a session: the conversation and what was done in it. Without it: you can no longer go back to that session, and its files lose their link to it. Goes by itself after 30 days. It keeps those of sessions held in the Claude desktop app.
+- `~/.claude/projects/<project>/<session>.orphaned-….jsonl`: An earlier transcript of a session that Claude Code set aside instead of deleting it. It is not in the list of sessions. Without it: you lose that earlier version of the conversation. Goes by itself after 30 days.
+
+- `~/.claude/projects/<project>/connector-downloads/`: Files Claude saved from a connected app. Without it: you lose these copies of the files.
+- `~/.claude/file-history/`: Copies of files from before Claude changed them, used to rewind a session. Without it: you can no longer rewind that session. One of these may be the only copy of an earlier version. Goes by itself after 30 days.
+
+- `~/.claude/daemon/`: The state of Claude Code’s background sessions. Without it: claude Code may lose track of its background sessions; it says to keep it.
+
+#### Review first
+
+Often no longer needed, but look before they go.
+
+- `~/.claude/projects/<project>/<session>/tool-results/`: Large results of tool calls in a session, kept apart from its transcript, and long messages you sent. Without it: you lose the full text of those results if you go back to the session. Goes by itself after 30 days.
+- `~/.claude/projects/<project>/<session>/mcp-tasks/`: What a session needs to follow its running MCP tasks again. Without it: you lose results of tasks the session has not read yet. Goes by itself after 30 days.
+
+- `~/.claude/child-logs/`: Logs of sessions run by claude remote-control. Without it: you lose those logs. Goes by itself after 30 days.
+- `~/.claude/paste-cache/`: The contents of large pastes in your prompts. Without it: you lose the pasted text when you recall such a prompt. Goes by itself after 30 days.
+
+- `~/.claude/image-cache/`: Pictures you attached, saved by an earlier version of Claude Code. Current versions no longer write here. Without it: nothing Claude Code still uses. Goes by itself.
+- `~/.claude/uploads/`: Files and photos you attached to a session from the web or your phone. Without it: you lose the attachments that session refers to. The original may be on the device you sent it from. Goes by itself after 30 days.
+
+- `~/.claude/tasks/`: Task lists Claude keeps while it works. Without it: you lose your task lists, including any still in use. Goes by itself after 30 days.
+- `~/.claude/feedback-bundles/`: Archives of sessions made by /feedback, for sending to your account team. Without it: you lose reports you have not sent yet. Goes by itself after 30 days.
+
+- `~/.claude/seed-admin/`: Temporary Git folders made while your repository is packaged for the cloud. Removed when the upload ends. Without it: nothing, unless an upload is running.
+- `~/.claude/sessions/`: Small files Claude Code uses to know which sessions are running. Without it: it may lose track of a session that is running.
+
+- `~/.claude/ide/`: Marks an editor window Claude Code can connect to. Without it: the connection is lost until the editor makes it again.
+- `~/.claude/telemetry/`: Usage reports Claude Code has not sent yet. Without it: you lose those reports.
+
+#### Safe to remove
+
+Made again when they are needed, or no longer used.
+
+- `~/.claude/debug/`: Debug logs of sessions, written while debug logging is on. Without it: nothing you would see in Claude Code. Goes by itself after 30 days.
+- `~/.claude/shell-snapshots/`: Your shell’s aliases and functions, kept for the commands Claude runs. Removed when a session ends normally. Without it: nothing you would see in Claude Code. Goes by itself after 30 days.
+
+- `~/.claude/todos/, statsig/, logs/`: A folder current versions of Claude Code no longer write to. Without it: nothing Claude Code still uses. Goes by itself after 30 days.
+
+The descriptions and labels come from the table Artifact Atlas itself uses. A label depends on the file as well as its folder; these are for a typical older file. What the app’s maker does not document is described as it was seen, and a new version can change it.
+
+### See how big yours is
+
+On a Mac, this lists the folders by size:
+
+```
+du -sh ~/.claude/* | sort -h
+```
+
+It says how much, not whose. [Artifact Atlas](https://artifactatlas.muzaffermertyazici.engineer/) shows which session and which prompt the files belong to where a record says so, and moves what you choose to a Quarantine first, so it can be put back.
+
+### Sources
+
+Claude Code’s documentation: [Explore the .claude directory](https://code.claude.com/docs/en/claude-directory) and [Settings reference](https://code.claude.com/docs/en/settings-reference). Seen another folder there? [Tell us](https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose).
+
+---
+
+# What is in the ~/.codex folder, and what can go — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/
+
+## What is in the ~/.codex folder, and what can go
+
+Codex keeps its settings, the record of every session and its working files in `~/.codex`, on Windows `%USERPROFILE%\.codex`. Codex in the terminal and in the ChatGPT desktop app share it.
+
+### The short answer
+
+- Do not delete the whole folder. `config.toml`, `auth.json` (your sign-in), `AGENTS.md`, `skills/` and `prompts/` are in it.
+- `sessions/` is your history. Each file is one session. Without it you cannot go back to that session.
+- Look at `worktrees/` with care. A worktree is a working copy of a project and may hold changes that were never committed. Remove it with Git or in the app.
+
+### What each folder holds
+
+#### Protected
+
+Settings, and notes or scripts that may be yours. The app does not move them.
+
+- `~/.codex/memories/`: What Codex remembers from earlier chats. Without it: you lose that memory.
+- `~/.codex/hooks/`: Scripts or files for Codex’s hooks, usually written by you. Without it: a hook in your settings may need it.
+
+- `~/.codex/.sandbox-secrets/`: Secrets of the sandbox Codex runs commands in on Windows. Without it: the sandbox may stop working until it is set up again.
+- `~/.codex/automations/`: Automations you set up in Codex. Without it: you lose what you set up; it is not made again.
+
+- `~/.codex/themes/`: A color theme you added to Codex. Without it: you lose the theme.
+- `~/.codex/shell_snapshots/`: Your shell’s aliases and functions, kept for the commands Codex runs in a session. Without it: codex makes a new one for a new session.
+
+#### High risk
+
+Records, and things that exist only here. Nobody makes them again.
+
+- `~/.codex/worktrees/`: In a working copy of a project. It may hold changes that were never committed. Without it: you lose work that may exist nowhere else. Remove the worktree with Git or in the app instead. The ChatGPT desktop app keeps the 15 newest worktrees Codex made, unless you set another number, and saves a snapshot before it deletes one.
+- `~/.codex/sessions/, archived_sessions/`: The record of a session: the conversation and what was done in it. Without it: you can no longer go back to that session, and its files lose their link to it.
+
+- `~/.codex/history.jsonl`: The history Codex keeps of what you typed. Without it: you lose that history; it is not made again.
+- `~/.codex/packages/standalone/`: Part of Codex itself: an installed version of the program. Without it: codex may stop working until it is installed again.
+
+- `~/.codex/logs_….sqlite`: A database Codex writes its own log to. Without it: you lose that log.
+
+#### Review first
+
+Often no longer needed, but look before they go.
+
+- `~/.codex/attachments/`: Pictures and text you attached to a chat. Without it: you lose the attachments when you look back at the chat. One may be the only copy.
+- `~/.codex/vendor_imports/skills/`: The list of skills Codex offers to install, fetched from the internet. Without it: you lose the list, until Codex fetches it again.
+
+- `~/.codex/.tmp/, tmp/`: Codex’s own temporary folder. Without it: a running session may still use it.
+
+#### Safe to remove
+
+Made again when they are needed, or no longer used.
+
+- `~/.codex/log/`: Codex’s own log files. Without it: you lose those logs.
+
+The descriptions and labels come from the table Artifact Atlas itself uses. A label depends on the file as well as its folder; these are for a typical older file. What the app’s maker does not document is described as it was seen, and a new version can change it.
+
+### See how big yours is
+
+On a Mac, this lists the folders by size:
+
+```
+du -sh ~/.codex/* | sort -h
+```
+
+It says how much, not whose. [Artifact Atlas](https://artifactatlas.muzaffermertyazici.engineer/) shows which session and which prompt the files belong to where a record says so, and moves what you choose to a Quarantine first, so it can be put back.
+
+### Source
+
+[Codex’s documentation](https://learn.chatgpt.com/), and what Codex was seen to write. Seen another folder there? [Tell us](https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose).
+
+---
+
+# For teams: what AI coding apps leave on your computers — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/teams/
+
+For teams · an idea, not a product yet
+
+## What do AI apps leave on your team’s computers?
+
+Coding apps keep session records, caches and copies of project files on every computer they run on. Artifact Atlas already shows one person what is on theirs. We are thinking about one report for a whole team, and want to hear from you before we build it.
+
+[Try the example report](https://artifactatlas.muzaffermertyazici.engineer/teams/#try) [Tell us what you think](https://artifactatlas.muzaffermertyazici.engineer/teams/#tell)
+
+### Build the report you would want
+
+Turn parts on and off and the example changes with you. The team, its projects and all numbers are invented.
+
+In the report Space it takes Age of the oldest record Records older than a limit Limit30 days90 days180 days
+
+Project names Which computer Never in itPrompts, replies or code, and no ranking of people.
+
+AI apps on our computers Example
+
+- computers: 8
+- AI apps in use: 4
+
+- kept on them: 65.5 GB
+- computers with records older than 90 days: 6
+
+- App | Computers | Space | Oldest record | Over 90 days
+- Claude Code | 4 | 20.2 GB | 30 days | 0 of 4
+- Codex | 3 | 27.2 GB | 203 days | 2 of 3
+- Cursor | 4 | 17.1 GB | 341 days | 3 of 4
+- GitHub Copilot | 2 | 1.0 GB | 95 days | 1 of 2
+
+### How it could work
+
+Nothing would leave a computer by itself, just as in the app today.
+
+- Each person scans They run Artifact Atlas on their own computer, after allowing it.
+- They read their summary Every line that would go into the file is shown first. If they do not agree, no file is made.
+- They hand it over The file is saved on their disk, and they give it to whoever puts the report together.
+- One report The files are opened together in Artifact Atlas. No server, no account.
+
+Even numbers can say something about a person when it is known whose computer they came from. Tell your team what you collect and why, and check the rules that apply to you.
+
+### Would you use it?
+
+Answer what you like. Your answers become an email that you read, change and send yourself; this page collects nothing.
+
+The questions need JavaScript.
+
+### One computer is free.
+
+The app for your own computer is free and open source, for macOS and Windows, and stays that way.
+
+[Get Artifact Atlas](https://artifactatlas.muzaffermertyazici.engineer/#install)
+
+---
+
+# Feedback: how does Artifact Atlas work for you?
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/feedback/
+
+Feedback · about a minute
+
+## How does it work for you?
+
+Artifact Atlas reports nothing back, so we only know what you tell us. Answer what you like, in any language. Your answers become an email that you read, change and send yourself; this page collects nothing.
+
+### Seven questions
+
+The questions need JavaScript. You can also write to [teams@muzaffermertyazici.engineer](mailto:teams@muzaffermertyazici.engineer).
+
+Something does not work? [Report a problem on GitHub](https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose), where everyone can read it. Asking for a company? See [For teams](https://artifactatlas.muzaffermertyazici.engineer/teams/).
+
+---
+
+# Which permissions the app asks for, and why — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/
+
+## Permissions
+
+Artifact Atlas reads nothing from your disk until you allow it. The first scan of a real application asks for what it needs, and everything can be changed later in the app under Settings, Permissions. Each permission has its own page.
+
+### Access
+
+- [Scan my home folder: Required for real scans, Asked inside Artifact Atlas The in-app consent that lets Artifact Atlas scan the data folders of the applications on your Mac or PC.](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/)
+- [Full Disk Access: Recommended, macOS privacy setting Why Artifact Atlas recommends macOS Full Disk Access and how to grant or remove it.](https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/)
+- [Data from other apps: Asked by macOS when needed, macOS privacy prompt The macOS prompt that appears when Artifact Atlas reads another application's sandbox container.](https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/)
+- [Desktop, Documents and Downloads: Asked by macOS when needed, macOS privacy prompt The macOS prompts for Desktop, Documents and Downloads, and when Artifact Atlas triggers them.](https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/)
+
+Full Disk Access and the two macOS prompts exist only on macOS. On Windows the home folder consent is the only access permission; a Linux home inside WSL is read only if you add it in Settings.
+
+### What a scan counts
+
+- [Whole project folders: Optional, Asked inside Artifact Atlas Whether a scan counts every file in the project folders a session worked in, or only the files its tool calls named.](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/)
+- [Dependency and Git folders: Optional, Asked inside Artifact Atlas Whether node_modules, .git, virtual environments and similar folders inside project folders are measured as a whole and added to the total.](https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/)
+
+### What Artifact Atlas does not ask for
+
+- No uploads and no account. The app uses the network only for updates: it asks GitHub for the latest release number (this can be turned off in Settings), and it downloads a new version when you click the update button. Neither sends anything about you or your files.
+- No administrator password and no system extensions.
+- No permission to control other apps. Applications you drop are read, never run.
+
+---
+
+# Scan my home folder: your consent first — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/
+
+## Scan my home folder
+
+Required for real scans, Asked inside Artifact Atlas
+
+### What it is
+
+This is a consent you give inside Artifact Atlas, not a macOS or Windows setting. Until you give it, the app only shows built-in sample data and reads nothing from your disk.
+
+### Why Artifact Atlas asks for it
+
+To show the leftovers of an application you drop, Artifact Atlas has to list the folders where that application keeps its data. Most of them are hidden: `~/Library` on macOS, `AppData` on Windows, and dot-folders such as `.claude`, `.cursor` or `.ollama` in your home folder.
+
+### What is read
+
+- File and folder names, sizes, timestamps and permissions inside the dropped application's data folders, including a folder you moved them to with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. For Claude Code also the folders of other accounts in your home folder (`.claude-<name>` with a `projects` folder) and the copies it leaves of `.claude.json` (a backup or a half-finished save), by name only.
+- For Claude Code, its own folder in the system temp folder (`claude-<user id>`, which holds each session's command output and scratch files) and its `claude-code-*.diag.log` logs there. Nothing else in the temp folder is read.
+- For Claude Code, Cursor and Codex: session IDs, timestamps, tool names and the file paths those tools wrote, so files can be linked to the session that created them. A command a session ran is read only for the paths it clearly creates; the command itself is never kept.
+- For other apps (such as Gemini CLI, Cline, OpenCode, Zed or Warp): the session records a definition names inside the app's own folders, for the same structure only. A database is opened read-only. Of Warp’s, only what you asked its agent and the commands that agent ran are read, never your own terminal commands or any output. Files an app keeps encoded, such as Antigravity's conversation files, are counted and never opened; where the app keeps a readable transcript beside them, that is read the same way.
+- For VS Code and the editors built on it: the editor's own list of installed extensions (`extensions.json`), for each one's ID, folder name and install time, to tell which version is in use, and the icon an AI extension carries, to show it next to its name. The folder an extension keeps outside the editor, such as `.claude` or `.cline`, is read with the editor only if you add it. No extension is run.
+- For Claude Code, Codex, Cursor and Antigravity: the session records of the others, only if you add them, to tell apart who wrote what in projects you use them in together. A scan of VS Code can add Cursor and Antigravity the same way, asked about apart. Only sessions' project folders, file paths and times are kept, never a prompt, and you can stop it under Insights.
+- The prompts of such an added app, only if you allow it in Network, and only while Network is open: they are shown there, never kept, and you can take it back. For Cursor that includes its chat database (`state.vscdb`), opened read-only.
+- In the project folders those sessions worked in: the files their tool calls named. The rest of a project folder is counted only if you [include whole project folders](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/).
+- When you open the sessions on the map or select an item: the first prompt of each session shown, read from the session's own record and used to label it on the map and in the details panel. It is not stored.
+- When you open Network: the prompts, and the names of the files each looked at and changed, from the same records. Of a command only the names of its files and whether it runs tests, a build or a code check are taken; its text and output are never kept or shown.
+- When you open Wrapped: the prompts and tool calls of the sessions it covers, read in memory to work out its numbers, with excerpts shown only in the window. For Claude Code sessions whose record is gone, its prompt history (`history.jsonl`): the prompt as typed, its time, project and session ID; pasted content is never read. Nothing of their text is stored.
+- If you turn it on in Settings: the names, sizes and dates in the folders of the app you scanned last, watched while the window is open, and the same scan again once things are quiet. With the window closed, a scan of the apps in the summary, when you press Refresh there or as often as you chose.
+- When you search for identical files: the contents of files of the same size, to compare them.
+- On Windows, a Linux home inside WSL only if you add it in Settings, and there only Claude Code's and Codex's folders.
+
+### What never happens
+
+- It never stores your prompts or the assistant's replies. The index holds session IDs, timestamps, tool names and file paths only.
+- It never uploads anything. The app uses the network only to check for and download its own updates, which sends nothing about your files.
+- It never runs the application you drop.
+- It does not download files that iCloud Drive or OneDrive keeps online only. They are counted as taking no space on this disk and left alone.
+- It never scans credential folders such as `~/.ssh`, `~/.aws` or Keychains.
+- Cleanup only moves files you confirm into a recoverable Quarantine Vault. A file is deleted for good only from there, from a list you confirmed, and after a wait: 7 days for a cleanup you scheduled, 30 days otherwise. You can change both in Settings; neither is ever under 7 days.
+
+### How to grant it
+
+- Choose a real application. Before its first scan Artifact Atlas shows the permissions it needs; you can also open Settings and choose Permissions at any time.
+- Click Allow on Scan my home folder, then Scan.
+- The badge in the title bar changes from Sample data to Your Mac (or Your PC).
+
+### How to take it back
+
+Open Settings, choose Permissions and click Stop Scanning. The app returns to sample data immediately. Files already in the Quarantine Vault stay there and can still be restored after you allow scanning again.
+
+### If you do not grant it
+
+The app works, but only on its built-in sample applications. Choosing a real application asks for this permission again and scans nothing until you allow it.
+
+---
+
+# Full Disk Access on macOS: why and how — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/
+
+## Full Disk Access
+
+Recommended, macOS privacy setting
+
+### What it is
+
+Full Disk Access is a macOS privacy setting. macOS blocks apps from reading some folders in your home folder unless you add them to this list yourself. No app can turn it on for you, and macOS never shows a pop-up for it.
+
+### Why Artifact Atlas asks for it
+
+Several places where applications leave data are protected by macOS: other apps' sandbox containers in `~/Library/Containers` and `~/Library/Group Containers`, and some folders in `~/Library`. Without Full Disk Access those folders look empty or unreadable, so leftovers stored there are missing from the scan. When that happens during a scan, Artifact Atlas stops and lists the folders it could not read: turn on Full Disk Access and the scan goes on with them once you are back in the window (or choose Try Again), or choose Skip to go on without them. If they are still unreadable after you allow it, macOS may need Artifact Atlas to be reopened; the window offers to do that.
+
+Granting it also covers the two on-demand permissions ([Data from other apps](https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/) and [Desktop, Documents and Downloads](https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/)), so you are not interrupted by prompts during a scan.
+
+### What is read
+
+The same things as the home folder scan: names, sizes and timestamps of files inside the dropped application's data folders. Full Disk Access only widens which folders can be listed. Artifact Atlas still scans only the folders that belong to the application you drop and the project folders its sessions worked in.
+
+### What never happens
+
+- It does not scan Mail, Messages, Safari, Keychains or the privacy database itself. Those locations are permanently excluded in the app.
+- It does not read more file contents than the [home folder scan](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/) does: the AI apps' session records, for their structure, and the prompts shown in the window.
+
+### How to grant it
+
+- In Artifact Atlas, open Settings, choose Permissions and click Open System Settings on the Full Disk Access card. Or open System Settings → Privacy & Security → Full Disk Access yourself.
+- Click +, choose ArtifactAtlas from Applications, and turn its switch on. You can also drag it into the list: Show in Finder on the card shows the copy that is running.
+- If ArtifactAtlas is already in the list and switched on but the card says it is not on for this copy, that entry belongs to another copy or an earlier version. Select it, remove it with −, and add this copy with +.
+- Go back to Artifact Atlas. The Permissions section of Settings notices the change by itself and the card shows Granted; a scan that was waiting on folders reads them again.
+- If the card still says Not allowed, macOS applies the change only after a restart: click Reopen Artifact Atlas in the window, or quit it and open it again.
+
+From version 0.20.1 the app is signed with a Developer ID, so the permission stays when it updates. If you granted it to an earlier version, remove ArtifactAtlas from the list and add it again once.
+
+### How to take it back
+
+System Settings → Privacy & Security → Full Disk Access: turn the ArtifactAtlas switch off, or select it and click −.
+
+### If you do not grant it
+
+Scans still run. Leftovers in protected folders may be missing, and macOS may ask for the two on-demand permissions during a scan.
+
+---
+
+# The “Data from other apps” prompt on macOS — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/app-data/
+
+## Data from other apps
+
+Asked by macOS when needed, macOS privacy prompt
+
+### What it is
+
+On macOS 14 (Sonoma) and newer, macOS asks before one app reads the private container of another app. The prompt says that ArtifactAtlas would like to access data from other apps.
+
+### Why Artifact Atlas asks for it
+
+Sandboxed applications, including many AI apps installed from the Mac App Store, keep their caches, databases and logs in `~/Library/Containers/<bundle id>`. To list an application's leftovers there, Artifact Atlas has to look inside that application's container.
+
+### What is read
+
+Only the container of the application you dropped: file names, sizes and timestamps, and any session records the app keeps there, for their structure only, as described under [Scan my home folder](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/).
+
+### What never happens
+
+- It does not open containers of applications you did not drop.
+- It does not change anything in a container unless you confirm moving specific files to the Quarantine Vault.
+
+### How to grant it
+
+- Drop a sandboxed application onto Artifact Atlas.
+- When macOS asks, click Allow.
+
+If you granted [Full Disk Access](https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/), this prompt does not appear. System Settings has no switch for this permission ahead of time, so Full Disk Access is the way to answer it before a scan.
+
+### How to take it back
+
+Choose Don't Allow when macOS asks. To change an earlier answer, open System Settings → Privacy & Security and turn off the ArtifactAtlas entry; where macOS lists it depends on the macOS version.
+
+### If you do not grant it
+
+The scan continues, and the container is reported as unreadable. Leftovers inside it are not shown.
+
+---
+
+# Desktop, Documents and Downloads — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/files-and-folders/
+
+## Desktop, Documents and Downloads
+
+Asked by macOS when needed, macOS privacy prompt
+
+### What it is
+
+macOS asks separately before an app reads your Desktop, Documents or Downloads folders. The prompt names the folder, for example: ArtifactAtlas would like to access files in your Documents folder.
+
+### Why Artifact Atlas asks for it
+
+AI coding tools record which project folder each session worked in. When such a project lives in Desktop, Documents or Downloads, Artifact Atlas scans it to link the files the session created to that session.
+
+### What is read
+
+Only project folders that an AI session of the dropped application worked in, or a folder you chose yourself with Scan a project folder. File names, sizes and timestamps only.
+
+### What never happens
+
+- It does not scan the whole Desktop, Documents or Downloads folder.
+- Source code, Git data, credentials and documents are classified as protected and cannot be cleaned up in bulk.
+
+### How to grant it
+
+- Run a scan. If a session's project is in one of these folders, macOS shows the prompt.
+- Click Allow.
+
+If you granted [Full Disk Access](https://artifactatlas.muzaffermertyazici.engineer/permissions/full-disk-access/), these prompts do not appear.
+
+### How to take it back
+
+System Settings → Privacy & Security → Files and Folders → ArtifactAtlas: turn off the folder.
+
+### If you do not grant it
+
+The scan continues without that project folder. Files there are not shown, and the application's own data folders are unaffected.
+
+---
+
+# Counting whole project folders in a scan — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/
+
+## Whole project folders
+
+Optional, Asked inside Artifact Atlas
+
+### What it is
+
+A choice about what a scan counts, made inside Artifact Atlas. It is asked before the first scan of a real application and can be changed at any time under Settings, Permissions. It is off until you turn it on.
+
+### Why it exists
+
+Claude Code, Cursor and Codex work inside your project folders. A session's record says which folder it ran in and which files its tool calls wrote. There are two honest ways to count that folder:
+
+- Left out (default): only the files a session's tool calls named are counted in a project folder. The total is what the app and its sessions demonstrably produced.
+- Included: every file in those project folders is counted. The total is much larger, and most of it is your own work: source code, assets, build output.
+
+This is the most common reason two scans of the same application show very different totals. A scan that included whole project folders can easily be twice the size of one that did not. The details panel says which way the current scan was counted, and shows the app's own folders and project folders as separate lines.
+
+### What is read
+
+With this on: names, sizes and timestamps of every file in the project folders that the application's sessions name. File contents are not read, except to compare files of the same size when you search for identical files. Dependency and Git folders stay out unless you also include [dependency and Git folders](https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/).
+
+### What never happens
+
+- Your home folder itself, a folder that contains it, a whole drive, or a folder where you keep everything (Documents, Desktop, Downloads, iCloud Drive) is never walked as a project, even when a session ran there. Such folders are reported as left out.
+- Counting a file does not make it removable. Source code, Git data and files without a recorded origin are never marked safe to remove.
+- Credential folders and system folders stay excluded.
+
+### How to change it
+
+- Open Settings and choose Permissions.
+- Under What a scan counts, click Include or Leave Out on Whole project folders.
+- Scan the application again. The change applies to the next scan.
+
+### A single folder instead
+
+To look at one project without changing this setting, use Scan a project folder on the start screen. A folder you pick yourself is always counted in full.
+
+---
+
+# Measuring node_modules and .git folders — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/permissions/dependency-folders/
+
+## Dependency and Git folders
+
+Optional, Asked inside Artifact Atlas
+
+### What it is
+
+A choice about what a scan counts, made inside Artifact Atlas. It is asked before the first scan of a real application and can be changed at any time under Settings, Permissions. It is off until you turn it on.
+
+### Which folders
+
+Inside project folders, these are skipped by default: `node_modules`, `bower_components`, `.pnpm-store`, `.git`, `.hg`, `.svn`, `.venv`, `venv`, `Pods` and `.gradle`. Folders that belong to the application itself are always scanned in full.
+
+### What happens when they are included
+
+Each such folder is measured as a whole: its files are counted and their size is added to the total, but none of them is listed. On the map they appear under one mark, Dependencies & Git (measured), which opens by project and then by folder. Files shared through hardlinks (as pnpm does) are counted once.
+
+Because they are not listed, they keep a scan fast and small, and nothing in them can be selected or moved to Quarantine.
+
+With this on, the small Git files that say where a worktree's repository is (a `.git` file, `HEAD`) are also read, so the Insights tab can list a project's worktrees, and the Network tab counts work in a worktree Codex or Cursor made as work on its project. Git itself is never run, so whether a branch was merged or has uncommitted work is never claimed.
+
+### Why they are left out by default
+
+- Measuring them still means visiting every file, which can make a scan much slower.
+- Nothing in them should be removed one file at a time. Dependencies are reinstalled by your package manager; Git data is your history.
+
+When they are left out, they are not read at all, and the scan tells you how many such folders it skipped.
+
+### When to include them
+
+Include them when you want the total to match what the project folders occupy on disk. It has an effect only where a project folder is walked: with [whole project folders](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/) included, or for a folder you scan yourself.
+
+### What never happens
+
+- Nothing inside a measured folder is offered for cleanup. Remove dependencies with your package manager and Git data with Git.
+- Folders that belong to the application itself are not affected: they are always listed in full.
+
+### How to change it
+
+- Open Settings and choose Permissions.
+- Under What a scan counts, click Include or Leave Out on Dependency and Git folders.
+- Scan the application again.
+
+---
+
+# Legal: privacy, terms and notices — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/legal/
+
+## Legal
+
+Short, plain pages about how Artifact Atlas treats your data and the terms it comes with.
+
+- [Privacy: Nothing is collected. What the app keeps stays on your computer.](https://artifactatlas.muzaffermertyazici.engineer/legal/privacy/)
+- [Terms of use: The MIT License, no warranty, and your decisions about your files.](https://artifactatlas.muzaffermertyazici.engineer/legal/terms/)
+- [Notices: The license, third-party software and trademarks.](https://artifactatlas.muzaffermertyazici.engineer/legal/notices/)
+
+---
+
+# Privacy: nothing about you is collected — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/legal/privacy/
+
+## Privacy
+
+Effective December 23, 2026
+
+Artifact Atlas collects nothing about you. The app works on your computer and keeps what it finds there; this website has no cookies, no analytics and no third-party content.
+
+### The app
+
+- No account, no telemetry, no analytics. The app does not send information about you, your computer or your files anywhere.
+- It reads only after you allow it. Until you grant the [Scan my home folder](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/) consent, it shows built-in sample data. You choose what a scan counts, and you can withdraw the consent at any time.
+- What it keeps, it keeps on your computer. A local index of the files it found (paths, sizes, dates, session IDs, tool names), your settings and the Quarantine are stored in the app's data folder: `~/Library/Application Support/ArtifactAtlas` on macOS, `%LOCALAPPDATA%\ArtifactAtlas` on Windows.
+- Conversations stay private. The prompt that started a session is read from that session's own record when you open it, shown in the window, and never stored or written to a file. When you open Wrapped, the prompts and tool calls of the sessions it covers are read in memory to work out its numbers; excerpts appear only in the window, and no prompt text is stored or written to a file. For Claude Code sessions whose record it has already deleted, Wrapped reads its prompt history (`history.jsonl`) the same way: the prompt as typed, its time, project and session ID, never pasted content. When you open Network, the same records are read in memory for each prompt and the names of the files it looked at and changed, including those a command changed, by the list the app itself keeps. To show which prompt changed which lines last, it takes a change's line numbers and whether each line was added, removed or left as it was, and the file itself is not opened. What the lines said is read only for the one change you look at there, by clicking a file or resting the pointer on it: from that session's record, for that file, shown in the window and never stored. Files that by their name can hold keys or passwords are left out. A command a session ran is read only for the file paths it names and, in Network, for whether it runs tests, a build or a code check; the command is never kept or shown. If you add another coding app to a scan, to tell apart who wrote what in projects they share, only the project folders and times of its sessions and the paths and times of what they wrote are kept in memory, never a prompt. Network can show that app's prompts too, only if you allow it there: they are read when you open Network, shown only in the window and never kept, and you can take it back. The AI's replies are never read out or stored.
+- It looks again by itself only if you turn that on. Three choices in Settings, all off at first. While the window is open, the app can notice new and changed files in the folders of the app you scanned last, by name, size and date, and make that scan again. While the window is closed and the summary is in the menu bar or beside the clock, it can scan the apps in that summary again every few hours, or when you press Refresh there. The summary can also show which app is at work now: for that the app watches the own folders of the apps in the summary all the time, by name, size and date, without opening a file and without watching your projects, and keeps their names, times and counts in its own data folder. All three use the permissions you already gave, delete nothing and send nothing.
+- Reports and diagnostics stay with you. Export Report writes files to the app's data folder. Save Picture in Wrapped writes a picture there with the scanned app's name, the date of the scan and numbers: how much the app keeps and, unless you leave them out, how many files and sessions. Collect Diagnostics only shows text for you to copy; it holds the scanned app's name, the names and sizes of the largest folders the app could not classify (which can name a project), field names and types, and the names an app gives its kinds of records and tools, never your prompts or file contents. Nothing is sent.
+- A problem report is yours to send. Settings → Help makes a text from what you write and, unless you leave them out, the app's version, your system's version and processor type, and whether the sample or real files are shown. It adds no path, name, prompt or scanned app by itself. You see and can change the whole text first. Open on GitHub opens GitHub's new-issue page in your own browser with the text in the page's address, so GitHub receives it then and your browser may keep it in its history; it becomes public only when you submit it there. The app itself sends nothing and does not store the text.
+
+### The only network use
+
+The app asks GitHub for the number of the latest release, at most once every five minutes while it is open (or when you click Check Now in Settings), and downloads a new version only when you click the update button. These requests carry no information about you or your files, though GitHub, like any server, receives your IP address with them. You can turn the check off in Settings. Links and problem reports open in your own browser, only when you click them. GitHub handles that data under the [GitHub General Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+
+### The skill for AI apps
+
+The repository includes an artifact-atlas skill that Claude Code, Codex and Cursor load when you open a clone. It reads only after you agree in the chat, writes nothing, and moves or deletes nothing. Its summary is shown in your chat, so it goes to the AI provider you are talking to under that provider's terms. It therefore holds numbers by default: file paths and session titles appear only when you ask for them, and conversation text never does.
+
+### This website
+
+The site is a set of static pages hosted on GitHub Pages. It sets no cookies, runs no analytics or tracking, and loads no fonts, scripts or images from other sites. Once you have passed the press-and-hold step before a download, your browser remembers that for the open tab (in its session storage), so the page does not ask again, and it holds the name of the file you chose until the install page starts that download; neither is sent anywhere. GitHub, as the host, may record technical data such as IP addresses to serve and protect the pages, under the GitHub privacy statement linked above.
+
+What you choose or write on the [For teams](https://artifactatlas.muzaffermertyazici.engineer/teams/) and [Feedback](https://artifactatlas.muzaffermertyazici.engineer/feedback/) pages stays in that page. It reaches us only if you send it as an email from your own mail app. Then we have your address and what you wrote, use them only to answer you and to decide what to build, and delete them when you ask.
+
+If you tick the box on the Feedback page that allows it, your email says so, and the choices in it may be counted in totals we publish on this site, such as how many people found more than 10 GB. We publish them only once at least 20 people have agreed, as what people told us, never with a name, an address or your own words. You can take it back by email: we then leave you out of the next totals.
+
+### Removing your data
+
+Everything the app keeps is in its data folder. Deleting that folder removes the index, the settings and the Quarantine, including any files you moved there and have not put back. Move back anything you want to keep first.
+
+### Changes and questions
+
+If this policy changes, the new version is published on this page with a new date. Questions can be asked in the project's [GitHub issues](https://github.com/yazicmert/Artifacts-Atlas/issues).
+
+---
+
+# Terms of use under the MIT License — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/legal/terms/
+
+## Terms of use
+
+Effective November 14, 2026
+
+Artifact Atlas is free, open-source software under the MIT License. Using it means accepting that license and the points below.
+
+### The license
+
+You may use, copy, change and share the software under the terms of the [MIT License](https://artifactatlas.muzaffermertyazici.engineer/legal/notices/#license). Those terms take precedence over anything on this page.
+
+### No warranty
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+### Your files are your decision
+
+- Risk levels, origins and sizes are the app's reading of the evidence it finds. They can be wrong or incomplete; check before you remove anything.
+- Moving files to Quarantine can stop other applications from working until you put the files back.
+- Two things delete files permanently, both only from the Quarantine: Empty Old Files, for files that waited 30 days, or the wait you chose in Settings (never under 7 days), and a list you confirmed, and a scheduled cleanup (unused safe files, or the suggested folders you ticked, which can hold files marked review first), which deletes the files you confirmed 7 days after moving them (14 or 30 if you chose so) unless their app made them again. Deleted files cannot be recovered by the app.
+- Keep backups of anything important. You are responsible for what you choose to move or delete.
+
+### Other companies
+
+Artifact Atlas is an independent project. It is not affiliated with, endorsed by or sponsored by the makers of the applications it can scan. Their names and logos are used only to identify those applications; see the [trademark notice](https://artifactatlas.muzaffermertyazici.engineer/legal/notices/#trademarks).
+
+### This website
+
+The site describes the software and quotes published surveys, which remain the work of their publishers and are linked to their sources. The walkthrough and the animation use sample data and example numbers.
+
+### Changes
+
+These terms may change with new versions; the current version is always on this page. Questions can be asked in the project's [GitHub issues](https://github.com/yazicmert/Artifacts-Atlas/issues).
+
+---
+
+# License, third-party software and trademarks — Artifact Atlas
+
+Source: https://artifactatlas.muzaffermertyazici.engineer/legal/notices/
+
+## Notices
+
+Effective December 22, 2026
+
+The license of Artifact Atlas, the third-party software and logos it includes, and the trademarks it names.
+
+### License
+
+```
+MIT License
+
+Copyright (c) 2026 Muzaffer Mert
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Third-party software
+
+- Node.js. The macOS and Windows downloads include the Node.js runtime, which is distributed under its [own license](https://github.com/nodejs/node/blob/main/LICENSE), including the licenses of the components it bundles.
+- Simple Icons. The logos of some applications, and in the app those of some languages, tools and code hosts, come from [Simple Icons](https://simpleicons.org/), whose icon data is released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). A few of those marks carry a license of their own (Apache 2.0 or MIT), listed in the README of the app's `src/ui/public/logos` folder; marks under any other license are not used. The logos themselves remain trademarks of their owners.
+- Devicon. The Codex logo on this site comes from [Devicon](https://devicon.dev/), under the [MIT License](https://artifactatlas.muzaffermertyazici.engineer/logos/LICENSE-devicon.txt). It is a trademark of OpenAI.
+- LobeHub icons. The logos of Amp, Antigravity, ChatGPT, Cherry Studio, Goose, Grok, Hermes Agent, Junie, Kilo Code, Kiro, OpenClaw, OpenHands, Qoder and Roo Code on this site come from [LobeHub’s icons](https://github.com/lobehub/lobe-icons), under the [MIT License](https://artifactatlas.muzaffermertyazici.engineer/logos/LICENSE-lobehub-icons.txt). They are trademarks of their owners.
+
+Artifact Atlas has no other runtime dependencies.
+
+### Trademarks
+
+Claude, Claude Code, ChatGPT, Codex, Cursor, GitHub, GitHub Copilot, Visual Studio Code, Gemini, Antigravity, Windsurf, Devin, Perplexity, Ollama, LM Studio, Cline, Roo Code, Kilo Code, OpenCode, Goose, Qwen, Kiro, Trae, Zed, macOS and Windows, the names of programming languages, tools and services the app shows (such as Python, Node.js, npm, Rust, Git, GitLab and Hugging Face), and any other product names on this site or in the app, are trademarks of their respective owners. They are used only to name the applications, systems, languages and tools Artifact Atlas works with or finds on the computer. Their use does not mean that their owners are affiliated with, endorse or sponsor Artifact Atlas.

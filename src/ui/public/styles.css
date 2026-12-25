@@ -321,6 +321,12 @@ button {
   color: var(--ink-3);
 }
 
+.bundle-dock-also {
+  margin: 10px 4px 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
 .draggable-bundles-list {
   display: flex;
   flex-direction: column;
@@ -447,10 +453,7 @@ button {
 
 /* The Quarantine opened from the Dock menu or the taskbar before any scan: nothing else to show */
 .explorer-view.quarantine-only .active-app-summary,
-.explorer-view.quarantine-only .view-tab:not(#tab-quarantine-btn),
-.explorer-view.quarantine-only .graph-filter-bar,
-.explorer-view.quarantine-only .provenance-inspector { display: none; }
-.explorer-view.quarantine-only .explorer-split-pane { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.explorer-view.quarantine-only .view-tab:not(#tab-quarantine-btn) { display: none; }
 
 .explorer-toolbar {
   min-height: 48px;
@@ -505,14 +508,31 @@ button {
   margin-left: 2px;
 }
 
-.graph-filter-bar {
+/* The tools of the view that is open, always on a line of their own: the tabs stay where they are */
+.view-tools {
+  flex: 1 0 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  /* Its last button ends with 8px of its own */
-  margin-right: -8px;
+  min-height: 28px;
+  font-size: 12.5px;
+  color: var(--ink-2);
 }
+#network-search { flex: 0 1 300px; }
+#restore-conflict-strategy, #wrapped-parts { max-width: 230px; }
+/* The side panel. The map's holds the scan, what a search found and the new files; the one of
+   Sizes what the chosen row consists of; Network's the Preview. The other views have none. A
+   file's details open in any of them when they are asked for, and close again. */
+.explorer-view:not([data-tab="graph"]) .search-results,
+.explorer-view:not([data-tab="graph"]) .inspector-empty-state,
+.explorer-view:not([data-tab="graph"], .details-asked) :is(.inspector-detail-content, .details-close),
+.explorer-view[data-tab="graph"] .details-close,
+.explorer-view:not([data-tab="treemap"]) .size-details,
+.explorer-view.details-asked .size-details { display: none; }
+.explorer-view:is([data-tab="insights"], [data-tab="wrapped"], [data-tab="quarantine"]):not(.details-asked) .provenance-inspector { display: none; }
+.explorer-view:is([data-tab="insights"], [data-tab="wrapped"], [data-tab="quarantine"]):not(.details-asked) .explorer-split-pane { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.details-close { margin-bottom: 12px; }
 
 .scan-notices-banner {
   padding: 7px 16px;
@@ -572,6 +592,51 @@ button {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+/* What changed since the scan, and the question asked once */
+.follow-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.follow-line.is-offer {
+  gap: 10px 20px;
+  padding: 12px 16px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-size: 13px;
+}
+.follow-line.hidden {
+  display: none;
+}
+.follow-text {
+  flex: 0 1 auto;
+}
+.follow-when {
+  color: var(--ink-3);
+}
+.follow-head {
+  margin-top: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+#changed-files .search-row {
+  grid-template-columns: 0 1fr auto;
+  column-gap: 0;
+}
+#changed-files .search-row-size {
+  margin-left: 10px;
+}
+div.search-row.follow-row {
+  cursor: default;
+}
+div.search-row.follow-row:hover {
+  background: none;
 }
 /* Insights: a project several AI apps worked in, opened for its parts */
 .shared-projects {
@@ -667,6 +732,7 @@ button {
   left: 50%;
   top: 72px;
   transform: translateX(-50%);
+  width: max-content;
   max-width: min(460px, calc(100% - 32px));
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -677,6 +743,15 @@ button {
   line-height: 1.45;
   text-align: center;
   pointer-events: none;
+}
+/* With matches the map shows them: the note keeps clear of the marks, above the legend */
+.map-search-note.is-line {
+  top: auto;
+  bottom: 40px;
+  max-width: calc(100% - 32px);
+  padding: 3px 10px;
+  border: 0;
+  font-size: 12px;
 }
 .graph-legend {
   position: absolute;
@@ -785,15 +860,6 @@ button {
   max-width: 62ch;
 }
 
-.treemap-dimension-controls,
-.quarantine-conflict-selector {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
-
 .treemap-summary-strip {
   display: flex;
   flex-direction: column;
@@ -848,6 +914,13 @@ button {
 .treemap-tile:hover {
   background: var(--hover);
 }
+.treemap-tile.is-chosen { background: var(--surface-sunken); }
+.size-details { display: flex; flex-direction: column; gap: 10px; }
+.size-details:empty { display: none; }
+.size-details h3 { overflow-wrap: anywhere; }
+.size-details .kv-key { display: inline-flex; align-items: center; gap: 7px; }
+.size-details .search-row { width: 100%; }
+.size-details-actions { display: flex; align-items: center; gap: 14px; margin: 4px 0 6px; }
 .size-row-label {
   min-width: 0;
 }
@@ -1654,6 +1727,18 @@ button {
   max-width: 100%;
 }
 @media (max-width: 480px) {
+  /* The views scroll in their own row, not the whole window */
+  .view-mode-tabs:not(.settings-tabs) {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .view-mode-tabs .view-tab {
+    flex: none;
+  }
+  .map-search-note {
+    top: 84px;
+  }
   .settings-tabs {
     align-self: stretch;
     flex-wrap: wrap;
@@ -1723,6 +1808,17 @@ button {
   gap: 8px;
   font-size: 13px;
   cursor: pointer;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+.settings-row + .inspector-note {
+  margin-top: 8px;
 }
 /* Only where the button stands under the checkbox: beside it the margin would push it off the middle */
 .inspector-section > .settings-check + .secondary-btn {
@@ -2646,11 +2742,6 @@ button.crumb:hover {
 }
 
 /* Wrapped */
-.wrapped-filters {
-  display: flex;
-  gap: 8px;
-  flex: none;
-}
 .wrapped-stats {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -3006,6 +3097,13 @@ button.viz-ranked-row {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+/* The picture to share: as it is saved, always on light paper */
+.share-card { display: flex; flex-direction: row; flex-wrap: wrap; gap: 20px 28px; align-items: flex-start; }
+.share-card-picture { flex: none; width: min(100%, 320px); height: auto; border: 1px solid var(--line); border-radius: 10px; }
+.share-card-side { flex: 1 1 260px; min-width: 0; max-width: 460px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.5; }
+.share-card-side p, .share-card-side h4 { margin: 0; }
+.share-card-side [data-share-said] { overflow-wrap: anywhere; }
+.share-card-option { display: flex; align-items: center; gap: 8px; }
 .word-chips {
   display: flex;
   flex-wrap: wrap;
@@ -3226,7 +3324,8 @@ button.viz-ranked-row {
 }
 
 /* ---------- Network: prompts, their files and the prompts that came back ---------- */
-.net-wrap { max-width: 1040px; }
+/* From the left, so nothing moves when the Preview stands beside it */
+.net-wrap { max-width: 1040px; margin: 0; }
 .net-summary {
   margin: 0 0 16px;
   font-size: 14px;
@@ -3353,7 +3452,17 @@ button.viz-ranked-row {
 .net-all { margin-top: 10px; }
 .net-asked { max-width: 640px; }
 .net-asked .net-meta { margin: 0; }
+.net-part-title .net-meta { margin-left: 4px; }
 .net-asked .net-context { margin-top: 6px; white-space: normal; }
+.net-used-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.net-used-skills .net-meta { margin-right: 2px; }
+.net-skills { max-width: 760px; }
+.net-skills .net-counts { display: flex; flex-direction: column; gap: 8px; }
+.net-skills .insight-quiet { margin-top: 14px; }
+.net-skill-prompts + .net-story-note,
+.net-skill-prompts ~ .net-story-note { margin-top: 20px; }
+.wrapped-to-skills { align-self: flex-start; margin: 4px 0 0 -10px; }
+.net-skill-prompts { margin-top: 22px; }
 .net-files-title { margin-top: 26px; }
 /* What a prompt did, in order: a line of steps, with curves back to a file it changed again */
 .net-path-section { margin-top: 22px; }
@@ -3397,6 +3506,7 @@ button.viz-ranked-row {
 .net-figures { margin-bottom: 26px; }
 .net-figure-row { display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--line); }
 .net-figure { display: flex; flex: 1 1 190px; flex-direction: column; gap: 3px; padding: 12px 14px; border: 0; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.net-figure-row.is-many .net-figure { flex-basis: max(190px, 30%); }
 .net-figure:hover { background: linear-gradient(var(--hover), var(--hover)), var(--surface); }
 .net-figure[aria-expanded="true"] { box-shadow: inset 0 -2px 0 var(--ink); }
 .net-figure:focus-visible { outline: 2px solid var(--series-1); outline-offset: -3px; border-radius: 9px; }
@@ -3473,9 +3583,6 @@ button.viz-ranked-row {
 .net-turn-marks { display: inline-flex; align-items: center; gap: 3px; }
 .net-turn-marks > span:not(.net-meta) { display: inline-flex; border-bottom: 2px solid var(--lane-ink); }
 .net-meet-none { margin-bottom: 12px; }
-.net-wrap > .insights-head { flex-direction: column; align-items: stretch; gap: 12px; }
-.net-wrap .wrapped-filters { flex-wrap: wrap; }
-.net-wrap .search-input { flex: 1 1 260px; max-width: 420px; }
 .net-results { max-width: 720px; }
 .net-results section { margin-bottom: 20px; }
 .net-results .net-row { margin-bottom: 4px; }
@@ -3490,8 +3597,28 @@ button.viz-ranked-row {
 /* One change as it was made: the lines before it and after it */
 .net-change { align-self: stretch; width: 100%; margin: 4px 0 6px; }
 .net-changes .net-change { margin: 0; }
+/* The chain of a prompt: who had these lines before it, and who changed them since */
+.net-chain { margin: 12px 0 10px; }
+.net-chain-file { margin: 0 0 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.net-chain .net-parts { max-width: 640px; padding-left: 4px; }
+.net-chain .net-part-body,
+.net-place-step { display: flex; flex: 1 1 auto; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.net-chain .net-change,
+.net-place-step .net-change { flex: none; align-self: center; width: auto; margin: 0; }
+.net-chain .net-part:not(.is-here) > .net-dot { border-color: var(--ink-3); background: var(--surface); }
+.net-chain .net-part-title { font-weight: 600; }
+.net-chain .net-row,
+.net-place-step .net-row { flex: 1 1 0; width: auto; min-width: 0; }
+.net-chain .net-row .net-meta,
+.net-place-step .net-row .net-meta { white-space: normal; }
+.net-chain > .insight-quiet { margin: 6px 0 0 28px; }
+.net-chain-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.net-chain-quiet > .insight-quiet { width: 100%; margin: 0; }
+.net-chain-quiet .net-change { width: auto; max-width: 100%; }
+.net-place-step { max-width: 640px; margin-bottom: 6px; }
 .net-change-btn[aria-pressed="true"],
 .net-preview .chip-btn[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+.net-preview .chip-btn[hidden] { display: none; }
 .net-code-part { margin-bottom: 12px; }
 .net-code { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-raised); font: 12px/1.55 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
 .net-code:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
@@ -3611,7 +3738,7 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
 .net-latest { max-width: 760px; }
 .net-latest-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; }
 .net-latest-head .net-summary { margin: 0; }
-.net-only-failed[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+.net-only-open[aria-pressed="true"] { background: var(--line); color: var(--ink); }
 .net-latest section { margin-top: 22px; }
 .net-latest ul { list-style: none; display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; }
 .net-latest-files { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0 0 9px; }
@@ -3621,14 +3748,52 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
 .net-latest-notes { margin: 5px 0 0 9px; font-size: 12px; font-weight: 600; }
 .net-latest .net-story-note { margin-top: 22px; }
 
-/* Preview: beside Network, in place of the details, the lines of the one change that is shown */
+/* A chat's command, to copy into a terminal, and what the app's undo would leave */
+.net-latest .net-resume { margin: 4px 0 0; }
+.net-continue .net-resume,
+.net-preview-resume { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; }
+.net-preview-resume .chip-btn { margin-left: -10px; }
+.net-resume-said { min-width: 0; }
+.net-latest .net-resume-said:not(:empty) { margin: 4px 0 0 9px; }
+.net-resume-code { display: block; width: fit-content; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-raised); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.net-resume-said .net-meta { display: block; margin-top: 5px; white-space: normal; }
+.net-undo { margin: 10px 0 0; max-width: 68ch; }
+.net-preview .net-undo { margin: 0; white-space: normal; }
+
+/* Network has the whole window; the side panel is there for the change of a file (Preview), for
+   details that were asked for */
 .net-preview { display: none; }
-.on-network:not(.details-asked) .net-preview { display: flex; flex-direction: column; gap: 12px; }
-.on-network:not(.details-asked) :is(.inspector-empty-state, .inspector-detail-content) { display: none; }
-.on-network .search-results:not(.hidden) ~ .net-preview { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.on-network.preview-open .net-preview { display: flex; flex-direction: column; gap: 12px; }
+.on-network.preview-open :is(.inspector-detail-content, .details-close) { display: none; }
+.on-network { --preview-width: clamp(340px, 38%, 620px); }
+.on-network.preview-wide { --preview-width: 64%; }
 @media (min-width: 861px) {
-  .on-network .explorer-split-pane { grid-template-columns: minmax(0, 1fr) clamp(340px, 38%, 620px); }
-  .on-network.preview-wide .explorer-split-pane { grid-template-columns: minmax(0, 1fr) 64%; }
+  .on-network .explorer-split-pane { grid-template-columns: minmax(0, 1fr) var(--preview-width); }
+}
+.on-network:is(.preview-over, :not(.preview-open)):not(.details-asked) .explorer-split-pane {
+  position: relative;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.on-network:not(.preview-open):not(.details-asked) .explorer-split-pane > .provenance-inspector { display: none; }
+/* Opened by the pointer: over the view, so nothing in it moves */
+.on-network.preview-over:not(.details-asked) .explorer-split-pane > .provenance-inspector {
+  position: absolute;
+  z-index: 5;
+  inset: 0 0 0 auto;
+  width: var(--preview-width);
+  background: var(--surface);
+  box-shadow: -14px 0 28px -14px rgba(0, 0, 0, 0.22);
+  animation: preview-in 0.14s ease-out;
+}
+.on-network.preview-over.preview-left:not(.details-asked) .explorer-split-pane > .provenance-inspector {
+  inset: 0 auto 0 0;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+  box-shadow: 14px 0 28px -14px rgba(0, 0, 0, 0.22);
+}
+@keyframes preview-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .on-network .provenance-inspector { animation: none !important; }
 }
 @media (max-width: 860px) {
   .net-preview .net-wider { display: none; }

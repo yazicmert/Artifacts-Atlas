@@ -102,16 +102,19 @@ function fits(runs, place) {
   return !endsFile(place) || length === Infinity || length === from;
 }
 
-function applied(runs, place, id) {
-  const out = [];
+/**
+ * Goes through the lines of a file as a change left them, top to bottom: `keep` for those that
+ * stayed, `swap` for each spot with the runs taken out there and how many lines were put in.
+ */
+function walk(runs, place, keep, swap) {
   let at = 0;
   let used = 0;
   let pos = 0;
   let shift = 0;
-  const take = (n, keep) => {
+  const take = (n, each) => {
     while (n > 0 && at < runs.length) {
       const some = Math.min(n, runs[at].n - used);
-      if (keep) push(out, some, runs[at].id);
+      each(some, runs[at]);
       used += some;
       pos += some;
       n -= some;
@@ -122,16 +125,25 @@ function applied(runs, place, id) {
     }
   };
   for (const h of place.hunks) {
-    take((h.oldLines ? h.oldStart - 1 : h.newStart - 1 - shift) - pos, true);
-    for (const [part] of h.marks.matchAll(/ +|-+|\++/g)) {
-      if (part[0] === '+') push(out, part.length, id);
-      else take(part.length, part[0] === ' ');
+    take((h.oldLines ? h.oldStart - 1 : h.newStart - 1 - shift) - pos, keep);
+    for (const [part] of h.marks.matchAll(/ +|[-+]+/g)) {
+      if (part[0] === ' ') {
+        take(part.length, keep);
+        continue;
+      }
+      const gone = [];
+      const removed = part.split('-').length - 1;
+      take(removed, (n, run) => gone.push({ ...run, n }));
+      swap(gone, part.length - removed);
     }
     shift += h.newLines - h.oldLines;
   }
-  if (!endsFile(place)) {
-    for (let k = at; k < runs.length; k++) push(out, runs[k].n - (k === at ? used : 0), runs[k].id);
-  }
+  if (!endsFile(place)) for (let k = at; k < runs.length; k++) keep(runs[k].n - (k === at ? used : 0), runs[k]);
+}
+
+function applied(runs, place, id) {
+  const out = [];
+  walk(runs, place, (n, run) => push(out, n, run.id), (_gone, added) => push(out, added, id));
   return out;
 }
 
@@ -185,6 +197,87 @@ export function lineMoments(changes) {
     moments.push({ id, at, length, spans, cuts });
   });
   return moments;
+}
+
+const joined = (a, b) => (b.every((x) => a.includes(x)) ? a : [...a, ...b.filter((x) => !a.includes(x))]);
+
+/**
+ * Who changed whose lines. Lines that were taken out and put in at one spot are one part: the new
+ * ones stand where the old ones did, so they carry on who changed that place (`ids`). Which new
+ * line came from which old one is not recorded and not said.
+ * @param {Array<{id: *, place: object|null}>} changes of one file, oldest first
+ * @returns {{links: Array<{from: *, to: *, own: number, lines: number}>, by: Map<*, {placed: boolean, unplaced: boolean, unsure: boolean, lost: *}>, places: Array<{from: number, to: number, ids: Array<*>}>}}
+ *   links: `to` took out lines of `from` (`own`), or of what stood in their place by then (`lines`
+ *   counts both), in the order it first happened;
+ *   by: for each id whether the place of its changes is recorded (`placed`), whether that of some
+ *   is not (`unplaced`), whether whose lines it took out is partly not known (`unsure`), and after
+ *   whose change its lines could not be followed any more (`lost`, else null);
+ *   places: the lines that stand now where more than one id changed something
+ */
+export function lineChain(changes) {
+  const links = new Map();
+  const by = new Map();
+  const rest = () => [{ n: Infinity, id: null, ids: [] }];
+  let runs = rest();
+  const add = (out, n, id, ids) => {
+    if (n <= 0) return;
+    const last = out.at(-1);
+    if (last && last.id === id && last.ids.length === ids.length && last.ids.every((x, i) => x === ids[i])) last.n += n;
+    else out.push({ n, id, ids });
+  };
+  /** From here on nothing is known of the lines before: said of everyone who still had some. */
+  const loseAll = (id) => {
+    for (const x of new Set(runs.flatMap((r) => r.ids))) if (x !== id) by.get(x).lost ??= id;
+    runs = rest();
+  };
+  for (const [k, { id, place }] of changes.entries()) {
+    const own = by.get(id) || by.set(id, { placed: false, unplaced: false, unsure: false, lost: null }).get(id);
+    if (!place || (place.hunks && !fits(open(), place))) {
+      own.unplaced = true;
+      loseAll(id);
+      continue;
+    }
+    own.placed = true;
+    if (!place.hunks) {
+      loseAll(id);
+      runs = [];
+      add(runs, place.whole, id, [id]);
+      continue;
+    }
+    if (!fits(runs, place)) {
+      own.unsure = true;
+      loseAll(id);
+    }
+    const out = [];
+    walk(runs, place, (n, run) => add(out, n, run.id, run.ids), (gone, added) => {
+      let ids = [];
+      for (const g of gone) {
+        if (g.id === null) own.unsure = true;
+        for (const x of g.ids) {
+          if (x === id) continue;
+          const to = links.get(x) || links.set(x, new Map()).get(x);
+          const link = to.get(id) || to.set(id, { from: x, to: id, own: 0, lines: 0, k }).get(id);
+          link.lines += g.n;
+          if (g.id === x) link.own += g.n;
+        }
+        ids = joined(ids, g.ids);
+      }
+      add(out, added, id, joined(ids, [id]));
+    });
+    runs = out;
+  }
+  const places = [];
+  let line = 1;
+  for (const r of runs) {
+    if (r.ids.length > 1) {
+      const last = places.at(-1);
+      // One spot can hold lines of several: it is one place as long as the same ones changed it
+      if (last && last.to === line - 1 && last.ids.length === r.ids.length && r.ids.every((x) => last.ids.includes(x))) last.to = line + r.n - 1;
+      else places.push({ from: line, to: line + r.n - 1, ids: r.ids });
+    }
+    line += r.n;
+  }
+  return { links: [...links.values()].flatMap((m) => [...m.values()]).sort((a, b) => a.k - b.k).map(({ k: _k, ...l }) => l), by, places };
 }
 
 const WORKTREE = /^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+(?=[\\/])/;

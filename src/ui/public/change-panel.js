@@ -1,13 +1,23 @@
 /**
- * The Network view's Preview, beside the view where the details of a file are elsewhere: the
- * lines one prompt changed in one file, as they were then. It shows the change the user clicks,
- * or the one the pointer rests on: one at a time, read then, and gone when another is shown or
- * the view is left (AGENTS.md rule 6). Passing over a file reads nothing.
+ * The Network view's Preview: the lines one prompt changed in one file, as they were then. The
+ * view has the whole window until a file is looked at. Where the pointer rests on one, it opens at
+ * the side and goes when the pointer leaves; a click keeps it until it is closed. One change at a
+ * time, read then, and gone when another is shown or it closes (AGENTS.md rule 6). Passing over a
+ * file reads nothing.
  */
 import { changesWithin, createStepReader, placeOfStep } from './file-history.js';
 
 /** How long the pointer rests on a file before its change is read. */
 export const REST_MS = 350;
+/** How long it stays after the pointer left the file, so the way to it can be gone. */
+export const LEAVE_MS = 450;
+
+/** The side to open at, so that what the pointer is on stays in sight: left only where right covers it more. */
+export function sideFor(text, pane, width) {
+  const right = Math.max(0, text.right - (pane.right - width));
+  const left = Math.max(0, pane.left + width - text.left);
+  return left < right ? 'left' : 'right';
+}
 
 /** The lines of a step in the file as it was after it, in words. `range` words line ranges. */
 export function placeText(place, range) {
@@ -22,22 +32,25 @@ const keyOf = ({ file, step }) => `${file}|${step.prompt}|${step.until === undef
 
 /**
  * @param {object} words what it shares with the view: `promptRow(prompt, options)`, `note(step)`,
- *   `head(file)`, `range(ranges)`, `clock(time)`, `name(file)`, `appName(net, step)`
- * @param {Function} onShown called with what is shown now ({ net, file, step } or null)
+ *   `head(file)`, `range(ranges)`, `clock(time)`, `name(file)`, `appName(net, step)`,
+ *   `on(net, step)`: what stands under the change
+ * @param {Function} onShown called with what is shown now ({ net, file, step } or null), and with
+ *   whether it is kept and the place in the view it was opened from ({ kept, at })
  * @param {Function} onWider called with whether the user wants the place wider
  */
-export function createChangePanel({ root, loadChange, changeView, escapeHtml, words, onShown = () => {}, onWider = () => {}, rest = REST_MS }) {
+export function createChangePanel({ root, loadChange, changeView, escapeHtml, words, onShown = () => {}, onWider = () => {}, rest = REST_MS, leave = LEAVE_MS }) {
   const reader = createStepReader(loadChange || (async () => null));
   let now = null;
   let kept = false;
   let wide = false;
   let timer = null;
+  let leaving = null;
+  let from = null;
 
   const quiet = (text) => `<p class="insight-quiet">${escapeHtml(text)}</p>`;
   const WHY = {
     tried: () => 'This try ended with an error, so it changed nothing to show.',
     'not-allowed': (name) => `What ${name} changed here is not shown, since its prompts are not.`,
-    none: () => 'No prompt here changed this file, so there is no change to show.',
     'no-record': () => 'The record of this change could not be found any more.'
   };
 
@@ -52,25 +65,29 @@ export function createChangePanel({ root, loadChange, changeView, escapeHtml, wo
 
   function draw() {
     if (!now) {
-      root.innerHTML = `<h3 class="inspector-title">Preview</h3>${quiet('Click a file, or rest the pointer on it, to see the lines a prompt changed in it, as they were then.')}`;
+      root.innerHTML = '';
       return;
     }
     const { net, file, step } = now;
     const more = `<span class="net-code-tools"><button type="button" class="chip-btn" data-file="${file}">Its Story</button>${net.files[file].changedBy > 1 && step.prompt !== null ? '<button type="button" class="chip-btn" data-history>File History</button>' : ''}</span>`;
-    root.innerHTML = `<div class="net-preview-head"><h3 class="inspector-title">Preview</h3><span class="net-code-tools"><button type="button" class="chip-btn" data-keep aria-pressed="${kept}" title="The pointer changes nothing here while it is kept">Keep Open</button><button type="button" class="chip-btn net-wider" data-wider aria-pressed="${wide}">Wider</button></span></div>
+    root.innerHTML = `<div class="net-preview-head"><h3 class="inspector-title">Preview</h3><span class="net-code-tools"><button type="button" class="chip-btn" data-keep${kept ? ' hidden' : ''}>Keep Open</button><button type="button" class="chip-btn net-wider" data-wider aria-pressed="${wide}">Wider</button><button type="button" class="chip-btn" data-close>Close</button></span></div>
       <div class="net-preview-file">${words.head(file)}${more}</div>${step.prompt === null ? '' : words.promptRow(step.prompt, { note: words.note(step) })}${whereHtml(now)}
-      <div class="net-preview-change">${step.why ? quiet(WHY[step.why](step.why === 'not-allowed' ? words.appName(net, step) : '')) : quiet('Reading the record…')}</div><p class="sr-only" role="status"></p>`;
+      <div class="net-preview-change">${step.why ? quiet(WHY[step.why](step.why === 'not-allowed' ? words.appName(net, step) : '')) : quiet('Reading the record…')}</div>${words.on?.(net, step) || ''}<p class="sr-only" role="status"></p>`;
   }
 
-  /** Shows a change: { net, file, step }, a step as historySteps gives it. */
-  function show(target, { keep = false, wait = 0 } = {}) {
+  const stay = () => {
     clearTimeout(timer);
-    const same = now && keyOf(now) === keyOf(target) && now.net === target.net;
-    if (keep !== kept) {
-      kept = keep;
-      root.querySelector('[data-keep]')?.setAttribute('aria-pressed', String(kept));
-    }
-    if (same) return;
+    clearTimeout(leaving);
+    leaving = null;
+  };
+  const isNow = (target) => Boolean(now) && now.net === target.net && keyOf(now) === keyOf(target);
+
+  /** Shows a change: { net, file, step }, a step as historySteps gives it; `at` is the place it is opened from. */
+  function show(target, { keep = false, wait = 0, at = null } = {}) {
+    stay();
+    from = at;
+    if (isNow(target)) return void (keep && hold());
+    kept = keep;
     const was = now?.file === target.file && now.net === target.net ? root.querySelector('.net-where-file')?.style.width : null;
     now = target;
     reader.leave();
@@ -84,7 +101,7 @@ export function createChangePanel({ root, loadChange, changeView, escapeHtml, wo
       strip.getBoundingClientRect();
       strip.style.width = to;
     }
-    onShown(now);
+    onShown(now, { kept, at });
     const { net, file, step } = target;
     if (step.why) return;
     const p = net.prompts[step.prompt];
@@ -103,32 +120,46 @@ export function createChangePanel({ root, loadChange, changeView, escapeHtml, wo
   }
 
   function clear() {
-    clearTimeout(timer);
+    stay();
+    if (!now) return;
     reader.leave();
     now = null;
     kept = false;
+    from = null;
     draw();
-    onShown(null);
+    onShown(null, { kept, at: null });
+  }
+
+  /** It stays until it is closed, or another is clicked. */
+  function hold() {
+    stay();
+    if (!now || kept) return;
+    kept = true;
+    root.querySelector('[data-keep]')?.toggleAttribute('hidden', true);
+    onShown(now, { kept, at: from });
   }
 
   return {
     show,
     clear,
-    /** The pointer is on a change (null: on none): shown once it rests there, unless one is kept. */
-    point(target) {
+    /**
+     * The pointer is on a change (null: on none): shown once it rests there, and gone a moment
+     * after it left. While one is kept the pointer changes nothing.
+     */
+    point(target, at = null) {
       clearTimeout(timer);
-      if (!target || kept) return;
-      timer = setTimeout(() => show(target), rest);
+      if (kept) return;
+      if (!target) {
+        if (now) leaving ??= setTimeout(clear, leave);
+        return;
+      }
+      stay();
+      if (!isNow(target)) timer = setTimeout(() => show(target, { at }), rest);
     },
-    /** Another page of the view: what is shown stays, and the pointer may change it again. */
-    release() {
-      clearTimeout(timer);
-      if (kept) this.keep(false);
-    },
-    keep(on = !kept) {
-      kept = on;
-      root.querySelector('[data-keep]')?.setAttribute('aria-pressed', String(kept));
-    },
+    /** The pointer is on the Preview itself. */
+    stay,
+    keep: hold,
+    kept: () => kept,
     wider() {
       wide = !wide;
       root.querySelector('[data-wider]')?.setAttribute('aria-pressed', String(wide));

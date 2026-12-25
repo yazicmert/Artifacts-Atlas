@@ -19,6 +19,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cursorTranscriptRecord } from '../insights/cursor-records.js';
 import { recordLines } from '../provenance/record-lines.js';
 import { findDefinition } from './app-definitions.js';
@@ -42,10 +43,19 @@ const DEFAULT_TOOLS = {
 };
 const DEFAULT_ARGS = {
   path: ['file_path', 'filePath', 'path', 'target_file', 'targetFile', 'absolute_path', 'absolutePath', 'filename', 'file'],
-  content: ['content', 'contents', 'file_text', 'fileText', 'new_string', 'newString', 'new_str', 'code_edit', 'text'],
+  content: ['content', 'contents', 'file_text', 'fileText', 'new_string', 'newString', 'new_str', 'code_edit', 'newText', 'new_text', 'text'],
   command: ['command', 'cmd'],
-  workdir: ['workdir', 'cwd', 'working_directory', 'workingDirectory', 'directory', 'dir_path']
+  workdir: ['workdir', 'cwd', 'working_directory', 'workingDirectory', 'directory', 'dir_path'],
+  patch: ['patchText', 'patch', 'input', 'patch_text', 'diff'],
+  files: ['files', 'paths', 'file_paths', 'filePaths'],
+  edits: ['replacements', 'edits', 'ReplacementChunks'],
+  before: ['old_string', 'oldString', 'old_str', 'oldStr', 'oldText', 'old_text', 'before', 'old', 'TargetContent'],
+  commands: ['commands']
 };
+// GPT models change files with one patch text that names them, in whatever app they work
+const PATCH_TOOLS = new Set(['applypatch', 'patch', 'copilotapplypatch']);
+const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: .+$/m;
+const PATCH_FILE_LINES = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): .+$/gm;
 
 const firstString = (obj, names) => {
   if (!obj || typeof obj !== 'object') return null;
@@ -53,9 +63,31 @@ const firstString = (obj, names) => {
   return null;
 };
 
+const firstList = (obj, names) => names.map((n) => (Object.hasOwn(obj, n) ? obj[n] : null)).find((v) => Array.isArray(v) && v.length) || [];
+const isPlain = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** Several files changed by one call, each named beside its new text, as the patch it amounts to; or null. */
+function patchOfEdits(list, names) {
+  const parts = list.filter(isPlain).map((e) => [firstString(e, names.path), firstString(e, names.content) ?? '']).filter(([file]) => file && !/[\r\n]/.test(file));
+  if (!parts.length) return null;
+  return ['*** Begin Patch', ...parts.flatMap(([file, text]) => [`*** Update File: ${file}`, '@@', ...(text ? text.replace(/\r?\n$/, '').split(/\r?\n/).map((l) => `+${l}`) : [])]), '*** End Patch'].join('\n');
+}
+
+/** The parts of an edit written as SEARCH / REPLACE blocks (Cline, Roo Code): the old text and the new. */
+const SWAP = /^(?:<{5,9}|-{5,9}) SEARCH>?[^\n]*\n(?::start_line:[^\n]*\n)?(?:-{5,9}\n)?([\s\S]*?)^={5,9}[^\n]*\n([\s\S]*?)^(?:>{5,9}|\+{5,9}) REPLACE/gm;
+const swapsOf = (diff) => [...diff.replace(/\r\n/g, '\n').matchAll(SWAP)].map((m) => ({ old_string: m[1].replace(/\n$/, ''), new_string: m[2].replace(/\n$/, '') }));
+
+/** The commands of one call that runs several, a line each: as text, or a program and its arguments. */
+const quoted = (v) => (/^[\w@%+=:,./-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`);
+const commandLines = (list) => list
+  .map((c) => (typeof c === 'string' ? c : isPlain(c) && typeof c.command === 'string' ? [c.command, ...(Array.isArray(c.args) ? c.args.filter((x) => typeof x === 'string').map(quoted) : [])].join(' ') : null))
+  .filter(Boolean)
+  .join('\n');
+
 /**
- * A tool call as the tools Atlas counts: `Write`, `Edit`, `Read`, `Bash`, or its own name with no
- * arguments. `tools` and `args` (from a definition) replace the default name lists.
+ * A tool call as the tools Atlas counts: `Write`, `Edit`, `Read`, `Bash`, `apply_patch` (a patch
+ * that names its files), or its own name with no arguments. `tools` and `args` (from a
+ * definition) replace the default name lists.
  */
 export function genericToolCall(name, args, { tools = null, args: argNames = null } = {}) {
   const key = norm(name);
@@ -64,16 +96,28 @@ export function genericToolCall(name, args, { tools = null, args: argNames = nul
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
   const names = { ...DEFAULT_ARGS, ...(argNames || {}) };
   const file = firstString(a, names.path);
+  if (!file && (kind === 'write' || kind === 'edit' || PATCH_TOOLS.has(key))) {
+    const text = firstString(a, names.patch);
+    const patch = text && PATCH_FILE.test(text) ? text : kind ? patchOfEdits(firstList(a, names.edits), names) : null;
+    if (patch) return { name: 'apply_patch', input: { input: patch } };
+  }
+  if (!file && kind === 'read') {
+    const files = firstList(a, names.files).map((f) => (typeof f === 'string' ? f : firstString(f, names.path))).filter(Boolean);
+    if (files.length) return { name: 'Read', input: { file_path: files[0], ...(files.length > 1 ? { file_paths: files } : {}) } };
+  }
+  // An edit of several parts, or one written as blocks: the old and the new text of each
+  const swaps = !file || kind !== 'edit' ? [] : typeof a.diff === 'string' ? swapsOf(a.diff) : firstList(a, names.edits).filter(isPlain).map((e) => ({ old_string: firstString(e, names.before) ?? undefined, new_string: firstString(e, names.content) ?? '' }));
+  if (swaps.length) return { name: 'Edit', input: { file_path: file, edits: swaps } };
   switch (kind) {
     case 'write':
       return file ? { name: 'Write', input: { file_path: file, content: firstString(a, names.content) ?? '' } } : { name: String(name), input: {} };
     case 'edit':
-      return file ? { name: 'Edit', input: { file_path: file, new_string: firstString(a, names.content) ?? '' } } : { name: String(name), input: {} };
+      return file ? { name: 'Edit', input: { file_path: file, ...(firstString(a, names.before) ? { old_string: firstString(a, names.before) } : {}), new_string: firstString(a, names.content) ?? '' } } : { name: String(name), input: {} };
     case 'read':
       return file ? { name: 'Read', input: { file_path: file } } : { name: String(name), input: {} };
     case 'shell': {
       const workdir = firstString(a, names.workdir);
-      return { name: key === 'powershell' ? 'PowerShell' : 'Bash', input: { command: firstString(a, names.command) ?? '', ...(workdir ? { workdir } : {}) } };
+      return { name: key === 'powershell' ? 'PowerShell' : 'Bash', input: { command: firstString(a, names.command) ?? firstString(a, names.commands) ?? commandLines(firstList(a, names.commands)), ...(workdir ? { workdir } : {}) } };
     }
     default:
       return { name: String(name || 'tool').slice(0, 80), input: {} };
@@ -87,7 +131,8 @@ function parseArgs(raw) {
     const v = JSON.parse(raw);
     return v && typeof v === 'object' ? v : null;
   } catch {
-    return null;
+    // A patch can be the whole argument, as plain text
+    return PATCH_FILE.test(raw) ? { input: raw } : null;
   }
 }
 
@@ -114,10 +159,13 @@ function structureOnly(record) {
   const content = Array.isArray(record.message?.content)
     ? record.message.content
         .filter((b) => b && b.type === 'tool_use')
-        .map((b) => ({ type: 'tool_use', name: b.name, input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
+        .map((b) => ({ type: 'tool_use', name: b.name, input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.file_paths ? { file_paths: b.input.file_paths } : {}), ...(b.name === 'apply_patch' ? { input: (b.input?.input?.match(PATCH_FILE_LINES) || []).join('\n') } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
     : [];
   return { sessionId: record.sessionId || null, cwd: record.cwd || null, timestamp: record.timestamp || null, type: record.type, message: { role: record.message?.role, content } };
 }
+
+/** Calls that failed, as the result Claude Code writes, without its text. */
+const failedRecord = (sessionId, timestamp, ids) => ({ sessionId, timestamp, type: 'user', message: { role: 'user', content: ids.map((id) => ({ type: 'tool_result', tool_use_id: id, is_error: true })) } });
 
 /* ---------- shapes ---------- */
 
@@ -326,15 +374,68 @@ function userTextOf(m, msg) {
 /** A field that is there and says something: not missing, null, false or empty. */
 const isSet = (v) => v !== undefined && v !== null && v !== false && v !== '';
 
+/** A folder as an app writes it, a path or a `file:` address; null when it is neither. */
+export function folderOf(v) {
+  if (typeof v !== 'string' || !v) return null;
+  let dir = v;
+  if (/^file:/i.test(v)) {
+    try {
+      dir = fileURLToPath(v);
+    } catch {
+      return null;
+    }
+  }
+  return path.isAbsolute(dir) ? dir : null;
+}
+
+const MAX_FOLDER_FILE_BYTES = 16 * 1024 * 1024;
+
+/** The folder a small file beside the record names (`session.folderFile`): that one value, nothing else of the file. */
+function folderBeside(filePath, spec, sessionId) {
+  if (!spec) return null;
+  const file = path.join(path.dirname(filePath), ...spec.path.replace('$dirName', () => path.basename(path.dirname(filePath))).split('/'));
+  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!st || !st.isFile() || st.size > (spec.folder.length ? MAX_FOLDER_FILE_BYTES : 4096)) return null;
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  if (!spec.folder.length) return folderOf(text.trim());
+  let v;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (spec.id.length) v = Array.isArray(v) ? v.find((o) => String(firstPath(o, spec.id)) === sessionId) : null;
+  return folderOf(firstPath(v, spec.folder));
+}
+
+/**
+ * The calls a message says failed, for an app that writes a result apart from its call. `ids` are
+ * the calls seen so far, by the app's own IDs. Only the ID and that one field are looked at.
+ */
+function failedResults(m, spec, ids) {
+  const rule = spec.message.toolResult;
+  if (!rule || !m || typeof m !== 'object') return [];
+  const found = !rule.in ? [m] : m.toolResults || getPath(m, rule.in);
+  return (Array.isArray(found) ? found : [])
+    .filter((r) => r && typeof r === 'object' && rule.values.includes(String(getPath(r, rule.field))))
+    .map((r) => ids.get(getPath(r, rule.id)))
+    .filter(Boolean);
+}
+
 /** One message of a definition's records as a Claude-shaped record, or null. */
-function fromDefinition(m, spec, sessionId, sessionTime) {
+function fromDefinition(m, spec, sessionId, sessionTime, { folder = null, ids = null, place = '' } = {}) {
   if (!m || typeof m !== 'object') return null;
   const msg = spec.message;
   if ((msg.skip || []).some((rule) => (rule.values ? rule.values.includes(getPath(m, rule.field)) : isSet(getPath(m, rule.field))))) return null;
   const role = firstPath(m, msg.role);
   const time = isoTime(firstPath(m, msg.time || [])) || sessionTime;
-  const cwd = msg.cwd ? firstPath(m, msg.cwd) : undefined;
-  const base = { sessionId, timestamp: time, ...(typeof cwd === 'string' && path.isAbsolute(cwd) ? { cwd } : {}) };
+  const cwd = folderOf(msg.cwd ? firstPath(m, msg.cwd) : null) || folder;
+  const base = { sessionId, timestamp: time, ...(cwd ? { cwd } : {}) };
   if ((msg.user || []).includes(role)) {
     const text = userTextOf(m, msg);
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
@@ -347,8 +448,11 @@ function fromDefinition(m, spec, sessionId, sessionTime) {
     if (!c || typeof c !== 'object') return;
     const name = firstPath(c, msg.toolName || ['name']);
     if (typeof name !== 'string') return;
-    const id = `${sessionId}:${time || ''}:${blocks.length}:${i}`;
+    // Its place in the record: two messages can have the same time, or none
+    const id = `${sessionId}:${place}:${i}`;
     blocks.push({ type: 'tool_use', id, ...genericToolCall(name, parseArgs(firstPath(c, msg.toolArgs || ['args'])), { tools: spec.tools, args: spec.args }) });
+    const own = ids && msg.toolId ? firstPath(c, msg.toolId) : undefined;
+    if (own !== undefined) ids.set(own, id);
     if (msg.toolFailed && (msg.toolFailed.values || []).includes(getPath(c, msg.toolFailed.field))) failed.push(id);
   });
   const usage = usageOf(m, msg.usage);
@@ -416,6 +520,19 @@ function pickMessage(m, spec, withText) {
   copy(msg.role);
   copy(msg.time);
   copy(msg.cwd);
+  // Of a result only its call's ID and the field that says it failed
+  if (msg.toolResult && withText) {
+    const rule = msg.toolResult;
+    const found = rule.in ? getPath(m, rule.in) : null;
+    if (!rule.in) copy([rule.id, rule.field]);
+    else if (Array.isArray(found)) {
+      out.toolResults = found.filter((r) => r && typeof r === 'object' && getPath(r, rule.id) !== undefined).map((r) => {
+        const o = {};
+        copy([rule.id, rule.field], r, o);
+        return o;
+      });
+    }
+  }
   const role = firstPath(m, msg.role);
   if ((msg.user || []).includes(role)) {
     // The scan keeps no text: a mark stands in for it so the message still counts, with its time
@@ -427,7 +544,7 @@ function pickMessage(m, spec, withText) {
     if (msg.usage) for (const k of ['input', 'output', 'cacheRead']) copy(msg.usage[k]);
     const calls = msg.toolCalls ? getPath(m, msg.toolCalls) : undefined;
     if (Array.isArray(calls)) {
-      const callFields = [...(msg.toolName || ['name']), ...(msg.toolArgs || ['args']), ...(msg.toolFailed ? [msg.toolFailed.field] : [])];
+      const callFields = [...(msg.toolName || ['name']), ...(msg.toolArgs || ['args']), ...(msg.toolFailed ? [msg.toolFailed.field] : []), ...(msg.toolId || [])];
       setPath(out, msg.toolCalls, calls.map((c) => {
         if (!c || typeof c !== 'object') return null;
         const o = {};
@@ -527,7 +644,7 @@ function readLog(filePath, spec, withText) {
 export function* readRecordFile(filePath, source, { withText = true, sessionId = null } = {}) {
   const stem = path.basename(filePath, path.extname(filePath));
   // An ID from the file's place: its name, or the name of the folder it is in (a task folder)
-  const place = (p) => (p === '$fileStem' ? stem : p === '$dirName' ? path.basename(path.dirname(filePath)) : undefined);
+  const placeId = (p) => (p === '$fileStem' ? stem : p === '$dirName' ? path.basename(path.dirname(filePath)) : undefined);
   const emit = function* (record) {
     if (!record) return;
     const failed = record.failedToolIds || [];
@@ -537,7 +654,7 @@ export function* readRecordFile(filePath, source, { withText = true, sessionId =
       return;
     }
     yield record;
-    if (failed.length) yield { sessionId: record.sessionId, timestamp: record.timestamp, type: 'user', message: { role: 'user', content: failed.map((id) => ({ type: 'tool_result', tool_use_id: id, is_error: true })) } };
+    if (failed.length) yield failedRecord(record.sessionId, record.timestamp, failed);
   };
   if (source.definition) {
     const spec = source.definition;
@@ -548,28 +665,49 @@ export function* readRecordFile(filePath, source, { withText = true, sessionId =
       const reader = RECORD_READERS[spec.reader];
       if (!reader) return;
       const toolCall = (name, args, opts) => genericToolCall(name, parseArgs(args), opts);
-      for (const record of reader.read(filePath, { withText, sessionId: sessionId || null, toolCall })) yield* emit(record);
+      let n = 0;
+      for (const record of reader.read(filePath, { withText, sessionId: sessionId || null, toolCall })) {
+        // Two messages can have the same time, or none: each call's ID is its own by its place
+        const mark = `#${(n += 1)}`;
+        if (record?.type === 'assistant') {
+          for (const b of record.message.content) if (b.id) b.id += mark;
+          record.failedToolIds = (record.failedToolIds || []).map((id) => id + mark);
+        }
+        yield* emit(record);
+      }
       return;
     }
-    const one = (root, messages) => {
-      const sid = String(spec.session.id.reduce((v, p) => v ?? place(p) ?? firstPath(root, [p]), undefined) ?? stem);
+    const one = (root) => {
+      const sid = String(spec.session.id.reduce((v, p) => v ?? placeId(p) ?? firstPath(root, [p]), undefined) ?? stem);
       const sessionTime = isoTime(firstPath(root || {}, spec.session.time || []));
-      return { sid, sessionTime, messages };
+      const folder = folderOf(firstPath(root || {}, spec.session.folder)) || folderBeside(filePath, spec.session.folderFile, sid);
+      return { sid, sessionTime, folder };
+    };
+    const ids = new Map();
+    let place = 0;
+    const told = function* (m, sid, sessionTime, folder) {
+      const failed = withText ? failedResults(m, spec, ids) : [];
+      if (failed.length) yield failedRecord(sid, isoTime(firstPath(m, spec.message.time || [])) || sessionTime, failed);
+      yield* emit(fromDefinition(m, spec, sid, sessionTime, { folder, ids, place: (place += 1) }));
     };
     if (spec.container === 'json') {
       const root = readJsonFile(filePath);
       const messages = root ? messagesOfJson(root, spec.messages) : null;
       if (!messages) return;
-      const { sid, sessionTime } = one(root, messages);
-      for (const m of messages) yield* emit(fromDefinition(m, spec, sid, sessionTime));
+      const { sid, sessionTime, folder } = one(root);
+      for (const m of messages) yield* told(m, sid, sessionTime, folder);
     } else if (spec.log) {
       const { header, messages } = readLog(filePath, spec, withText);
-      const { sid, sessionTime } = one(header, messages);
-      for (const m of messages) yield* emit(fromDefinition(m, spec, sid, sessionTime));
+      const { sid, sessionTime, folder } = one(header);
+      for (const m of messages) yield* told(m, sid, sessionTime, folder);
     } else {
+      let folder;
       for (const m of jsonLines(filePath)) {
-        const sid = String(firstPath(m, spec.session.id.filter((p) => place(p) === undefined)) ?? spec.session.id.map(place).find((v) => v !== undefined) ?? stem);
-        yield* emit(fromDefinition(m, spec, sid, null));
+        const sid = String(firstPath(m, spec.session.id.filter((p) => placeId(p) === undefined)) ?? spec.session.id.map(placeId).find((v) => v !== undefined) ?? stem);
+        // Said by a line of its own, for the lines after it
+        if (folder === undefined) folder = folderBeside(filePath, spec.session.folderFile, sid);
+        folder = folderOf(firstPath(m, spec.session.folder)) || folder;
+        yield* told(m, sid, null, folder);
       }
     }
     return;

@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createAtlasServer } from '../src/ui/server.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { stretchesOf, sharedProjects } from '../src/graph/peer-links.js';
 import { peerAppsFor, peerAppOf } from '../src/discovery/peer-apps.js';
+import { appWorktrees } from '../src/discovery/app-worktrees.js';
 import { fileStory, laterText, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
 
 /*
@@ -316,6 +318,120 @@ test('one file written two ways is one file: accents, case, a link to the folder
     assert.notEqual(keyOf(path.join(project, 'cart.ts')), key);
   } finally {
     service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('work in a worktree an app made is work on its project, where Git’s own files say so', async () => {
+  const { root, home, project } = madeHome();
+  const put = (p, text) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, text);
+  };
+  // The project's Git folder and a worktree Codex made of it; a folder of that name Git does not list
+  const tree = path.join(home, '.codex', 'worktrees', 'ab12', 'shop');
+  const git = path.join(project, '.git', 'worktrees', 'shop');
+  put(path.join(git, 'HEAD'), 'ref: refs/heads/try\n');
+  put(path.join(git, 'commondir'), '../..\n');
+  put(path.join(git, 'gitdir'), `${path.join(tree, '.git')}\n`);
+  put(path.join(tree, '.git'), `gitdir: ${git}\n`);
+  put(path.join(tree, 'cart.js'), 'x');
+  const stray = path.join(home, '.codex', 'worktrees', 'cd34', 'shop');
+  put(path.join(stray, '.git'), `gitdir: ${path.join(project, '.git', 'worktrees', 'gone')}\n`);
+  const id = '44444444-1111-4111-8111-111111111111';
+  const at = (m) => new Date(T0 + m * MIN).toISOString();
+  const lines = [
+    { timestamp: at(200), type: 'session_meta', payload: { id, cwd: tree, thread_source: 'user', source: 'exec' } },
+    { timestamp: at(200), type: 'event_msg', payload: { type: 'user_message', message: 'Try it in a worktree' } },
+    { timestamp: at(201), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'FileChange', id: 'w1', status: 'completed', changes: { [path.join(tree, 'cart.js')]: { type: 'update', unified_diff: '@@ -1 +1 @@\n-a\n+b\n', move_path: null } } } } }
+  ];
+  put(path.join(home, '.codex', 'sessions', '2026', '11', '01', `rollout-2026-11-01T13-20-00-${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  // A session Claude Code ran in a worktree of its own
+  const own = path.join(project, '.claude', 'worktrees', 'side');
+  put(path.join(own, 'theme.css'), 'x');
+  const b = { sessionId: '55555555-1111-4111-8111-111111111111', cwd: own };
+  put(path.join(home, '.claude', 'projects', 'shop-side', `${b.sessionId}.jsonl`), [
+    { ...b, type: 'user', timestamp: at(300), origin: { kind: 'human' }, message: { role: 'user', content: 'Side work' } },
+    { ...b, type: 'assistant', timestamp: at(301), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'c9', name: 'Write', input: { file_path: path.join(own, 'theme.css'), content: 'x' } }] } }
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+
+  const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
+  const told = (net) => net.prompts.map((p) => [p.text, p.files.filter((f) => f.changed).map((f) => net.files[f.file].name)]);
+  try {
+    assert.deepEqual([...appWorktrees([tree, path.join(tree, 'src'), stray, project], service.platformServices)], [[tree, project]]);
+    const claude = { bundlePath: 'atlas-known:claude', peerApps: ['codex'] };
+    const codex = { bundlePath: 'atlas-known:codex' };
+    // Without the permission for dependency and Git folders no Git file is read
+    await service.scanAndAnalyze(claude);
+    let net = await service.promptNetwork({ projectKey: 'latest', peerPrompts: ['codex'] });
+    assert.deepEqual(net.projects.map((p) => p.name), ['shop']);
+    assert.deepEqual(told(net), [[CLAUDE_SAYS, ['cart.js']], [CODEX_SAYS, ['cart.js']], ['Side work', ['theme.css']]]);
+    await service.scanAndAnalyze({ ...claude, scanScope: { dependencyFolders: true } });
+    net = await service.promptNetwork({ projectKey: 'latest', peerPrompts: ['codex'] });
+    assert.deepEqual(told(net), [[CLAUDE_SAYS, ['cart.js']], [CODEX_SAYS, ['cart.js']], ['Try it in a worktree', ['cart.js']], ['Side work', ['theme.css']]]);
+    // Its lines are those of another copy
+    assert.equal(net.files.find((f) => f.name === 'cart.js').lines?.runs.some((r) => r.prompt === 2) || false, false);
+    const change = await service.promptChange({ sessionId: net.prompts[2].sessionId, turn: net.prompts[2].turn, file: net.files.find((f) => f.name === 'cart.js').key, peerPrompts: ['codex'] });
+    assert.deepEqual(change.changes.map((c) => c.copy), [true]);
+    // A scan of the app itself: one project, not one more for each worktree
+    await service.scanAndAnalyze(codex);
+    assert.equal((await service.promptNetwork({ projectKey: 'latest' })).projects.length, 2);
+    await service.scanAndAnalyze({ ...codex, scanScope: { dependencyFolders: true } });
+    net = await service.promptNetwork({ projectKey: 'latest' });
+    assert.deepEqual(net.projects.map((p) => p.name), ['shop']);
+    assert.deepEqual(told(net), [[CODEX_SAYS, ['cart.js']], ['Try it in a worktree', ['cart.js']]]);
+    // Wrapped tells the same: the work under its project
+    const wrapped = await service.wrappedView({});
+    assert.deepEqual([...new Set(wrapped.sessions.map((x) => x.project?.path))], [project]);
+  } finally {
+    service.sqliteStore.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('a scan of an editor: the apps beside it are asked about apart, never what comes with an extension', async () => {
+  const { root, home, project } = madeHome();
+  const id = '44444444-4444-4444-8444-444444444444';
+  const ws = path.join(home, 'Library', 'Application Support', 'Code', 'User', 'workspaceStorage', '0f1e2d3c4b5a69788796a5b4c3d2e1f0');
+  fs.mkdirSync(path.join(ws, 'chatSessions'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'workspace.json'), JSON.stringify({ folder: pathToFileURL(project).href }));
+  const calls = [{ id: 'a', name: 'create_file', arguments: JSON.stringify({ filePath: path.join(project, 'cart.js'), content: 'SECRET_CONTENT' }) }];
+  fs.writeFileSync(path.join(ws, 'chatSessions', `${id}.json`), JSON.stringify({ version: 3, sessionId: id, creationDate: T0, requests: [{ requestId: 'r', timestamp: T0 + 30 * MIN, message: { text: 'Sketch the cart' }, response: [{ kind: 'toolInvocationSerialized', toolId: 'copilot_x', toolCallId: 'a', isComplete: true }], result: { metadata: { toolCallRounds: [{ toolCalls: calls }] } } }] }));
+  const atlas = createAtlasServer({ sandboxRoot: path.join(root, 'sb'), dataDir: path.join(root, 'd'), platform: 'darwin', liveHomeDir: home, applicationDirs: [path.join(root, 'none')] });
+  await new Promise((done) => atlas.server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${atlas.server.address().port}`;
+  const headers = { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' };
+  const call = async (p, body) => (await fetch(base + p, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) })).json();
+  const scan = async (app) => (await call('/api/scan/start', { bundlePath: `atlas-known:${app}` })).state;
+  const flags = (list) => list.map((p) => [p.key, p.included, p.offer]);
+  const meetings = async () => {
+    const { network } = await call('/api/prompt-network');
+    return { said: JSON.stringify(network), apps: network.meetings.map((m) => m.apps.map((a) => network.apps[a].name)) };
+  };
+  try {
+    await call('/api/permissions/home-folder-scan', { granted: true });
+    // Added for a scan of Claude Code: no yes for a scan of the editor
+    await scan('claude');
+    await call('/api/peer-apps', { include: ['antigravity'], showPrompts: ['antigravity'] });
+    const first = await scan('vscode');
+    assert.equal(first.isEditor, true);
+    assert.deepEqual(flags(first.peerApps), [['antigravity', false, true]], 'Claude Code and Codex are offered with their extension only');
+    assert.deepEqual((await meetings()).apps, []);
+    assert.deepEqual(flags((await call('/api/peer-apps', { include: ['antigravity'] })).peerApps), [['antigravity', false, false]], 'read from the next scan on');
+    const second = await scan('vscode');
+    assert.deepEqual(second.scan.peerApps.read, ['antigravity']);
+    const silent = await meetings();
+    assert.equal(silent.apps.length, 1);
+    assert.ok(silent.apps[0].includes('Antigravity') && silent.apps[0].length === 2, String(silent.apps));
+    assert.ok(!silent.said.includes(ANTIGRAVITY_SAYS), 'its prompts are asked for apart here too');
+    await call('/api/peer-apps', { showPrompts: ['antigravity'] });
+    assert.ok((await meetings()).said.includes(ANTIGRAVITY_SAYS));
+    // Taken back here, it stays as it was for Claude Code
+    await call('/api/peer-apps', { leaveOut: ['antigravity'] });
+    assert.deepEqual((await scan('vscode')).scan.peerApps.read, []);
+    assert.deepEqual((await scan('claude')).scan.peerApps.read, ['antigravity']);
+  } finally {
+    await atlas.shutdown();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });

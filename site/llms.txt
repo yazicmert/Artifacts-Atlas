@@ -1,0 +1,43 @@
+# Artifact Atlas
+
+> A free, open source app for macOS and Windows that shows which files AI apps (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, VS Code extensions and others) leave on a computer, which session and prompt made them where a record says so, and removes leftovers through a Quarantine that can be undone. It runs on the user's computer, has no account and no telemetry, and reads nothing until the user allows it.
+
+Facts that are often asked for:
+
+- Systems: macOS 14 or later on Apple silicon, Windows 10 or 11 (64-bit). MIT license. No price.
+- A link between a file and a session is Recorded (a tool call wrote that exact path), Likely (indirect evidence) or Unknown. A matching time alone never makes a link.
+- Each file has a label: Safe to remove, Review first, High risk or Protected. It is decided by where the file is and how it is used, never by its extension alone.
+- Nothing is deleted directly. Files move to the Quarantine and can be put back; permanent deletion needs a list the user confirmed and a wait of at least 7 days.
+- Scanned apps are never started. Prompts are read in memory to be shown in the window and are never stored. Network use is limited to the update check and an update the user clicks.
+- It does not rate prompts, people or models, and does not say why something happened.
+
+## Start here
+
+- [Home page](https://artifactatlas.muzaffermertyazici.engineer/): what the app shows, supported apps, guarantees, download and install
+- [Install](https://artifactatlas.muzaffermertyazici.engineer/install/): the steps for the disk image, the installer and the ZIPs
+- [What a scan can tell you](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/): seven questions the files can answer, and what each answer does not say
+- [The whole site as text](https://artifactatlas.muzaffermertyazici.engineer/llms-full.txt): every page in one file
+
+## Guides
+
+- [What is in ~/.claude](https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/): each folder of Claude Code, what is lost without it, what it deletes by itself
+- [What is in ~/.codex](https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/): the same for Codex
+
+## Features
+
+- [Wrapped](https://artifactatlas.muzaffermertyazici.engineer/wrapped/): how the work went, from the session records
+- [Network](https://artifactatlas.muzaffermertyazici.engineer/network/): which prompt changed which file, across several apps
+- [Permissions](https://artifactatlas.muzaffermertyazici.engineer/permissions/): what the app can read, and how to change it
+- [Privacy](https://artifactatlas.muzaffermertyazici.engineer/legal/privacy/): what is kept, and where
+
+## Source code
+
+- [README](https://raw.githubusercontent.com/yazicmert/Artifacts-Atlas/main/README.md): features, install, run from source
+- [ARCHITECTURE.md](https://raw.githubusercontent.com/yazicmert/Artifacts-Atlas/main/ARCHITECTURE.md): the modules and how a scan runs
+- [AGENTS.md](https://raw.githubusercontent.com/yazicmert/Artifacts-Atlas/main/AGENTS.md): the safety rules, and what every file is for; long, starts with a table of where to look
+- [The artifact-atlas skill](https://raw.githubusercontent.com/yazicmert/Artifacts-Atlas/main/.agents/skills/artifact-atlas/SKILL.md): lets Claude Code, Codex or Cursor answer "What have you left on my disk?" from a clone, read only and after asking
+
+## Optional
+
+- [For teams](https://artifactatlas.muzaffermertyazici.engineer/teams/): an idea put to companies, not a product
+- [Roadmap](https://raw.githubusercontent.com/yazicmert/Artifacts-Atlas/main/ROADMAP.md)

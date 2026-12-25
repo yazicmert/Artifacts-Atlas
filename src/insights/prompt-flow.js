@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandKinds, shellFileReads, shellMarkdownReads } from '../provenance/shell-outputs.js';
+import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, shellMovesVersions } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
@@ -246,7 +246,9 @@ function targetsOf(input, cwd, local = (p) => p) {
     const t = resolveTarget(local(input[key]), cwd);
     if (t) out.push(t);
   }
-  // apply_patch (Codex): only the header lines that name a file
+  // Several files read by one call
+  if (Array.isArray(input.file_paths)) for (const p of input.file_paths) if (resolveTarget(local(p), cwd)) out.push(resolveTarget(local(p), cwd));
+  // apply_patch: only the header lines that name a file
   const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
   if (patch) {
     for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
@@ -313,12 +315,14 @@ function subagentFiles(transcriptPath) {
  * stays in memory on the turn (`text`) for the caller to turn into display fields.
  *
  * Also the skills and Markdown files the session used, as events without any text:
- *   { kind: 'skill', name, via, time, subagent, where? }
+ *   { kind: 'skill', name, via, time, subagent, where?, looked? }
  *     via 'tool'   the Skill tool (or SlashCommand)
  *         'typed'  a slash command the user typed, confirmed by the skill body the app added
  *                  after it or by the app's list of skills
  *         'read'   a read tool call on `skills/<name>/SKILL.md`
  *         'shell'  a shell command that reads that file (inferred from the command's text)
+ *     `looked`     a SKILL.md read that is no use of the skill: in Claude Code, which starts
+ *                  skills with its own tool, or of a file this session wrote itself
  *   { kind: 'doc', path, via, time, subagent }
  *     via 'loaded' an instructions file the app put in context (CLAUDE.md and the like; its
  *                  path only, never its content), once per session
@@ -380,6 +384,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // Records turned into this shape from another app's keep a prompt's text only
   const keepsParts = !records && !transform;
 
+  // Since when the app lists the files its commands changed: earlier ones are not known
+  let listsChangesFrom = null;
   const writes = [];
   const events = [];
   const skillPaths = {};
@@ -388,6 +394,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const seenSkillReads = new Set();
   let pendingCommand = null;
 
+  // Claude Code starts a skill with its Skill tool; the other apps have the model read its file
+  let hasSkillTool = false;
   const addSkill = (name, via, time, subagent, where = null) => {
     if (!name) return;
     if (via === 'read' || via === 'shell') {
@@ -398,6 +406,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
     const e = { kind: 'skill', name, via, time, subagent };
     if (where) e.where = where;
+    if (hasSkillTool && (via === 'read' || via === 'shell')) e.looked = true;
+    // For the network: the prompt it belongs to, and what came before it
+    if (withLinks) Object.assign(e, { turn: via === 'typed' ? current : at, order: ++order });
     events.push(e);
   };
   const addDoc = (p, via, time, subagent) => {
@@ -425,25 +436,41 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // the app writes its id on what a prompt led to, also on a subagent's records; without one
   // it is the prompt before it
   const linked = [];
+  // The order things stand in the record, for those of the same moment
+  let order = 0;
   const failedCalls = new Set();
-  // What each prompt did, call by call in order (its own calls, not a subagent's): what kind of
-  // call, the files it names and whether the app says it failed
+  // What each prompt did, call by call in order (a subagent's apart, by its id, under the call
+  // that started it): what kind of call, the files it names and whether the app says it failed
   const calls = [];
+  const agentCalls = new Map();
+  const agentOf = new Map();
+  let subagentId = null;
   const callById = new Map();
-  const addCall = (kind, name, tool, id, time, shell) => {
+  // Whether the record says how the command of the call at hand ended. Another app's often says
+  // only that the call worked, which a command that failed can also do
+  let endTold = true;
+  const addCall = (kind, name, tool, id, time, shell, background, list = calls) => {
     if (!at) return;
+    // Of a command only whether it runs tests, a build or a check leaves here, and whether the
+    // record would say that one of them ended with an error
+    const { kinds, untold, unclear } = kind === 'shell' && shell && typeof shell.script === 'string' ? shellCommandRuns(shell.script, { powershell: shell.powershell }) : { kinds: [], untold: [], unclear: [] };
     const n = String(name || '').toLowerCase();
     const c = {
       turn: at,
       kind: kind === 'write' || kind === 'edit' ? 'change' : kind === 'read' || SEARCH_TOOLS.has(n) ? 'look' : kind === 'shell' ? 'command' : tool.helper === 'agent' ? 'agent' : WEB_TOOLS.has(n) ? 'web' : 'other',
-      // Of a command only whether it runs tests, a build or a check leaves here
-      labels: kind === 'shell' && shell && typeof shell.script === 'string' ? shellCommandKinds(shell.script, { powershell: shell.powershell }) : [],
+      labels: kinds,
+      // One left running in the background is answered before it ends
+      untold: background ? kinds : untold,
+      unclear,
+      ...(endTold ? {} : { endUntold: true }),
       read: kind === 'read' ? [...tool.targets] : [],
       changed: kind === 'write' || kind === 'edit' ? [...tool.targets] : [],
       id: id || null,
       time
     };
-    calls.push(c);
+    // An agent that began with a copy of the conversation can repeat a call of it
+    if (list !== calls && id && callById.has(id)) return;
+    list.push(c);
     if (id) callById.set(id, c);
   };
   const turnOfPrompt = new Map();
@@ -472,7 +499,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const addLink = (p, kind, how, id, time, subagent, lines = null, turn = at, place = null) => {
     if (!turn || !p) return;
     const change = kind === 'changed' ? { change: withoutWorktree(p) === p ? { place, at: time, call: id || null } : null } : {};
-    const link = { turn, path: p, kind, how, id: how === 'command' && kind === 'changed' ? null : id || null, time, subagent, lines, ...change };
+    const link = { turn, path: p, kind, how, id: how === 'command' && kind === 'changed' ? null : id || null, time, subagent, lines, order: ++order, ...change };
     linked.push(link);
     return link;
   };
@@ -512,6 +539,15 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       });
       if (target) callById.get(id)?.changed.push(target);
     });
+  };
+  /** The same for Wrapped's results: paths only, and not what Git put in place (`git merge`). */
+  const addCommandChanges = (tool, result, time) => {
+    const files = result && typeof result === 'object' ? result.bashEditDiff?.changedFiles : null;
+    if (!keepsParts || !Array.isArray(files)) return;
+    if (time !== null && (listsChangesFrom === null || time < listsChangesFrom)) listsChangesFrom = time;
+    if (tool.moves) return;
+    tool.changed = files.filter((p) => typeof p === 'string' && p).map((p) => resolveTarget(local(p), cwd)).filter(Boolean);
+    tool.changedAt = time ?? tool.time;
   };
   /** A call's command with the shell it is for; other apps' records carry the name `Bash` for any shell. */
   const commandOf = (name, input) => (input && typeof input.command === 'string'
@@ -554,10 +590,15 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       tool.helper = 'skill';
     }
     if (withLinks) {
-      if (!subagent) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null);
+      const list = !subagent ? calls : subagentId ? agentCalls.get(subagentId) || agentCalls.set(subagentId, []).get(subagentId) : null;
+      if (list) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null, input?.run_in_background === true, list);
       linkTool(kind, name, tool, input, id, time, subagent, shell);
     }
     if (subagent) return;
+    if (kind === 'shell' && keepsParts) {
+      const sh = shell || commandOf(name, input);
+      tool.moves = shellMovesVersions(sh?.script, { powershell: sh?.powershell });
+    }
     toolCalls += 1;
     if (id) toolById.set(id, tool);
     if (current) current.tools.push(tool);
@@ -641,6 +682,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     const time = timeOf(record);
     const message = record.message;
     const payload = record.payload;
+    hasSkillTool = keepsParts && Boolean(message) && !payload;
 
     if (record.attachment) readAttachment(record.attachment, time, subagent);
 
@@ -678,20 +720,27 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
 
     if (withLinks) placeRecord(record, time, subagent);
+    subagentId = subagent && typeof record.agentId === 'string' ? record.agentId : null;
 
     // Claude Code: tool calls and token use on assistant records, results on user records
     if (message && Array.isArray(message.content)) {
       for (const block of message.content) {
         if (!block || typeof block !== 'object') continue;
-        if (block.type === 'tool_use') addTool(block.name, block.input, block.id, time, subagent);
+        if (block.type === 'tool_use') {
+          endTold = keepsParts || block.ended === true;
+          addTool(block.name, block.input, block.id, time, subagent);
+          endTold = true;
+        }
         if (withLinks && block.type === 'tool_result' && block.tool_use_id) {
           if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
           addEditPlace(record.toolUseResult, block.tool_use_id, time);
+          if (typeof record.toolUseResult?.agentId === 'string') agentOf.set(block.tool_use_id, record.toolUseResult.agentId);
         }
-        if (!subagent && block.type === 'tool_result' && block.tool_use_id && block.is_error === true) {
+        if (!subagent && block.type === 'tool_result' && block.tool_use_id) {
           const tool = toolById.get(block.tool_use_id);
-          if (tool) tool.isError = true;
+          if (tool && block.is_error === true) tool.isError = true;
+          if (tool && tool.kind === 'shell') addCommandChanges(tool, record.toolUseResult, time);
         }
       }
     }
@@ -824,6 +873,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   }
 
+  // A skill the session wrote or changed is read to work on it
+  const written = new Set(writes.map((w) => w.path));
+  for (const e of events) if (e.kind === 'skill' && (e.via === 'read' || e.via === 'shell') && written.has(e.where)) e.looked = true;
+
   times.sort((a, b) => a - b);
   let activeMs = 0;
   for (let i = 1; i < times.length; i++) {
@@ -831,6 +884,12 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (gap > 0 && gap <= ACTIVE_GAP_MS) activeMs += gap;
   }
   const indexOfTurn = withLinks ? new Map(turns.map((t, i) => [t, i])) : null;
+  const toldCall = ({ turn, id, ...c }, depth = 0) => {
+    // What the agent a call started did for the same prompt; one can be given more work later.
+    // The agents it started itself are not told apart
+    const its = c.kind === 'agent' && depth === 0 ? (agentCalls.get(agentOf.get(id)) || []).filter((x) => x.turn === turn) : [];
+    return { ...c, turn: indexOfTurn.get(turn), failed: Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError)), ...(its.length ? { agent: its.map((x) => toldCall(x, 1)) } : {}) };
+  };
   return {
     turns,
     // What a call that failed named was not read or written; a change a failed command still
@@ -838,10 +897,13 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     links: linked
       .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
-    calls: calls.map(({ turn, id, ...c }) => ({ ...c, turn: indexOfTurn.get(turn), failed: Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError)) })),
+    calls: calls.map((c) => toldCall(c)),
+    // Each skill used, with the prompt it was used for
+    skillUses: withLinks ? events.filter((e) => e.kind === 'skill' && e.turn).map(({ kind: _kind, where: _where, turn, ...e }) => ({ ...e, turn: indexOfTurn.get(turn) })) : [],
     toolCalls,
     writes,
     events,
+    listsChangesFrom,
     skillPaths,
     tokens,
     subagentTokens,
@@ -1134,9 +1196,10 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     steps,
     // One row per change, for the results (work-results.js)
     changes,
+    listsChangesFrom: read.listsChangesFrom,
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
-    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls } : {})
+    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {})
   };
 }
 
@@ -1195,19 +1258,22 @@ function contextOver(flows) {
 const SKILL_VIAS = ['tool', 'typed', 'read', 'shell'];
 const DOC_VIAS = ['loaded', 'read', 'shell', 'written'];
 
-/** A session's skills: uses by how they started, and where the app loaded each from. */
+/** A session's skills: uses by how they started, where the app loaded each from, and how often its file was only read. */
 function summarizeSkills(events, skillPaths) {
   const byName = new Map();
   for (const e of events) {
     if (e.kind !== 'skill') continue;
     let s = byName.get(e.name);
     if (!s) {
-      s = { name: e.name, calls: 0, via: Object.fromEntries(SKILL_VIAS.map((v) => [v, 0])), subagent: 0, where: skillPaths[e.name] || null };
+      s = { name: e.name, calls: 0, via: Object.fromEntries(SKILL_VIAS.map((v) => [v, 0])), subagent: 0, looked: 0, where: skillPaths[e.name] || null };
       byName.set(e.name, s);
     }
-    s.calls += 1;
-    s.via[e.via] += 1;
-    if (e.subagent) s.subagent += 1;
+    if (e.looked) s.looked += 1;
+    else {
+      s.calls += 1;
+      s.via[e.via] += 1;
+      if (e.subagent) s.subagent += 1;
+    }
     if (!s.where && e.where) s.where = e.where;
   }
   return [...byName.values()];
@@ -1427,9 +1493,14 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   const skills = new Map();
   for (const f of flows) {
     for (const s of f.numbers.skills || []) {
-      const e = skills.get(s.name) || { name: s.name, calls: 0, sessions: 0, via: Object.fromEntries(SKILL_VIAS.map((v) => [v, 0])), subagent: 0, where: null };
+      const e = skills.get(s.name) || { name: s.name, calls: 0, sessions: 0, via: Object.fromEntries(SKILL_VIAS.map((v) => [v, 0])), subagent: 0, looked: 0, where: null, places: [] };
       e.calls += s.calls;
-      e.sessions += 1;
+      e.looked += s.looked || 0;
+      if (s.calls) {
+        e.sessions += 1;
+        const place = e.places.find((x) => x.workspaceId === f.workspaceId) || e.places[e.places.push({ workspaceId: f.workspaceId, calls: 0 }) - 1];
+        place.calls += s.calls;
+      }
       for (const v of SKILL_VIAS) e.via[v] += s.via[v] || 0;
       e.subagent += s.subagent || 0;
       if (!e.where && s.where) e.where = s.where;

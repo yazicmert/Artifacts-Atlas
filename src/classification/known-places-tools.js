@@ -1,7 +1,8 @@
 /**
  * What the folders of further AI tools hold: Zed, Warp, Kiro, Trae, Factory Droid, Amp, Auggie,
  * Kimi, Mistral Vibe, Pi, OpenClaw, Grok, OpenHands, Hermes Agent, Crush, iFlow, CodeBuddy,
- * Qoder, Junie, Letta, Qwen Code, Amazon Q, GPT4All, AnythingLLM and Cherry Studio. Part of the
+ * Qoder, Junie, Letta, Qwen Code, Amazon Q, GPT4All, AnythingLLM, Cherry Studio, OpenCode, Kilo
+ * Code, Copilot CLI, Cline, Continue, Goose and Windsurf. Part of the
  * table in known-places.js, with its rules: it explains, and can only raise a label.
  *
  * The places were found in the tools' own published packages, or in published readers of their
@@ -38,6 +39,19 @@ const claudeLike = (key, name) => [
   undo(`${key}-file-history`, '^(?:file-history|history|checkpoints)/', name),
   logs(`${key}-logs`, '^(?:logs|debug)/', name)
 ];
+
+/** OpenCode, and Kilo Code 7, which is built on it: a database, its older files, and working copies. */
+const openCodeLike = (key, name) => [
+  session(key, `^(?:${key}[^/]*\\.db(?:-wal|-shm|-journal)?$|storage/)`, name),
+  secret(`${key}-sign-in`, '^(?:auth|mcp-auth|account)\\.json$', name),
+  worktree(`${key}-worktree`, '^worktree/'),
+  { id: `${key}-snapshot`, rx: '^snapshot/', type: 'CHECKPOINT', raise: 'PROTECTED', what: `A Git repository ${name} keeps to undo its changes to your files.`, lose: 'Removing single files breaks every checkpoint in it.' },
+  work(`${key}-plans`, '^plans/', `A plan ${name} wrote.`, 'You lose the text of that plan.'),
+  { id: `${key}-tool-output`, rx: '^tool-output/', what: `Large results of tool calls ${name} made.`, lose: 'You lose the full text of those results if you go back to the session.' },
+  logs(`${key}-logs`, '^log/', name),
+  again(`${key}-programs`, '^bin/', `A helper program ${name} downloaded.`)
+];
+const openCodeState = (key, name) => [work(`${key}-typed`, '^prompt-(?:history|stash)\\.jsonl$', `What you typed in ${name}.`, 'You lose that history; it is not made again.')];
 
 const openclaw = [
   secret('openclaw-secrets', '^(?:credentials/|secrets\\.json|gateway\\.token|openclaw\\.json|agents/[^/]+/agent/(?:auth|models)[^/]*$|identity/|devices/)', 'OpenClaw'),
@@ -144,10 +158,46 @@ export const TOOL_HOME_PLACES = [
     root: '/.qwen/',
     rules: [
       session('qwen', '^(?:projects|tmp)/[^/]+/chats/', 'Qwen Code'),
-      undo('qwen-history', '^(?:history|tmp/[^/]+/checkpoints)/', 'Qwen Code'),
+      session('qwen-agents', '^projects/[^/]+/subagents/', 'Qwen Code', { what: 'The record of an agent a session in Qwen Code started.' }),
+      session('qwen-attachments', '^tmp/[^/]+/attachments/', 'Qwen Code', { what: 'A file you attached to a session in Qwen Code.', lose: 'You lose this copy; the app does not make it again.' }),
+      undo('qwen-history', '^(?:history|file-history|tmp/[^/]+/checkpoints)/', 'Qwen Code'),
       typed('qwen', 'Qwen Code')
     ]
   },
+  {
+    root: '/.copilot/',
+    rules: [
+      session('copilot-cli', '^(?:session-state|history-session-state)/', 'Copilot CLI'),
+      logs('copilot-cli-logs', '^logs/', 'Copilot CLI')
+    ]
+  },
+  {
+    root: '/.cline/',
+    rules: [
+      session('cline', '^data/(?:sessions|tasks|teams|db|state)/', 'Cline'),
+      secret('cline-sign-in', '^data/(?:secrets\\.json$|globalstate\\.json$|settings/|connectors/)', 'Cline'),
+      worktree('cline-worktree', '^worktrees/'),
+      setup('cline-setup', '^(?:cron|schedules|tasks|plugins|skills|rules|workflows|hooks|agents)/', 'Something you set up in Cline: a rule, a skill, a plugin or a scheduled task.'),
+      logs('cline-logs', '^(?:data/)?logs/', 'Cline')
+    ]
+  },
+  {
+    root: '/.continue/',
+    rules: [
+      session('continue', '^sessions/', 'Continue'),
+      work('continue-typed', '^input_history\\.json$', 'What you typed in Continue.', 'You lose that history; it is not made again.'),
+      logs('continue-logs', '^logs/', 'Continue')
+    ]
+  },
+  {
+    root: '/.codeium/',
+    rules: [
+      session('windsurf', '^windsurf[^/]*/cascade/', 'Windsurf'),
+      work('windsurf-memories', '^windsurf[^/]*/memories/', 'What Windsurf remembers from earlier conversations.', 'You lose that memory.')
+    ]
+  },
+  { root: '/.local/state/opencode/', rules: openCodeState('opencode', 'OpenCode') },
+  { root: '/.local/state/kilo/', rules: openCodeState('kilo', 'Kilo Code') },
   { root: '/.junie/', rules: [session('junie', '^sessions?/', 'Junie'), logs('junie-logs', '^logs/', 'Junie')] },
   { root: '/.letta/', rules: [work('letta-data', '^(?!logs/|cache/)', 'What Letta keeps: agents, their memory and conversations.', 'You lose what your agents remember.')] },
   {
@@ -221,6 +271,10 @@ export const TOOL_APP_DATA_PLACES = [
       logs('anythingllm-logs', '^logs/', 'AnythingLLM')
     ]
   },
+  { root: 'opencode/', rules: openCodeLike('opencode', 'OpenCode') },
+  { root: 'kilo/', rules: openCodeLike('kilo', 'Kilo Code') },
+  { root: 'goose/', rules: [session('goose', '^(?:data/)?sessions/', 'Goose')] },
+  { root: 'block/goose/', rules: [session('goose', '^data/sessions/', 'Goose')] },
   {
     root: 'cherrystudio/',
     rules: [work('cherrystudio-data', '^data/', 'Files, notes and knowledge bases you added to Cherry Studio.', 'You lose them. One may be the only copy.')]

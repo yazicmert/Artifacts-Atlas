@@ -1,16 +1,15 @@
 // "One prompt, and what it leaves behind": a conversation with a coding assistant on the left,
-// the files it leaves on disk on the right. Driven by scrolling: the stage stays in place
-// while the page scrolls through it, each step appears in turn, and scrolling back rewinds.
-// An illustration with example numbers. With reduced motion it shows its final state.
+// the files it leaves on disk on the right. It plays by itself, once, when enough of it is on
+// screen; the page scrolls past it freely. An illustration with example numbers. With reduced
+// motion, or on paper, it shows its final state.
 (function () {
   var root = document.getElementById('story');
   if (!root) return;
-  var track = root.querySelector('.story-track');
   var chat = root.querySelector('.story-chat');
   var disk = root.querySelector('.story-disk-list');
   var total = root.querySelector('.story-total');
   var beyond = root.querySelector('.story-beyond');
-  var bar = root.querySelector('.story-progress span');
+  var again = root.querySelector('.story-again');
 
   var STEPS = [
     { who: 'you', text: 'Add a checkout page with tests.' },
@@ -19,7 +18,7 @@
     { who: 'tool', text: 'Run npm install', files: [['project', 'node_modules/', 1204, 38900000]] },
     { who: 'tool', text: 'Write tests/checkout.test.ts', files: [['project', 'tests/checkout.test.ts', 1, 3100, true]] },
     { who: 'tool', text: 'Run npm test', files: [['outside', '~/.cache/jest/', 312, 4400000], ['outside', '/tmp/checkout-preview.png', 1, 812000]] },
-    { who: 'ai', text: 'Done. The page and its tests pass.', files: [['kept', '~/.claude/projects/shop/session.jsonl', 1, 2300000], ['kept', '~/.claude/todos/', 3, 9000], ['kept', '~/.claude/shell-snapshots/', 6, 48000]] }
+    { who: 'ai', text: 'Done. The page and its tests pass.', files: [['kept', '~/.claude/projects/shop/session.jsonl', 1, 2300000], ['kept', '~/.claude/tasks/', 3, 9000], ['kept', '~/.claude/shell-snapshots/', 6, 48000]] }
   ];
   var GROUPS = [['project', 'In your project'], ['outside', 'Outside your projects'], ['kept', 'Kept by the app for this session']];
 
@@ -50,13 +49,13 @@
     if (s.who === 'tool') bubble.appendChild(el('span', 'story-tool-dot'));
     bubble.appendChild(document.createTextNode(s.text));
     chat.appendChild(bubble);
-    beats.push({ node: bubble });
+    beats.push({ node: bubble, wait: s.who === 'tool' ? 520 : 900 });
     (s.files || []).forEach(function (f) {
       var row = el('div', 'story-file');
       row.appendChild(el('span', 'story-path', f[1]));
       row.appendChild(el('span', 'story-size', (f[2] > 1 ? f[2].toLocaleString('en-US') + ' files · ' : '') + fmt(f[3])));
       groupEls[f[0]].appendChild(row);
-      beats.push({ node: row, file: f, group: groupEls[f[0]] });
+      beats.push({ node: row, file: f, wait: 340 });
     });
   });
 
@@ -89,30 +88,37 @@
     beyond.textContent = done ? 'The code it wrote: ' + code + ' files, ' + fmt(codeBytes) + '. Everything else came with it.' : '';
   }
 
+  // Its place is taken from the start, whatever is shown of it
+  render(beats.length);
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduce || !track) {
-    root.classList.add('static');
-    render(beats.length);
+  if (reduce || !('IntersectionObserver' in window)) {
+    again.hidden = true;
     return;
   }
 
-  var pending = false;
-  function update() {
-    pending = false;
-    var rect = track.getBoundingClientRect();
-    var span = rect.height - window.innerHeight;
-    // 0 when the track's top reaches the top of the window, 1 when its end does
-    var p = span > 0 ? Math.min(1, Math.max(0, -rect.top / span)) : 1;
-    bar.style.transform = 'scaleX(' + p + ')';
-    // The last stretch holds the finished picture
-    render(Math.min(beats.length, Math.floor((p / 0.88) * beats.length + 0.0001)));
+  var timer = 0;
+  function play() {
+    window.clearTimeout(timer);
+    render(1);
+    (function next() {
+      if (shown >= beats.length) return;
+      timer = window.setTimeout(function () {
+        render(shown + 1);
+        next();
+      }, beats[shown].wait);
+    })();
   }
-  window.addEventListener('scroll', function () {
-    if (!pending) {
-      pending = true;
-      window.requestAnimationFrame(update);
-    }
-  }, { passive: true });
-  window.addEventListener('resize', update);
-  update();
+  render(1);
+  var observer = new IntersectionObserver(function (entries) {
+    if (!entries[entries.length - 1].isIntersecting) return;
+    observer.disconnect();
+    play();
+  }, { threshold: 0.3 });
+  observer.observe(root.querySelector('.story-stage'));
+  again.addEventListener('click', play);
+  // On paper nothing plays: the finished picture
+  window.addEventListener('beforeprint', function () {
+    window.clearTimeout(timer);
+    render(beats.length);
+  });
 })();

@@ -23,8 +23,10 @@
 <link rel="icon" href="favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-<link rel="stylesheet" href="style.css?v=33" />
-<link rel="stylesheet" href="network/river.css?v=1" />
+<link rel="alternate" type="text/plain" href="llms.txt" title="A short map of this site for AI readers" />
+<link rel="stylesheet" href="style.css?v=37" />
+<link rel="stylesheet" href="home.css?v=1" />
+<link rel="stylesheet" href="network/river.css?v=2" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -62,8 +64,10 @@
   ]
 }
 </script>
+<!-- The story is built by its script: without scripts it would be an empty space -->
+<noscript><style>.story, .needs-script { display: none; }</style></noscript>
 </head>
-<body>
+<body class="home">
 <div class="topbar">
   <div class="topbar-inner">
     <a class="wordmark" href="./" aria-label="Artifact Atlas home">
@@ -74,22 +78,30 @@
       <span class="wordmark-name">Artifact Atlas</span>
     </a>
     <nav class="topnav" aria-label="Site">
-      <a class="optional" href="#how-links-are-known">How it works</a>
-      <a class="optional" href="#insights">Insights</a>
-      <a class="optional" href="wrapped/">Wrapped</a>
-      <a class="optional" href="network/">Network</a>
-      <a class="optional" href="#in-your-chat">In your AI</a>
-      <a class="optional" href="#supported">Supported apps</a>
-      <a class="optional" href="#install">Download</a>
-      <a href="permissions/">Permissions</a>
-      <a href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <details class="nav-more">
+        <summary>Features</summary>
+        <div class="nav-panel">
+          <a href="#insights"><strong>Insights</strong><span>What grew, and what can go</span></a>
+          <a href="wrapped/"><strong>Wrapped</strong><span>How the work went</span></a>
+          <a href="network/"><strong>Network</strong><span>What each prompt changed</span></a>
+          <a href="#editor-ai"><strong>AI inside VS Code</strong><span>Each extension on its own</span></a>
+          <a href="#in-your-chat"><strong>In your chat</strong><span>Ask Claude Code, Codex or Cursor</span></a>
+          <a href="#supported"><strong>Supported apps</strong><span>And any other app</span></a>
+          <a href="permissions/"><strong>Permissions</strong><span>What it can read</span></a>
+          <a href="teams/"><strong>For teams</strong><span>An idea, with an example report</span></a>
+          <a class="nav-narrow" href="guides/"><strong>Guides</strong><span>What the files can tell you</span></a>
+          <a class="nav-narrow" href="https://github.com/yazicmert/Artifacts-Atlas"><strong>GitHub</strong><span>Free, open source</span></a>
+        </div>
+      </details>
+      <a class="nav-wide" href="guides/">Guides</a>
+      <a class="nav-wide" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <a class="nav-get" href="#install">Download</a>
     </nav>
   </div>
 </div>
 
 <main>
   <header class="hero">
-    <p class="eyebrow">macOS 14+ · Windows 10 and 11 · runs offline</p>
     <h1>Know which AI session made a file before you delete it.</h1>
     <p class="lead">
       See the files Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made them when a record shows it, and remove the leftovers safely.
@@ -97,33 +109,9 @@
     <div class="actions">
       <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg">Download for macOS</a>
       <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe">Download for Windows</a>
-      <a class="btn" href="permissions/">What it can read</a>
     </div>
+    <p class="hero-facts">Free and open source. macOS 14 or later on Apple silicon, Windows 10 and 11. Your files stay on your computer.</p>
   </header>
-
-  <section class="story" id="story" aria-label="One prompt and what it leaves on disk">
-    <div class="story-track">
-      <div class="story-sticky">
-        <div class="story-head">
-          <h2>One prompt. Everything behind it.</h2>
-          <p>While you talk to a coding assistant, it writes your code and quietly leaves more on disk. Scroll to watch it happen.</p>
-        </div>
-        <div class="story-stage">
-          <div class="story-pane">
-            <div class="story-pane-title">Conversation</div>
-            <div class="story-chat"></div>
-          </div>
-          <div class="story-pane story-disk">
-            <div class="story-pane-title">On your disk</div>
-            <div class="story-disk-list"></div>
-            <div class="story-foot"><span class="story-total">1 prompt</span><span class="story-beyond"></span></div>
-          </div>
-          <div class="story-progress" aria-hidden="true"><span></span></div>
-        </div>
-        <p class="story-note">An illustration with example numbers. A scan shows the real ones for your computer.</p>
-      </div>
-    </div>
-  </section>
 
   <figure class="shot">
     <div class="mac" id="mac">
@@ -147,14 +135,19 @@
       <div class="mac-neck" aria-hidden="true"></div>
       <div class="mac-foot" aria-hidden="true"></div>
     </div>
-    <figcaption>A walkthrough on sample data. Click inside the window to try it yourself.</figcaption>
+    <figcaption>A walkthrough on sample data.<span class="needs-script"> Click inside the window to try it yourself.</span></figcaption>
   </figure>
 
-  <section class="spec" id="how-links-are-known">
-    <h2>How a link is known <small>Line style on the map</small></h2>
-    <div class="spec-body">
-      <p>Every line on the map says how a file is tied to a session.</p>
-      <dl class="rows">
+  <section class="part" aria-labelledby="map-title">
+    <div class="part-head">
+      <h2 id="map-title">How to read the map</h2>
+      <p>Two keys for what you see in the window above: the style of a line and the color of a mark.</p>
+    </div>
+    <div class="cards two">
+      <div class="card-plain" id="how-links-are-known">
+        <h3>How a link is known</h3>
+        <p>Every line on the map says how a file is tied to a session.</p>
+        <dl class="rows">
         <div class="row">
           <span class="sample" aria-hidden="true"><svg viewBox="0 0 56 12"><line x1="4" y1="6" x2="52" y2="6" /><circle cx="4" cy="6" r="3" /><circle cx="52" cy="6" r="3" /></svg></span>
           <dt>Recorded</dt>
@@ -171,14 +164,11 @@
           <dd>Nothing ties it to a session. A matching time is never enough.</dd>
         </div>
       </dl>
-    </div>
-  </section>
-
-  <section class="spec" id="risk">
-    <h2>Cleanup risk <small>What color on the map means</small></h2>
-    <div class="spec-body">
-      <p>Decided by where a file lives and how it is used, never by its extension alone.</p>
-      <dl class="rows">
+      </div>
+      <div class="card-plain" id="risk">
+        <h3>Cleanup risk</h3>
+        <p>Decided by where a file lives and how it is used, never by its extension alone.</p>
+        <dl class="rows">
         <div class="row">
           <span class="sample" aria-hidden="true"><i class="dot safe"></i></span>
           <dt>Safe to remove</dt>
@@ -200,63 +190,86 @@
           <dd>Source code, Git data, credentials, your own project files, an editor’s settings and the files it has not saved yet.</dd>
         </div>
       </dl>
-    </div>
-  </section>
-
-  <section class="spec" id="guarantees">
-    <h2>What it guarantees</h2>
-    <div class="spec-body">
-      <div class="principles">
-        <div><h3>Reads, never runs</h3>
-          <p>Apps are identified from their metadata. Nothing you scan is ever started.</p></div>
-        <div><h3>Stays on your computer</h3>
-          <p>No account, no upload. The network is used only to check for updates and to download one when you click. Files that iCloud Drive or OneDrive keeps online only are not downloaded.</p></div>
-        <div><h3>Keeps conversations private</h3>
-          <p>Prompts are read when you open a session, Wrapped or Network, shown in the window, and never stored.</p></div>
-        <div><h3>Asks before it scans</h3>
-          <p>Nothing on your disk is read until you <a href="permissions/home-folder-scan/">allow it</a>, and you choose what is counted.</p></div>
-        <div><h3>Never guesses a link</h3>
-          <p>A file is tied to a session only by the session’s own record, its ID in the file’s path or a command that names the file, never by a matching time.</p></div>
-        <div><h3>Quarantine before deletion</h3>
-          <p>Everything can be put back first. Nothing is deleted without a list you confirmed and a wait.</p></div>
       </div>
     </div>
+    <p class="note">What a folder holds, one by one: <a href="guides/claude-folder/">~/.claude</a> and <a href="guides/codex-folder/">~/.codex</a>.</p>
   </section>
 
-  <section class="spec" id="insights">
-    <h2>After the scan <small>The Insights tab</small></h2>
-    <div class="spec-body">
-      <div class="principles">
-        <div><h3>What changed since last time</h3>
-          <p>How much each app grew, and in which sessions.</p></div>
-        <div><h3>Worktrees and build outputs</h3>
-          <p>Second copies of your projects, and what a build can make again.</p></div>
-        <div><h3>Projects two apps share</h3>
-          <p>Claude Code, Codex, Cursor and Antigravity in one project: add the other app after a scan, and each file is counted once, by who wrote it. Files its open sessions worked on stay where they are.</p></div>
-        <div><h3>Identical files</h3>
-          <p>The same content in different places, found when you ask.</p></div>
-        <div><h3>Review first, by folder</h3>
-          <p>Thousands of files to check become a few folders, each with one decision: move it or keep it.</p></div>
-        <div><h3>Shared caches</h3>
-          <p>What npx, uv, browser tools and model downloads take up, and the command that clears each.</p></div>
-        <div><h3>Space you get back</h3>
-          <p>The app suggests the folders it left untouched and lists the safe files that went unused for 30 days or more, and shows by how much your free space would grow. A folder you put files back from is not suggested again unless you ask. What you confirm goes to the Quarantine in one step and is deleted after 7 days, or a longer wait you choose, unless the app makes it again.</p></div>
-        <div><h3>Show in Finder or File Explorer</h3>
-          <p>A spread selection lists its folders, and you open the one you want.</p></div>
-        <div><h3>A summary at hand</h3>
-          <p>What can be removed, what takes each app's space and how its leftovers changed over about a week and up to a month, in the Mac's menu bar or beside the Windows clock. Off until you turn it on.</p></div>
-        <div><h3>From the app's icon</h3>
-          <p>The Dock icon's menu, or the taskbar's on Windows, scans an app again and opens Wrapped, the Quarantine or Settings. A mark on the icon says when a new version is out.</p></div>
-        <div><h3>A report you can keep</h3>
-          <p>A page and a spreadsheet of the scan, without your prompts.</p></div>
+  <section class="part story" id="story" aria-label="One prompt and what it leaves on disk">
+    <div class="part-head">
+      <h2>One prompt. Everything behind it.</h2>
+      <p>While you talk to a coding assistant, it writes your code and quietly leaves more on disk.</p>
+    </div>
+    <div class="story-stage">
+      <div class="story-pane">
+        <div class="story-pane-title">Conversation</div>
+        <div class="story-chat"></div>
+      </div>
+      <div class="story-pane story-disk">
+        <div class="story-pane-title">On your disk</div>
+        <div class="story-disk-list"></div>
+        <div class="story-foot"><span class="story-total">1 prompt</span><span class="story-beyond"></span></div>
       </div>
     </div>
+    <p class="story-note"><span>An illustration with example numbers. A scan shows the real ones for your computer.</span> <button class="story-again" type="button">Play again</button></p>
   </section>
 
-  <section class="spec" id="wrapped">
-    <h2>How the work went <small>The Wrapped tab</small></h2>
-    <div class="spec-body">
-      <p>Your sessions, told back to you: what you worked on, where it got stuck and what became of the files, in a few plain sentences.</p>
+  <section class="part" id="insights">
+    <div class="part-head">
+      <h2>What grew, and what can go</h2>
+      <p>After a scan, the Insights tab says where the space went and what you can do about it. <a href="guides/reading-a-scan/">How to read a scan</a></p>
+    </div>
+    <div class="cards three">
+      <div class="card-plain wide">
+        <h3>Space you get back</h3>
+        <p>The app suggests the folders it left untouched and lists the safe files that went unused for 30 days or more, and shows by how much your free space would grow.</p>
+        <div class="space-fig" role="img" aria-label="Example: 62 GB free now, 9 GB more after the cleanup">
+          <div class="space-bar"><i class="used"></i><i class="back"></i><i class="free"></i></div>
+          <div class="space-key"><span><i class="used"></i>Used</span><span><i class="back"></i>Back after the wait, 9 GB</span><span><i class="free"></i>Free now, 62 GB</span></div>
+        </div>
+        <p class="card-foot">Example numbers. What you confirm goes to the Quarantine in one step and is deleted after 7 days, or a longer wait you choose, unless the app makes it again. A folder you put files back from is not suggested again unless you ask.</p>
+      </div>
+      <div class="card-plain">
+        <h3>Review first, by folder</h3>
+        <p>Thousands of files to check become a few folders, each with one decision: move it or keep it.</p>
+        <ul class="mini-list" aria-label="Example folders">
+          <li><code>jobs/*/tmp</code><span>1,204 files</span></li>
+          <li><code>web-app/dist</code><span>386 files</span></li>
+          <li><code>shell-snapshots</code><span>97 files</span></li>
+        </ul>
+      </div>
+      <div class="card-plain">
+        <h3>What changed since last time</h3>
+        <p>How much each app grew, and in which sessions.</p>
+        <ul class="mini-list" aria-label="Example changes">
+          <li>Claude Code <span>+1.8 GB</span></li>
+          <li>Codex <span>+420 MB</span></li>
+          <li>Cursor <span>−160 MB</span></li>
+        </ul>
+      </div>
+      <div class="card-plain"><h3>What is new since your last scan</h3><p>Turn it on, and Atlas notices the files an app adds while you work and scans again once things are quiet. With the window closed it can look every few hours, as often as you choose. It removes nothing by itself.</p></div>
+      <div class="card-plain"><h3>Projects two apps share</h3><p>Claude Code, Codex, Cursor and Antigravity in one project: add the other app after a scan, and each file is counted once, by who wrote it. Files its open sessions worked on stay where they are.</p></div>
+    </div>
+    <details class="more">
+      <summary>Six more things it shows</summary>
+      <div class="points three">
+        <div><h3>Worktrees and build outputs</h3><p>Second copies of your projects, and what a build can make again.</p></div>
+        <div><h3>Identical files</h3><p>The same content in different places, found when you ask.</p></div>
+        <div><h3>Shared caches</h3><p>What npx, uv, browser tools and model downloads take up, and the command that clears each.</p></div>
+        <div><h3>A summary at hand</h3><p>What can be removed, what takes each app's space and how its leftovers changed over about a week and up to a month, in the Mac's menu bar or beside the Windows clock. Refresh looks again without opening the window, and it can show which app is at work now. Off until you turn it on.</p></div>
+        <div><h3>From the app's icon</h3><p>The Dock icon's menu, or the taskbar's on Windows, scans an app again and opens Wrapped, the Quarantine or Settings. A mark on the icon says when a new version is out.</p></div>
+        <div><h3>Take it with you</h3><p>A page and a spreadsheet of the scan, without your prompts. A spread selection lists its folders, and you open the one you want.</p></div>
+      </div>
+    </details>
+  </section>
+
+  <section class="part" id="wrapped">
+    <div class="split">
+      <div class="part-head">
+        <h2>How the work went</h2>
+        <p>Wrapped tells your sessions back to you: what you worked on, where it got stuck and what became of the files, in a few plain sentences.</p>
+        <p><a class="btn" href="wrapped/">See what Wrapped shows</a></p>
+      </div>
       <figure class="wrapped-fig">
         <div class="wrapped-fig-head"><span class="wrapped-fig-title">Sessions per week</span><span class="wrapped-legend"><span><i class="key s1"></i>web-app</span><span><i class="key s2"></i>api</span></span></div>
         <svg class="wrapped-chart" viewBox="0 0 480 156" role="img" aria-labelledby="wrapped-chart-title">
@@ -282,25 +295,28 @@
 </svg>
         <figcaption>Example numbers. In the app, a week or a project opens that period, and the story is told again for it.</figcaption>
       </figure>
-      <div class="principles">
-        <div><h3>Where it got stuck</h3>
-          <p>The requests that took the most rounds, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.</p></div>
-        <div><h3>What became of the files</h3>
-          <p>Still as it was left, rewritten in a later session or by another app, changed while no session ran, or gone.</p></div>
-        <div><h3>Skills and notes</h3>
-          <p>Which skills and Markdown files your sessions used, where the skills came from, and which installed ones no session called.</p></div>
-        <div><h3>Results that hold up</h3>
-          <p>How a change was asked for, set against files written again and failed tool calls. A difference is shown only when it is unlikely to be chance, and never as a cause.</p></div>
-      </div>
-      <p class="note">Your prompts are read in memory when you open the view and shown only in the window. None of their text is stored.</p>
-      <p><a class="btn" href="wrapped/">See what Wrapped shows</a></p>
     </div>
+    <div class="points four">
+        <div><h3>Where it got stuck</h3><p>The requests that took the most rounds, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.</p></div>
+        <div><h3>What became of the files</h3><p>Still as it was left, rewritten in a later session or by another app, changed while no session ran, or gone.</p></div>
+        <div><h3>Skills and notes</h3><p>Which skills and Markdown files your sessions used, where the skills came from, and which installed ones no session called.</p></div>
+        <div><h3>Results that hold up</h3><p>How a change was asked for, set against files written again and failed tool calls. A difference is shown only when it is unlikely to be chance, and never as a cause.</p></div>
+    </div>
+    <p class="note">Your prompts are read in memory when you open the view and shown only in the window. None of their text is stored.</p>
   </section>
 
-  <section class="spec" id="network">
-    <h2>What each prompt changed <small>The Network tab</small></h2>
-    <div class="spec-body">
-      <p>Your newest prompts with the files each changed, the lines as they were before and after, and where one app took over from another. Several apps that worked on one project are told as one story.</p>
+  <section class="part" id="network">
+    <div class="split flip">
+      <div class="part-head">
+        <h2>What each prompt changed</h2>
+        <p>Network lists your newest prompts with the files each changed, the lines as they were before and after, and where one app took over from another. Several apps that worked on one project are told as one story.</p>
+        <p><a class="btn" href="network/">See what Network shows</a></p>
+        <div class="points">
+        <div><h3>One prompt, step by step</h3><p>What the app looked at, what it changed, when it ran tests or a build, and what ended with an error.</p></div>
+        <div><h3>One file, from first to last</h3><p>Every prompt that changed it, in order, with the app that did it and the tries that failed.</p></div>
+        </div>
+        <p class="note">Another app joins the story only when you add it, and its prompts show only if you allow that too. The steps are what the records say; what the AI wrote or thought is not read.</p>
+      </div>
       <figure class="net-fig">
           <div class="river" style="--lanes:3">
           <svg class="river-svg" aria-hidden="true"></svg>
@@ -315,58 +331,48 @@
           </div>
         <figcaption>Each app has a lane. A band shows files passing from one to another; the more files, the wider. Example with an invented project.</figcaption>
       </figure>
-      <div class="principles">
-        <div><h3>One prompt, step by step</h3>
-          <p>What the app looked at, what it changed, when it ran tests or a build, and what ended with an error.</p></div>
-        <div><h3>One file, from first to last</h3>
-          <p>Every prompt that changed it, in order, with the app that did it and the tries that failed.</p></div>
-      </div>
-      <p class="note">Another app joins the story only when you add it, and its prompts show only if you allow that too. The steps are what the records say; what the AI wrote or thought is not read.</p>
-      <p><a class="btn" href="network/">See what Network shows</a></p>
     </div>
   </section>
 
-  <section class="spec" id="editor-ai">
-    <h2>AI inside VS Code <small>Each extension on its own</small></h2>
-    <div class="spec-body">
-      <p>One editor, many assistants. A scan of VS Code, VS Code Insiders or VSCodium tells its AI extensions apart by the folder each file is in: GitHub Copilot, Claude Code, Codex, Cline, Roo Code, Kilo Code, Gemini Code Assist and others.</p>
-      <div class="principles">
-        <div><h3>What each one left</h3>
-          <p>The map opens by extension, and the Insights tab shows its size, its chats and where its files are.</p></div>
-        <div><h3>Versions left behind</h3>
-          <p>Earlier versions the editor no longer uses, by its own list, move to the Quarantine after your review. Data of an extension that is no longer installed is marked.</p></div>
-        <div><h3>Its own Wrapped</h3>
-          <p>Compare the extensions side by side, or open one with its own timeline, projects and story.</p></div>
-        <div><h3>Sessions kept elsewhere</h3>
-          <p>Some extensions, such as Claude Code and Codex, keep their sessions outside the editor. After the scan the app offers to add those folders, for one map and one Wrapped.</p></div>
-      </div>
-      <p class="note">Wrapped shows prompts for Copilot Chat, Cline, Roo Code and Kilo Code in the editor’s folders. The checkpoints Cline, Roo Code and Kilo Code keep are Git repositories: they are shown, and never moved one file at a time.</p>
+  <section class="part" aria-labelledby="where-title">
+    <div class="part-head">
+      <h2 id="where-title">In your editor, and in your chat</h2>
     </div>
-  </section>
-
-  <section class="spec" id="in-your-chat">
-    <h2>From inside your AI app <small>Claude Code, Codex, Cursor</small></h2>
-    <div class="spec-body">
-      <p>Clone the repository and open it in your coding AI. The <strong>artifact-atlas</strong> skill loads on its own: ask what it left on your disk, and it answers in the chat.</p>
+    <div class="cards two">
+      <div class="card-plain" id="editor-ai">
+        <h3>AI inside VS Code</h3>
+        <p>One editor, many assistants. A scan of VS Code, VS Code Insiders or VSCodium tells its AI extensions apart by the folder each file is in: GitHub Copilot, Claude Code, Codex, Cline, Roo Code, Kilo Code, Gemini Code Assist and others.</p>
+        <div class="points">
+        <div><h3>What each one left</h3><p>The map opens by extension, and the Insights tab shows its size, its chats and where its files are.</p></div>
+        <div><h3>Versions left behind</h3><p>Earlier versions the editor no longer uses, by its own list, move to the Quarantine after your review. Data of an extension that is no longer installed is marked.</p></div>
+        <div><h3>Its own Wrapped</h3><p>Compare the extensions side by side, or open one with its own timeline, projects and story.</p></div>
+        <div><h3>Sessions kept elsewhere</h3><p>Some extensions, such as Claude Code and Codex, keep their sessions outside the editor. After the scan the app offers to add those folders, for one map and one Wrapped.</p></div>
+        </div>
+        <p class="card-foot">Wrapped shows prompts for Copilot Chat, Cline, Roo Code and Kilo Code in the editor’s folders. The checkpoints Cline, Roo Code and Kilo Code keep are Git repositories: they are shown, and never moved one file at a time.</p>
+      </div>
+      <div class="card-plain" id="in-your-chat">
+        <h3>From inside your AI app</h3>
+        <p>Clone the repository and open it in your coding AI. The <strong>artifact-atlas</strong> skill loads on its own: ask what it left on your disk, and it answers in the chat.</p>
 <pre><span class="c"># once</span>
-git clone https://github.com/yazicmert/Artifacts-Atlas.git &amp;&amp; cd Artifacts-Atlas
+git clone https://github.com/yazicmert/Artifacts-Atlas
+cd Artifacts-Atlas
 <span class="c"># then, in Claude Code, Codex or Cursor</span>
 What have you left on my disk?</pre>
-      <div class="principles">
-        <div><h3>It asks first</h3>
-          <p>Nothing is read until you say yes in the chat.</p></div>
-        <div><h3>Numbers, not prompts</h3>
-          <p>Totals, cleanup risk, kinds and the sessions that left the most, drawn as bars in the chat. Paths only when you ask; conversation text never.</p></div>
-        <div><h3>It only looks</h3>
-          <p>Nothing is written, moved or deleted. Cleanup stays in the app, through the Quarantine.</p></div>
+        <div class="points">
+        <div><h3>It asks first</h3><p>Nothing is read until you say yes in the chat.</p></div>
+        <div><h3>Numbers, not prompts</h3><p>Totals, cleanup risk, kinds and the sessions that left the most, drawn as bars in the chat. Paths only when you ask; conversation text never.</p></div>
+        <div><h3>It only looks</h3><p>Nothing is written, moved or deleted. Cleanup stays in the app, through the Quarantine.</p></div>
+        </div>
+        <p class="card-foot">Needs Node.js 22.13 or newer. Its answer becomes part of your chat, and so goes to the AI provider you are talking to.</p>
       </div>
-      <p class="note">Needs Node.js 22.13 or newer. Its answer becomes part of your chat, and so goes to the AI provider you are talking to.</p>
     </div>
   </section>
 
-  <section class="spec" id="supported">
-    <h2>Supported apps <small>And any other app</small></h2>
-    <div class="spec-body">
+  <section class="part" id="supported">
+    <div class="part-head">
+      <h2>Supported apps</h2>
+      <p>And any other app, found by its identifier and name.</p>
+    </div>
       <div class="app-tiers">
         <div class="app-tier">
           <div class="app-tier-head"><h3>Traced to the tool call</h3><p>Each file a session’s tool call wrote is linked to that session and the tool call, and sessions are listed with the prompt that started them.</p></div>
@@ -387,13 +393,27 @@ What have you left on my disk?</pre>
       </div>
       <p class="spec-more">Another app that keeps its chats in JSON files can be added in <strong>Settings → Session records of other apps</strong>: a small definition file says where its records are and which fields hold what. A definition only reads inside the app’s own folders, and what it finds counts as likely, never as recorded. On Windows, Claude Code and Codex inside WSL are read from the Linux homes you add in Settings.</p>
       <p class="note">Logos are trademarks of their owners, shown only to name the apps. Artifact Atlas is not affiliated with these companies.</p>
+  </section>
+
+  <section class="part band" id="guarantees">
+    <div class="part-head">
+      <h2>What it guarantees</h2>
+    </div>
+    <div class="points three">
+        <div><h3>Reads, never runs</h3><p>Apps are identified from their metadata. Nothing you scan is ever started.</p></div>
+        <div><h3>Stays on your computer</h3><p>No account, no upload. The network is used only to check for updates and to download one when you click. Files that iCloud Drive or OneDrive keeps online only are not downloaded.</p></div>
+        <div><h3>Keeps conversations private</h3><p>Prompts are read when you open a session, Wrapped or Network, shown in the window, and never stored.</p></div>
+        <div><h3>Asks before it scans</h3><p>Nothing on your disk is read until you <a href="permissions/home-folder-scan/">allow it</a>, and you choose what is counted.</p></div>
+        <div><h3>Never guesses a link</h3><p>A file is tied to a session only by the session’s own record, its ID in the file’s path or a command that names the file, never by a matching time.</p></div>
+        <div><h3>Quarantine before deletion</h3><p>Everything can be put back first. Nothing is deleted without a list you confirmed and a wait.</p></div>
     </div>
   </section>
 
-  <section class="spec" id="numbers">
-    <h2>AI use in numbers <small>Published surveys</small></h2>
-    <div class="spec-body">
-      <p>Each grid is 100 people; the filled dots are the share the survey found.</p>
+  <section class="part" id="numbers">
+    <div class="part-head">
+      <h2>AI use in numbers</h2>
+      <p>From published surveys. Each grid is 100 people; the filled dots are the share the survey found.</p>
+    </div>
       <dl class="stats">
         <div class="stat">
           <dt>84%</dt>
@@ -427,29 +447,17 @@ What have you left on my disk?</pre>
         </div>
       </dl>
       <p class="note">Each figure is quoted as its source published it. The surveys ask different questions of different people, so the figures are not comparable with each other. Retrieved November 2026.</p>
-    </div>
+      <div class="documented" id="leftovers">
+        <h3>And what it leaves on disk, as the tools document it</h3>
+        <p><strong>30 days</strong> is how long Claude Code keeps session records by default (<a href="https://code.claude.com/docs/en/settings-reference">settings reference</a>). One local model, Llama 3.1, takes <strong>4.9 to 243&nbsp;GB</strong>, from its smallest build to its largest (<a href="https://ollama.com/library/llama3.1">Ollama library</a>).</p>
+      </div>
   </section>
 
-  <section class="spec" id="leftovers">
-    <h2>What it leaves on disk <small>Documented by the tools</small></h2>
-    <div class="spec-body">
-      <p>What the tools document themselves. For your computer, a scan gives the exact totals.</p>
-      <dl class="stats">
-        <div class="stat">
-          <dt>30 days</dt>
-          <dd>is how long Claude Code keeps session records by default. <a href="https://code.claude.com/docs/en/settings-reference">Claude Code settings reference</a></dd>
-        </div>
-        <div class="stat">
-          <dt>4.9 to 243 GB</dt>
-          <dd>for one local model, Llama 3.1, from its smallest build to its largest. <a href="https://ollama.com/library/llama3.1">Ollama library</a></dd>
-        </div>
-      </dl>
+  <section class="part last" id="install">
+    <div class="part-head">
+      <h2>See what your AI apps left behind.</h2>
+      <p>One scan shows the files, and the prompt that made them when a record says so.</p>
     </div>
-  </section>
-
-  <section class="spec" id="install">
-    <h2>Install <small>Free, open source</small></h2>
-    <div class="spec-body">
       <div class="install-cards">
         <div class="install-card">
           <div class="install-os"><i class="app-logo" style="-webkit-mask-image:url(logos/apple.svg);mask-image:url(logos/apple.svg)" aria-hidden="true"></i><div><h3>macOS</h3><span>14 or later, Apple silicon</span></div></div>
@@ -470,18 +478,8 @@ What have you left on my disk?</pre>
           <a class="btn primary install-btn" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe">Download for Windows</a>
         </div>
       </div>
-      <p class="install-foot">The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest">release page</a> and in <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>. Prefer to build it yourself? <a href="https://github.com/yazicmert/Artifacts-Atlas#run-from-source">Run from source</a>.</p>
-      <p class="install-foot">Something wrong, or an idea? <strong>Help</strong> in the app makes a report from what you write and shows its full text. You read it, change it, and submit it on GitHub yourself, or copy it; the app sends nothing. You can also <a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">open an issue on GitHub</a> directly.</p>
-    </div>
-  </section>
-
-  <section class="closing">
-    <h2>See what your AI apps left behind.</h2>
-    <p>One scan shows the files, and the prompt that made them when a record says so. Nothing leaves your computer.</p>
-    <div class="actions">
-      <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg">Download for macOS</a>
-      <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe">Download for Windows</a>
-    </div>
+      <p class="install-foot"><a href="install/">The steps with pictures</a>, also for the ZIPs. The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest">release page</a> and in <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>. Prefer to build it yourself? <a href="https://github.com/yazicmert/Artifacts-Atlas#run-from-source">Run from source</a>.</p>
+      <p class="install-foot">Something wrong, or an idea? <strong>Settings → Help</strong> in the app makes a report from what you write and shows its full text. You read it, change it, and submit it on GitHub yourself, or copy it; the app sends nothing. You can also <a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">open an issue on GitHub</a> directly.</p>
   </section>
 </main>
 
@@ -491,19 +489,19 @@ What have you left on my disk?</pre>
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="#insights">Insights</a><a href="wrapped/">Wrapped</a><a href="network/">Network</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a><a href="teams/">For teams</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="install/">How to install</a><a href="#insights">Insights</a><a href="wrapped/">Wrapped</a><a href="network/">Network</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a><a href="guides/">Guides</a><a href="teams/">For teams</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="feedback/">Feedback</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="legal/privacy/">Privacy</a><a href="legal/terms/">Terms</a><a href="legal/notices/">Notices</a></nav>
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
 </footer>
 <script src="icons.js?v=26" defer></script>
-<script src="demo.js?v=32" defer></script>
-<script src="story.js?v=25" defer></script>
+<script src="demo.js?v=34" defer></script>
+<script src="story.js?v=28" defer></script>
 <script src="network/river.js?v=1" defer></script>
-<script src="motion.js?v=25" defer></script>
-<script src="header.js?v=26" defer></script>
+<script src="motion.js?v=27" defer></script>
+<script src="header.js?v=27" defer></script>
 <link rel="stylesheet" href="download-hold.css?v=1" />
-<script src="download-hold.js?v=1" defer></script>
+<script src="download-hold.js?v=2" defer data-to-install></script>
 </body>
 </html>

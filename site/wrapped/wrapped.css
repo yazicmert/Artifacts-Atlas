@@ -8,7 +8,7 @@
   --s-other: #c4c4bf;
   --mark: rgba(244, 114, 48, 0.2);
 }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --s1: #338ced;
     --s2: #e76624;
@@ -303,6 +303,9 @@ button.key[aria-pressed="true"] { color: var(--ink); border-color: var(--line-st
 .after-table { margin-top: 18px; font-size: 15.5px; color: var(--ink-2); max-width: 66ch; }
 .plain { padding: 0; list-style: none; display: grid; }
 .plain li { padding: 10px 0; border-top: 1px solid var(--line); }
+.share-picture { margin: 0; max-width: 380px; }
+.share-picture img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 14px; }
+.share-picture figcaption { margin-top: 10px; font-size: 14px; color: var(--ink-2); }
 .real { padding-top: 112px; }
 .wrapped-page .closing { margin-top: 104px; }
 

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>What a scan of your AI apps can tell you — Artifact Atlas</title>
+<meta name="description" content="Seven questions the files of your AI apps can answer: where space goes, what can be removed, which work came back. With what each answer does not say." />
+<link rel="canonical" href="https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/" />
+<meta name="robots" content="max-image-preview:large" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Artifact Atlas" />
+<meta property="og:title" content="What a scan of your AI apps can tell you — Artifact Atlas" />
+<meta property="og:description" content="Seven questions the files of your AI apps can answer: where space goes, what can be removed, which work came back. With what each answer does not say." />
+<meta property="og:url" content="https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/" />
+<meta property="og:image" content="https://artifactatlas.muzaffermertyazici.engineer/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Artifact Atlas beside its map of the files one AI app left on disk, grouped by kind, with a color for how safe each is to remove." />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="../../favicon.ico" sizes="48x48" />
+<link rel="icon" href="../../favicon-192.png" sizes="192x192" type="image/png" />
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="../../favicon-96.png" sizes="96x96" type="image/png" />
+<link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
+<link rel="stylesheet" href="../../style.css?v=37" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Artifact Atlas",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Guides",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/guides/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "What a scan can tell you",
+      "item": "https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/"
+    }
+  ]
+}
+</script>
+</head>
+<body class="doc">
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="wordmark" href="../../" aria-label="Artifact Atlas home">
+      <svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor">
+        <path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" />
+        <circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" />
+      </svg>
+      <span class="wordmark-name">Artifact Atlas</span>
+    </a>
+    <nav class="topnav" aria-label="Site">
+      <details class="nav-more">
+        <summary>Features</summary>
+        <div class="nav-panel">
+          <a href="../../#insights"><strong>Insights</strong><span>What grew, and what can go</span></a>
+          <a href="../../wrapped/"><strong>Wrapped</strong><span>How the work went</span></a>
+          <a href="../../network/"><strong>Network</strong><span>What each prompt changed</span></a>
+          <a href="../../#editor-ai"><strong>AI inside VS Code</strong><span>Each extension on its own</span></a>
+          <a href="../../#in-your-chat"><strong>In your chat</strong><span>Ask Claude Code, Codex or Cursor</span></a>
+          <a href="../../#supported"><strong>Supported apps</strong><span>And any other app</span></a>
+          <a href="../../permissions/"><strong>Permissions</strong><span>What it can read</span></a>
+          <a href="../../teams/"><strong>For teams</strong><span>An idea, with an example report</span></a>
+          <a class="nav-narrow" href="../../guides/" aria-current="page"><strong>Guides</strong><span>What the files can tell you</span></a>
+          <a class="nav-narrow" href="https://github.com/yazicmert/Artifacts-Atlas"><strong>GitHub</strong><span>Free, open source</span></a>
+        </div>
+      </details>
+      <a class="nav-wide" href="../../guides/" aria-current="page">Guides</a>
+      <a class="nav-wide" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <a class="nav-get" href="../../#install">Download</a>
+    </nav>
+  </div>
+</div>
+<main>
+  <nav class="crumbs"><a href="../../">Artifact Atlas</a> / <a href="../">Guides</a> / What a scan can tell you</nav>
+  <h1 class="page-title">What a scan can tell you</h1>
+  <p class="lead">The files AI apps leave are a record of work. Here are seven questions they can answer, where Artifact Atlas shows the answer, and where the answer ends. All examples are invented.</p>
+  <h2 id="space">1. Where did the space go?</h2>
+  <p>Look at a session on the <strong>Map</strong>. It keeps apart what the prompt delivered, what was written elsewhere, and what the app keeps for the session. If the last two are much larger than the first, the space is in leftovers and not in your work.</p>
+  <figure class="reading"><figcaption>Example</figcaption><p>A session shows <em>Its output 48 KB, Created elsewhere 310 MB, Kept by the app for it 12 MB</em>. The work itself is small. Nearly all of the space is what its tool calls left outside the project.</p></figure>
+  <p class="not-said"><strong>What it does not say.</strong> The numbers are lower bounds. A command counts only when it names the file it makes.</p>
+  <h2 id="growth">2. Is it growing, or does it clear itself?</h2>
+  <p>Scan again after a week or two. <strong>Insights</strong> shows how much the app grew and in which sessions. Some folders empty themselves: a file’s details say when the app deletes it by itself, and when no file has stayed in its folder over the last scans.</p>
+  <figure class="reading"><figcaption>Example</figcaption><p>The summary in the menu bar, or beside the Windows clock, says <em>−2 GB after cleanup</em>. Most of the fall was your own cleanup, so the app may still be adding.</p></figure>
+  <p class="not-said"><strong>What it does not say.</strong> Two scans compare only if they counted the same things. If you changed the permissions in between, the app claims no change.</p>
+  <h2 id="remove">3. Can this go?</h2>
+  <p>Read two things together: the label, and what is lost without the file. <strong>Safe to remove</strong> means made again when needed. <strong>Review first</strong> means the answer depends on you. <strong>High risk</strong> means that it may exist only here. <strong>Why “Review first”</strong> in the details lists what speaks for and against.</p>
+  <figure class="reading"><figcaption>Example</figcaption><p><em>Review first: a cache in the app’s own folder, not changed for 40 days. Without it: you lose the pasted text when you recall such a prompt.</em> If you do not need old pastes, it can go.</p></figure>
+  <p class="not-said"><strong>What it does not say.</strong> Old does not mean unneeded. And “no recorded origin” means that no record names the file, not that nobody needs it.</p>
+  <h2 id="came-back">4. Which work came back?</h2>
+  <p><strong>Wrapped</strong> shows what became of the files a session wrote: still as left, rewritten later, changed outside sessions, or gone. When the same few files are rewritten again and again, that is where the work was hard, or simply where the work was. In <strong>Network</strong>, open one of them to read which prompts changed it, in order.</p>
+  <figure class="reading"><figcaption>Example</figcaption><p>Of 41 files written in a week, 31 are still as they were left, and 8 were written again in a later session. Five of those eight belong to one page.</p></figure>
+  <p class="not-said"><strong>What it does not say.</strong> A rewrite is not a mistake. Features grow, and plans change. Changes you make by hand are not recorded as anyone’s.</p>
+  <h2 id="asking">5. Does it matter how you ask?</h2>
+  <p>The results in <strong>Wrapped</strong> compare changes that were asked for or done in different ways: with a file named, with a picture, with a command run at the end. A difference is shown only with at least 15 changes on each side, within one project and one size of change, when chance is an unlikely explanation and when both halves of the time agree.</p>
+  <figure class="reading"><figcaption>Example</figcaption><p><em>Ran a command after its last write: 35% of the files were written again within a week, against 58% otherwise.</em> In this project the two went together.</p></figure>
+  <p class="not-said"><strong>What it does not say.</strong> What caused it. Often there is no clear difference, and the app says that too. Nothing here grades you, your prompts or the model.</p>
+  <h2 id="apps">6. Where did two apps meet?</h2>
+  <p>If Claude Code, Codex, Cursor or Antigravity worked in one project, add the other app after a scan. Each file is then counted once, and <strong>Network</strong> tells who took over which files from whom, from the times both apps recorded.</p>
+  <figure class="reading"><figcaption>Example</figcaption><p>Claude Code began <code>cart.ts</code>, and Codex changed it five hours later. The band between them in the story is that one file.</p></figure>
+  <p class="not-said"><strong>What it does not say.</strong> Why you switched, or which app did better. A file both apps changed is not split between them.</p>
+  <h2 id="unfinished">7. What was left open?</h2>
+  <p><strong>Left Unfinished</strong> in Network lists work whose last recorded test, build or check ended with an error, and prompts you stopped that nothing recorded went on with.</p>
+  <figure class="reading"><figcaption>Example</figcaption><p><em>Tests ended with an error, and no later run without one is recorded.</em> The prompt gives you the command that opens its chat again.</p></figure>
+  <p class="not-said"><strong>What it does not say.</strong> That it is still broken. You may have fixed it by hand, and that is not recorded.</p>
+  <h2 id="limits">What no scan can tell</h2>
+  <ul>
+    <li><strong>Why.</strong> Records say what was done and when. What the AI wrote or thought is not read.</li>
+    <li><strong>What is no longer there.</strong> Claude Code deletes session records after 30 days by default. Files whose record is gone have an unknown origin.</li>
+    <li><strong>Whether it was good.</strong> No number here measures the quality of code, or yours.</li>
+  </ul>
+  <p>To try the reading on sample data first, open the app and stay in the sample: nothing on your disk is read until you <a href="../../permissions/home-folder-scan/">allow it</a>.</p>
+</main>
+
+<footer>
+  <div class="footer-inner footer-rich">
+    <div class="footer-brand">
+      <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
+      <p>Know which AI session made a file before you delete it.</p>
+    </div>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../install/">How to install</a><a href="../../#insights">Insights</a><a href="../../wrapped/">Wrapped</a><a href="../../network/">Network</a><a href="../../#editor-ai">AI in VS Code</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a><a href="../../guides/">Guides</a><a href="../../teams/">For teams</a></nav>
+    <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="../../feedback/">Feedback</a></nav>
+    <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
+  </div>
+  <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
+</footer>
+<script src="../../header.js?v=27" defer></script>
+<script src="../../motion.js?v=27" defer></script>
+</body>
+</html>

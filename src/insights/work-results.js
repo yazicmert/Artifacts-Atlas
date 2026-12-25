@@ -70,6 +70,11 @@ function activeTime(times) {
   return ms;
 }
 
+/** A command whose changed files the app listed (Claude Code): it wrote them, also when it ended with an error. */
+const byCommand = (t) => Boolean(t.changed && t.changed.length);
+/** A write that failed wrote nothing. */
+const wroteFiles = (t) => byCommand(t) || ((t.kind === 'write' || t.kind === 'edit') && !t.isError && t.targets.length > 0);
+
 /**
  * The changes of one session, in order. `turns` are readTurns()' prompts with the tool calls
  * after each.
@@ -82,20 +87,20 @@ export function changesOf(turns) {
     const before = talk[talk.length - 1];
     if (before && (before.tools.length > TALK_CALLS || (turn.time !== null && before.time !== null && turn.time - before.time > TALK_GAP_MS))) talk = [];
     talk.push(turn);
-    // A write that failed wrote nothing
-    const wrote = turn.tools.filter((t) => (t.kind === 'write' || t.kind === 'edit') && !t.isError && t.targets.length);
+    const wrote = turn.tools.filter(wroteFiles);
     if (!wrote.length) return;
     const tools = talk.flatMap((t) => t.tools);
     const firstWrite = tools.indexOf(wrote[0]);
     const lastWrite = tools.lastIndexOf(wrote[wrote.length - 1]);
     const lastWriteAt = new Map();
-    for (const t of wrote) for (const f of t.targets) lastWriteAt.set(f, t.time);
+    for (const t of wrote) for (const f of byCommand(t) ? t.changed : t.targets) lastWriteAt.set(f, byCommand(t) ? t.changedAt : t.time);
     const times = talk.map((t) => t.time).concat(tools.map((t) => t.time)).filter((t) => t !== null && t !== undefined);
     const pictures = talk.map((t) => t.picture).filter((p) => p === true || p === false);
     rows.push({
       startedAt: times.length ? Math.min(...times) : null,
       endedAt: times.length ? Math.max(...times) : null,
       files: [...lastWriteAt.keys()],
+      commandsOnly: wrote.every(byCommand),
       prompts: talk.length,
       words: talk.reduce((n, t) => n + wordCount(t.text), 0),
       toolCalls: tools.length,
@@ -110,7 +115,8 @@ export function changesOf(turns) {
         talked: talk.length > 1,
         // Only where the app has such a tool: Codex reads files with a command
         read: used.has('read') ? tools.slice(0, firstWrite).some((t) => t.kind === 'read') : null,
-        ran: used.has('shell') ? tools.slice(lastWrite + 1).some((t) => t.kind === 'shell') : null,
+        // Of a command that wrote a file it is not known what else it did
+        ran: used.has('shell') && !byCommand(tools[lastWrite]) ? tools.slice(lastWrite + 1).some((t) => t.kind === 'shell') : null,
         agent: tools.some((t) => t.helper === 'agent'),
         plan: tools.some((t) => t.helper === 'plan'),
         skill: tools.some((t) => t.helper === 'skill'),
@@ -124,11 +130,12 @@ export function changesOf(turns) {
 }
 
 /**
- * Prompts whose reply ran commands and has no recorded write. Files a command changed are not in
- * the record, so what became of them is not known: said next to the results, never guessed.
+ * Prompts whose reply ran commands and has no recorded change. Only Claude Code lists the files a
+ * command changed, and only in newer versions; elsewhere they are not in the record, so what became
+ * of them is not known: said next to the results, never guessed.
  */
 export function promptsWithCommandsOnly(turns) {
-  return turns.filter((t) => t.tools.some((x) => x.kind === 'shell') && !t.tools.some((x) => (x.kind === 'write' || x.kind === 'edit') && !x.isError && x.targets.length)).length;
+  return turns.filter((t) => t.tools.some((x) => x.kind === 'shell') && !t.tools.some(wroteFiles)).length;
 }
 
 /* ---------- what is compared ---------- */
@@ -333,19 +340,19 @@ function comparisonsFor(rows) {
     ...t,
     ...(t.id === 'long' ? { with: `Prompts of more than ${words} words`, without: 'Shorter prompts' } : {}),
     sideOf: side[t.id] || ((r) => r.did[t.id]),
-    stratumOf: (r) => `${r.projectId}|${t.sized ? '' : sizeOf(r)}`
+    stratumOf: (r) => `${r.projectId}|${t.sized ? '' : sizeOf(r)}|${r.listed}`
   }));
   const levels = (key, group, name, others, stratumOf) => {
     for (const v of topLevels(rows, key)) {
       list.push({ id: `${key}:${v}`, group, with: name(v), without: others, effort: true, sideOf: (r) => (r[key] ? r[key] === v : null), stratumOf });
     }
   };
-  const byProjectAndSize = (r) => `${r.projectId}|${sizeOf(r)}`;
+  const byProjectAndSize = (r) => `${r.projectId}|${sizeOf(r)}|${r.listed}`;
   levels('model', 'model', (v) => v, 'Other models', byProjectAndSize);
   levels('app', 'app', (v) => v, 'Other apps', byProjectAndSize);
   // A project against the others: only the size of a change is held the same
   const names = new Map(rows.map((r) => [r.projectId, r.project]));
-  levels('projectId', 'project', (v) => names.get(v) || 'No project', 'Other projects', sizeOf);
+  levels('projectId', 'project', (v) => names.get(v) || 'No project', 'Other projects', (r) => `${sizeOf(r)}|${r.listed}`);
   return list;
 }
 
@@ -396,6 +403,14 @@ function periodsOf(rows) {
 export function workResults(flows, { history = null, now = Date.now(), from = null, to = null, shuffles = SHUFFLES } = {}) {
   const everyWrite = new Map();
   const rows = [];
+  // Since when an app lists what its commands changed. Changes before and after are never set
+  // against each other: more is seen after it, which is no difference in the work
+  const listedFrom = new Map();
+  for (const flow of flows || []) {
+    const since = flow.listsChangesFrom ?? null;
+    const app = flow.extension || null;
+    if (since !== null && !(listedFrom.get(app) <= since)) listedFrom.set(app, since);
+  }
   for (const flow of flows || []) {
     for (const c of flow.changes || []) {
       if (c.startedAt !== null) for (const f of c.files) everyWrite.set(f, [...(everyWrite.get(f) || []), c.endedAt]);
@@ -406,6 +421,7 @@ export function workResults(flows, { history = null, now = Date.now(), from = nu
         projectId: flow.workspaceId || '',
         project: flow.project ? flow.project.name : null,
         app: flow.extension || null,
+        listed: c.startedAt !== null && c.startedAt >= (listedFrom.get(flow.extension || null) ?? Infinity) ? 1 : 0,
         folder: flow.project ? flow.project.path : null
       });
     }
@@ -454,7 +470,7 @@ export function workResults(flows, { history = null, now = Date.now(), from = nu
   const byProject = new Map();
   for (const r of rows) byProject.set(r.projectId, [...(byProject.get(r.projectId) || []), r]);
   return {
-    totals: { ...totalsOf(rows), sessions: new Set(rows.map((r) => r.sessionId)).size, commandsOnly: (flows || []).reduce((n, f) => n + (f.numbers ? f.numbers.commandsOnly || 0 : 0), 0), tooRecent: rows.filter((r) => r.tooRecent).length, mainFiles },
+    totals: { ...totalsOf(rows), sessions: new Set(rows.map((r) => r.sessionId)).size, commandsOnly: (flows || []).reduce((n, f) => n + (f.numbers ? f.numbers.commandsOnly || 0 : 0), 0), tooRecent: rows.filter((r) => r.tooRecent).length, mainFiles, byCommand: rows.filter((r) => r.commandsOnly).length, listedFrom: rows.some((r) => r.listed) && rows.some((r) => !r.listed) ? Math.min(...listedFrom.values()) : null },
     findings: found.slice(0, MAX_FINDINGS).map((c) => ({ ...shown(c), examples: examplesOf(rows, c) })),
     moreFindings: Math.max(0, found.length - MAX_FINDINGS),
     comparisons: comparisons.map(shown),

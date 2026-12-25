@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayTitle, endedInError, latestNotes, latestWork } from '../src/ui/public/network-latest.js';
+import { dayTitle, latestNotes, latestWork } from '../src/ui/public/network-latest.js';
 
 const NOW = new Date(2026, 5, 10, 12).getTime();
 const at = (day, hour) => new Date(2026, 5, day, hour).getTime();
@@ -23,9 +23,8 @@ test('a run is told by how the last one ended, and never called passed', () => {
   assert.deepEqual(latestNotes(fixed), ['Tests ended with an error, a later run did not']);
   assert.deepEqual(latestNotes(broken), ['Tests ended with an error', 'You stopped it']);
   assert.deepEqual(latestNotes(silent), []);
-  assert.deepEqual([fixed, broken, silent].map(endedInError), [false, true, false]);
-  const only = latestWork({ prompts: [fixed, broken, silent] }, { failedOnly: true, now: NOW });
-  assert.deepEqual([only.days[0].prompts, only.total, only.failed], [[1], 1, 1]);
+  const only = latestWork({ prompts: [fixed, broken, silent] }, { only: [0, 1], now: NOW });
+  assert.deepEqual([only.days[0].prompts, only.total], [[1, 0], 2]);
 });
 
 test('a prompt without any file is not listed, a try that failed is', () => {

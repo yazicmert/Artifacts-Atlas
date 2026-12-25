@@ -200,3 +200,11 @@ test('the project site shows no logos beyond the application marks it already ha
     }
   }
 });
+
+test('the notices page names every logo that comes from LobeHub', () => {
+  const readme = fs.readFileSync(new URL('../site/logos/README.md', import.meta.url), 'utf8');
+  const from = /16\.41\.0 \(CC0 1\.0\)\. ([\s\S]*?) come from\s+\[LobeHub/.exec(readme)[1];
+  const slugs = [...from.matchAll(/`([a-z]+)\.svg`/g)].map((m) => (m[1] === 'openai' ? 'chatgpt' : m[1]));
+  const notice = /LobeHub icons\.<\/strong> The logos of ([^<]*?) on this site/.exec(fs.readFileSync(new URL('../site/legal/notices/index.html', import.meta.url), 'utf8'))[1];
+  assert.deepEqual(notice.split(/, | and /).map((n) => n.toLowerCase().replace(/ /g, '')).sort(), slugs.sort());
+});

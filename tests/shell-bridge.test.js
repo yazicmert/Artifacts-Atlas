@@ -222,7 +222,9 @@ test('SB8. An app\'s row asks for a scan of that app on both systems, and one ch
   assert.match(request, /case \.app\(let name, let bundleId\): return ShellRequest\("scan-app", name: name, bundleId: bundleId\)/);
   assert.match(repoFile('Sources', 'ArtifactAtlasCore', 'Models', 'MenuSummaryView.swift'), /onOpen\(\.app\(name: app\.name, bundleId: app\.bundleId\)\)/);
   assert.match(repoFile('Sources', 'ArtifactAtlasApp', 'MenuBarSummary.swift'), /open\(\)\s+if let request = target\.request \{ dockMenu\.ask\(request\) \}/);
-  assert.match(repoFile('packaging', 'windows', 'Tray.cs'), /"Scan Again", false, delegate \{ Ask\(new ShellAction\("scan-app", name\)\)/);
+  // With new files the button leads to their list, in the window
+  assert.match(request, /case \.newFiles\(let name, let bundleId\): return ShellRequest\("new-files", name: name, bundleId: bundleId\)/);
+  assert.match(repoFile('packaging', 'windows', 'Tray.cs'), /some \? "Show New Files" : "Scan Again", false, delegate \{ Ask\(new ShellAction\(some \? "new-files" : "scan-app", name, app\.Twin\)\)/);
 
   // Windows: the line is read before the window has connected
   const bridge = createShellBridge({ write: () => {} });
@@ -230,4 +232,45 @@ test('SB8. An app\'s row asks for a scan of that app on both systems, and one ch
   const got = [];
   bridge.connect({ writeHead() {}, on() {}, write: (t) => t.startsWith('data:') && got.push(JSON.parse(t.slice(5))) });
   assert.deepEqual(got, [{ action: 'scan-app', name: 'ChatGPT' }]);
+});
+
+test('SB9. Two apps of one name without identifiers, as on Windows, are never taken for each other', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-shell-twin-')));
+  const data = path.join(dir, 'data');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const install = (where) => {
+    const contents = path.join(dir, where, 'Notes AI.app', 'Contents');
+    fs.mkdirSync(contents, { recursive: true });
+    fs.writeFileSync(path.join(contents, 'Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleName</key><string>Notes AI</string></dict></plist>');
+    return path.dirname(contents);
+  };
+  const places = [install('One'), install('Two')];
+  const atlas = createAtlasServer({ scheduledDeletions: false, menuSummaryDelayMs: 0, platform: 'darwin', dataDir: data, homeDir: home, applicationDirs: [path.join(dir, 'none')] });
+  await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+  const headers = { 'Content-Type': 'application/json', 'X-Atlas-Token': atlas.sessionToken };
+  const call = async (route, body) => (await fetch(`http://127.0.0.1:${atlas.server.address().port}${route}`, { method: 'POST', headers, body: JSON.stringify(body) })).json();
+  try {
+    for (const bundlePath of places) assert.equal((await call('/api/scan/start', { bundlePath })).ok, true);
+    await call('/api/settings/menu-bar', { on: true });
+    const file = path.join(data, 'menu-summary.json');
+    for (let i = 0; i < 200 && !fs.existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const rows = JSON.parse(fs.readFileSync(file, 'utf8')).apps;
+    assert.deepEqual(rows.map((r) => [r.name, r.bundleId]), [['Notes AI', null], ['Notes AI', null]]);
+    assert.deepEqual(rows.map((r) => r.twin).sort(), [1, 2]);
+    assert.ok(!fs.readFileSync(file, 'utf8').includes(dir), 'a number, never a path');
+    const found = [];
+    for (const twin of [1, 2]) found.push((await call('/api/shell/app', { name: 'Notes AI', twin })).app?.bundlePath);
+    assert.deepEqual([...found].sort(), [...places].sort());
+    assert.equal((await call('/api/shell/app', { name: 'Notes AI', twin: 3 })).app, null);
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // The number goes through the line from the Windows program, and the menus name each name once
+  assert.deepEqual(parseShellAction(`${SHELL_ACTION_PREFIX}{"action":"scan-app","name":"Notes AI","twin":2}`), { action: 'scan-app', name: 'Notes AI', twin: 2 });
+  assert.deepEqual(parseShellAction(`${SHELL_ACTION_PREFIX}{"action":"scan-app","name":"Notes AI","twin":"x"}`), { action: 'scan-app', name: 'Notes AI' });
+  assert.deepEqual(shellState({ recent: ['Notes AI', 'Notes AI', 'Codex'] }).recent, ['Notes AI', 'Codex']);
+  const tray = repoFile('packaging', 'windows', 'Tray.cs');
+  assert.ok(tray.includes('one.Name == app.Name && one.Twin == app.Twin') && tray.includes('name, app.Twin)'));
 });

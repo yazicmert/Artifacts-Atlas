@@ -220,7 +220,7 @@ export const KNOWN_APP_PROFILES = [
     id: 'gemini',
     ai: true,
     bundleIdPrefixes: ['com.google.antigravity'],
-    names: ['gemini', 'antigravity', 'antigravity ide'],
+    names: ['gemini', 'antigravity', 'antigravity ide', 'gemini cli'],
     extraLocations: ['.gemini', '.antigravity', '.antigravity-ide', 'Library/Application Support/Antigravity', 'Library/Application Support/Antigravity IDE'],
     windowsLocations: ['AppData/Roaming/Antigravity', 'AppData/Roaming/Antigravity IDE']
   },
@@ -372,6 +372,21 @@ export function profileDisplayName(profile) {
   return special[profile.id] || profile.names[0].replace(/\b[a-z]/g, (c) => c.toUpperCase());
 }
 
+/** What Antigravity's app, IDE and command line keep; Gemini CLI alone has none of them. */
+const ANTIGRAVITY_PLACES = [
+  '.antigravity', '.antigravity-ide', '.gemini/antigravity', '.gemini/antigravity-ide', '.gemini/antigravity-cli', '.gemini/antigravity-backup',
+  'Library/Application Support/Antigravity', 'Library/Application Support/Antigravity IDE', 'AppData/Roaming/Antigravity', 'AppData/Roaming/Antigravity IDE'
+];
+
+/**
+ * The name of a known application found by its data only. Gemini CLI and Antigravity share
+ * `~/.gemini`: someone who never had Antigravity is not told that they do.
+ */
+export function nameByData(profile, platformServices) {
+  if (profile.id === 'gemini' && !ANTIGRAVITY_PLACES.some((rel) => holdsData(path.join(platformServices.homeDir, rel)))) return 'Gemini CLI';
+  return (!platformServices.isWindowsLayout && profile.dataName) || profileDisplayName(profile);
+}
+
 /**
  * Known applications that have data in this home folder. Command-line tools (Claude Code,
  * Codex, Ollama) have no application to drop; they are offered by the data they left.
@@ -384,7 +399,7 @@ export function listKnownApplicationsWithData({ platformServices }) {
       const location = path.join(platformServices.homeDir, rel);
       if (holdsData(location)) {
         // The folder that matched is shown to the user as the evidence
-        found.push({ profileId: profile.id, name: profile.dataName || profileDisplayName(profile), ai: profile.ai, location });
+        found.push({ profileId: profile.id, name: nameByData(profile, platformServices), ai: profile.ai, location });
         break;
       }
     }

@@ -111,6 +111,45 @@ public enum AppTranslocation {
     }
 }
 
+/// Works for the summary while no window is open. It opens no port and asks nothing.
+public final class SummaryWork {
+    public enum Kind: String {
+        /// Scans the apps in the summary once more, writes their new numbers and ends by itself
+        /// (`check` in src/cli.js, src/monitoring/background-check.js)
+        case check
+        /// Says which of them is at work now, until it is stopped (src/monitoring/live-activity.js)
+        case live
+    }
+
+    private let process = Process()
+    private let input = Pipe()
+
+    /// `onEnd` is called on another thread, also when it was stopped.
+    public init(_ kind: Kind, dataDirectoryURL: URL, onEnd: @escaping @Sendable () -> Void) throws {
+        let resolver = try BundledRuntimeResolver()
+        process.executableURL = resolver.nodeExecutableURL
+        process.currentDirectoryURL = resolver.cliScriptURL.deletingLastPathComponent().deletingLastPathComponent()
+        process.arguments = [
+            "--max-old-space-size=\(kind == .check ? 8192 : 512)",
+            resolver.cliScriptURL.path,
+            kind.rawValue,
+            "--data-dir", dataDirectoryURL.path,
+            "--parent-pid", "\(ProcessInfo.processInfo.processIdentifier)",
+            "--watch-stdin"
+        ]
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { _ in onEnd() }
+        try DatalessFiles.withoutDownloads { try process.run() }
+    }
+
+    /// It ends within a moment; a check keeps nothing of the scan it was in.
+    public func stop() {
+        try? input.fileHandleForWriting.close()
+    }
+}
+
 /// Launches, monitors, authenticates, and cleanly terminates the local loopback backend process.
 public final class BackendProcessManager {
     private var process: Process?

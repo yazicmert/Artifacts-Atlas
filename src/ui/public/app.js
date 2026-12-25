@@ -1,6 +1,10 @@
 import { placeMarks, shortLabel } from '/map-layout.js';
 import { createPromptNetworkView } from '/prompt-network.js';
 import { helpPanelHtml, wireHelpPanel } from '/help.js';
+import { mountShareCard, shareCardHtml } from '/share-card.js';
+import { createFollow } from '/follow.js';
+import { foldText, wordsOf } from '/network-search.js';
+import { sizeRows } from '/sizes-list.js';
 import { finishWall, startWall } from '/update-wall.js';
 
 const uiState = {
@@ -13,11 +17,13 @@ const uiState = {
   activeTrace: null,
   focusMode: false,
   searchQuery: '',
-  filterNodeType: 'ALL',
   filterConfidence: 'ALL',
   filterRisk: 'ALL',
   activeTab: 'graph', // 'graph' | 'treemap' | 'quarantine'
   treemapGroupBy: 'byGroup',
+  sizesQuery: '',
+  sizesOrder: 'bytes',
+  sizesRow: null,
   pendingBundlePath: null,
   pendingWorkspacePath: '',
   pendingReview: null,
@@ -205,6 +211,8 @@ function themeColors() {
 }
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   cachedThemeColors = null;
+  // The app's logo in the middle of the map is tinted in the theme's color
+  loadGraphAppIcon(uiState.graphIconApp || null);
 });
 
 function showToast(message, durationMs = 3800) {
@@ -377,7 +385,13 @@ async function loadBootstrap() {
     updateQuarantineCountPill();
     return boot;
   } catch (err) {
-    showToast(`Could not start: ${err.message}`);
+    // Without the list there is nothing to start from: say so in its place, with a way on
+    const list = document.getElementById('draggable-bundles-list');
+    list.innerHTML = `<p class="insight-quiet">The list of apps could not be read (${escapeHtml(err.message)}).</p><button class="secondary-btn" type="button">Try Again</button>`;
+    list.querySelector('button').addEventListener('click', (e) => {
+      e.target.disabled = true;
+      loadBootstrap();
+    });
     return null;
   }
 }
@@ -946,15 +960,24 @@ function bundleMeta(b) {
   return b.bundlePath;
 }
 
-// Apps whose sessions and prompts are traced, by their known profile
-const TRACED_PROFILES = new Set(['claude', 'codex', 'cursor']);
-
 // The start screen keeps rows quiet: the name, and a tag only where it says something
 function dockTag(b) {
   if (b.isDemoFixture) return '<span class="bundle-pill-meta">Sample</span>';
-  if (TRACED_PROFILES.has(b.profileId)) return '<span class="bundle-pill-tag">Sessions and prompts</span>';
-  if (b.aiExtensions?.length) return `<span class="bundle-pill-tag">${pluralize(b.aiExtensions.length, 'AI extension')}</span>`;
+  if (b.aiExtensions?.length && b.profileId !== 'cursor') return `<span class="bundle-pill-tag">${pluralize(b.aiExtensions.length, 'AI extension')}</span>`;
+  if (b.readsPrompts) return '<span class="bundle-pill-tag">Sessions and prompts</span>';
   return '';
+}
+
+/**
+ * The line below the start screen's list: command-line tools and apps that are gone have
+ * nothing to list there, but what they left can be scanned from Choose App.
+ */
+function dataOnlyLine(bundles) {
+  const names = bundles.filter((b) => b.dataOnly && b.isKnownAIApp).map((b) => b.name);
+  if (!names.length) return null;
+  const more = names.length - 3;
+  const said = more > 0 ? `${names.slice(0, 3).join(', ')} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Also found: data of ${said}.`;
 }
 
 // A known app that left data but is not installed: its logo when it has one (there is no
@@ -980,6 +1003,10 @@ function renderDraggableBundles(bundles) {
     dockList.innerHTML =
       '<div class="empty-note">No known AI apps are installed. Drop any app here, or use Choose App.</div>';
   }
+  const also = document.getElementById('bundle-dock-also');
+  const line = dataOnlyLine(bundles);
+  also.classList.toggle('hidden', !line);
+  also.querySelector('span').textContent = line || '';
 
   bundles.forEach((b) => {
     // Dock draggable pill
@@ -1079,6 +1106,8 @@ function bindDropzoneEvents() {
     openAppPickerModal(true);
   });
 
+  document.getElementById('bundle-dock-also-btn').addEventListener('click', () => openAppPickerModal());
+
   // Windows: the system's own dialogs, which give the full path a browser window cannot
   const browse = async (kind, inputId) => {
     try {
@@ -1132,10 +1161,14 @@ const SESSION_RECORD_LABELS = {
   searched: 'Listed if its records are recognised'
 };
 
+let previewRequest = 0;
 async function previewIdentifiedBundleInModal(bundlePath) {
   const previewEl = document.getElementById('identified-app-preview');
+  const request = ++previewRequest;
   try {
     const res = await apiRequest('/api/app/identify', 'POST', { bundlePath });
+    // Another app was picked meanwhile
+    if (request !== previewRequest) return;
     const app = res.application;
     uiState.pendingBundlePath = app.bundlePath;
     previewEl.classList.remove('hidden');
@@ -1149,6 +1182,7 @@ async function previewIdentifiedBundleInModal(bundlePath) {
       </div>
     `;
   } catch (err) {
+    if (request !== previewRequest) return;
     previewEl.classList.remove('hidden');
     previewEl.innerHTML = `<div>${escapeHtml(err.message)}</div>`;
   }
@@ -1303,7 +1337,11 @@ const scanViz = {
   }
 };
 
+// The scan the window shows. One that was cancelled may still be stopping when the next one is
+// started: it leaves the window, and the new scan's result, alone
+let scanRun = 0;
 async function executeScan({ bundlePath, workspacePath }) {
+  const run = ++scanRun;
   document.getElementById('app-picker-modal').classList.add('hidden');
   document.getElementById('empty-workspace-view').classList.add('hidden');
   document.getElementById('explorer-view').classList.add('hidden');
@@ -1323,15 +1361,14 @@ async function executeScan({ bundlePath, workspacePath }) {
   document.getElementById('scan-metric-bytes').textContent = '0 B';
 
   // Live progress: show the folder being scanned right now and running totals
-  let pollingProgress = true;
   const pollProgress = async () => {
-    while (pollingProgress) {
+    while (run === scanRun) {
       try {
         const res = await apiRequest('/api/scan/progress');
         // A scan can ask before it reports any progress (an app folder it cannot read is found
         // first), so the question is shown whatever the progress says
-        if (pollingProgress) showScanPermission(res.permission || null);
-        if (pollingProgress && res.progress) {
+        if (run === scanRun) showScanPermission(res.permission || null);
+        if (run === scanRun && res.progress) {
           const prog = res.progress;
           const title = document.getElementById('scan-status-title');
           if (prog.waiting) {
@@ -1374,29 +1411,31 @@ async function executeScan({ bundlePath, workspacePath }) {
   pollProgress();
 
   try {
-    uiState.scanCancelled = false;
     // The scan runs in the background (it may wait for the user to allow a folder); the window
     // takes its result when it is done
-    await apiRequest('/api/scan/start', 'POST', {
+    const { job } = await apiRequest('/api/scan/start', 'POST', {
       bundlePath,
       workspacePaths: workspacePath ? [workspacePath] : [],
       background: true
     });
+    // Cancelled before the backend had begun
+    if (run === uiState.cancelledRun && !uiState.scanningName) await apiRequest('/api/scan/cancel', 'POST');
     let res = null;
     while (!res) {
       await new Promise((r) => setTimeout(r, 300));
-      const r = await apiRequest('/api/scan/result', 'GET');
+      const r = await apiRequest(`/api/scan/result?job=${job}`, 'GET');
       if (!r.pending) res = r;
     }
+    if (run !== scanRun) {
+      // Cancelled just as it finished: the backend has it as its scan now, so the window shows it
+      if (uiState.scanningName || run !== uiState.cancelledRun) return;
+      showToast('The scan was already done when you cancelled it.');
+    }
     showScanPermission(null);
-    // Cancelled just as it finished: the window has already gone back
-    if (uiState.scanCancelled) return;
 
     uiState.activeState = res.state;
     uiState.quarantine = res.quarantine || null;
-    uiState.selectedNodeId = null;
-    uiState.selectedArtifactIds.clear();
-    uiState.activeTrace = null;
+    clearNodeSelection();
 
     document.getElementById('scan-metric-roots').textContent =
       Number(res.state.scan.scannedLocationsCount || 0).toLocaleString('en-US');
@@ -1408,18 +1447,22 @@ async function executeScan({ bundlePath, workspacePath }) {
 
     transitionToExplorerView();
   } catch (err) {
+    if (run !== scanRun) return;
     leaveScanningView();
-    if (!/SCAN_CANCELLED/.test(err.message || '') && !uiState.scanCancelled) {
-      showToast(`Scan failed: ${err.message}`);
-    }
+    if (!/SCAN_CANCELLED/.test(err.message || '')) showToast(`Scan failed: ${err.message}`);
   } finally {
-    pollingProgress = false;
-    uiState.scanCancelled = false;
-    uiState.scanningName = null;
-    uiState.tabAfterScan = null;
-    scanViz.stop();
-    syncShellMenu();
+    if (run === scanRun) endScanRun();
   }
+}
+
+/* The window is not scanning any more: what was meant for that scan is forgotten. */
+function endScanRun() {
+  scanRun += 1;
+  uiState.scanningName = null;
+  uiState.tabAfterScan = null;
+  uiState.filesAfterScan = false;
+  scanViz.stop();
+  syncShellMenu();
 }
 
 /* A scan waiting to be allowed to read folders: which ones, and the user's answer. */
@@ -1481,12 +1524,16 @@ function bindScanPermissionEvents() {
 /* Back to what was on screen before the scan: the last scan's map, or the start. */
 function leaveScanningView() {
   document.getElementById('scanning-view').classList.add('hidden');
+  // The icon in the middle of the map is the shown app's again
+  loadGraphAppIcon(appOnMap(uiState.activeState));
   if (uiState.activeState?.scan) {
     document.getElementById('explorer-view').classList.remove('hidden');
   } else {
     document.getElementById('empty-workspace-view').classList.remove('hidden');
   }
 }
+
+const appOnMap = (state) => (state?.application ? { ...state.application, isDemoFixture: Boolean(state.isDemoEnvironment) } : null);
 
 function transitionToExplorerView() {
   document.getElementById('scanning-view').classList.add('hidden');
@@ -1499,20 +1546,23 @@ function transitionToExplorerView() {
   const app = state.application;
 
   document.getElementById('active-app-name').textContent = app ? app.name : 'Project folder';
-  const appBundle = app
-    ? { ...app, isDemoFixture: Boolean(state.isDemoEnvironment) }
-    : null;
+  const appBundle = appOnMap(state);
   fillAppIcon(document.getElementById('active-app-icon'), appBundle);
   loadGraphAppIcon(appBundle);
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(state);
 
   renderScanNoticesBanner(state);
   renderExtensionHomesOffer(state);
   renderPeerAppsOffer(state);
+  // Asked for in the summary outside the window: what is new opens with the scan
+  const showNew = uiState.filesAfterScan;
+  followChanges().scanned().then(() => showNew && followChanges().showFiles());
   uiState.sessionLabels = null;
+  sessionLabelsAsked = null;
   runScanSearch();
   // VS Code's own kinds of files say little about its AI: its map opens by extension
   loadMapLevel(state.isEditor && state.aiExtensions ? 'root:extension' : 'root');
-  renderScanTotals();
+  renderGlobalInspectorSummary();
   renderTreemapView();
   renderQuarantineVaultView();
   updateContextualToolbar();
@@ -1521,6 +1571,73 @@ function transitionToExplorerView() {
   uiState.wrappedExtension = null;
   uiState.wrappedProject = null;
   uiState.wrappedRange = null;
+  if (uiState.activeTab === 'wrapped') renderWrappedView();
+  if (uiState.activeTab === 'network') renderNetworkView();
+  if (uiState.activeTab === 'insights') renderInsightsView();
+}
+
+/* Following changes (follow.js): what is new since the scan, and the scan made again by itself
+   when nobody is working in the window */
+let followView = null;
+function followChanges() {
+  followView ||= createFollow({
+    line: document.getElementById('follow-line'),
+    panel: document.getElementById('changed-files'),
+    api: apiRequest,
+    escapeHtml,
+    formatBytes,
+    formatTime: (iso) => new Date(iso).toLocaleString(undefined, new Date(iso).toDateString() === new Date().toDateString() ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' }),
+    formatDate,
+    shortPath,
+    showToast,
+    isBusy: () =>
+      Boolean(uiState.scanningName) ||
+      uiState.selectedArtifactIds.size > 0 ||
+      Boolean(uiState.selectedNodeId) ||
+      // Both work on the scan they were opened with
+      ['wrapped', 'network'].includes(uiState.activeTab) ||
+      scanSearchActive() ||
+      followView.isListOpen() ||
+      Boolean(document.querySelector('.modal-backdrop:not(.hidden)')),
+    offersShown: () => ['extension-homes-offer', 'peer-apps-offer'].some((id) => !document.getElementById(id).classList.contains('hidden')),
+    openMap: () => {
+      if (uiState.activeTab !== 'graph') uiState.switchTab('graph');
+    },
+    openFile: (node) => selectNodeInGraph(node),
+    showState: showRefreshedState
+  });
+  return followView;
+}
+
+/* Files moved to the Quarantine or came back: every view that lists or counts files is told */
+function showAfterMove(res) {
+  uiState.activeState = res.activeState;
+  uiState.quarantine = res.quarantine || null;
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(res.activeState);
+  runScanSearch();
+  reloadMapLevel();
+  renderGlobalInspectorSummary();
+  renderTreemapView();
+  renderQuarantineVaultView();
+  updateQuarantineCountPill();
+  if (uiState.activeTab === 'insights') renderInsightsView();
+}
+
+/* The same scan, brought up to date: the user stays where they are */
+function showRefreshedState(res) {
+  uiState.activeState = res.state;
+  uiState.quarantine = res.quarantine || uiState.quarantine;
+  document.getElementById('active-app-meta').textContent = scanTotalsLine(res.state);
+  renderScanNoticesBanner(res.state);
+  uiState.sessionLabels = null;
+  sessionLabelsAsked = null;
+  runScanSearch();
+  reloadMapLevel();
+  renderGlobalInspectorSummary();
+  renderTreemapView();
+  renderQuarantineVaultView();
+  updateContextualToolbar();
+  updateQuarantineCountPill();
   if (uiState.activeTab === 'wrapped') renderWrappedView();
   if (uiState.activeTab === 'network') renderNetworkView();
   if (uiState.activeTab === 'insights') renderInsightsView();
@@ -1550,10 +1667,10 @@ function renderExtensionHomesOffer(state) {
       <span>This scan read only the editor's folders. Add ${one ? 'it' : 'them'} to see everything on one map and in one Wrapped, sessions started outside the editor too.</span>
     </div>
     <div class="offer-choices">
-      ${offered.map((h) => `<label class="offer-choice" title="${escapeHtml(h.folder)}"><input type="checkbox" value="${escapeHtml(h.key)}" checked />${extensionLogo(h.key)}<span>${escapeHtml(h.name)}</span><span class="mono">${escapeHtml(shortPath(h.folder))}</span></label>`).join('')}
+      ${offered.map((h) => `<label class="offer-choice" title="${escapeHtml(h.folder)}"><input type="checkbox" value="${escapeHtml(h.key)}" />${extensionLogo(h.key)}<span>${escapeHtml(h.name)}</span><span class="mono">${escapeHtml(shortPath(h.folder))}</span></label>`).join('')}
     </div>
     <div class="offer-actions">
-      <button type="button" class="primary-btn" data-offer="add">Add and Scan Again</button>
+      <button type="button" class="primary-btn" data-offer="add" disabled>Add and Scan Again</button>
       <button type="button" class="link-btn" data-offer="later">Not Now</button>
     </div>`;
   const add = box.querySelector('[data-offer="add"]');
@@ -1570,6 +1687,7 @@ function renderExtensionHomesOffer(state) {
       const res = await apiRequest('/api/extension-homes', 'POST', { decline: offered.map((h) => h.key) });
       uiState.activeState.extensionHomes = res.extensionHomes;
       renderExtensionHomesOffer(uiState.activeState);
+      renderPeerAppsOffer(uiState.activeState);
       showToast('You can add them later under Insights → AI extensions.');
     } catch (err) {
       showToast(`Could not save that: ${err.message}`);
@@ -1596,7 +1714,9 @@ const nameList = (names, type = 'conjunction') => new Intl.ListFormat('en-GB', {
    share is counted once and told apart by who wrote what (src/graph/peer-links.js). */
 function renderPeerAppsOffer(state) {
   const box = document.getElementById('peer-apps-offer');
-  const offered = (state.peerApps || []).filter((p) => p.offer);
+  // One question at a time: an editor's own extensions come first
+  const waits = !document.getElementById('extension-homes-offer').classList.contains('hidden');
+  const offered = waits ? [] : (state.peerApps || []).filter((p) => p.offer);
   box.classList.toggle('hidden', offered.length === 0);
   if (!offered.length) {
     box.innerHTML = '';
@@ -1610,10 +1730,10 @@ function renderPeerAppsOffer(state) {
       <span>In projects you use ${one ? 'both' : 'several'} in, this scan knows only what ${escapeHtml(app)} wrote. Read ${one ? 'its' : 'their'} session records too to see who wrote what, and to keep files an open session is using. Only file paths and times are kept, never a prompt.</span>
     </div>
     <div class="offer-choices">
-      ${offered.map((p) => `<label class="offer-choice" title="${escapeHtml(p.folder)}"><input type="checkbox" value="${escapeHtml(p.key)}" checked /><span>${escapeHtml(p.name)}</span><span class="mono">${escapeHtml(shortPath(p.folder))}</span></label>`).join('')}
+      ${offered.map((p) => `<label class="offer-choice" title="${escapeHtml(p.folder)}"><input type="checkbox" value="${escapeHtml(p.key)}" /><span>${escapeHtml(p.name)}</span><span class="mono">${escapeHtml(shortPath(p.folder))}</span></label>`).join('')}
     </div>
     <div class="offer-actions">
-      <button type="button" class="primary-btn" data-offer="add">Add and Scan Again</button>
+      <button type="button" class="primary-btn" data-offer="add" disabled>Add and Scan Again</button>
       <button type="button" class="link-btn" data-offer="later">Not Now</button>
     </div>`;
   const add = box.querySelector('[data-offer="add"]');
@@ -1769,11 +1889,22 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// Only the level asked for last is shown: an answer that comes late (a slow level, or one of the
+// scan before) is left aside
+let mapLevelRequest = 0;
 async function loadMapLevel(levelId) {
+  const request = ++mapLevelRequest;
+  const filter = scanSearchActive() ? scanSearchDescription() : null;
   try {
-    const res = await apiRequest('/api/map/level', 'POST', { levelId });
+    const res = await apiRequest('/api/map/level', 'POST', { levelId, filter });
+    if (request !== mapLevelRequest) return;
+    uiState.mapMatches = filter ? { levelId: res.level.id, key: JSON.stringify(filter), counts: res.level.matches || {} } : null;
     showMapLevel(res.level);
+    renderMapSearchNote();
+    // The search changed while the level was loading
+    if (scanSearchActive() && uiState.mapMatches?.key !== JSON.stringify(scanSearchDescription())) scheduleScanSearch();
   } catch (err) {
+    if (request !== mapLevelRequest) return;
     if (levelId !== 'root') {
       // The level may have emptied (for example after a cleanup): fall back to the top
       await loadMapLevel('root');
@@ -1789,6 +1920,7 @@ function reloadMapLevel() {
 
 function showMapLevel(level) {
   uiState.mapLevel = level;
+  detailsRequest += 1;
   uiState.selectedNodeId = null;
   uiState.activeTrace = null;
   uiState.hoveredNode = null;
@@ -1852,6 +1984,7 @@ function loadGraphFromState(graphData) {
   uiState.edges = graphData.edges.map((e) => ({ ...e }));
   uiState.levelLayout = null;
   uiState.marksMoved = false;
+  uiState.lastDrawnSignature = null;
   // A level arrives already laid out. Its marks grow out of the middle one, then rest.
   const origin = uiState.nodes.find((n) => n.pinned) || { x: 0, y: 0 };
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1866,18 +1999,14 @@ function loadGraphFromState(graphData) {
       n.y = origin.y;
     }
   });
-  uiState.enterUntil = reduceMotion ? 0 : now + 60 + 30 * 14 + ENTER_MS;
+  resizeCanvas();
   fitCameraToGraph();
   uiState.fitCameraAtTick = null;
-
-  const canvas = document.getElementById('knowledge-graph-canvas');
-  if (canvas) {
-    resizeCanvas();
-  }
 }
 
 // The application's own icon for its node on the map, when the bundle has a readable one.
 function loadGraphAppIcon(app) {
+  uiState.graphIconApp = app;
   uiState.appIconImage = null;
   uiState.appLogoImage = null;
   if (!app) return;
@@ -1886,6 +2015,7 @@ function loadGraphAppIcon(app) {
   if (logo) {
     const logoImg = new Image();
     logoImg.addEventListener('load', () => {
+      if (uiState.graphIconApp !== app) return;
       const tinted = document.createElement('canvas');
       tinted.width = 128;
       tinted.height = 128;
@@ -1902,7 +2032,9 @@ function loadGraphAppIcon(app) {
   if (!app.bundlePath || app.isDemoFixture) return;
   const img = new Image();
   img.addEventListener('load', () => {
+    if (uiState.graphIconApp !== app) return;
     uiState.appIconImage = img;
+    uiState.lastDrawnSignature = null;
   });
   img.src = appIconUrl(app.bundlePath);
 }
@@ -1987,29 +2119,15 @@ function isNodeVisibleByFilter(node) {
     }
   }
 
-  if (uiState.filterNodeType !== 'ALL' && node.nodeType !== uiState.filterNodeType) {
-    return false;
-  }
-
-  if (uiState.filterConfidence !== 'ALL' && node.confidence !== uiState.filterConfidence) {
-    return false;
-  }
-
-  if (uiState.filterRisk !== 'ALL' && node.riskCategory !== uiState.filterRisk) {
-    return false;
-  }
-
-  if (uiState.searchQuery) {
-    const q = uiState.searchQuery.toLowerCase();
-    const matchLabel = String(node.label || '').toLowerCase().includes(q);
-    const matchSub = String(node.subtitle || '').toLowerCase().includes(q);
-    const matchPath = String(node.metadata?.canonicalPath || '').toLowerCase().includes(q);
-    if (!matchLabel && !matchSub && !matchPath) {
-      return false;
-    }
-  }
-
-  return true;
+  if (!scanSearchActive() || node.pinned) return true;
+  // A mark stays while a file it stands for matches; the backend counts them for the open level.
+  // Until its answer is there the level is shown as it is
+  const found = uiState.mapMatches;
+  if (!found || found.levelId !== uiState.mapLevel?.id || found.counts[node.id]) return true;
+  // Searched by name alone, a kind, folder or session of that name stays too
+  if (uiState.filterRisk !== 'ALL' || uiState.filterConfidence !== 'ALL') return false;
+  const name = foldText(node.label || '').text;
+  return wordsOf(uiState.searchQuery).every((w) => name.includes(w));
 }
 
 /** Centers and scales the map so every visible item fits inside the canvas. */
@@ -2020,8 +2138,9 @@ function fitCameraToGraph() {
   const rect = canvas.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
 
-  // A whole level is placed for the window's size; marks the user moved stay where they are
-  if (!uiState.marksMoved && nodes.length === uiState.nodes.length) {
+  // A whole level is placed for the window's size, also the marks a filter leaves out for now;
+  // marks the user moved stay where they are
+  if (!uiState.marksMoved) {
     const fits = uiState.levelLayout && uiState.levelLayout.width === rect.width && uiState.levelLayout.height === rect.height;
     if (!fits) uiState.levelLayout = layOutLevel(rect);
     if (uiState.levelLayout) {
@@ -2090,7 +2209,7 @@ function mapSignature() {
     uiState.searchQuery,
     uiState.filterRisk,
     uiState.filterConfidence,
-    uiState.filterNodeType,
+    uiState.mapMatches?.key,
     uiState.focusMode,
     canvas ? `${canvas.width}x${canvas.height}` : '',
     cachedThemeColors ? 1 : 0,
@@ -2108,7 +2227,8 @@ function renderGraphCanvas() {
   if (uiState.activeTab === 'graph' && uiState.nodes.length > 0) {
     // Marks grow into their places, then rest; dragging moves only the mark that is held. A
     // map at rest is only redrawn when something it shows has changed.
-    const entering = performance.now() < (uiState.enterUntil || 0);
+    // (also after a tab was open meanwhile: until every mark has arrived)
+    const entering = uiState.nodes.some((n) => n.enter < 1);
     if (entering) {
       stepEntrance();
     }
@@ -2135,7 +2255,9 @@ function mapLabelLines(node, withTotals = true, maxLength = uiState.levelLayout?
   const bar = summary ? 9 : 0;
   const lines = [{ text: shortLabel(node.label, maxLength), size, weight: isApp ? '600 ' : '', base: 3 + size + bar, quiet: false }];
   if (summary && withTotals) {
-    lines.push({ text: totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes), size: 10, weight: '', base: 17 + size + bar, quiet: true });
+    // While searching or filtering, how many of its files match
+    const found = scanSearchActive() && uiState.mapMatches?.levelId === uiState.mapLevel?.id ? uiState.mapMatches.counts[node.id] : 0;
+    lines.push({ text: found && !node.pinned ? `${found.toLocaleString('en-US')} of ${pluralize(summary.artifactCount, 'file')}` : totalsLine(summary.artifactCount, summary.bytes, summary.measuredBytes), size: 10, weight: '', base: 17 + size + bar, quiet: true });
   }
   return lines;
 }
@@ -2426,16 +2548,20 @@ function screenToWorld(clientX, clientY) {
   };
 }
 
+/** The mark at a place: as large as it is drawn, and the nearest where two meet. */
 function findNodeAtWorld(wx, wy) {
-  const visibleNodes = uiState.nodes.filter(isNodeVisibleByFilter);
-  for (let i = visibleNodes.length - 1; i >= 0; i--) {
-    const n = visibleNodes[i];
-    const dist = Math.hypot(wx - n.x, wy - n.y);
-    if (dist <= n.radius + 5) {
-      return n;
+  const { scale } = uiState.camera;
+  let best = null;
+  let least = 1;
+  for (const n of uiState.nodes) {
+    if (!isNodeVisibleByFilter(n)) continue;
+    const near = Math.hypot(wx - n.x, wy - n.y) / (Math.max(n.radius, minScreenRadius(n) / scale) + 5 / scale);
+    if (near <= least) {
+      best = n;
+      least = near;
     }
   }
-  return null;
+  return best;
 }
 
 function initGraphCanvas() {
@@ -2454,8 +2580,17 @@ function initGraphCanvas() {
   }).observe(canvas.parentElement);
 
   let pointerDownPos = { x: 0, y: 0 };
+  let pressed = false;
+  const hideTooltip = () => {
+    uiState.hoveredNode = null;
+    tooltip.classList.add('hidden');
+  };
+  canvas.addEventListener('mouseleave', hideTooltip);
 
   canvas.addEventListener('mousedown', (e) => {
+    // The main button only: a right click opens nothing
+    if (e.button !== 0) return;
+    pressed = true;
     pointerDownPos = { x: e.clientX, y: e.clientY };
     const world = screenToWorld(e.clientX, e.clientY);
     const hit = findNodeAtWorld(world.x, world.y);
@@ -2478,7 +2613,10 @@ function initGraphCanvas() {
       uiState.draggingNode.x = world.x;
       uiState.draggingNode.y = world.y;
       // Clicking with a trembling hand is not moving a mark
-      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 4) uiState.marksMoved = true;
+      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 4) {
+        uiState.marksMoved = true;
+        hideTooltip();
+      }
       return;
     }
 
@@ -2495,8 +2633,6 @@ function initGraphCanvas() {
       if (hit) {
         const rect = canvas.getBoundingClientRect();
         tooltip.classList.remove('hidden');
-        tooltip.style.left = `${Math.min(rect.width - 260, e.clientX - rect.left + 14)}px`;
-        tooltip.style.top = `${Math.max(12, e.clientY - rect.top + 14)}px`;
         const tooltipMeta = [
           NODE_TYPE_LABELS[hit.nodeType] || sentenceCase(hit.nodeType),
           hit.nodeType === 'ARTIFACT' ? RISK_LABELS[hit.riskCategory] : null,
@@ -2510,6 +2646,11 @@ function initGraphCanvas() {
           <div class="tooltip-meta">${escapeHtml(tooltipMeta.join(' · '))}</div>
           ${firstPrompt && firstPrompt !== hit.label ? `<div class="tooltip-prompt">${escapeHtml(firstPrompt)}</div>` : ''}
         `;
+        // Beside the pointer, and inside the map also at its edges
+        const beside = (at, size, room) => Math.max(12, at + 14 + size > room - 12 ? Math.min(at - 14 - size, room - 12 - size) : at + 14);
+        tooltip.style.left = '0px';
+        tooltip.style.left = `${beside(e.clientX - rect.left, tooltip.offsetWidth, rect.width)}px`;
+        tooltip.style.top = `${beside(e.clientY - rect.top, tooltip.offsetHeight, rect.height)}px`;
       } else {
         tooltip.classList.add('hidden');
       }
@@ -2517,6 +2658,10 @@ function initGraphCanvas() {
   });
 
   window.addEventListener('mouseup', async (e) => {
+    if (e.button !== 0 || !pressed) return;
+    pressed = false;
+    uiState.draggingNode = null;
+    uiState.isPanning = false;
     const movedDist = Math.hypot(
       e.clientX - pointerDownPos.x,
       e.clientY - pointerDownPos.y
@@ -2525,17 +2670,16 @@ function initGraphCanvas() {
     if (movedDist < 6 && e.target === canvas) {
       const world = screenToWorld(e.clientX, e.clientY);
       const hit = findNodeAtWorld(world.x, world.y);
-      if (hit && hit.drillId && !e.shiftKey && !e.metaKey) {
+      // Shift, or Command on a Mac and Ctrl on Windows, adds to the selection
+      const several = e.shiftKey || e.metaKey || e.ctrlKey;
+      if (hit && hit.drillId && !several) {
         await loadMapLevel(hit.drillId);
       } else if (hit) {
-        await selectNodeInGraph(hit, e.shiftKey || e.metaKey);
+        await selectNodeInGraph(hit, several, several);
       } else {
         clearNodeSelection();
       }
     }
-
-    uiState.draggingNode = null;
-    uiState.isPanning = false;
   });
 
   canvas.addEventListener(
@@ -2563,8 +2707,23 @@ function initGraphCanvas() {
   requestAnimationFrame(renderGraphCanvas);
 }
 
-async function selectNodeInGraph(node, multiSelect = false) {
-  showDetailsInNetwork(true);
+// Only the details asked for last are shown
+let detailsRequest = 0;
+/** @param {boolean} takesOut a selected file is taken out of the selection again */
+async function selectNodeInGraph(node, multiSelect = false, takesOut = false) {
+  showDetailsBeside(true);
+  const request = ++detailsRequest;
+  if (takesOut && uiState.selectedArtifactIds.delete(node.id)) {
+    if (uiState.selectedNodeId === node.id) {
+      showDetailsBeside(false);
+      uiState.selectedNodeId = null;
+      uiState.activeTrace = null;
+      document.getElementById('inspector-detail-content').classList.add('hidden');
+      document.getElementById('inspector-empty-state').classList.remove('hidden');
+    }
+    updateContextualToolbar();
+    return;
+  }
   uiState.selectedNodeId = node.id;
 
   if (node.nodeType === 'ARTIFACT') {
@@ -2575,27 +2734,31 @@ async function selectNodeInGraph(node, multiSelect = false) {
   } else if (!multiSelect) {
     uiState.selectedArtifactIds.clear();
   }
+  updateContextualToolbar();
 
   // Marks that stand for many files (kinds, folders, measured folders) have no trace of
   // their own; their details are already on the mark
   if (node.metadata?.summary && node.nodeType !== 'ARTIFACT') {
     uiState.activeTrace = null;
     renderNodeInspector(node, null);
-    updateContextualToolbar();
     return;
   }
 
   try {
     const res = await apiRequest('/api/graph/trace', 'POST', { nodeId: node.id });
+    if (request !== detailsRequest) return;
     uiState.activeTrace = res.trace;
+    uiState.lastDrawnSignature = null;
     renderNodeInspector(node, res.trace, res.decision);
-    updateContextualToolbar();
   } catch (err) {
+    if (request !== detailsRequest) return;
     showToast(`Could not load details: ${err.message}`);
   }
 }
 
 function clearNodeSelection() {
+  showDetailsBeside(false);
+  detailsRequest += 1;
   uiState.selectedNodeId = null;
   uiState.selectedArtifactIds.clear();
   uiState.activeTrace = null;
@@ -2626,12 +2789,10 @@ function totalsLine(fileCount, listedBytes, measuredBytes) {
   }`;
 }
 
-/* The totals beside the app's name and the summary of the scan, drawn together after a scan, a
-   move to the Quarantine and a file put back. */
-function renderScanTotals() {
-  const totals = uiState.activeState?.totals;
-  document.getElementById('active-app-meta').textContent = totalsLine(totals?.fileCount, totals?.listedBytes, totals?.measuredBytes);
-  renderGlobalInspectorSummary();
+/* What is still in place of the files the scan listed (`totals`, graph/scan-totals.js) */
+function scanTotalsLine(state) {
+  const totals = state?.totals;
+  return totalsLine(totals?.fileCount, totals?.listedBytes, totals?.measuredBytes);
 }
 
 /* Once files were moved, the totals are no longer what the scan found: say both. */
@@ -2750,17 +2911,20 @@ function madeWithHtml(m) {
   const likelyBytes = m.likely.bytes + (m.likely.measuredBytes || 0);
   const projectCount = m.projects.count + (m.projects.measuredFileCount || 0);
   const projectBytes = m.projects.bytes + (m.projects.measuredBytes || 0);
+  // Records that are only recognised link no file (AGENTS.md rule 3): a zero would read as "it wrote nothing"
+  const sessions = uiState.activeState.graph?.stats?.sessionCount || 0;
+  const uncounted = m.recorded.count === 0 && likelyCount === 0 && sessions > 0 && scan.recognisedSessionCount >= sessions;
   return `<div class="inspector-section">
       <div class="inspector-section-title">Where it is</div>
       <div class="kv-list">
-        <div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${part(`${formatBytes(m.recorded.bytes)} recorded`)} ${part(`+ ${formatBytes(likelyBytes)} likely`)}</span></div>
+        ${uncounted ? `<div class="kv-item"><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">Not counted</span></div>` : `<div class="kv-item" title="Recorded: files a write tool call of a session names. Likely: files and folders a command a session ran names as its output, such as installs, builds and redirected output."><span class="kv-key">Made with ${escapeHtml(appName)}</span><span class="kv-val">${part(`${formatBytes(m.recorded.bytes)} recorded`)} ${part(`+ ${formatBytes(likelyBytes)} likely`)}</span></div>
         <div class="kv-item"><span class="kv-key kv-sub">Recorded by its tool calls</span><span class="kv-val">${size(m.recorded.count, m.recorded.bytes)}</span></div>
-        <div class="kv-item"><span class="kv-key kv-sub">Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${measured(m.likely.measuredBytes)}</span></div>
+        <div class="kv-item"><span class="kv-key kv-sub">Likely, from commands it ran</span><span class="kv-val">${size(likelyCount, likelyBytes)}${measured(m.likely.measuredBytes)}</span></div>`}
         <div class="kv-item"><span class="kv-key">${escapeHtml(appName)}'s own folders</span><span class="kv-val">${size(m.appData.count, m.appData.bytes)}</span></div>
         <div class="kv-item" title="Your own work. Files here are not counted as made by ${escapeHtml(appName)} unless a session named them."><span class="kv-key">Your project folders</span><span class="kv-val">${size(projectCount, projectBytes)}${measured(m.projects.measuredBytes)}</span></div>
         ${measuredRows(scan, { withBulk: false })}
       </div>
-      <div class="inspector-note">Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. Files in your project folders are not counted as made by it. ${escapeHtml(scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
+      <div class="inspector-note">${uncounted ? `The records ${escapeHtml(appName)} keeps are recognised, not verified, so the files they name are not counted here. Wrapped and Network show them.` : `Made with ${escapeHtml(appName)} is a lower bound: a command counts only when it names what it makes, and likely is inferred, never recorded. Files in your project folders are not counted as made by it.`} ${escapeHtml(uncounted && !scan?.scope?.projectFolders ? 'Project folders are your own work.' : scopeNote(scan))} <button id="scope-open-permissions-btn" class="link-btn" type="button">Change under Permissions</button></div>
     </div>`;
 }
 
@@ -3345,6 +3509,7 @@ function growthCardHtml(growth) {
          <div class="insight-figure">${signedBytes(growth.deltaBytes)}</div>
          <div class="insight-meta">since ${escapeHtml(formatDate(growth.previousScannedAt))}${growth.deltaFiles === null ? '' : ` · ${growth.deltaFiles >= 0 ? '+' : '−'}${Math.abs(growth.deltaFiles).toLocaleString('en-US')} files`}</div>
          ${sparklineSvg(growth.history)}
+         <button type="button" class="link-btn" data-changed-files>Show New and Changed Files</button>
        </div>
        <div>
          ${kinds ? `<div class="insight-subtitle">By kind</div>${kinds}` : ''}
@@ -3444,7 +3609,8 @@ function copiesCardHtml(copies) {
   if (!copies || copies.status === 'idle' || copies.status === 'cancelled' || copies.status === 'failed') {
     return insightCard(
       'Identical files',
-      `${intro}${copies?.status === 'failed' ? '<p class="insight-quiet">The last search stopped with an error.</p>' : ''}<button id="copies-start-btn" class="secondary-btn" type="button">Find Identical Files</button>`
+      `${intro}${copies?.status === 'failed' ? '<p class="insight-quiet">The last search stopped with an error.</p>' : ''}<button id="copies-start-btn" class="secondary-btn" type="button">Find Identical Files</button>`,
+      { id: 'copies-card' }
     );
   }
   if (copies.status === 'running') {
@@ -3453,12 +3619,13 @@ function copiesCardHtml(copies) {
       'Identical files',
       `${intro}<div class="progress-line" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
        <div class="insight-meta">Comparing ${formatBytes(copies.progress.totalBytes)} of same-sized files · ${pct}%</div>
-       <button id="copies-cancel-btn" class="ghost-btn" type="button">Stop</button>`
+       <button id="copies-cancel-btn" class="ghost-btn" type="button">Stop</button>`,
+      { id: 'copies-card' }
     );
   }
   const r = copies.result;
   if (!r || r.groupCount === 0) {
-    return insightCard('Identical files', `<p class="insight-quiet">No two listed files of 64 KB or more have the same content.</p><button id="copies-start-btn" class="link-btn" type="button">Search again</button>`);
+    return insightCard('Identical files', `<p class="insight-quiet">No two listed files of 64 KB or more have the same content.</p><button id="copies-start-btn" class="link-btn" type="button">Search again</button>`, { id: 'copies-card' });
   }
   const groups = r.groups
     .slice(0, 8)
@@ -3481,7 +3648,7 @@ function copiesCardHtml(copies) {
        <button id="copies-start-btn" class="link-btn" type="button">Search again</button>
      </div>
      <p class="insight-quiet">Whether a copy is still needed is your call: every selected file is reviewed before it moves, and protected copies are never selected.</p>`,
-    { wide: true }
+    { wide: true, id: 'copies-card' }
   );
 }
 
@@ -3510,6 +3677,14 @@ function pastLimitCardHtml(scan) {
 async function renderInsightsView() {
   const body = document.getElementById('insights-body');
   if (!body || !uiState.activeState?.scan) return;
+  const ticket = (uiState.insightsTicket = (uiState.insightsTicket || 0) + 1);
+  clearTimeout(uiState.copiesPoll);
+  // The cards of the scan before say nothing about this one
+  const scanId = uiState.activeState.scan.id;
+  if (body.dataset.scan !== String(scanId)) {
+    body.innerHTML = '<p class="insight-quiet">Working out the insights…</p>';
+    body.dataset.scan = String(scanId);
+  }
   const [leftovers, copies, unused, suggestions, shared, reviewGroups, extensions, space, projects] = await Promise.all([
     apiRequest('/api/project-leftovers', 'GET').then((r) => r.leftovers).catch(() => null),
     apiRequest('/api/insights/copies', 'GET').then((r) => r.copies).catch(() => null),
@@ -3522,6 +3697,8 @@ async function renderInsightsView() {
     apiRequest('/api/insights/space', 'GET').then((r) => r.space).catch(() => null),
     apiRequest('/api/insights/shared-projects', 'GET').then((r) => r.shared).catch(() => null)
   ]);
+  // Another period was chosen, or another scan shown, meanwhile
+  if (ticket !== uiState.insightsTicket) return;
   uiState.suggestions = suggestions;
   uiState.reviewGroups = reviewGroups;
   const cards = [
@@ -3540,11 +3717,31 @@ async function renderInsightsView() {
   ].filter(Boolean);
   body.innerHTML = cards.join('') || '<p class="insight-quiet">Scan an app to see insights.</p>';
   bindInsightsActions(body);
-  // While the search runs, refresh its card
+  followCopies(copies);
+}
+
+/* While the search for identical files runs, its own card is kept up to date; the rest of Insights
+   stays as it is, with what the user has open there. */
+function followCopies(copies) {
   clearTimeout(uiState.copiesPoll);
-  if (copies?.status === 'running' && uiState.activeTab === 'insights') {
-    uiState.copiesPoll = setTimeout(renderInsightsView, 800);
+  if (copies?.status === 'running' && uiState.activeTab === 'insights') uiState.copiesPoll = setTimeout(refreshCopiesCard, 800);
+}
+async function refreshCopiesCard() {
+  const ticket = uiState.insightsTicket;
+  const copies = await apiRequest('/api/insights/copies', 'GET').then((r) => r.copies).catch(() => null);
+  const card = document.getElementById('copies-card');
+  if (ticket !== uiState.insightsTicket || !card) return;
+  const holder = document.createElement('div');
+  holder.innerHTML = copiesCardHtml(copies);
+  const next = holder.firstElementChild;
+  if (copies?.status === 'running' && card.querySelector('.progress-line')) {
+    // Only the numbers move, so Stop keeps the focus
+    for (const part of ['.progress-line', '.insight-meta']) card.querySelector(part).replaceWith(next.querySelector(part));
+  } else {
+    card.replaceWith(next);
+    bindCopiesActions(next);
   }
+  followCopies(copies);
 }
 
 /* Wrapped: how the work in the scanned sessions went (src/insights/prompt-flow.js). Prompts
@@ -3565,6 +3762,7 @@ const WRAPPED_STATUS_LABELS = {
 
 function formatDuration(ms) {
   const minutes = Math.round(Number(ms || 0) / 60000);
+  if (minutes < 1 && ms > 0) return '<1 min';
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   return `${hours} h ${minutes % 60} min`;
@@ -3656,7 +3854,7 @@ function wrappedTimelineHtml(w) {
       }</p>`
     : '';
   return `<div class="wrapped-timeline">
-      <div class="insight-subtitle">Sessions by ${unitWord} and project · records from ${escapeHtml(shortDate(t.oldest))} to ${escapeHtml(shortDate(t.newest))}</div>
+      <div class="insight-subtitle">Sessions by the ${unitWord} they began in and by project · records from ${escapeHtml(shortDate(t.oldest))} to ${escapeHtml(shortDate(t.newest))}</div>
       <div class="viz-columns" role="group" aria-label="Sessions by ${unitWord}">${cols}</div>
       <div class="viz-legend">${legend}</div>
       ${t.earlierSessions ? `<p class="insight-quiet">${pluralize(t.earlierSessions, 'earlier session')} not shown on the timeline.</p>` : ''}
@@ -3899,7 +4097,8 @@ function wrappedSummaryHtml(w) {
      ${overall ? `<p class="wrapped-lede">${escapeHtml(overall.text)}</p>` : ''}
      ${wrappedTimelineHtml(w)}
      ${glossary ? `<details class="wrapped-details"><summary>What the words mean</summary><dl class="wrapped-glossary">${glossary}</dl></details>` : ''}
-     <details class="wrapped-details"><summary>All the numbers</summary>${wrappedAllNumbersHtml(w)}</details>`,
+     <details class="wrapped-details"><summary>All the numbers</summary>${wrappedAllNumbersHtml(w)}</details>
+     ${w.card && !w.card.reason ? '<button type="button" class="link-btn" data-wrapped-jump="wrapped-share">Make a picture to share ↓</button>' : ''}`,
     { wide: true }
   );
 }
@@ -3972,7 +4171,7 @@ function resultPeriodsHtml(r) {
   return insightCard(
     `Files written again, by ${r.periods.unit}`,
     `<div class="viz-columns viz-columns-small" role="group" aria-label="Share of files written again within a week, by ${r.periods.unit}">${cols}</div>
-     <p class="insight-quiet">Of the files written in that ${r.periods.unit}, how many were written again within seven days. The latest days are left out until seven have passed.</p>
+     <p class="insight-quiet">Of the files written in that ${r.periods.unit}, how many were written again within seven days. The latest days are left out until seven have passed.${r.totals.listedFrom ? ' Earlier figures can be lower only because files changed by commands were not listed yet.' : ''}</p>
      ${vizTableHtml([r.periods.unit === 'month' ? 'Month' : 'Week of', 'Changes', 'Written again', 'Failed calls', 'Typical time'], list.map((p) => [label(p.from), p.changes, formatShare(p.rewritten), formatShare(p.failed), p.medianMs ? formatDuration(p.medianMs) : '–']))}`
   );
 }
@@ -4006,7 +4205,11 @@ function wrappedResultsHtml(w) {
   const recent = t.tooRecent ? ` ${pluralize(t.tooRecent, 'change')} ${t.tooRecent === 1 ? 'is' : 'are'} less than a week old, so whether the files get written again is not known yet.` : '';
   // Mostly commands: the figures stand for the smaller part of the work, so that comes first
   const unseen = t.commandsOnly
-    ? `${pluralize(t.commandsOnly, 'more prompt')} ran commands and ${t.commandsOnly === 1 ? 'has' : 'have'} no recorded write. If a command changed files, ${t.commandsOnly === 1 ? 'it is' : 'they are'} not in these figures.`
+    ? `${pluralize(t.commandsOnly, 'more prompt')} ran commands and ${t.commandsOnly === 1 ? 'has' : 'have'} no recorded change. If a command changed files there without a record of it, they are not in these figures.`
+    : '';
+  // Claude Code lists the files its commands changed, in newer versions only
+  const byCommand = t.byCommand
+    ? `${pluralize(t.byCommand, 'change')} ${t.byCommand === 1 ? 'was' : 'were'} made by commands alone, known from the list of changed files Claude Code keeps for them. Files Git only brought in, as with a merge, are left out.${t.listedFrom ? ` That list begins on ${new Date(t.listedFrom).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}: more is seen from then on, so changes from before and after it are not compared with each other.` : ''}`
     : '';
   const level = (s, o) => (s.value === null ? '–' : RESULT_OUTCOMES[o].figure(s.value));
   const table = r.comparisons.length
@@ -4023,6 +4226,7 @@ function wrappedResultsHtml(w) {
       `<div class="wrapped-stats wrapped-stats-key">${stats}</div>
        <p class="wrapped-lede">${escapeHtml(lede)}</p>
        ${unseen ? `<p class="${t.commandsOnly > t.changes ? 'wrapped-note' : 'insight-quiet'}">${escapeHtml(unseen)}</p>` : ''}
+       ${byCommand ? `<p class="insight-quiet">${escapeHtml(byCommand)}</p>` : ''}
        <p class="insight-quiet">Counted from files, tool calls and times, not from anyone's opinion of the work. The two sides are set against each other within one project and one size of change, and a difference has to hold in the earlier and the later half of the work. It says what went together, not what caused what.${escapeHtml(recent)}</p>
        ${table}`,
       { wide: true }
@@ -4051,8 +4255,9 @@ function bindWrappedActions(body) {
   if (body.dataset.bound) return;
   body.dataset.bound = '1';
   body.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-extension],[data-wrapped-add],[data-wrapped-clear],[data-wrapped-jump]');
+    const el = e.target.closest('[data-wrapped-range],[data-wrapped-project],[data-wrapped-extension],[data-wrapped-add],[data-wrapped-clear],[data-wrapped-jump],[data-wrapped-skills]');
     if (!el || el.disabled) return;
+    if (el.dataset.wrappedSkills !== undefined) return void showSkillPrompts();
     if (el.dataset.wrappedRange) {
       const [from, to] = el.dataset.wrappedRange.split(':').map(Number);
       const same = uiState.wrappedRange && uiState.wrappedRange.from === from;
@@ -4100,7 +4305,7 @@ function wrappedAllNumbersHtml(w) {
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files made by commands are not counted.</p>`;
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files changed by commands count in Results only.</p>`;
 }
 
 function wrappedStepHtml(step) {
@@ -4375,6 +4580,13 @@ function howText(counts, hows) {
     .join(' · ');
 }
 
+/* The projects a skill was used in, by name: "garden-shop 3×, docs 1×" */
+function skillPlaces(u) {
+  const places = (u.places || []).filter((p) => p.name);
+  const shown = places.slice(0, 3).map((p) => `${p.name}${places.length > 1 ? ` ${p.calls}×` : ''}`);
+  return `${shown.join(', ')}${places.length > shown.length ? ` and ${pluralize(places.length - shown.length, 'more project')}` : ''}`;
+}
+
 function wrappedSkillsHtml(w) {
   const sources = w.skillSources || [];
   const used = w.skills || [];
@@ -4393,7 +4605,7 @@ function wrappedSkillsHtml(w) {
     figure: `${u.calls}×`,
     note: howText(u.via, SKILL_HOW),
     sub: escapeHtml(
-      [`in ${pluralize(u.sessions || 1, 'session')}`, howText(u.via, SKILL_HOW), u.subagent ? `${formatCount(u.subagent)} by subagents` : ''].filter(Boolean).join(' · ')
+      [`in ${pluralize(u.sessions || 1, 'session')}`, skillPlaces(u), howText(u.via, SKILL_HOW), u.subagent ? `${formatCount(u.subagent)} by subagents` : ''].filter(Boolean).join(' · ')
     )
   }));
   const how = howParts(w.skillsByHow, SKILL_HOW);
@@ -4418,12 +4630,13 @@ function wrappedSkillsHtml(w) {
   return insightCard(
     'Skills',
     `${how.length ? `<div class="insight-subtitle">How they were started</div>${segmentedBarHtml(how, { label: `Skill uses by how they started: ${how.map((p) => `${p.name} ${Math.round((p.value / howTotal) * 100)}%`).join(', ')}`, unit: 'uses' })}` : ''}
-     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}` : '<p class="insight-quiet">No skill was used in this period.</p>'}
+     ${usedRows.length ? `<div class="insight-subtitle">Used most in this period</div>${rankedBarsHtml(usedRows, { unit: 'uses', stacked: true })}<button type="button" class="chip-btn wrapped-to-skills" data-wrapped-skills>Show Their Prompts in Network</button>` : '<p class="insight-quiet">No skill was used in this period.</p>'}
      ${sources.length ? `<div class="insight-subtitle">Where they came from</div>${rankedBarsHtml(sourceRows, { unit: 'skills', stacked: true })}` : '<p class="insight-quiet">No installed skills or plugins were found in the folders this scan read.</p>'}
+     ${(w.skillsLooked || []).length ? `<p class="insight-quiet">Only the SKILL.md was read, which is no use of it: ${escapeHtml(w.skillsLooked.slice(0, 8).join(', '))}${w.skillsLooked.length > 8 ? ` and ${w.skillsLooked.length - 8} more` : ''}.</p>` : ''}
      ${unusedHtml}
      ${vizTableHtml(['Skill', 'Uses', 'Sessions', ...SKILL_HOW.map(([, name]) => name)], used.map((u) => [u.name, u.calls, u.sessions || 1, ...SKILL_HOW.map(([key]) => u.via?.[key] || 0)]), 'Show uses as a table')}
      ${vizTableHtml(['Source', 'Kind', 'Plugins', 'Skills', 'Used'], sources.map((s) => [s.label, SKILL_SOURCE_KIND_LABELS[s.kind] || s.kind, s.plugins, s.skills, s.calls]), 'Show sources as a table', { logos: sources.map((s) => logoFor('forSkillSource', s)) })}
-     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command (or chosen with $ in Codex and ChatGPT), or its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Sources come from the app's plugin lists, each skill folder's Git address, the path the app loaded a skill from, and a project's own skills folder (.claude/skills, or .agents/skills for Codex) when project folders are scanned; nothing is fetched.</p>`
+     <p class="insight-quiet">A use is a call of the Skill tool, a skill typed as a /command (or chosen with $ in Codex and ChatGPT), or, in apps that start skills that way, its SKILL.md read by a tool or named by a command (inferred from the command, which is read here and kept nowhere). Claude Code has the Skill tool, so a SKILL.md read there is not a use, nor is one read in a session that wrote it. Sources come from the app's plugin lists, each skill folder's Git address, the path the app loaded a skill from, and a project's own skills folder (.claude/skills, or .agents/skills for Codex) when project folders are scanned; nothing is fetched.</p>`
   );
 }
 
@@ -4515,6 +4728,12 @@ function fillWrappedFilters(w) {
     .join('');
 }
 
+/** Saves the picture Wrapped drew and says where it is. */
+async function saveSharePicture(png) {
+  const res = await apiRequest('/api/share-card', 'POST', { png });
+  return `Saved${res.shown ? ` and shown in ${fileManagerName()}` : ''}: ${shortPath(res.path)}`;
+}
+
 async function renderWrappedView() {
   const body = document.getElementById('wrapped-body');
   if (!body || !uiState.activeState?.scan) return;
@@ -4548,9 +4767,11 @@ async function renderWrappedView() {
   if (ticket !== uiState.wrappedTicket) return;
   fillWrappedFilters(w);
   ensureVizTooltip();
+  const share = shareCardHtml(w.card, { escapeHtml });
   if (!w.numbers.sessionCount && w.activity) {
     bindWrappedActions(body);
-    body.innerHTML = wrappedActivityHtml(w) + wrappedExtensionsHtml(w);
+    body.innerHTML = wrappedActivityHtml(w) + wrappedExtensionsHtml(w) + share;
+    mountShareCard(body, w.card, { save: saveSharePicture });
     return;
   }
   if (!w.numbers.sessionCount) {
@@ -4559,7 +4780,8 @@ async function renderWrappedView() {
       `Nothing in ${wrappedPeriodLabel(w)}`,
       `${wrappedFilterBarHtml(w)}<p class="insight-quiet">No sessions with prompts in this period. Wrapped reads the session records of apps that keep them (Claude Code, Codex, Cursor, Gemini CLI and the other apps whose records it recognises).</p>${wrappedTimelineHtml(w)}`,
       { wide: true }
-    ) + wrappedExtensionsHtml(w);
+    ) + wrappedExtensionsHtml(w) + share;
+    mountShareCard(body, w.card, { save: saveSharePicture });
     return;
   }
   const charts = [wrappedLanguagesHtml(w), wrappedMarkdownHtml(w), wrappedSkillsHtml(w), wrappedDocsHtml(w)].filter(Boolean);
@@ -4575,10 +4797,12 @@ async function renderWrappedView() {
     wrappedWordsHtml(w),
     wrappedProjectsHtml(w),
     wrappedSessionsHtml(w),
-    w.activity ? wrappedActivityHtml(w, { withTop: false }) : ''
+    w.activity ? wrappedActivityHtml(w, { withTop: false }) : '',
+    share
   ]
     .filter(Boolean)
     .join('');
+  mountShareCard(body, w.card, { save: saveSharePicture });
   animateWrappedFigures(body);
 }
 
@@ -4610,7 +4834,7 @@ function renderNetworkPeers(net) {
   if (silent.length) parts.push(line(`What you asked ${escapeHtml(list(silent))} is not shown. ${silent.length === 1 ? 'Its' : 'Their'} prompts can be: they are read when this view opens, shown only here and never kept.`, silent.map((p) => button(p, 'prompts', `Show ${p.name}'s Prompts`)).join('')));
   if (missing.length) parts.push(line(`${escapeHtml(list(missing))} ${missing.length === 1 ? 'keeps' : 'keep'} session records here too. Add ${missing.length === 1 ? 'it' : 'one'} to see the files several apps changed. Atlas scans again and keeps only file paths and times from ${missing.length === 1 ? 'it' : 'them'}.`, missing.map((p) => button(p, 'add', `Add ${p.name}`)).join('')));
   const read = net.peers.filter((p) => p.included);
-  if (read.length) parts.push(line(`${escapeHtml(list(read))} ${read.length === 1 ? 'is' : 'are'} here because you added ${read.length === 1 ? 'it' : 'them'}. Every scan reads ${read.length === 1 ? 'it' : 'them'} until you leave ${read.length === 1 ? 'it' : 'one'} out; Atlas then scans again.`, [...shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')), ...read.map((p) => button(p, 'leave', `Leave Out ${p.name}`, 'link-btn'))].join('')));
+  if (read.length) parts.push(line(`${escapeHtml(list(read))} ${read.length === 1 ? 'is' : 'are'} here because you added ${read.length === 1 ? 'it' : 'them'}. Every scan${uiState.activeState?.isEditor ? ' of an editor' : ''} reads ${read.length === 1 ? 'it' : 'them'} until you leave ${read.length === 1 ? 'it' : 'one'} out; Atlas then scans again.`, [...shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')), ...read.map((p) => button(p, 'leave', `Leave Out ${p.name}`, 'link-btn'))].join('')));
   box.innerHTML = parts.join('');
   box.classList.toggle('hidden', !parts.length);
   for (const b of box.querySelectorAll('button')) {
@@ -4628,10 +4852,22 @@ function renderNetworkPeers(net) {
   }
 }
 
-/* Beside Network the side panel holds its Preview; a file found with the search shows its details
-   there until something in Network is looked at again */
-function showDetailsInNetwork(on) {
+/* Beside the map the panel is always there. In the other views a file's details stand in it only
+   when they were asked for, until they are closed; Network also shows its Preview there, while
+   the pointer is on a change or until one that was clicked is closed. */
+function showDetailsBeside(on) {
   document.getElementById('explorer-view').classList.toggle('details-asked', on);
+}
+function showPreviewInNetwork(shown) {
+  const view = document.getElementById('explorer-view');
+  if (shown?.kept) showDetailsBeside(false);
+  view.classList.toggle('preview-open', Boolean(shown));
+  view.classList.toggle('preview-over', Boolean(shown) && !shown.kept);
+  const panel = document.getElementById('provenance-inspector');
+  panel.setAttribute('aria-label', shown ? 'Preview' : 'Details');
+  if (!shown || shown.kept) return;
+  const pane = panel.parentElement.getBoundingClientRect();
+  view.classList.toggle('preview-left', shown.side(pane, panel.offsetWidth) === 'left');
 }
 
 /* The network of prompts and files (prompt-network.js), read when the view opens */
@@ -4645,6 +4881,9 @@ async function renderNetworkView() {
   // Opened from a file on the map: its whole story, in the project it is in
   const wanted = uiState.networkFile || null;
   uiState.networkFile = null;
+  // Opened from Wrapped's skills
+  const wantSkills = uiState.networkSkills;
+  uiState.networkSkills = false;
   if (wanted) params.set('file', wanted);
   const ticket = (uiState.networkTicket = (uiState.networkTicket || 0) + 1);
   if (!networkView) {
@@ -4667,7 +4906,7 @@ async function renderNetworkView() {
     };
     networkView = createPromptNetworkView({
       root: body, preview: document.getElementById('network-preview'), escapeHtml, pluralize, appMark, onAllProjects,
-      onPreview: (shown) => shown && showDetailsInNetwork(false),
+      onPreview: showPreviewInNetwork,
       onWider: (wide) => document.getElementById('explorer-view').classList.toggle('preview-wide', wide),
       loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change
     });
@@ -4690,6 +4929,9 @@ async function renderNetworkView() {
     // The chosen project belongs to an earlier scan
     if (err.message === 'UNKNOWN_PROJECT') {
       uiState.networkProject = null;
+      // Still opened for that file, or for the skills
+      uiState.networkFile = wanted;
+      uiState.networkSkills = wantSkills;
       return renderNetworkView();
     }
     body.innerHTML = '<p class="insight-quiet">The session records could not be read.</p>';
@@ -4725,9 +4967,22 @@ async function renderNetworkView() {
     return;
   }
   networkView.show(net);
+  if (wantSkills && !networkView.openSkills()) showToast('The prompts listed here used no skill.');
   if (!wanted) return;
   uiState.networkProject = net.projectId || 'all';
   if (!net.openFile || !networkView.openFile(net.openFile)) showToast('The records name no prompt that changed this file.');
+}
+
+/* The prompts that used skills, in the Network view, from Wrapped's Skills: the same project and,
+   where it is one of Network's own, the same period */
+function showSkillPrompts() {
+  uiState.networkSkills = true;
+  uiState.networkFile = null;
+  uiState.networkDays = uiState.wrappedRange ? null : uiState.wrappedDays;
+  uiState.networkProject = uiState.wrappedProject || 'all';
+  document.getElementById('network-search').value = '';
+  networkView?.search('');
+  uiState.switchTab('network');
 }
 
 /* A file's story in the Network view, from its details on the map */
@@ -4828,7 +5083,7 @@ function suggestionsCardHtml(plan) {
     .join('');
   const picker = `<label class="unused-picker">Untouched for at least <select id="suggestion-days" class="filter-select">${choices}</select></label>`;
   if (!plan.groups?.length) {
-    return insightCard('Suggested cleanup', `<div class="insight-split"><div><p class="insight-quiet">Nothing to suggest: ${plan.leftOut?.length ? 'what is left is in folders you keep.' : 'the app has used all of its folders recently.'}</p></div><div>${picker}</div></div>${leftOutHtml(plan.leftOut)}`, { wide: true });
+    return insightCard('Suggested cleanup', `<div class="insight-split"><div><p class="insight-quiet">Nothing to suggest: ${plan.leftOut?.length ? 'what is left is in folders you keep.' : plan.recentCount ? `the caches, logs and temporary files here were used in the last ${plan.minDays} days.` : 'there are no caches, logs or temporary files here that the app makes again by itself.'}</p></div><div>${picker}</div></div>${leftOutHtml(plan.leftOut)}`, { wide: true });
   }
   uiState.suggestionPicks = uiState.suggestionPicks || {};
   const largest = Math.max(...plan.groups.map((g) => g.bytes), 1);
@@ -4873,6 +5128,8 @@ function suggestionsCardHtml(plan) {
    decision for all of it. A move goes through the usual review and can be put back. */
 const REVIEW_KIND_LABELS = { remade: 'Made again by the app', 'session-work': 'Session working files', unrecognised: 'Not recognised' };
 
+const ifRemoved = (lose) => (lose ? ` If you remove it: ${escapeHtml(lose.replace(/^(?:You|Nothing|It|The|A|Removing) /, (w) => w.toLowerCase()))}` : '');
+
 function reviewGroupRowHtml(g, { kept = false } = {}) {
   const meta = [
     `${pluralize(g.count, 'file')}`,
@@ -4883,7 +5140,8 @@ function reviewGroupRowHtml(g, { kept = false } = {}) {
     <div class="suggestion-row review-group-row">
       <span class="suggestion-main">
         <span class="suggestion-folder mono" title="${escapeHtml(g.label)}">${escapeHtml(shortPath(g.label))}</span>
-        <span class="suggestion-meta">${g.kind === 'unrecognised' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || BASIS_LABELS[g.basis] || '')}</strong> · `}${escapeHtml(g.what)}${g.lose ? ` If you remove it: ${escapeHtml(g.lose.replace(/^(?:You|Nothing|It|The|A|Removing) /, (w) => w.toLowerCase()))}` : ''}</span>
+        <span class="suggestion-meta">${g.kind === 'unrecognised' || g.kind === 'partly' ? '' : `<strong>${escapeHtml(REVIEW_KIND_LABELS[g.kind] || BASIS_LABELS[g.basis] || '')}</strong> · `}${escapeHtml(g.what)}${ifRemoved(g.lose)}</span>
+        ${(g.several || []).map((s) => `<span class="suggestion-meta">${pluralize(s.count, 'file')}: ${escapeHtml(s.what)}${ifRemoved(s.lose)}</span>`).join('')}
         ${(g.facts || []).map((f) => `<span class="suggestion-meta">${escapeHtml(f)}</span>`).join('')}
         <span class="suggestion-meta">${escapeHtml(meta)}${g.inUse ? ' · <span class="review-in-use">a session may still be running; its files stay</span>' : ''}</span>
         ${pastCleanupHtml(g.history)}
@@ -4993,11 +5251,14 @@ function sharedProjectsCardHtml(x) {
   const leaveButtons = read.map((p) => `<button class="link-btn" type="button" data-peer-app="${escapeHtml(p.key)}">Stop Reading ${escapeHtml(p.name)}</button>`).join('');
   const actions = addButtons || leaveButtons ? `<div class="settings-actions">${addButtons}${leaveButtons}</div>` : '';
   if (!x) {
-    if (!missing.length || !state?.workspaces?.length) return '';
+    if (!missing.some((p) => p.inProjects)) return '';
     const names = nameList(missing.map((p) => p.name));
     return insightCard('Shared projects', `<p class="insight-quiet">Which files in your projects ${escapeHtml(names)} wrote is not known to this scan. Add ${missing.length === 1 ? 'it' : 'them'} to tell apart projects you use with ${escapeHtml(app)} too. Only file paths and times are kept from the session records, never a prompt.</p>${actions}`, { wide: true });
   }
   const others = x.apps.map((a) => a.name);
+  if (!x.projects.length && !state?.workspaces?.length) {
+    return insightCard('Shared projects', `<p class="insight-quiet">The projects here are known only from recognised records, so their files are not counted. Network shows the files several apps changed.</p>${actions}`, { wide: true });
+  }
   if (!x.projects.length) {
     return insightCard('Shared projects', `<p class="insight-quiet">No project that both ${escapeHtml(app)} and ${escapeHtml(nameList(others, 'disjunction'))} worked in was found.</p>${actions}`, { wide: true });
   }
@@ -5186,13 +5447,10 @@ async function confirmUnusedCleanup() {
   }, 700);
   try {
     const res = await apiRequest('/api/cleanup/unused', 'POST', { token: plan.token });
-    uiState.activeState = res.activeState;
-    uiState.quarantine = res.quarantine || null;
     document.getElementById('unused-modal').classList.add('hidden');
-    reloadMapLevel();
-    renderScanTotals();
-    updateQuarantineCountPill();
-    renderInsightsView();
+    // What was selected may just have moved
+    clearNodeSelection();
+    showAfterMove(res);
     showToast(
       `Moved ${pluralize(res.movedCount, 'file')} (${formatBytes(res.movedBytes)}). They are deleted on ${formatDate(res.purgeAt)} unless you put them back.${
         res.blockedCount ? ` ${pluralize(res.blockedCount, 'file')} stayed where ${res.blockedCount === 1 ? 'it was' : 'they were'}.` : ''
@@ -5214,7 +5472,37 @@ function bindUnusedEvents() {
   document.getElementById('confirm-unused-btn').addEventListener('click', confirmUnusedCleanup);
 }
 
+function bindCopiesActions(box) {
+  box.querySelectorAll('[data-select-copies]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        const count = await selectByDescription({ kind: 'copies', groupId: btn.dataset.selectCopies });
+        showToast(count > 0 ? `Selected ${pluralize(count, 'copy', 'copies')}. Each is checked in the review before it moves.` : 'Nothing to select: the other copies are protected.');
+      } catch (err) {
+        showToast(`Could not select files: ${err.message}`);
+      }
+    })
+  );
+  box.querySelector('#copies-start-btn')?.addEventListener('click', async () => {
+    try {
+      await apiRequest('/api/insights/copies/start', 'POST', {});
+      await refreshCopiesCard();
+    } catch (err) {
+      showToast(`Could not start the search: ${err.message}`);
+    }
+  });
+  box.querySelector('#copies-cancel-btn')?.addEventListener('click', async () => {
+    try {
+      await apiRequest('/api/insights/copies/cancel', 'POST', {});
+    } catch {
+      // It had ended by itself
+    }
+    setTimeout(refreshCopiesCard, 200);
+  });
+}
+
 function bindInsightsActions(box) {
+  box.querySelector('[data-changed-files]')?.addEventListener('click', () => followChanges().showFiles());
   box.querySelector('#unused-clean-btn')?.addEventListener('click', openUnusedCleanup);
   box.querySelector('#suggestion-clean-btn')?.addEventListener('click', openSuggestedCleanup);
   box.querySelectorAll('[data-review-move]').forEach((btn) =>
@@ -5309,16 +5597,6 @@ function bindInsightsActions(box) {
       }
     })
   );
-  box.querySelectorAll('[data-select-copies]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        const count = await selectByDescription({ kind: 'copies', groupId: btn.dataset.selectCopies });
-        showToast(count > 0 ? `Selected ${pluralize(count, 'copy', 'copies')}. Each is checked in the review before it moves.` : 'Nothing to select: the other copies are protected.');
-      } catch (err) {
-        showToast(`Could not select files: ${err.message}`);
-      }
-    })
-  );
   // The command is shown as selectable text, and copied when the clipboard allows it
   box.querySelectorAll('[data-command]').forEach((btn) =>
     btn.addEventListener('click', async () => {
@@ -5336,20 +5614,7 @@ function bindInsightsActions(box) {
       }
     })
   );
-  const start = box.querySelector('#copies-start-btn');
-  if (start) {
-    start.addEventListener('click', async () => {
-      await apiRequest('/api/insights/copies/start', 'POST', {});
-      renderInsightsView();
-    });
-  }
-  const cancel = box.querySelector('#copies-cancel-btn');
-  if (cancel) {
-    cancel.addEventListener('click', async () => {
-      await apiRequest('/api/insights/copies/cancel', 'POST', {});
-      setTimeout(renderInsightsView, 200);
-    });
-  }
+  bindCopiesActions(box);
   const overflow = box.querySelector('#insights-open-overflow');
   if (overflow) {
     overflow.addEventListener('click', async () => {
@@ -5388,48 +5653,77 @@ function scanSearchActive() {
   return Boolean(uiState.searchQuery) || uiState.filterRisk !== 'ALL' || uiState.filterConfidence !== 'ALL';
 }
 
-async function runScanSearch() {
-  const box = document.getElementById('search-results');
-  if (!box) return;
+const scanSearchDescription = () => ({ query: uiState.searchQuery, risk: uiState.filterRisk, origin: uiState.filterConfidence });
+
+/* What the search found, over the map, and whether the open level holds any of it. */
+let scanSearchFound = null;
+function renderMapSearchNote() {
   const mapNote = document.getElementById('map-search-note');
-  if (!scanSearchActive() || !uiState.activeState) {
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    if (mapNote) mapNote.classList.add('hidden');
-    return;
-  }
-  const description = { query: uiState.searchQuery, risk: uiState.filterRisk, origin: uiState.filterConfidence };
-  let res;
-  try {
-    res = await apiRequest('/api/search', 'POST', description);
-  } catch (err) {
-    showToast(`Could not search: ${err.message}`);
-    return;
-  }
-  // A newer search may have started meanwhile
-  if (description.query !== uiState.searchQuery || description.risk !== uiState.filterRisk || description.origin !== uiState.filterConfidence) return;
-  box.classList.remove('hidden');
-  // The results are at the top of the side panel, which may be scrolled down
-  const inspector = document.getElementById('provenance-inspector');
-  if (inspector) inspector.scrollTop = 0;
-  if (mapNote) {
-    const what = description.query ? `“${description.query}”` : 'these filters';
-    mapNote.textContent = res.total === 0
-      ? `No files in this scan match ${what}. Files already moved to the Quarantine are not searched: look in the Quarantine tab.`
-      : `${pluralize(res.total, 'file')} ${res.total === 1 ? 'matches' : 'match'} ${what}: ${res.total === 1 ? 'it is' : 'they are'} listed on the right. The map shows only marks whose own name matches.`;
-    mapNote.classList.remove('hidden');
-  }
-  const rows = res.results
-    .map(
-      (n, i) => `
+  const found = scanSearchFound;
+  if (!mapNote || !found) return;
+  const what = found.query ? `“${found.query}”` : 'these filters';
+  const here = Object.keys(uiState.mapMatches?.counts || {}).length;
+  mapNote.textContent = found.total === 0
+    ? `No files in this scan match ${what}. Files already moved to the Quarantine are not searched: look in the Quarantine tab.`
+    : `${pluralize(found.total, 'file')} ${found.total === 1 ? 'matches' : 'match'} ${what}${here ? '' : `, ${found.total === 1 ? 'but not' : 'none of them'} in the part of the map that is open`}. ${found.total === 1 ? 'It is' : 'They are'} listed beside the map.`;
+  mapNote.classList.toggle('is-line', found.total > 0);
+  mapNote.classList.remove('hidden');
+}
+
+const fileRowHtml = (n, i) => `
       <button type="button" class="search-row" data-index="${i}">
         <span class="legend-dot ${RISK_DOT_CLASS[n.riskCategory] || ''}"></span>
         <span class="search-row-name">${escapeHtml(n.label)}</span>
         <span class="search-row-size">${formatBytes(n.sizeBytes)}</span>
         <span class="search-row-path mono">${escapeHtml(shortPath(n.metadata.canonicalPath))}</span>
-      </button>`
-    )
-    .join('');
+      </button>`;
+
+let scanSearchRequest = 0;
+async function runScanSearch() {
+  clearTimeout(scanSearchTimer);
+  const box = document.getElementById('search-results');
+  if (!box) return;
+  const mapNote = document.getElementById('map-search-note');
+  const request = ++scanSearchRequest;
+  const hide = () => {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    scanSearchFound = null;
+    if (mapNote) mapNote.classList.add('hidden');
+  };
+  if (!scanSearchActive() || !uiState.activeState) {
+    uiState.mapMatches = null;
+    hide();
+    return;
+  }
+  const description = scanSearchDescription();
+  const levelId = uiState.mapLevel?.id || null;
+  let res;
+  try {
+    res = await apiRequest('/api/search', 'POST', { ...description, levelId });
+  } catch (err) {
+    if (request !== scanSearchRequest) return;
+    // What was found before does not answer this search
+    uiState.mapMatches = null;
+    hide();
+    showToast(`Could not search: ${err.message}`);
+    return;
+  }
+  // A newer search, or a search in a newer scan, may have started meanwhile
+  if (request !== scanSearchRequest) return;
+  if (levelId && levelId === uiState.mapLevel?.id) {
+    uiState.mapMatches = { levelId, key: JSON.stringify(description), counts: res.matches || {} };
+  } else if (uiState.mapMatches?.key !== JSON.stringify(description)) {
+    // Another level was opened meanwhile
+    scheduleScanSearch();
+  }
+  box.classList.remove('hidden');
+  // The results are at the top of the side panel, which may be scrolled down
+  const inspector = document.getElementById('provenance-inspector');
+  if (inspector) inspector.scrollTop = 0;
+  scanSearchFound = { ...description, total: res.total };
+  renderMapSearchNote();
+  const rows = res.results.map(fileRowHtml).join('');
   box.innerHTML = `
     <div class="inspector-section">
       <div class="search-head">
@@ -5455,22 +5749,48 @@ async function runScanSearch() {
   const selectAll = document.getElementById('search-select-all-btn');
   if (selectAll) {
     selectAll.addEventListener('click', async () => {
-      const count = await selectByDescription({ kind: 'search', ...description });
-      showToast(`Selected ${pluralize(count, 'file')}. Every file is reviewed before it moves.`);
+      try {
+        const count = await selectByDescription({ kind: 'search', ...description });
+        showToast(`Selected ${pluralize(count, 'file')}. Every file is reviewed before it moves.`);
+      } catch (err) {
+        showToast(`Could not select files: ${err.message}`);
+      }
     });
   }
+}
+
+/* A long page's parts in a menu of the toolbar: choosing one goes there */
+function bindPartsMenu(menuId, bodyId) {
+  const menu = document.getElementById(menuId);
+  const body = document.getElementById(bodyId);
+  const parts = () => [...body.querySelectorAll('.wrapped-section-title, .insight-title')];
+  const fill = () => {
+    const list = parts();
+    menu.innerHTML = `<option value="">Go to…</option>${list.map((el, i) => `<option value="${i}">${escapeHtml(el.textContent.trim())}</option>`).join('')}`;
+    menu.classList.toggle('hidden', list.length < 2);
+  };
+  menu.addEventListener('change', () => {
+    const el = menu.value === '' ? null : parts()[Number(menu.value)];
+    menu.value = '';
+    if (!el) return;
+    (el.closest('.insight-card') || el).scrollIntoView({ block: 'start' });
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+  });
+  new MutationObserver(fill).observe(body, { childList: true });
+  fill();
 }
 
 function bindExplorerControls() {
   const switchTab = (tab) => {
     uiState.activeTab = tab;
-    document.getElementById('tab-graph-btn').classList.toggle('active', tab === 'graph');
-    document.getElementById('tab-treemap-btn').classList.toggle('active', tab === 'treemap');
-    document.getElementById('tab-quarantine-btn').classList.toggle('active', tab === 'quarantine');
-    document.getElementById('tab-insights-btn').classList.toggle('active', tab === 'insights');
-    document.getElementById('tab-wrapped-btn').classList.toggle('active', tab === 'wrapped');
-
-    document.getElementById('tab-network-btn').classList.toggle('active', tab === 'network');
+    document.getElementById('explorer-view').dataset.tab = tab;
+    for (const tools of document.querySelectorAll('.view-tools')) tools.classList.toggle('hidden', tools.dataset.for !== tab);
+    for (const name of ['graph', 'treemap', 'insights', 'wrapped', 'network', 'quarantine']) {
+      const btn = document.getElementById(`tab-${name}-btn`);
+      btn.classList.toggle('active', tab === name);
+      btn.setAttribute('aria-selected', String(tab === name));
+    }
 
     document.getElementById('panel-graph').classList.toggle('hidden', tab !== 'graph');
     document.getElementById('panel-network').classList.toggle('hidden', tab !== 'network');
@@ -5479,10 +5799,8 @@ function bindExplorerControls() {
     document.getElementById('panel-treemap').classList.toggle('hidden', tab !== 'treemap');
     document.getElementById('panel-quarantine').classList.toggle('hidden', tab !== 'quarantine');
 
-    // In Network the side panel shows the change of a file (Preview) in place of the details
     document.getElementById('explorer-view').classList.toggle('on-network', tab === 'network');
-    document.getElementById('provenance-inspector').setAttribute('aria-label', tab === 'network' ? 'Preview' : 'Details');
-    showDetailsInNetwork(false);
+    showDetailsBeside(false);
     // A change that was read is gone when the view is left
     if (tab !== 'network') networkView?.clear();
 
@@ -5572,11 +5890,23 @@ function bindExplorerControls() {
     uiState.treemapGroupBy = e.target.value;
     renderTreemapView();
   });
+  document.getElementById('sizes-search').addEventListener('input', (e) => {
+    uiState.sizesQuery = e.target.value.trim();
+    renderTreemapView();
+  });
+  document.getElementById('sizes-order').addEventListener('change', (e) => {
+    uiState.sizesOrder = e.target.value;
+    renderTreemapView();
+  });
+  document.getElementById('details-close').addEventListener('click', () => showDetailsBeside(false));
+  bindPartsMenu('insights-parts', 'insights-body');
+  bindPartsMenu('wrapped-parts', 'wrapped-body');
 
   bindScanPermissionEvents();
   document.getElementById('cancel-scan-btn').addEventListener('click', async () => {
     // The window goes back at once; the scan stops at its next step and keeps nothing
-    uiState.scanCancelled = true;
+    uiState.cancelledRun = scanRun;
+    endScanRun();
     showScanPermission(null);
     leaveScanningView();
     showToast('Scan cancelled.');
@@ -5589,16 +5919,25 @@ function bindExplorerControls() {
 }
 
 // Session names as the map shows them, for the Sizes tab
-async function loadSessionLabels() {
+// (asked for once per scan, however many rows wait for them)
+let sessionLabelsAsked = null;
+function loadSessionLabels() {
+  const state = uiState.activeState;
+  if (sessionLabelsAsked?.state !== state) sessionLabelsAsked = { state, done: readSessionLabels(state) };
+  return sessionLabelsAsked.done;
+}
+async function readSessionLabels(state) {
   try {
     const res = await apiRequest('/api/map/level', 'POST', { levelId: 'sessions' });
+    // A newer scan has sessions of its own
+    if (state !== uiState.activeState) return;
     uiState.sessionLabels = new Map(
       res.level.nodes
         .filter((n) => n.metadata?.session?.id)
         .map((n) => [n.metadata.session.id, n.label])
     );
   } catch {
-    uiState.sessionLabels = new Map();
+    if (state === uiState.activeState) uiState.sessionLabels = new Map();
   }
 }
 
@@ -5646,10 +5985,8 @@ function renderTreemapView() {
   const grid = document.getElementById('treemap-grid-container');
   grid.innerHTML = '';
 
-  const cells = [...(tm[uiState.treemapGroupBy] || tm.byGroup || [])].sort(
-    (a, b) => b.bytes - a.bytes
-  );
-  const maxBytes = Math.max(1, ...cells.map((c) => c.bytes));
+  const all = tm[uiState.treemapGroupBy] || tm.byGroup || [];
+  const maxBytes = Math.max(1, ...all.map((c) => c.bytes));
 
   // Sessions are named by their prompt, as on the map (labels come with the sessions level)
   const sessionLabels = uiState.treemapGroupBy === 'bySession' ? uiState.sessionLabels || null : null;
@@ -5659,11 +5996,25 @@ function renderTreemapView() {
     });
   }
 
-  cells.forEach((rawCell) => {
-    const cell = sessionLabels && sessionLabels.has(rawCell.id) ? { ...rawCell, label: sessionLabels.get(rawCell.id) } : rawCell;
+  const named = all.map((c) => (sessionLabels && sessionLabels.has(c.id) ? { ...c, label: sessionLabels.get(c.id) } : c));
+  const cells = sizeRows(named, { query: uiState.sizesQuery, order: uiState.sizesOrder });
+  if (!cells.length && all.length) grid.innerHTML = `<p class="insight-quiet">Nothing in this list has “${escapeHtml(uiState.sizesQuery)}”.</p>`;
+
+  // The first row stands beside the list until another is chosen
+  if (!cells.some((c) => c.id === uiState.sizesRow)) uiState.sizesRow = cells[0]?.id ?? null;
+  showSizeDetails(cells.find((c) => c.id === uiState.sizesRow) || null);
+
+  cells.forEach((cell) => {
     const risk = cell.riskCategory || 'REVIEW';
     const tile = document.createElement('div');
     tile.className = 'treemap-tile';
+    tile.tabIndex = 0;
+    tile.setAttribute('role', 'button');
+    tile.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      tile.click();
+    });
     tile.title = `${cell.label}: ${formatBytes(cell.bytes)} · ${RISK_LABELS[risk] || ''}`;
     tile.innerHTML = `
       <div class="size-row-label">
@@ -5678,36 +6029,90 @@ function renderTreemapView() {
       <div class="size-row-value">${formatBytes(cell.bytes)}</div>
     `;
 
-    // Clicking a row selects its files on the map
-    tile.addEventListener('click', async () => {
-      document.getElementById('tab-graph-btn').click();
-      const levelId =
-        uiState.treemapGroupBy === 'byGroup'
-          ? `group:${cell.id}`
-          : uiState.treemapGroupBy === 'bySession' && !cell.id.startsWith('__')
-            ? `session:${cell.id}`
-            : uiState.treemapGroupBy === 'byFolder' && cell.path
-              ? `dir:all::${cell.path}`
-              : null;
-      if (levelId) {
-        await loadMapLevel(levelId);
-      } else {
-        clearNodeSelection();
+    // Clicking a row shows beside the list what it consists of
+    const chosen = cell.id === uiState.sizesRow;
+    tile.classList.toggle('is-chosen', chosen);
+    tile.setAttribute('aria-pressed', String(chosen));
+    tile.addEventListener('click', () => {
+      showDetailsBeside(false);
+      uiState.sizesRow = cell.id;
+      for (const other of grid.querySelectorAll('.treemap-tile')) {
+        other.classList.toggle('is-chosen', other === tile);
+        other.setAttribute('aria-pressed', String(other === tile));
       }
-      try {
-        const count = await selectByDescription({
-          kind: 'cell',
-          groupBy: uiState.treemapGroupBy,
-          cellId: cell.id
-        });
-        showToast(`Selected ${pluralize(count, 'file')} in ${cell.label}.`);
-      } catch (err) {
-        showToast(`Could not select files: ${err.message}`);
-      }
+      showSizeDetails(cell);
     });
 
     grid.appendChild(tile);
   });
+}
+
+/* Beside the list of Sizes: what the chosen row consists of, its largest files, and the way to
+   them on the map. Only the row asked for last is shown. */
+let sizeDetailsRequest = 0;
+async function showSizeDetails(cell) {
+  const request = ++sizeDetailsRequest;
+  const box = document.getElementById('size-details');
+  if (uiState.activeTab !== 'treemap') return;
+  if (!cell) {
+    box.innerHTML = '';
+    return;
+  }
+  const groupBy = uiState.treemapGroupBy;
+  let row;
+  try {
+    row = await apiRequest('/api/sizes/row', 'POST', { groupBy, cellId: cell.id });
+  } catch (err) {
+    if (request === sizeDetailsRequest) box.innerHTML = `<h3>${escapeHtml(cell.label)}</h3><p class="insight-quiet">Its files could not be read: ${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  if (request !== sizeDetailsRequest) return;
+  const all = uiState.activeState?.graph?.treemap?.totalPhysicalBytes || 0;
+  const share = all > 0 ? (row.bytes / all) * 100 : 0;
+  const risks = ['LOW', 'REVIEW', 'HIGH', 'PROTECTED'].filter((r) => row.risks[r]);
+  box.innerHTML = `
+    <h3>${escapeHtml(cell.label)}</h3>
+    ${cell.path ? `<p class="search-row-path mono" title="${escapeHtml(cell.path)}">${escapeHtml(shortPath(cell.path))}</p>` : ''}
+    <div class="scan-total">
+      <span class="scan-total-value">${formatBytes(row.bytes)}</span>
+      <span class="scan-total-meta">${pluralize(row.total, 'file')} · ${share > 0 && share < 1 ? 'less than 1' : Math.round(share)}% of the listed files' size</span>
+    </div>
+    <div class="scan-share-bar" role="img" aria-label="Share of its space by cleanup risk">
+      ${risks.map((r) => `<span class="${RISK_DOT_CLASS[r]}" style="flex:${row.risks[r].bytes} 1 0"></span>`).join('')}
+    </div>
+    <div class="kv-list">${risks
+      .map((r) => `<div class="kv-item"><span class="kv-key"><span class="legend-dot ${RISK_DOT_CLASS[r]}"></span>${escapeHtml(RISK_LABELS[r])}</span><span class="kv-val">${pluralize(row.risks[r].count, 'file')} · ${formatBytes(row.risks[r].bytes)}</span></div>`)
+      .join('')}</div>
+    <div class="size-details-actions">
+      <button type="button" class="secondary-btn" data-select>Select ${row.total === 1 ? 'Its File' : 'Its Files'}</button>
+      <button type="button" class="link-btn" data-map>Show on Map</button>
+    </div>
+    <div class="inspector-section-title">${row.results.length < row.total ? `Its ${row.results.length} largest files` : row.total === 1 ? 'Its file' : 'Its files'}</div>
+    <div>${row.results.map(fileRowHtml).join('')}</div>`;
+  const select = async () => {
+    try {
+      const count = await selectByDescription({ kind: 'cell', groupBy, cellId: cell.id });
+      showToast(`Selected ${pluralize(count, 'file')} in ${cell.label}.`);
+    } catch (err) {
+      showToast(`Could not select files: ${err.message}`);
+    }
+  };
+  box.querySelector('[data-select]').addEventListener('click', select);
+  box.querySelector('[data-map]').addEventListener('click', async () => {
+    uiState.switchTab('graph');
+    const levelId =
+      groupBy === 'byGroup'
+        ? `group:${cell.id}`
+        : groupBy === 'bySession' && !cell.id.startsWith('__')
+          ? `session:${cell.id}`
+          : groupBy === 'byFolder' && cell.path
+            ? `dir:all::${cell.path}`
+            : null;
+    if (levelId) await loadMapLevel(levelId);
+    else clearNodeSelection();
+    await select();
+  });
+  box.querySelectorAll('.search-row').forEach((el) => el.addEventListener('click', () => selectNodeInGraph(row.results[Number(el.dataset.index)])));
 }
 
 // Which prompt a quarantined file came from, by the session names the map uses
@@ -5807,13 +6212,8 @@ function renderQuarantineVaultView() {
       btn.disabled = true;
       try {
         const res = await apiRequest('/api/quarantine/restore-batch', 'POST', { batchId: btn.dataset.batchId });
-        uiState.activeState = res.activeState;
-        uiState.quarantine = res.quarantine || null;
-        reloadMapLevel();
-        renderScanTotals();
-        renderQuarantineVaultView();
-        updateQuarantineCountPill();
-        showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again.` : ''}`);
+        showAfterMove(res);
+        showToast(`Put back ${pluralize(res.restored, 'file')}.${res.kept ? ` ${pluralize(res.kept, 'file')} stayed: something is at ${res.kept === 1 ? 'its' : 'their'} place again, or a database it belongs to has changed.` : ''}`);
       } catch (err) {
         showToast(`Could not put them back: ${err.message}`);
         btn.disabled = false;
@@ -5830,20 +6230,19 @@ function renderQuarantineVaultView() {
           entryId,
           conflictStrategy: strategy
         });
-        uiState.activeState = res.activeState;
-        uiState.quarantine = res.quarantine || null;
-        reloadMapLevel();
-        renderScanTotals();
-        renderQuarantineVaultView();
-        renderTreemapView();
-        updateQuarantineCountPill();
+        showAfterMove(res);
         showToast(
           res.displacedEntry
             ? 'Put back. The file that was there is now in Quarantine.'
             : 'Put back.'
         );
       } catch (err) {
-        showToast(`Could not put it back: ${String(err.message || '').replace(/^BUSY_MOVING: /, '')}`);
+        const why = String(err.message || '');
+        showToast(
+          why.startsWith('RESTORE_CONFLICT_EXISTS')
+            ? "Not put back: there is a file at its place again. Choose “Keep both” or “Replace it” above to put it back anyway."
+            : `Could not put it back: ${why.replace(/^[A-Z_]+: /, '')}`
+        );
       }
     });
   });
@@ -5971,6 +6370,8 @@ let selectionSummaryRequest = 0;
 function updateContextualToolbar(knownSummary = null) {
   const toolbar = document.getElementById('contextual-toolbar');
   const count = uiState.selectedArtifactIds.size;
+  // The map marks what is selected
+  uiState.lastDrawnSignature = null;
 
   if (count === 0) {
     toolbar.classList.add('hidden');
@@ -6001,8 +6402,12 @@ function updateContextualToolbar(knownSummary = null) {
 }
 
 // Replaces the selection with files chosen by description (all safe files, a Sizes row).
+let selectionRequest = 0;
 async function selectByDescription(description) {
+  const request = ++selectionRequest;
   const res = await apiRequest('/api/selection/resolve', 'POST', description);
+  // Another choice was made meanwhile: that one stands
+  if (request !== selectionRequest) return res.artifactIds.length;
   uiState.selectedArtifactIds = new Set(res.artifactIds);
   updateContextualToolbar(res.summary);
   return res.artifactIds.length;
@@ -6011,9 +6416,13 @@ async function selectByDescription(description) {
 function bindContextualToolbarEvents() {
   document.getElementById('ctx-inspect-btn').addEventListener('click', async () => {
     const firstId = Array.from(uiState.selectedArtifactIds)[0];
-    const node = uiState.nodes.find((n) => n.id === firstId);
-    if (node) {
-      await selectNodeInGraph(node, true);
+    if (!firstId) return;
+    try {
+      // A file found by search or picked by description may not be on the open level
+      const node = uiState.nodes.find((n) => n.id === firstId) || (await apiRequest('/api/graph/trace', 'POST', { nodeId: firstId })).node;
+      if (node) await selectNodeInGraph(node, true);
+    } catch (err) {
+      showToast(`Could not load details: ${err.message}`);
     }
   });
 
@@ -6295,14 +6704,8 @@ function bindModalEvents() {
       } else {
         closeCleanup();
       }
-      uiState.activeState = res.activeState;
-      uiState.quarantine = res.quarantine || null;
       clearNodeSelection();
-      reloadMapLevel();
-      renderScanTotals();
-      renderTreemapView();
-      renderQuarantineVaultView();
-      updateQuarantineCountPill();
+      showAfterMove(res);
 
       showToast(`Moved ${pluralize(res.quarantinedEntries.length, 'file')} to Quarantine. The space is freed when you empty old files there.`, 6000);
     } catch (err) {
@@ -6572,8 +6975,8 @@ async function syncMenuBar(value = null) {
   const bridge = menuBarBridge();
   if (!bridge) return false;
   const on = (await bridge.postMessage(value)) === true;
-  await apiRequest('/api/settings/menu-bar', 'POST', { on });
-  if (uiState.bootstrap) uiState.bootstrap.menuBar = on;
+  const { liveLeft } = await apiRequest('/api/settings/menu-bar', 'POST', { on });
+  if (uiState.bootstrap) Object.assign(uiState.bootstrap, { menuBar: on, liveLeft });
   return on;
 }
 
@@ -6602,14 +7005,15 @@ async function syncShellMenu() {
 /* An item chosen in one of those menus, or an app's row in the summary: the same as the window's
    own button for it, with the same questions. A dialog that is open is not swept away: it may be
    in the middle of a decision. */
-async function handleShellAction({ action, name = '', bundleId = null } = {}) {
+async function handleShellAction({ action, name = '', bundleId = null, twin = null } = {}) {
   // Chosen while the window was still opening
   await uiState.ready;
   // Asked before anything else, so nothing below waits and a second click finds the first one's scan
   let app = null;
-  if (action === 'scan-app') {
+  const ofApp = action === 'scan-app' || action === 'new-files';
+  if (ofApp) {
     try {
-      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId })).app;
+      app = (await apiRequest('/api/shell/app', 'POST', { name, bundleId, twin })).app;
     } catch (err) {
       showToast(`Could not scan ${name || 'that app'}: ${err.message}`);
       return;
@@ -6629,9 +7033,10 @@ async function handleShellAction({ action, name = '', bundleId = null } = {}) {
     return;
   }
   if (action === 'scan') return openAppPickerModal();
-  if (action === 'scan-app') {
+  if (ofApp) {
     // What was asked last counts, not a Wrapped that waited for another app
     uiState.tabAfterScan = null;
+    uiState.filesAfterScan = action === 'new-files' && Boolean(app);
     if (app) {
       uiState.menuApp = app;
       return handleDroppedOrSelectedBundle(app.bundlePath);
@@ -6689,13 +7094,69 @@ function listenForShellActions() {
   };
 }
 
+const isLive = () => uiState.bootstrap?.mode === 'live';
+
+async function bindFollowSetting() {
+  const box = document.getElementById('settings-follow');
+  if (!box) return;
+  box.addEventListener('change', async () => {
+    try {
+      box.checked = await followChanges().set(box.checked);
+    } catch (err) {
+      box.checked = !box.checked;
+      showToast(`Could not change that: ${err.message}`);
+    }
+  });
+  try {
+    const { follow } = await apiRequest('/api/follow');
+    box.checked = follow.on;
+    box.disabled = false;
+    const left = follow.changes?.notFollowed || [];
+    if (left.length) document.getElementById('settings-follow-note').append(` Not followed, because the system does not report changes there: ${left.map(shortPath).join(', ')}.`);
+  } catch {
+    // Stays as it is; opening Settings again asks again
+  }
+}
+
+const CHECK_EVERY = [[0, 'Only when I press Refresh'], [60, 'Every hour'], [180, 'Every 3 hours'], [360, 'Every 6 hours'], [1440, 'Once a day']];
+
 async function bindMenuBarSetting() {
   const box = document.getElementById('settings-menu-bar');
   if (!box) return;
+  const every = document.getElementById('settings-check-every');
+  const live = document.getElementById('settings-live');
+  const left = document.getElementById('settings-live-left');
+  const showEvery = () => {
+    every.value = String(uiState.bootstrap?.checkEveryMinutes || 0);
+    // The summary is where it is shown, and what keeps the app running
+    every.disabled = !box.checked || !isLive();
+    live.checked = uiState.bootstrap?.live === true;
+    live.disabled = every.disabled;
+    const names = live.checked && !live.disabled ? uiState.bootstrap.liveLeft || [] : [];
+    left.textContent = names.length ? `Not watched: ${names.join(', ')}.` : '';
+  };
+  live.addEventListener('change', async () => {
+    try {
+      const now = await apiRequest('/api/settings/live', 'POST', { on: live.checked });
+      Object.assign(uiState.bootstrap, { live: now.on, liveLeft: now.left });
+    } catch (err) {
+      showToast(`Could not change that: ${err.message}`);
+    }
+    showEvery();
+  });
+  every.addEventListener('change', async () => {
+    try {
+      uiState.bootstrap.checkEveryMinutes = (await apiRequest('/api/settings/background-check', 'POST', { everyMinutes: Number(every.value) })).everyMinutes;
+    } catch (err) {
+      showToast(`Could not change that: ${err.message}`);
+    }
+    showEvery();
+  });
   const ask = async (value) => {
     try {
       box.checked = await syncMenuBar(value);
       box.disabled = false;
+      showEvery();
     } catch (err) {
       showToast(`Could not change the summary: ${err?.message || err}`);
     }
@@ -6753,13 +7214,31 @@ function openSettingsModal() {
       </div>
       <p class="inspector-note">The check asks GitHub for the latest release number and sends nothing about you or your files. A new version is downloaded only when you click the update button; it is checked against its published SHA-256 before it replaces this copy. These are the only times the app uses the network.</p>
     </div>
+    ${isLive() ? `<div class="inspector-section">
+      <div class="inspector-section-title">Following changes</div>
+      <label class="settings-check">
+        <input type="checkbox" id="settings-follow" disabled />
+        <span>Notice new and changed files while the window is open</span>
+      </label>
+      <p class="inspector-note" id="settings-follow-note">Only in the folders of the app you scanned last, not in your projects. Names and sizes are looked at, no prompt is read for it and nothing is removed. Once things are quiet for two minutes and you are not working in the window, the scan is made again with the permissions it had.</p>
+    </div>` : ''}
     ${menuBarBridge() ? `<div class="inspector-section">
       <div class="inspector-section-title">${isWindows() ? 'Notification area' : 'Menu bar'}</div>
       <label class="settings-check">
         <input type="checkbox" id="settings-menu-bar" disabled />
         <span>Show a summary in the ${isWindows() ? 'notification area, next to the clock' : 'menu bar'}</span>
       </label>
-      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It scans and deletes nothing. While it is on, Artifact Atlas stays ${isWindows() ? 'there after you close its window. Windows may keep new icons behind the arrow; drag it out to keep it in sight.' : 'in the menu bar after you close its window.'}</p>
+      <p class="inspector-note">The size of each app at your last scans, what can be removed, and the next deletion. Only app names and numbers, never a prompt, a project or a path. It deletes nothing, and it scans only when you press Refresh there or choose a time below. While it is on, Artifact Atlas stays ${isWindows() ? 'there after you close its window. Windows may keep new icons behind the arrow; drag it out to keep it in sight.' : 'in the menu bar after you close its window.'}</p>
+      <label class="settings-row" for="settings-check-every">
+        <span>Look for new files while the window is closed</span>
+        <select id="settings-check-every" class="filter-select" disabled>${CHECK_EVERY.map(([minutes, label]) => `<option value="${minutes}">${label}</option>`).join('')}</select>
+      </label>
+      <p class="inspector-note" id="settings-check-note">Scans the apps in the summary again with the permissions you gave, shows there how many files are new, and removes nothing. ${isWindows() ? 'An app with a Linux (WSL) home is left to the window, because reading it starts Linux.' : 'Without Full Disk Access, an app whose folders macOS would ask about is left to the window.'} It works only while Artifact Atlas is in the ${isWindows() ? 'notification area' : 'menu bar'}; it does not start by itself when you sign in.</p>
+      <label class="settings-check">
+        <input type="checkbox" id="settings-live" disabled />
+        <span>Show which app is at work now</span>
+      </label>
+      <p class="inspector-note" id="settings-live-note">Watches the own folders of the apps in the summary all the time, also while the window is closed. An app is at work while one of its session records is being written. The summary says so within seconds and counts the files written in those folders. Your projects are not watched, no file is opened and nothing is removed. ${isWindows() ? 'An app with a Linux (WSL) home is not watched.' : 'Without Full Disk Access, an app whose folders macOS would ask about is not watched.'} <span id="settings-live-left" aria-live="polite"></span></p>
     </div>` : ''}
     </div>
     <div class="settings-panel" id="settings-panel-permissions" role="tabpanel" aria-labelledby="settings-tab-permissions"${tab === 'permissions' ? '' : ' hidden'}></div>
@@ -6835,6 +7314,7 @@ function openSettingsModal() {
   uiState.reportDraft ||= {};
   wireHelpPanel({ root: document.getElementById('settings-panel-help'), draft: uiState.reportDraft, apiRequest, showToast, openTarget: openSystemTarget, windows: isWindows() });
 
+  bindFollowSetting();
   bindMenuBarSetting();
   const checkbox = document.getElementById('settings-update-check');
   const showUpdate = (update) => {

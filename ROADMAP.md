@@ -63,10 +63,15 @@
 - [x] One change opened as it was made, before and after, also when the file is different today: read from the record at that click and kept nowhere.
 - [x] File History in the Network view: one file change by change, from the first recorded to the last, each step read only when it is opened.
 - [x] The opened change easier to read: the words that changed, before and after side by side, where in the file each step was, and a copy of either side.
+- [x] A picture to share in Wrapped: Artifact Atlas's mark as a figure carrying what an app keeps, numbers only, saved on this computer and sent nowhere.
 - [x] Network opens on the newest prompts by day, each with the files it changed and whether its last test, build or check ended with an error.
-- [x] A Preview beside the Network view in place of the details: click a file, or rest the pointer on it, to see the lines a prompt changed in it, as they were then.
+- [x] A Preview beside the Network view: rest the pointer on a file, or click it to keep it open, to see the lines a prompt changed in it, as they were then. Without one, Network has the whole window.
+- [x] Every view has tools of its own at the top, and the side panel only what belongs to it: the scan beside the map, the chosen row beside the sizes, nothing beside Insights and Wrapped until a file's details are asked for.
 - [ ] Antigravity's transcripts compared with real files (what it changed is shown as likely).
-- [ ] Results that also see files changed by commands (today only recorded writes count; the Network view reads them already).
+- [x] Going on from a prompt in the Network view: work that seems unfinished, the command that opens a chat again in its own app, and what that app's undo likely leaves.
+- [x] The chain of a prompt in the Network view: whose lines it changed and which later prompts changed its lines, places several prompts changed, and how many prompts a piece of work had.
+- [x] Skills in the Network view: in which prompts and projects each was used, how it was started, and which files changed after it; Wrapped names the projects.
+- [x] Results that also see files changed by commands, where Claude Code lists them.
 - [x] Wrapped for each AI extension of an editor on its own, with those whose sessions are kept outside it named.
 - [x] The folders AI extensions keep outside the editor, added to its scan after the user says so, and each extension's own icon.
 - [x] Projects Claude Code, Codex, Cursor and Antigravity share, counted once and told apart by who wrote what, from session records the user adds.
@@ -89,7 +94,10 @@
 - [x] Windows: the app's own taskbar icon with a jump list (scan again, Wrapped, Quarantine, Settings), one window, and the summary beside the clock; the same actions in the Mac's Dock menu.
 - [x] The summary in the menu bar and beside the clock says why a number is missing, and shows the change over up to 30 days.
 - [x] A row of that summary opens in place: what the app's space consists of, what grew most, and Scan Again.
+- [x] Following, off until turned on: new and grown files of the scanned app while the window is open, and with the window closed a look when the user presses Refresh in the summary or as often as they chose.
+- [x] Which app is at work now, in the summary, off until turned on: told from the app's own folders by names and dates, without opening a file.
 - [x] How full the model's context was at each prompt and when the app compacted it (Claude Code, Codex, Copilot Chat), with the tokens of a session's agents counted apart.
+- [x] Network: work in a worktree an app made counts for its project, a prompt's path says what an agent it started did, and a test whose result is not in the record is told so.
 - [x] Session records of any size: read line by line, past the 512 MB Node can hold as one text.
 - [x] A mark on the app's icon when a new version is out: the Mac's menu bar and Dock, the Windows taskbar and the icon beside the clock.
 - [ ] Windows: code signing (prepared with Azure Artifact Signing in the manual workflows; needs the owner's signing account, see `packaging/windows/README.md`).

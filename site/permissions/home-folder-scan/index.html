@@ -23,7 +23,7 @@
 <link rel="icon" href="../../favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="../../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png" />
-<link rel="stylesheet" href="../../style.css?v=33" />
+<link rel="stylesheet" href="../../style.css?v=37" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -62,11 +62,24 @@
       <span class="wordmark-name">Artifact Atlas</span>
     </a>
     <nav class="topnav" aria-label="Site">
-      <a class="optional" href="../../#install">Install</a>
-      <a class="optional" href="../../wrapped/">Wrapped</a>
-      <a class="optional" href="../../network/">Network</a>
-      <a href="../../permissions/" aria-current="page">Permissions</a>
-      <a href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <details class="nav-more">
+        <summary>Features</summary>
+        <div class="nav-panel">
+          <a href="../../#insights"><strong>Insights</strong><span>What grew, and what can go</span></a>
+          <a href="../../wrapped/"><strong>Wrapped</strong><span>How the work went</span></a>
+          <a href="../../network/"><strong>Network</strong><span>What each prompt changed</span></a>
+          <a href="../../#editor-ai"><strong>AI inside VS Code</strong><span>Each extension on its own</span></a>
+          <a href="../../#in-your-chat"><strong>In your chat</strong><span>Ask Claude Code, Codex or Cursor</span></a>
+          <a href="../../#supported"><strong>Supported apps</strong><span>And any other app</span></a>
+          <a href="../../permissions/" aria-current="page"><strong>Permissions</strong><span>What it can read</span></a>
+          <a href="../../teams/"><strong>For teams</strong><span>An idea, with an example report</span></a>
+          <a class="nav-narrow" href="../../guides/"><strong>Guides</strong><span>What the files can tell you</span></a>
+          <a class="nav-narrow" href="https://github.com/yazicmert/Artifacts-Atlas"><strong>GitHub</strong><span>Free, open source</span></a>
+        </div>
+      </details>
+      <a class="nav-wide" href="../../guides/">Guides</a>
+      <a class="nav-wide" href="https://github.com/yazicmert/Artifacts-Atlas">GitHub</a>
+      <a class="nav-get" href="../../#install">Download</a>
     </nav>
   </div>
 </div>
@@ -86,12 +99,13 @@
     <li>For Claude Code, Cursor and Codex: session IDs, timestamps, tool names and the file paths those tools wrote, so files can be linked to the session that created them. A command a session ran is read only for the paths it clearly creates; the command itself is never kept.</li>
     <li>For other apps (such as Gemini CLI, Cline, OpenCode, Zed or Warp): the session records a definition names inside the app's own folders, for the same structure only. A database is opened read-only. Of Warp’s, only what you asked its agent and the commands that agent ran are read, never your own terminal commands or any output. Files an app keeps encoded, such as Antigravity's conversation files, are counted and never opened; where the app keeps a readable transcript beside them, that is read the same way.</li>
     <li>For VS Code and the editors built on it: the editor's own list of installed extensions (<code>extensions.json</code>), for each one's ID, folder name and install time, to tell which version is in use, and the icon an AI extension carries, to show it next to its name. The folder an extension keeps outside the editor, such as <code>.claude</code> or <code>.cline</code>, is read with the editor only if you add it. No extension is run.</li>
-    <li>For Claude Code, Codex, Cursor and Antigravity: the session records of the others, only if you add them, to tell apart who wrote what in projects you use them in together. Only sessions' project folders, file paths and times are kept, never a prompt, and you can stop it under Insights.</li>
+    <li>For Claude Code, Codex, Cursor and Antigravity: the session records of the others, only if you add them, to tell apart who wrote what in projects you use them in together. A scan of VS Code can add Cursor and Antigravity the same way, asked about apart. Only sessions' project folders, file paths and times are kept, never a prompt, and you can stop it under Insights.</li>
     <li>The prompts of such an added app, only if you allow it in Network, and only while Network is open: they are shown there, never kept, and you can take it back. For Cursor that includes its chat database (<code>state.vscdb</code>), opened read-only.</li>
     <li>In the project folders those sessions worked in: the files their tool calls named. The rest of a project folder is counted only if you <a href="../project-folders/">include whole project folders</a>.</li>
     <li>When you open the sessions on the map or select an item: the first prompt of each session shown, read from the session's own record and used to label it on the map and in the details panel. It is not stored.</li>
     <li>When you open Network: the prompts, and the names of the files each looked at and changed, from the same records. Of a command only the names of its files and whether it runs tests, a build or a code check are taken; its text and output are never kept or shown.</li>
     <li>When you open Wrapped: the prompts and tool calls of the sessions it covers, read in memory to work out its numbers, with excerpts shown only in the window. For Claude Code sessions whose record is gone, its prompt history (<code>history.jsonl</code>): the prompt as typed, its time, project and session ID; pasted content is never read. Nothing of their text is stored.</li>
+    <li>If you turn it on in Settings: the names, sizes and dates in the folders of the app you scanned last, watched while the window is open, and the same scan again once things are quiet. With the window closed, a scan of the apps in the summary, when you press Refresh there or as often as you chose.</li>
     <li>When you search for identical files: the contents of files of the same size, to compare them.</li>
     <li>On Windows, a Linux home inside WSL only if you add it in Settings, and there only Claude Code's and Codex's folders.</li>
   </ul>
@@ -106,7 +120,7 @@
   </ul>
   <h2>How to grant it</h2>
   <ol>
-    <li>Choose a real application. Before its first scan Artifact Atlas shows the permissions it needs; you can also click <strong>Permissions</strong> in the top bar at any time.</li>
+    <li>Choose a real application. Before its first scan Artifact Atlas shows the permissions it needs; you can also open <strong>Settings</strong> and choose <strong>Permissions</strong> at any time.</li>
     <li>Click <strong>Allow</strong> on <em>Scan my home folder</em>, then <strong>Scan</strong>.</li>
     <li>The badge in the title bar changes from <em>Sample data</em> to <em>Your Mac</em> (or <em>Your PC</em>).</li>
   </ol>
@@ -122,13 +136,13 @@
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
       <p>Know which AI session made a file before you delete it.</p>
     </div>
-    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../#insights">Insights</a><a href="../../wrapped/">Wrapped</a><a href="../../network/">Network</a><a href="../../#editor-ai">AI in VS Code</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a><a href="../../teams/">For teams</a></nav>
+    <nav aria-label="Product"><h3>Product</h3><a href="../../#install">Download</a><a href="../../install/">How to install</a><a href="../../#insights">Insights</a><a href="../../wrapped/">Wrapped</a><a href="../../network/">Network</a><a href="../../#editor-ai">AI in VS Code</a><a href="../../#supported">Supported apps</a><a href="../../permissions/">Permissions</a><a href="../../guides/">Guides</a><a href="../../teams/">For teams</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="../../feedback/">Feedback</a></nav>
     <nav aria-label="Legal"><h3>Legal</h3><a href="../../legal/privacy/">Privacy</a><a href="../../legal/terms/">Terms</a><a href="../../legal/notices/">Notices</a></nav>
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans.</span></div>
 </footer>
-<script src="../../header.js?v=26" defer></script>
-<script src="../../motion.js?v=25" defer></script>
+<script src="../../header.js?v=27" defer></script>
+<script src="../../motion.js?v=27" defer></script>
 </body>
 </html>

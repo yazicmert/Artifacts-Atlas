@@ -8,6 +8,7 @@ import {
 } from '../models/entities.js';
 import { summarizeRisk } from './graph-engine.js';
 import { currentTotals } from './scan-totals.js';
+import { foldText } from '../ui/public/network-search.js';
 import { extensionBuckets, extensionKeyOf } from './editor-extensions.js';
 
 /**
@@ -224,7 +225,7 @@ function containsEdge(childId, parentId, confidence = ProvenanceConfidence.VERIF
   };
 }
 
-function fileNode(art) {
+export function fileNode(art) {
   return {
     id: art.id,
     nodeType: NodeType.ARTIFACT,
@@ -239,46 +240,62 @@ function fileNode(art) {
   };
 }
 
-/**
- * Files anywhere in the scan whose name or path contains the query, optionally narrowed by
- * cleanup risk and origin. The map shows one level at a time, so search runs over every
- * listed file, not only the marks on screen. Largest first.
- */
-// Lower-cased paths per scan, kept for as long as the scan's file list exists
+// A path as it is searched: case, accents and the kind of slash do not matter ("gorunum" finds
+// "Görünüm", also as a Mac writes it). Kept for as long as the scan's file list exists.
 const searchKeys = new WeakMap();
+const PLAIN_ASCII = /^[\x00-\x7f]*$/;
+const searchKey = (text) => (PLAIN_ASCII.test(text) ? text.toLowerCase() : foldText(text).text).replaceAll('\\', '/');
 function searchKeysOf(artifacts) {
   let keys = searchKeys.get(artifacts);
   if (!keys) {
-    keys = artifacts.map((a) => a.canonicalPath.toLowerCase());
+    keys = artifacts.map((a) => searchKey(a.canonicalPath));
     searchKeys.set(artifacts, keys);
   }
   return keys;
 }
 
+/** The words of a query. The window writes the home folder as "~", so a path copied from it is found. */
+export function searchWords(query) {
+  return [...new Set(searchKey(String(query || '')).split(/\s+/).map((w) => w.replace(/^~(?=\/)/, '')).filter(Boolean))];
+}
+
+/**
+ * Files anywhere in the scan whose path holds every word of the query, optionally narrowed by
+ * cleanup risk and origin. The map shows one level at a time, so search runs over every
+ * listed file, not only the marks on screen. Largest first.
+ */
 export function searchFiles(state, { query = '', risk = 'ALL', origin = 'ALL', limit = 60 } = {}) {
-  const q = String(query || '').trim().toLowerCase();
+  const words = searchWords(query);
   const artifacts = state.artifacts || [];
-  // The path ends with the file name, so one lower-cased path covers both
-  const keys = q ? searchKeysOf(artifacts) : null;
+  // The path ends with the file name, so one key covers both
+  const keys = words.length ? searchKeysOf(artifacts) : null;
   const matches = artifacts.filter(
     (a, i) =>
       !a.quarantined &&
-      (!q || keys[i].includes(q)) &&
+      words.every((w) => keys[i].includes(w)) &&
       (risk === 'ALL' || a.cleanupClassification === risk) &&
       (origin === 'ALL' || a.provenanceConfidence === origin)
   );
+  return { total: matches.length, bytes: physicalBytes(matches), results: largestFiles(matches, limit), ids: matches.map((a) => a.id) };
+}
+
+/** What files take together; hardlinked data is counted once. */
+function physicalBytes(files) {
   const seen = new Set();
   let bytes = 0;
-  for (const a of matches) {
+  for (const a of files) {
     const key = a.physicalInodeKey || a.canonicalPath;
-    if (!seen.has(key)) {
-      seen.add(key);
-      bytes += a.sizeBytes || 0;
-    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    bytes += a.sizeBytes || 0;
   }
-  // The largest `limit` matches, without sorting every match
+  return bytes;
+}
+
+/** The largest `limit` files, without sorting them all. */
+function largestFiles(files, limit) {
   const top = [];
-  for (const a of matches) {
+  for (const a of files) {
     const size = a.sizeBytes || 0;
     if (top.length === limit && size <= (top[top.length - 1].sizeBytes || 0)) continue;
     let at = top.length;
@@ -286,7 +303,43 @@ export function searchFiles(state, { query = '', risk = 'ALL', origin = 'ALL', l
     top.splice(at, 0, a);
     if (top.length > limit) top.pop();
   }
-  return { total: matches.length, bytes, results: top.map(fileNode), ids: matches.map((a) => a.id) };
+  return top.map(fileNode);
+}
+
+/**
+ * What one row of the Sizes view consists of: its files by risk, and the largest.
+ * @param {string[]} ids the files of the row
+ */
+export function describeFiles(state, ids, { limit = 25 } = {}) {
+  const wanted = new Set(ids);
+  const files = (state.artifacts || []).filter((a) => !a.quarantined && wanted.has(a.id));
+  const risks = {};
+  for (const risk of Object.values(RiskCategory)) {
+    const of = files.filter((a) => a.cleanupClassification === risk);
+    if (of.length) risks[risk] = { count: of.length, bytes: physicalBytes(of) };
+  }
+  return { total: files.length, bytes: physicalBytes(files), results: largestFiles(files, limit), risks };
+}
+
+/**
+ * How many matching files each mark of a level holds, so a filtered map keeps the kinds, folders
+ * and sessions the files are in. A mark without any is left out. Measured folders list no files.
+ * @param {object} level what buildMapLevel gave
+ * @param {string[]} ids the matching files (searchFiles)
+ */
+export function levelMatches(state, level, ids) {
+  const wanted = new Set(ids);
+  const matches = {};
+  for (const node of level?.nodes || []) {
+    const count =
+      node.nodeType === NodeType.ARTIFACT
+        ? Number(wanted.has(node.id))
+        : node.drillId
+          ? (levelArtifactIds(state, node.drillId) || []).reduce((n, id) => n + (wanted.has(id) ? 1 : 0), 0)
+          : 0;
+    if (count) matches[node.id] = count;
+  }
+  return matches;
 }
 
 function summaryNode({ id, nodeType, label, summary, drillId = null, artifactType = null, extra = {} }) {

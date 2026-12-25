@@ -14,6 +14,13 @@
  * more. What is left is the same whether a scan counted project folders or not, so such scans are
  * compared too.
  *
+ * `check` is the check made with no window open (monitoring/background-check.js): how often the
+ * user wants it, when it last ran and the apps it left to the window. An app it looked at says in
+ * `changed` how many files are new since the last scan the user started.
+ *
+ * `live` says whether the user wants to see which app is at work; the times are in a file of their
+ * own, `live.json` (monitoring/live-activity.js).
+ *
  * What is not known is said, not left blank: `removableBytes` is null when it was never worked
  * out and 0 when nothing is suggested, `uncompared` says why there is no change to show.
  */
@@ -21,9 +28,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pruneMenuIcons } from '../discovery/menu-icons.js';
 import { parseVersion } from '../platform/update-check.js';
+import { normalizeCheckEvery } from '../monitoring/background-check.js';
 
 export const MENU_SUMMARY_FILE = 'menu-summary.json';
-const MAX_APPS = 6;
+export const MAX_APPS = 6;
 const MAX_POINTS = 12;
 const PARTS = ['sessions', 'projects', 'temp', 'models', 'other'];
 const LEFTOVER_PARTS = PARTS.filter((id) => id !== 'projects');
@@ -42,7 +50,7 @@ const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+$/;
  *   picture: a file in `menu-icons/`, or the name of a logo the app ships
  * @param {string|null} [options.update] the newer version the update check found, if any
  */
-export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture = null, update = null } = {}) {
+export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture = null, update = null, check = null, live = false } = {}) {
   const rows = apps
     .map((app) => {
       const { name, bundleId, summaries } = app;
@@ -69,6 +77,8 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
         app,
         name: String(name || 'App').slice(0, 80),
         bundleId: typeof bundleId === 'string' && bundleId.length <= 100 && BUNDLE_ID.test(bundleId) ? bundleId : null,
+        // Which of several apps of this name; null when there is only one
+        twin: Number.isInteger(app.twin) ? app.twin : null,
         scannedAt: last.scannedAt,
         bytes: totalOf(last),
         // The size without project folders, which the change below is of; null when the scan did
@@ -80,6 +90,8 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
         cleanedUp: change?.cleanedUp ?? false,
         // The same since about a week ago, when that is another time than the one above
         week: week && timeOf(week) - timeOf(base) >= DAY_MS ? changeSince(week) : null,
+        // Only after a check in the background: a scan in the window shows its files itself
+        changed: last.changed && Number.isFinite(last.changed.newFiles) ? last.changed : null,
         uncompared: change ? null : finished.length > 1 ? 'DIFFERENT_SCOPE' : 'FIRST_SCAN',
         removableBytes: Number.isFinite(last.removableBytes) ? last.removableBytes : null,
         // What the size consists of, and which of it grew most
@@ -97,6 +109,13 @@ export function buildMenuSummary(apps, quarantine, { now = Date.now(), picture =
     version: 1,
     updatedAt: new Date(now).toISOString(),
     update: versionOf(update),
+    // Whether the app that shows this has the folders watched while no window is open (monitoring/live-activity.js)
+    live: live === true,
+    check: {
+      everyMinutes: normalizeCheckEvery(check?.everyMinutes),
+      at: Number.isFinite(Date.parse(check?.at || '')) ? check.at : null,
+      needWindow: (check?.needWindow || []).slice(0, MAX_APPS).map((name) => String(name).slice(0, 80))
+    },
     // The latest scans, by size, so that a row does not move each time its app is scanned
     apps: rows.slice(0, MAX_APPS).sort((a, b) => b.bytes - a.bytes).map(({ app, ...row }) => ({ ...row, icon: null, logo: null, ...(picture ? picture(app) : {}) })),
     moreApps: Math.max(0, rows.length - MAX_APPS),
@@ -195,6 +214,9 @@ function readMenuSummary(dir) {
 
 /** The newer version an earlier run of the app found, or null. */
 export const readMenuUpdate = (dir) => versionOf(readMenuSummary(dir)?.update);
+
+/** What the last check without a window said: `{ at, needWindow }`. */
+export const readMenuCheck = (dir) => readMenuSummary(dir)?.check || null;
 
 /** Changes only the version in a file that is there: the sizes and dates stay as they were. */
 export function keepMenuUpdate(dir, update) {

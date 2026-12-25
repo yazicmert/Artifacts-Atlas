@@ -178,6 +178,8 @@ read from those details.
 | --- | --- |
 | `session.id` | Fields that hold the session ID, tried in order. `$fileStem` means the file name without its extension; `$dirName` the name of the folder the file is in, for an app that keeps each session in a folder of its own (`tasks/<id>/history.json`). |
 | `session.time` | Fields that hold the session's start time. |
+| `session.folder` | Fields that hold the project folder the session was started in: a path or a `file://` address. In a `jsonl` file it can stand in a line of its own. Relative paths of the tool calls are read from there, and Wrapped names the project by it. Atlas never scans a folder because a record names it. |
+| `session.folderFile` | For an app that keeps that folder in a small file beside the record: `{ "path": …, "folder": [...], "id": [...] }`. `path` is one of `history_item.json`, `$dirName.json`, `../.project_root` or `../../state/taskHistory.json`, and never leaves the folder the records are in. `folder` are the fields with the folder (left out when the file holds only the path); `id` the field with the session's ID, when the file is a list of sessions. |
 
 ### `message`
 
@@ -195,6 +197,8 @@ read from those details.
 | `toolCalls` | The field holding a message's list of tool calls. |
 | `toolName`, `toolArgs` | The fields of a tool call that hold its name and its arguments. |
 | `toolFailed` | A field of a tool call, and the values that mean it failed. |
+| `toolId` | The field of a tool call that holds its ID. |
+| `toolResult` | For an app that writes a result apart from its call: `{ "in": …, "id": …, "field": …, "values": [...] }`. `in` is the message's list with the results (left out when the message itself is the result), `id` the field with the call's ID, `field` and `values` what means the call failed (`true` and `false` are written as text). Nothing else of a result is read. |
 
 ### `tools` and `args`
 

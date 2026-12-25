@@ -1,5 +1,4 @@
-// Once the page is scrolled, the top bar becomes a small floating bar: the emblem and the
-// links, without the name. It eases back at the top of the page.
+// Once the page is scrolled, the top bar becomes a small floating bar. It eases back at the top.
 (function () {
   var bar = document.querySelector('.topbar');
   if (!bar) return;
@@ -17,32 +16,17 @@
   update();
 })();
 
-// On a narrow screen the links that do not fit are behind a Menu button. The links stay the ones
-// in the page; without this script the few that fit are shown, and the footer has the rest.
+// The Features menu opens and closes without this script; here it also closes when a link in it
+// is followed, on a click beside it, on Escape and when the keyboard moves past its last link.
 (function () {
-  var nav = document.querySelector('.topbar .topnav');
-  if (!nav || !nav.querySelector('.optional')) return;
-  var button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'menu-btn';
-  button.innerHTML = 'Menu<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 4h12M1 10h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>';
-  nav.id = nav.id || 'site-nav';
-  button.setAttribute('aria-controls', nav.id);
-  function open(yes) {
-    nav.classList.toggle('is-open', yes);
-    button.setAttribute('aria-expanded', String(yes));
-  }
-  open(false);
-  nav.parentNode.insertBefore(button, nav);
-  nav.parentNode.classList.add('has-menu');
-  button.addEventListener('click', function () { open(!nav.classList.contains('is-open')); });
-  nav.addEventListener('click', function (event) { if (event.target.closest('a')) open(false); });
-  document.addEventListener('click', function (event) { if (!nav.contains(event.target) && !button.contains(event.target)) open(false); });
+  var menu = document.querySelector('.topbar .nav-more');
+  if (!menu) return;
+  menu.addEventListener('click', function (event) { if (event.target.closest('a')) menu.open = false; });
+  document.addEventListener('click', function (event) { if (!menu.contains(event.target)) menu.open = false; });
   document.addEventListener('keydown', function (event) {
-    if (event.key !== 'Escape' || !nav.classList.contains('is-open')) return;
-    open(false);
-    button.focus();
+    if (event.key !== 'Escape' || !menu.open) return;
+    menu.open = false;
+    menu.querySelector('summary').focus();
   });
-  // Tabbing past the last link closes it
-  nav.addEventListener('focusout', function (event) { if (event.relatedTarget && !nav.contains(event.relatedTarget) && event.relatedTarget !== button) open(false); });
+  menu.addEventListener('focusout', function (event) { if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false; });
 })();

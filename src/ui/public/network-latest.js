@@ -10,21 +10,18 @@ export const LATEST_FILES = 5;
 
 const RUNS = { test: 'Tests', build: 'A build', check: 'A code check' };
 
-/** The runs of a prompt whose last one ended with an error, or an earlier one did: [{ kind, last }]. */
+/** The runs of a prompt whose last one ended with an error, or an earlier one did: [{ kind, last, untold }]; `untold`: the record does not hold how the last one ended. */
 export function failedRuns(p) {
   return Object.keys(RUNS).flatMap((kind) => {
     const runs = (p.path?.parts || []).filter((x) => x.kind === kind);
-    return runs.some((x) => x.failed) ? [{ kind, last: Boolean(runs.at(-1).failed) }] : [];
+    return runs.some((x) => x.failed) ? [{ kind, last: Boolean(runs.at(-1).failed), untold: Boolean(runs.at(-1).untold) }] : [];
   });
 }
-
-/** Whether the last test, build or code check of a prompt ended with an error. */
-export const endedInError = (p) => failedRuns(p).some((r) => r.last);
 
 /** What is recorded of a prompt besides its files, in words. */
 export function latestNotes(p) {
   return [
-    ...failedRuns(p).map((r) => `${RUNS[r.kind]} ended with an error${r.last ? '' : ', a later run did not'}`),
+    ...failedRuns(p).map((r) => `${RUNS[r.kind]} ended with an error${r.last ? '' : r.untold ? ', how a later run ended is not recorded' : ', a later run did not'}`),
     p.interrupted ? 'You stopped it' : '',
     p.correction ? 'Seems a correction' : ''
   ].filter(Boolean);
@@ -43,13 +40,13 @@ export function dayTitle(t, now = Date.now()) {
 }
 
 /**
- * The first `rows` prompts, newest first, by day: { days: [{ title, prompts }], total, more,
- * failed }. Those whose time is not recorded come last, in a group that says so.
+ * The first `rows` prompts, newest first, by day: { days: [{ title, prompts }], total, more }.
+ * Those whose time is not recorded come last, in a group that says so. `only`: just these, such
+ * as the work that seems unfinished (src/insights/unfinished.js).
  */
-export function latestWork(net, { rows = LATEST_ROWS, failedOnly = false, now = Date.now() } = {}) {
-  const all = net.prompts.map((p, i) => i).filter((i) => net.prompts[i].files.length || net.prompts[i].tried?.length);
-  const failed = all.filter((i) => endedInError(net.prompts[i]));
-  const list = (failedOnly ? failed : all).sort((a, b) => {
+export function latestWork(net, { rows = LATEST_ROWS, only = null, now = Date.now() } = {}) {
+  const all = only || net.prompts.map((p, i) => i).filter((i) => net.prompts[i].files.length || net.prompts[i].tried?.length);
+  const list = [...all].sort((a, b) => {
     const [p, q] = [net.prompts[a], net.prompts[b]];
     return Number(q.timed) - Number(p.timed) || (p.timed ? q.time - p.time : 0) || b - a;
   });
@@ -60,5 +57,5 @@ export function latestWork(net, { rows = LATEST_ROWS, failedOnly = false, now = 
     if (days.at(-1)?.title !== title) days.push({ title, prompts: [] });
     days.at(-1).prompts.push(i);
   }
-  return { days, total: list.length, more: Math.max(0, list.length - rows), failed: failed.length };
+  return { days, total: list.length, more: Math.max(0, list.length - rows) };
 }

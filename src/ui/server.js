@@ -10,6 +10,8 @@ import { RestoreConflictStrategy } from '../models/entities.js';
 import { execFile } from 'node:child_process';
 import {
   describePermissions,
+  PermissionStatus,
+  probeFullDiskAccess,
   resolveOpenTarget,
   normalizeScanScope,
   SCAN_SCOPE_PERMISSIONS
@@ -45,23 +47,30 @@ function readBundleIdentifier(bundlePath) {
 }
 import { readAppIconPng } from '../discovery/app-icon.js';
 import { readWindowsAppIconPng } from '../discovery/windows-icon.js';
-import { buildMapLevel, levelArtifactIds, searchFiles } from '../graph/map-levels.js';
+import { FolderFollow } from '../monitoring/folder-follow.js';
+import { LiveActivity, removeLive } from '../monitoring/live-activity.js';
+import { isBroadUserFolder } from '../platform/broad-folders.js';
+import { recordMatcher } from '../monitoring/record-paths.js';
+import { CHECK_EVERY_CHOICES, checkApps, needsWindow, normalizeCheckEvery } from '../monitoring/background-check.js';
+import { changedSince } from '../graph/changed-files.js';
+import { buildMapLevel, describeFiles, fileNode, levelArtifactIds, levelMatches, searchFiles } from '../graph/map-levels.js';
 import { sessionLeftoverIds } from '../graph/prompt-costs.js';
 import { measureSharedCaches } from '../graph/shared-caches.js';
 import { extensionsWithSessions, hasAiExtensions, replacedVersionIds, summarizeEditorExtensions } from '../graph/editor-extensions.js';
 import { AI_EXTENSIONS, aiExtensionsIn } from '../discovery/editor-extensions.js';
 import { extensionHomesFor } from '../discovery/extension-homes.js';
-import { PEER_APPS, peerAppsFor } from '../discovery/peer-apps.js';
+import { PEER_APPS, isEditorApplication, peerAppsFor } from '../discovery/peer-apps.js';
 import { sharedProjects } from '../graph/peer-links.js';
 import { readExtensionIconPng } from '../discovery/extension-icon.js';
 import { extensionIconOfApp, keepMenuIcon } from '../discovery/menu-icons.js';
 import { reviewGroupsForClient, reviewGroupFolder } from '../graph/review-groups.js';
 import { groupFacts } from '../graph/file-facts.js';
 import { groupLeftOut } from '../graph/cleanup-history.js';
-import { keepMenuUpdate, readMenuUpdate, removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
+import { MAX_APPS, keepMenuUpdate, readMenuCheck, readMenuUpdate, removeMenuSummary, writeMenuSummary } from '../graph/menu-summary.js';
 import './public/icons.js'; // globalThis.AtlasIcons, the same choice of logos as in the window
 import { createShellBridge, MAX_RECENT_APPS, nameOf } from './shell-bridge.js';
 import { normalizeQuarantineWaits, PURGE_WAIT_CHOICES, SCHEDULED_WAIT_CHOICES } from '../cleanup/cleanup-engine.js';
+import { cardPng, shareCard } from '../insights/share-card.js';
 import { wrappedForWindow, WRAPPED_DAY_CHOICES } from '../insights/wrapped-view.js';
 import { HISTORY_PROJECT_KEY } from '../insights/prompt-history.js';
 import { definitionsForApplication, describeDefinition, DEFINITIONS_DIR } from '../adapters/app-definitions.js';
@@ -174,7 +183,10 @@ export function createAtlasServer(options = {}) {
     path.join(os.tmpdir(), 'artifact-atlas-live-workspace');
 
   const sandboxRoot = options.sandboxRoot || path.join(defaultBaseDir, 'sandbox');
-  const demoEnv = createDeterministicDemoEnvironment(sandboxRoot);
+  // The check without a window (`check` in cli.js) answers no request, reads the settings only
+  // and leaves everything a window is for alone
+  const isBackgroundCheck = options.backgroundCheck === true;
+  const demoEnv = isBackgroundCheck ? { homeDir: sandboxRoot, workspaceDir: sandboxRoot } : createDeterministicDemoEnvironment(sandboxRoot);
 
   const dbPath = options.dbPath || path.join(defaultBaseDir, 'atlas-index.sqlite');
   const quarantineRoot =
@@ -248,6 +260,13 @@ export function createAtlasServer(options = {}) {
         quarantineWaits: normalizeQuarantineWaits(raw.quarantineWaits),
         // The Mac app's menu bar summary is on: its numbers are written (see menu-summary.js)
         menuBar: raw.menuBar === true,
+        // Follow changes in the scanned app's folders while the app is open (off until the user
+        // turns it on), and whether the window has asked about it
+        follow: { on: raw.follow?.on === true, asked: raw.follow?.asked === true },
+        // How often the scanned apps are looked at while no window is open, in minutes; 0: never
+        checkEveryMinutes: normalizeCheckEvery(raw.checkEveryMinutes),
+        // Whether the summary shows which app is at work now (off until the user turns it on)
+        live: raw.live === true,
         // The app name each of those keys belongs to, for Settings
         keptReviewGroupNames:
           raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
@@ -260,7 +279,9 @@ export function createAtlasServer(options = {}) {
         // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
         wslHomes: normalizeWslHomes(raw.wslHomes),
         extensionHomes: normalizeExtensionHomes(raw.extensionHomes),
-        peerApps: normalizePeerApps(raw.peerApps)
+        peerApps: normalizePeerApps(raw.peerApps),
+        // The same for scans of an editor: a yes given for a coding app's scans is not one for these
+        editorPeerApps: normalizePeerApps(raw.editorPeerApps)
       };
     } catch {
       return {
@@ -272,10 +293,14 @@ export function createAtlasServer(options = {}) {
         scanPermissionsReviewedAt: null,
         extensionHomes: normalizeExtensionHomes(null),
         peerApps: normalizePeerApps(null),
+        editorPeerApps: normalizePeerApps(null),
         keptReviewGroups: {},
         suggestAgain: {},
         quarantineWaits: normalizeQuarantineWaits(null),
         menuBar: false,
+        follow: { on: false, asked: false },
+        checkEveryMinutes: 0,
+        live: false,
         keptReviewGroupNames: {},
         lastScheduledDeletion: null,
         scheduledDeletionTotals: null,
@@ -293,6 +318,7 @@ export function createAtlasServer(options = {}) {
     shell.publish({ ...shellNow, update: newerVersion(), recent: recentApps().map((a) => a.name), menuBar: settings.menuBar });
   };
   const saveSettings = () => {
+    if (isBackgroundCheck) return;
     fs.mkdirSync(defaultBaseDir, { recursive: true });
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
   };
@@ -394,7 +420,7 @@ export function createAtlasServer(options = {}) {
   let relocatedFrom = null;
   // The first start after an update: the window opens on the finished wall (update-wall.js), once
   let justUpdated = null;
-  if (settings.pendingUpdate) {
+  if (settings.pendingUpdate && !isBackgroundCheck) {
     if (settings.pendingUpdate.version !== appVersion) {
       lastFailure = {
         version: settings.pendingUpdate.version,
@@ -523,19 +549,23 @@ export function createAtlasServer(options = {}) {
   }
   /** The other coding apps with session records here, whether this scan read them, and whether the
       user said not now. Nothing is offered in the sample. */
+  const peerChoice = (application) => (isEditorApplication(application) ? 'editorPeerApps' : 'peerApps');
   function peerAppsNow(state) {
+    const chosen = settings[peerChoice(state.application)];
     const read = new Set(state.scan?.peerApps?.read || []);
     const failed = new Set(state.scan?.peerApps?.failed || []);
-    const inProjects = (state.workspaces || []).length > 0;
+    // A recognised record names its session's project without making it one of the scan's
+    const inProjects = (state.workspaces || []).length > 0 || (state.sessions || []).some((s) => s.recordFolder);
     return peerAppsFor(state.application, activeService().platformServices).map((p) => ({
       key: p.key,
       name: p.name,
       folder: p.folder,
       included: read.has(p.key),
       failed: failed.has(p.name),
-      declined: settings.peerApps.declined.includes(p.key),
-      prompts: settings.peerApps.prompts.includes(p.key),
-      offer: currentMode() === 'live' && inProjects && !settings.peerApps.included.includes(p.key) && !settings.peerApps.declined.includes(p.key)
+      declined: chosen.declined.includes(p.key),
+      prompts: chosen.prompts.includes(p.key),
+      inProjects,
+      offer: currentMode() === 'live' && inProjects && !chosen.included.includes(p.key) && !chosen.declined.includes(p.key)
     }));
   }
   // The icon each installed AI extension carries, read once per scan
@@ -588,7 +618,7 @@ export function createAtlasServer(options = {}) {
       // After the first answers, so opening the window does not wait for it
       const created = services.get(mode);
       created.setQuarantineWaits(settings.quarantineWaits);
-      setTimeout(() => {
+      if (!isBackgroundCheck) setTimeout(() => {
         try {
           created.cleanupEngine.reconcileManifests();
         } catch {
@@ -658,6 +688,10 @@ export function createAtlasServer(options = {}) {
   };
   const installedBundles = () => {
     const bundles = [];
+    const definitions = activeService().appDefinitions().definitions;
+    // Whether its prompts can be read: by its own adapter, or by a definition of files that can be
+    const readsPrompts = (app, profile) =>
+      ['claude', 'codex', 'cursor'].includes(profile?.id) || definitionsForApplication(app, definitions).some((d) => d.records.some((r) => r.container !== 'opaque'));
     const seen = new Set();
     const add = (name, bundlePath, description, bundleId = null, dataOnly = null, knownProfile = null) => {
       if (seen.has(bundlePath)) {
@@ -677,6 +711,7 @@ export function createAtlasServer(options = {}) {
         isKnownAIApp: Boolean(profile && (profile.ai || extensions.length > 0)),
         aiExtensions: extensions,
         profileId: profile ? profile.id : null,
+        readsPrompts: readsPrompts({ name, bundleId }, profile),
         // Not an installed app: only a data folder of a known one was found (shown as evidence)
         dataOnly: Boolean(dataOnly),
         evidencePath: dataOnly ? dataOnly.location : null
@@ -768,15 +803,17 @@ export function createAtlasServer(options = {}) {
     };
     return service.sqliteStore
       .listScannedApplications()
-      .map((a) => ({ name: a.name, bundleId: a.bundleId || null, bundlePath: placeOf(a) }))
+      .map((a) => ({ name: a.name, bundleId: a.bundleId || null, twin: a.twin, bundlePath: placeOf(a), adapterId: a.adapterId, dataDirectories: a.dataDirectories }))
       .filter((a) => a.bundlePath);
   };
   const recentApps = () => scannedApps().slice(0, MAX_RECENT_APPS).map(({ name, bundlePath }) => ({ name, bundlePath }));
   // The app a menu names. The summary lists more apps than the menus offer, and two apps can share
-  // a name (ChatGPT and ChatGPT Classic), which the bundle identifier tells apart where it is given.
-  const scannedAppNamed = (name, bundleId) => {
+  // a name (ChatGPT and ChatGPT Classic), which the bundle identifier tells apart where it is
+  // given, or its number among them (Windows has no such identifiers).
+  const scannedAppNamed = (name, bundleId, twin) => {
     const wanted = nameOf(name);
-    const app = wanted && scannedApps().find((a) => nameOf(a.name) === wanted && (!bundleId || a.bundleId === bundleId));
+    const named = wanted ? scannedApps().filter((a) => nameOf(a.name) === wanted && (!bundleId || a.bundleId === bundleId)) : [];
+    const app = twin ? named.find((a) => a.twin === twin) : named.find((a) => a.bundleId === (bundleId || null)) || named[0];
     return app ? { name: app.name, bundlePath: app.bundlePath } : null;
   };
 
@@ -893,6 +930,7 @@ export function createAtlasServer(options = {}) {
   // A scan started by the window runs in the background; it may wait for the user to allow a
   // folder it could not read (the permission request below)
   let scanJob = null;
+  let scanJobCount = 0;
   let permissionRequest = null;
   const clearPermissionRequest = (decision) => {
     const pending = permissionRequest;
@@ -930,24 +968,184 @@ export function createAtlasServer(options = {}) {
     icon: keepMenuIcon(defaultBaseDir, cachedAppIcon(app.bundlePath || '') || extensionIconOfApp(app, service.platformServices.homeDir)),
     logo: globalThis.AtlasIcons.logoForApp(app)
   });
+  const putMenuSummary = (check = readMenuCheck(defaultBaseDir)) => {
+    const service = activeService();
+    writeMenuSummary(
+      defaultBaseDir,
+      service.menuSummary({ now: clock(), picture: menuPicture(service), update: newerVersion(), check: { ...check, everyMinutes: settings.checkEveryMinutes }, live: settings.live })
+    );
+  };
   // Soon after rather than at once, so the answer to the window does not wait for it
   let menuSummaryTimer = null;
   const refreshMenuSummary = () => {
     clearTimeout(menuSummaryTimer);
     menuSummaryTimer = setTimeout(() => {
+      syncLive();
       // The sample data is never shown there
       if (currentMode() !== 'live') return;
       try {
         const service = activeService();
         service.keepScanNumbers({ choices: cleanupChoicesOf(service.activeState), now: clock() });
         if (!settings.menuBar) return;
-        writeMenuSummary(defaultBaseDir, service.menuSummary({ now: clock(), picture: menuPicture(service), update: newerVersion() }));
+        putMenuSummary();
       } catch {
         // The menu keeps the numbers it has; the next change writes them again
       }
     }, options.menuSummaryDelayMs ?? 400);
     menuSummaryTimer.unref?.();
   };
+  // ---------------------------------------------------------------------------------------
+  // Following changes: only while the user has it on, only the scanned app's own folders, and
+  // only paths and sizes (monitoring/folder-follow.js). What they mean is left to a scan
+  // ---------------------------------------------------------------------------------------
+  const FOLLOW_QUIET_MS = options.followQuietMs ?? 2 * 60 * 1000;
+  const FOLLOW_GAP_MS = options.followGapMs ?? 10 * 60 * 1000;
+  let following = null;
+  let refreshJob = null;
+  // How the scan now shown was started, to make it again: { scanId, args }
+  let shownScan = null;
+  const stopFollowing = () => {
+    following?.follower.close();
+    following = null;
+  };
+  const canFollow = (state) => currentMode() === 'live' && Boolean(state?.scan && state.application && state.scan.status !== 'CANCELLED' && shownScan?.scanId === state.scan.id);
+  const syncFollowing = () => {
+    const service = activeService();
+    const state = service.activeState;
+    const wanted = settings.follow.on && canFollow(state);
+    if (following && (!wanted || following.scanId !== state.scan.id)) stopFollowing();
+    if (!wanted || following) return;
+    const read = new Set(state.scan.scannedLocations || []);
+    const folders = (state.application.knownDataDirectories || []).map((d) => service.platformServices.resolveRealPathSafe(d.path)).filter((dir) => dir && read.has(dir));
+    const byPath = new Map((state.artifacts || []).map((a) => [a.canonicalPath, a]));
+    following = {
+      scanId: state.scan.id,
+      follower: new FolderFollow({
+        folders,
+        known: new Map((state.artifacts || []).filter((a) => !a.quarantined).map((a) => [a.canonicalPath, a.sizeBytes || 0])),
+        isMoved: (filePath) => Boolean(byPath.get(filePath)?.quarantined),
+        leaveOut: [service.platformServices.resolveRealPathSafe(defaultBaseDir)]
+      })
+    };
+  };
+  const cancelRefresh = () => {
+    // Its own one only: a scan the user started meanwhile goes on
+    if (refreshJob?.status === 'running') refreshJob.controller?.abort();
+  };
+  const followView = () => {
+    syncFollowing();
+    const state = activeService().activeState;
+    const view = { on: settings.follow.on, available: canFollow(state), offer: canFollow(state) && !settings.follow.on && !settings.follow.asked, refreshing: refreshJob?.status === 'running' };
+    if (!following) return { ...view, since: null, changes: null, ready: false };
+    const now = Date.now();
+    const { follower } = following;
+    const took = Date.parse(state.scan.completedAt) - Date.parse(state.scan.startedAt) || 0;
+    const since = Date.parse(state.scan.completedAt) || follower.startedAt;
+    return {
+      ...view,
+      scannedAt: state.scan.completedAt,
+      since: new Date(follower.startedAt).toISOString(),
+      changes: follower.summary(),
+      // Things have settled, and a long scan is not made again and again
+      ready: follower.hasChanges && now - (follower.lastChangeAt || follower.startedAt) >= FOLLOW_QUIET_MS && now - since >= Math.max(FOLLOW_GAP_MS, took * 20)
+    };
+  };
+  const scanArgsFor = ({ bundlePath, workspacePaths, artificialDelayMs = 0 }) => ({
+    bundlePath,
+    // A folder scanned by itself does not take the app of the scan before along
+    folderOnly: !bundlePath && workspacePaths.length > 0,
+    additionalWorkspacePaths: workspacePaths,
+    artificialDelayMs,
+    scanScope: settings.scanScope,
+    extensionHomes: settings.extensionHomes.included,
+    // The sample's apps are all made up: they are told apart without a question
+    peerApps: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.included,
+    editorPeerApps: currentMode() === 'demo' ? [] : settings.editorPeerApps.included
+  });
+
+  /** Scans the apps the panel shows again and keeps their numbers (monitoring/background-check.js). */
+  const checkScannedApps = async ({ isStopped } = {}) => {
+    // The panel shows it, so without the panel there is nobody to tell
+    if (currentMode() !== 'live' || !settings.menuBar) return null;
+    const service = activeService();
+    const hasFullDiskAccess = probeFullDiskAccess({ platform, homeDir: liveHomeDir }) === PermissionStatus.GRANTED;
+    const result = await checkApps(scannedApps().slice(0, MAX_APPS), {
+      isStopped,
+      needsWindow: (app) => needsWindow(dataFoldersOf(app), { platform, homeDir: liveHomeDir, hasFullDiskAccess }),
+      scan: async ({ bundlePath }) => {
+        await service.scanAndAnalyze({ ...scanArgsFor({ bundlePath, workspacePaths: [] }), refresh: true, background: true });
+        service.keepScanNumbers({ choices: cleanupChoicesOf(service.activeState), now: clock() });
+      }
+    });
+    if (!isStopped?.()) putMenuSummary({ at: new Date(clock()).toISOString(), needWindow: result.needWindow });
+    return result;
+  };
+  const dataFoldersOf = ({ dataDirectories }, { own = false } = {}) => {
+    try {
+      return JSON.parse(dataDirectories || '[]').filter((d) => !own || !d?.extensionKey).map((d) => d?.path).filter((dir) => typeof dir === 'string');
+    } catch {
+      return [];
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------
+  // Which of the apps in the summary is at work now (monitoring/live-activity.js): only while the
+  // user has it on and the summary is there to show it. This process looks while a window is open,
+  // the `live` command while none is.
+  // ---------------------------------------------------------------------------------------
+  let live = null;
+  let liveOf = null;
+  const wantsLive = () => settings.live && settings.menuBar && currentMode() === 'live';
+  const stopLive = () => {
+    live?.close();
+    live = null;
+    liveOf = null;
+  };
+  /** Starts it, or starts it again when other apps or folders are to be watched. */
+  const startLive = () => {
+    const service = activeService();
+    const { platformServices } = service;
+    const hasFullDiskAccess = probeFullDiskAccess({ platform, homeDir: liveHomeDir }) === PermissionStatus.GRANTED;
+    const apps = scannedApps().slice(0, MAX_APPS).map((app) => ({
+      name: app.name,
+      bundleId: app.bundleId,
+      twin: app.twin,
+      adapterId: app.adapterId,
+      folders: dataFoldersOf(app, { own: true }).filter((dir) => !platformServices.isProtectedSystemPath(dir) && !isBroadUserFolder(dir, liveHomeDir)),
+      left: needsWindow(dataFoldersOf(app, { own: true }), { platform, homeDir: liveHomeDir, hasFullDiskAccess })
+    }));
+    // The one scanned last comes first in the list; that alone starts no new count
+    apps.sort((a, b) => (`${a.name}|${a.bundleId}|${a.twin}` < `${b.name}|${b.bundleId}|${b.twin}` ? -1 : 1));
+    const wanted = JSON.stringify(apps);
+    if (live && wanted === liveOf) return live;
+    stopLive();
+    liveOf = wanted;
+    live = new LiveActivity({
+      apps: apps.map((app) => ({ ...app, isRecord: recordMatcher(app, { platformServices, definitions: service.appDefinitions().definitions }) })),
+      dataDir: defaultBaseDir,
+      realPath: (dir) => {
+        const real = platformServices.resolveRealPathSafe(dir);
+        return real && !platformServices.isProtectedSystemPath(real) && !isBroadUserFolder(real, liveHomeDir) ? real : null;
+      }
+    });
+    return live;
+  };
+  /** The apps it does not watch, for Settings. */
+  const liveLeft = () => (live ? live.apps.filter((a) => !a.watched).map((a) => a.name) : []);
+  const syncLive = () => {
+    if (isBackgroundCheck) return;
+    if (wantsLive()) {
+      try {
+        startLive();
+      } catch {
+        // The summary shows nothing live; the next change tries again
+      }
+    } else {
+      stopLive();
+      removeLive(defaultBaseDir);
+    }
+  };
+
   const runScheduledDeletions = async () => {
     const total = { deleted: 0, freedBytes: 0, neededAgain: 0, unscheduled: 0 };
     // Never while files are moving; the next hourly check picks it up
@@ -985,10 +1183,13 @@ export function createAtlasServer(options = {}) {
     }
     return total;
   };
-  const scheduledDeletionTimer = options.scheduledDeletions === false ? null : setTimeout(runScheduledDeletions, 5000);
-  const scheduledDeletionInterval = options.scheduledDeletions === false ? null : setInterval(runScheduledDeletions, 60 * 60 * 1000);
+  const scheduledDeletionTimer = options.scheduledDeletions === false || isBackgroundCheck ? null : setTimeout(runScheduledDeletions, 5000);
+  const scheduledDeletionInterval = options.scheduledDeletions === false || isBackgroundCheck ? null : setInterval(runScheduledDeletions, 60 * 60 * 1000);
   scheduledDeletionTimer?.unref?.();
   scheduledDeletionInterval?.unref?.();
+  // Soon after the start, once the window has what it needs
+  const liveTimer = isBackgroundCheck ? null : setTimeout(syncLive, options.liveDelayMs ?? 1500);
+  liveTimer?.unref?.();
   // Told once: the first bootstrap after it happened gets it, then it is cleared
   const takeScheduledDeletionNotice = () => {
     const notice = settings.lastScheduledDeletion;
@@ -1306,6 +1507,9 @@ export function createAtlasServer(options = {}) {
         });
       }
 
+      // Work on what is shown comes first: a refresh gives way and is made again later
+      if (refreshJob && req.method === 'POST' && /^\/api\/(cleanup|quarantine|demo)\//.test(url.pathname)) cancelRefresh();
+
       if (moveJob && req.method === 'POST' && GUARDED_WHILE_MOVING.has(url.pathname)) {
         return sendJson(res, 409, {
           ok: false,
@@ -1337,6 +1541,9 @@ export function createAtlasServer(options = {}) {
           // Started by ArtifactAtlas.exe, which has the jump list and the notification area
           windowsShell: shell.enabled,
           menuBar: settings.menuBar,
+          checkEveryMinutes: settings.checkEveryMinutes,
+          live: settings.live,
+          liveLeft: liveLeft(),
           lastScheduledDeletion: takeScheduledDeletionNotice(),
           isDemoEnvironment: activeService().activeState.isDemoEnvironment,
           homeDir: activeService().platformServices.homeDir,
@@ -1380,7 +1587,8 @@ export function createAtlasServer(options = {}) {
         if (!body.bundlePath) {
           return sendJson(res, 400, { ok: false, error: 'bundlePath is required' });
         }
-        const application = activeService().identifyApplication(body.bundlePath);
+        // Only looked at: the scan that is shown keeps its own application
+        const application = activeService().applicationDiscovery.identifyApplication(body.bundlePath);
         // How its sessions are read: traced by an adapter, recognised or only counted by a
         // definition, or looked for by the shape of its records
         const records = application.isSupportedAIApp ? [] : definitionsForApplication(application, activeService().appDefinitions().definitions).flatMap((d) => d.records);
@@ -1398,30 +1606,27 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 409, { ok: false, error: 'HOME_FOLDER_SCAN_NOT_ALLOWED' });
         }
         const service = activeService();
-        const scanArgs = {
+        const asked = {
           bundlePath: body.bundlePath || null,
-          additionalWorkspacePaths: Array.isArray(body.workspacePaths)
-            ? body.workspacePaths
-            : body.workspacePath
-              ? [body.workspacePath]
-              : [],
-          artificialDelayMs: Number(body.artificialDelayMs || 0),
-          scanScope: settings.scanScope,
-          extensionHomes: settings.extensionHomes.included,
-          // The sample's apps are all made up: they are told apart without a question
-          peerApps: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.included
+          workspacePaths: Array.isArray(body.workspacePaths) ? body.workspacePaths : body.workspacePath ? [body.workspacePath] : []
+        };
+        const scanArgs = scanArgsFor({ ...asked, artificialDelayMs: Number(body.artificialDelayMs || 0) });
+        const scanShown = (state) => {
+          shownScan = { scanId: state.scan.id, args: asked };
+          syncFollowing();
+          refreshMenuSummary();
         };
         // From the window the scan runs in the background: it can wait for the user to allow a
         // folder (in System Settings) without the request running into a time limit
         if (body.background) {
           clearPermissionRequest('skip');
-          scanJob = { status: 'running', outcome: null };
+          scanJob = { id: (scanJobCount += 1), status: 'running', outcome: null };
           const job = scanJob;
           service
             .scanAndAnalyze({ ...scanArgs, onPermissionNeeded: askScanPermission })
             .then((state) => {
               job.outcome = { status: 200, body: { ok: true, state: stateForClient(state), quarantine: service.quarantineView() } };
-              refreshMenuSummary();
+              scanShown(state);
             })
             .catch((err) => {
               job.outcome = err.message === 'SCAN_CANCELLED'
@@ -1430,9 +1635,10 @@ export function createAtlasServer(options = {}) {
             })
             .finally(() => {
               job.status = 'done';
-              clearPermissionRequest('skip');
+              // A newer scan may be asking by now
+              if (!scanJob || scanJob === job) clearPermissionRequest('skip');
             });
-          return sendJson(res, 202, { ok: true, started: true });
+          return sendJson(res, 202, { ok: true, started: true, job: job.id });
         }
         let state;
         try {
@@ -1441,7 +1647,7 @@ export function createAtlasServer(options = {}) {
           if (err.message === 'SCAN_CANCELLED') return sendJson(res, 409, { ok: false, error: 'SCAN_CANCELLED' });
           throw err;
         }
-        refreshMenuSummary();
+        scanShown(state);
         return sendJson(res, 200, {
           ok: true,
           state: stateForClient(state),
@@ -1470,10 +1676,12 @@ export function createAtlasServer(options = {}) {
         const body = await readJsonBody(req);
         const { included: include } = normalizePeerApps({ included: body?.include });
         const { included: out } = normalizePeerApps({ included: body?.leaveOut });
-        settings.peerApps = normalizePeerApps({
-          included: [...settings.peerApps.included, ...include].filter((key) => !out.includes(key)),
-          declined: [...settings.peerApps.declined, ...out, ...normalizePeerApps({ included: body?.decline }).included].filter((key) => !include.includes(key)),
-          prompts: [...settings.peerApps.prompts, ...normalizePeerApps({ included: body?.showPrompts }).included].filter((key) => !out.includes(key) && !(Array.isArray(body?.hidePrompts) && body.hidePrompts.includes(key)))
+        const choice = peerChoice(activeService().activeState?.application);
+        const chosen = settings[choice];
+        settings[choice] = normalizePeerApps({
+          included: [...chosen.included, ...include].filter((key) => !out.includes(key)),
+          declined: [...chosen.declined, ...out, ...normalizePeerApps({ included: body?.decline }).included].filter((key) => !include.includes(key)),
+          prompts: [...chosen.prompts, ...normalizePeerApps({ included: body?.showPrompts }).included].filter((key) => !out.includes(key) && !(Array.isArray(body?.hidePrompts) && body.hidePrompts.includes(key)))
         });
         saveSettings();
         return sendJson(res, 200, { ok: true, peerApps: peerAppsNow(activeService().activeState) });
@@ -1499,10 +1707,71 @@ export function createAtlasServer(options = {}) {
       }
       if (url.pathname === '/api/scan/result' && req.method === 'GET') {
         if (!scanJob) return sendJson(res, 404, { ok: false, error: 'NO_SCAN' });
+        // A newer scan took the place of the one asked for, which was cancelled by it
+        const asked = url.searchParams.get('job');
+        if (asked && Number(asked) !== scanJob.id) return sendJson(res, 409, { ok: false, error: 'SCAN_CANCELLED' });
         if (scanJob.status !== 'done') return sendJson(res, 202, { ok: true, pending: true });
         const { outcome } = scanJob;
         scanJob = null;
         return sendJson(res, outcome.status, outcome.body);
+      }
+
+      // The scan now shown, made again while the window stays as it is. It asks nothing: a folder it
+      // cannot read is left out and named, as before
+      if (url.pathname === '/api/scan/refresh' && req.method === 'POST') {
+        const service = activeService();
+        if (refreshJob?.status === 'running' || scanJob?.status === 'running' || moveJob || service.scanInProgress) return sendJson(res, 409, { ok: false, error: 'BUSY' });
+        if (!canFollow(service.activeState)) return sendJson(res, 409, { ok: false, error: 'NOTHING_TO_REFRESH' });
+        const { args } = shownScan;
+        const job = (refreshJob = { status: 'running', outcome: null, service });
+        service
+          .scanAndAnalyze({ ...scanArgsFor(args), refresh: true })
+          .then((state) => {
+            shownScan = { scanId: state.scan.id, args };
+            syncFollowing();
+            refreshMenuSummary();
+            job.outcome = { status: 200, body: { ok: true, state: stateForClient(state), quarantine: service.quarantineView() } };
+          })
+          .catch((err) => {
+            const cancelled = err.message === 'SCAN_CANCELLED';
+            job.outcome = { status: cancelled ? 409 : 500, body: { ok: false, error: err.message, ...(cancelled ? {} : { unexpected: !isErrorCode(err.message) }) } };
+          })
+          .finally(() => (job.status = 'done'));
+        job.controller = service.currentScanAbortController;
+        return sendJson(res, 202, { ok: true, started: true });
+      }
+      if (url.pathname === '/api/scan/refresh/cancel' && req.method === 'POST') {
+        cancelRefresh();
+        return sendJson(res, 200, { ok: true });
+      }
+      if (url.pathname === '/api/scan/refresh' && req.method === 'GET') {
+        if (!refreshJob) return sendJson(res, 404, { ok: false, error: 'NO_SCAN' });
+        if (refreshJob.status !== 'done') return sendJson(res, 202, { ok: true, pending: true });
+        const { outcome } = refreshJob;
+        refreshJob = null;
+        return sendJson(res, outcome.status, outcome.body);
+      }
+
+      if (url.pathname === '/api/follow' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, follow: followView() });
+      }
+      if (url.pathname === '/api/follow/files' && req.method === 'GET') {
+        syncFollowing();
+        const now = following ? following.follower.files() : { total: 0, results: [] };
+        return sendJson(res, 200, {
+          ok: true,
+          following: Boolean(following),
+          now: { ...now, results: now.results.map((f) => ({ ...f, name: path.basename(f.path) })) },
+          scan: changedSince(activeService().activeState)
+        });
+      }
+      if (url.pathname === '/api/follow' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        if (typeof body.on !== 'boolean') return sendJson(res, 400, { ok: false, error: 'MISSING_CHOICE' });
+        settings.follow = { on: body.on, asked: true };
+        saveSettings();
+        if (!body.on) cancelRefresh();
+        return sendJson(res, 200, { ok: true, follow: followView() });
       }
 
       if (url.pathname === '/api/permissions' && req.method === 'GET') {
@@ -1552,6 +1821,8 @@ export function createAtlasServer(options = {}) {
           // Without the permission its numbers are not shown in the menu bar either
           clearTimeout(menuSummaryTimer);
           removeMenuSummary(defaultBaseDir);
+          stopFollowing();
+          syncLive();
         }
         saveSettings();
         return sendJson(res, 200, { ok: true, ...permissionsPayload() });
@@ -1691,7 +1962,9 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 404, { ok: false, error: 'Node not found in active graph' });
         }
         const decision = activeService().explainFile(body.nodeId, { choices: cleanupChoicesOf(activeService().activeState), now: clock() });
-        return sendJson(res, 200, { ok: true, trace, decision });
+        const artifact = (activeService().activeState.artifacts || []).find((a) => a.id === body.nodeId);
+        // The file as a mark, for one that is not on the open level of the map
+        return sendJson(res, 200, { ok: true, trace, decision, node: artifact ? fileNode(artifact) : null });
       }
 
       // First prompt of the session(s) behind a node, read from the transcript for display.
@@ -1875,9 +2148,30 @@ export function createAtlasServer(options = {}) {
         settings.menuBar = body.on;
         saveSettings();
         refreshMenuSummary();
+        syncLive();
         if (!body.on) removeMenuSummary(defaultBaseDir);
         publishShell();
-        return sendJson(res, 200, { ok: true, on: settings.menuBar });
+        return sendJson(res, 200, { ok: true, on: settings.menuBar, liveLeft: liveLeft() });
+      }
+      // How often the scanned apps are looked at while no window is open; the app that shows the
+      // summary reads it there
+      if (url.pathname === '/api/settings/background-check' && req.method === 'POST') {
+        const { everyMinutes } = await readJsonBody(req);
+        if (!CHECK_EVERY_CHOICES.includes(everyMinutes)) return sendJson(res, 400, { ok: false, error: 'UNKNOWN_CHOICE' });
+        settings.checkEveryMinutes = everyMinutes;
+        saveSettings();
+        refreshMenuSummary();
+        return sendJson(res, 200, { ok: true, everyMinutes });
+      }
+      if (url.pathname === '/api/settings/live' && req.method === 'POST') {
+        const { on } = await readJsonBody(req);
+        if (typeof on !== 'boolean') return sendJson(res, 400, { ok: false, error: 'MISSING_CHOICE' });
+        settings.live = on;
+        saveSettings();
+        syncLive();
+        refreshMenuSummary();
+        // Those it cannot watch, for Settings
+        return sendJson(res, 200, { ok: true, on, left: liveLeft() });
       }
       // What the menus outside the window offer: the window asks after anything that changes it,
       // and says what only it knows (a scan it shows)
@@ -1897,7 +2191,7 @@ export function createAtlasServer(options = {}) {
       // Where the app chosen in one of those menus is now; null when it cannot be found any more
       if (url.pathname === '/api/shell/app' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        return sendJson(res, 200, { ok: true, app: scannedAppNamed(body.name, typeof body.bundleId === 'string' ? body.bundleId : null) });
+        return sendJson(res, 200, { ok: true, app: scannedAppNamed(body.name, typeof body.bundleId === 'string' ? body.bundleId : null, Number.isInteger(body.twin) ? body.twin : null) });
       }
       if (url.pathname === '/api/shell/actions' && req.method === 'GET') {
         if (!shell.enabled) return sendJson(res, 404, { ok: false, error: 'NO_SHELL' });
@@ -1992,13 +2286,29 @@ export function createAtlasServer(options = {}) {
             view.extensions.elsewhere = inEditor.extensions.filter((e) => e.elsewhere && !e.elsewhere.included).map((e) => ({ key: e.key, name: e.name, folder: e.elsewhere.folder, here: shown.has(e.key) }));
             view.extensions.unreadable = inEditor.extensions.filter((e) => !e.elsewhere && !shown.has(e.key)).map((e) => e.name);
           }
-          return sendJson(res, 200, { ok: true, wrapped: { ...view, days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });
+          return sendJson(res, 200, { ok: true, wrapped: { ...view, card: shareCard(service.activeState, { sample: currentMode() === 'demo' }), days: !range && WRAPPED_DAY_CHOICES.includes(days) ? days : null, range, projectId: project ? project.id : historyKey } });
         } catch (err) {
           if (String(err && err.message) === 'WRAPPED_CANCELLED') return sendJson(res, 409, { ok: false, error: 'WRAPPED_CANCELLED' });
           throw err;
         } finally {
           if (wrappedAbort === abort) wrappedAbort = null;
         }
+      }
+
+      // The picture to share, as the window drew it: written to the data folder and shown there.
+      // Only a PNG of its size is taken, under a name made here; it is sent nowhere
+      if (url.pathname === '/api/share-card' && req.method === 'POST') {
+        const card = shareCard(activeService().activeState);
+        if (card.reason) return sendJson(res, 409, { ok: false, error: card.reason });
+        const png = cardPng((await readJsonBody(req)).png);
+        if (!png) return sendJson(res, 400, { ok: false, error: 'NOT_A_CARD' });
+        const dir = path.join(defaultBaseDir, 'pictures');
+        fs.mkdirSync(dir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const file = path.join(dir, `Artifact-Atlas-${String(card.app).replace(/[^\w.-]+/g, '-').slice(0, 40)}-${stamp}.png`);
+        fs.writeFileSync(file, png);
+        const shown = await activeService().platformServices.revealInFinder(file, { simulate: Boolean(options.simulateSystemOpen) });
+        return sendJson(res, 200, { ok: true, path: file, shown: shown.ok });
       }
 
       // One change of the network the window shows, read from its record because the user opened it
@@ -2010,7 +2320,7 @@ export function createAtlasServer(options = {}) {
             sessionId: body.sessionId,
             turn: body.turn,
             file: body.file,
-            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.prompts
+            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings[peerChoice(activeService().activeState?.application)].prompts
           });
           return sendJson(res, 200, { ok: true, change });
         } catch (err) {
@@ -2038,7 +2348,7 @@ export function createAtlasServer(options = {}) {
             from: WRAPPED_DAY_CHOICES.includes(days) ? Date.now() - days * 86400000 : null,
             projectKey: asked === 'all' ? null : asked || 'latest',
             // Another app's prompts only when the user allowed them; the sample's are made up
-            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings.peerApps.prompts,
+            peerPrompts: currentMode() === 'demo' ? PEER_APPS.map((p) => p.key) : settings[peerChoice(activeService().activeState?.application)].prompts,
             signal: abort.signal
           });
           return sendJson(res, 200, { ok: true, network: { ...network, peers: currentMode() === 'demo' ? [] : peerAppsNow(service.activeState), days: WRAPPED_DAY_CHOICES.includes(days) ? days : null, dayChoices: WRAPPED_DAY_CHOICES } });
@@ -2094,15 +2404,27 @@ export function createAtlasServer(options = {}) {
         });
       }
 
+      // What one row of the Sizes view consists of
+      if (url.pathname === '/api/sizes/row' && req.method === 'POST') {
+        const { groupBy, cellId } = await readJsonBody(req);
+        const state = activeService().activeState;
+        const ids = resolveSelection(state, { kind: 'cell', groupBy, cellId });
+        if (!ids?.length) return sendJson(res, 404, { ok: false, error: 'UNKNOWN_ROW' });
+        return sendJson(res, 200, { ok: true, ...describeFiles(state, ids) });
+      }
+
       // Search over every listed file of the scan, not only the marks of the open level
       if (url.pathname === '/api/search' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        const { total, bytes, results } = searchFiles(activeService().activeState, {
+        const state = activeService().activeState;
+        const { total, bytes, results, ids } = searchFiles(state, {
           query: body.query,
           risk: body.risk,
           origin: body.origin
         });
-        return sendJson(res, 200, { ok: true, total, bytes, results });
+        // Which marks of the open level hold the matches
+        const matches = typeof body.levelId === 'string' ? levelMatches(state, buildMapLevel(state, body.levelId), ids) : null;
+        return sendJson(res, 200, { ok: true, total, bytes, results, matches });
       }
 
       if (url.pathname === '/api/map/level' && req.method === 'POST') {
@@ -2113,6 +2435,11 @@ export function createAtlasServer(options = {}) {
         );
         if (!level) {
           return sendJson(res, 404, { ok: false, error: 'UNKNOWN_MAP_LEVEL' });
+        }
+        // Opened while searching or filtering: which of its marks hold the matches
+        if (body.filter) {
+          const state = activeService().activeState;
+          level.matches = levelMatches(state, level, searchFiles(state, { query: body.filter.query, risk: body.filter.risk, origin: body.filter.origin }).ids);
         }
         return sendJson(res, 200, { ok: true, level });
       }
@@ -2375,6 +2702,9 @@ export function createAtlasServer(options = {}) {
     clearTimeout(scheduledDeletionTimer);
     clearInterval(scheduledDeletionInterval);
     clearTimeout(menuSummaryTimer);
+    clearTimeout(liveTimer);
+    stopFollowing();
+    stopLive();
     // A move in progress stops after the file in hand and saves its records before the
     // databases close; the files not reached stay where they were
     clearPermissionRequest('skip');
@@ -2410,6 +2740,9 @@ export function createAtlasServer(options = {}) {
       return activeService();
     },
     demoEnv,
+    checkScannedApps,
+    /** For the `live` command: null when the user does not want it, or the home folder is not to be read. */
+    startLive: () => (wantsLive() ? startLive() : null),
     sessionToken,
     shutdown,
     shell,

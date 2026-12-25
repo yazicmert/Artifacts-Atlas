@@ -138,6 +138,45 @@ internal sealed class Backend
     }
 }
 
+/// <summary>
+/// Works for the summary while no window is open, without a port: `check` scans its apps once more,
+/// writes their new numbers and ends by itself (src/monitoring/background-check.js); `live` says
+/// which of them is at work now until it is stopped (src/monitoring/live-activity.js).
+/// </summary>
+internal sealed class SummaryWork
+{
+    internal delegate void DoneHandler(SummaryWork from);
+    private readonly Process process = new Process();
+
+    internal SummaryWork(string command, string node, string cli, string dataDir, DoneHandler onDone)
+    {
+        ProcessStartInfo info = new ProcessStartInfo();
+        info.FileName = node;
+        info.Arguments = "--max-old-space-size=" + (command == "check" ? 8192 : 512) + " " + Backend.Quote(cli) + " " + command + " --data-dir " + Backend.Quote(dataDir)
+            + " --parent-pid " + Process.GetCurrentProcess().Id + " --watch-stdin";
+        info.WorkingDirectory = Path.GetDirectoryName(node);
+        info.UseShellExecute = false;
+        info.CreateNoWindow = true;
+        info.RedirectStandardInput = true;
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        process.StartInfo = info;
+        process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) { };
+        process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { };
+        process.EnableRaisingEvents = true;
+        process.Exited += delegate { onDone(this); };
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+    }
+
+    /// <summary>It ends within a moment; a check keeps nothing of the scan it was in.</summary>
+    internal void Stop()
+    {
+        try { process.StandardInput.Close(); } catch (Exception) { }
+    }
+}
+
 /// <summary>What the menus have to offer, as the backend says it: names and yes or no, nothing else.</summary>
 internal sealed class ShellState
 {
@@ -173,12 +212,17 @@ internal sealed class ShellState
 /// <summary>Something chosen in a menu; the window does it. The backend knows the same few names.</summary>
 internal sealed class ShellAction
 {
-    private static readonly string[] Known = new string[] { "scan", "scan-app", "wrapped", "quarantine", "settings", "update" };
+    private static readonly string[] Known = new string[] { "scan", "scan-app", "new-files", "wrapped", "quarantine", "settings", "update" };
     internal readonly string Action;
     internal readonly string Name;
+    /// <summary>Which of several apps of that name; 0 when there is only one.</summary>
+    internal readonly long Twin;
 
-    internal ShellAction(string action, string name)
+    internal ShellAction(string action, string name) : this(action, name, 0) { }
+
+    internal ShellAction(string action, string name, long twin)
     {
+        Twin = twin;
         Action = action;
         Name = name ?? "";
     }
@@ -212,7 +256,9 @@ internal sealed class ShellAction
             if (c < 32 || c > 126 || c == '"' || c == '\\') { json.Append("\\u" + ((int)c).ToString("x4")); }
             else { json.Append(c); }
         }
-        return json.Append("\"}").ToString();
+        json.Append("\"");
+        if (Twin > 0) { json.Append(",\"twin\":").Append(Twin.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        return json.Append("}").ToString();
     }
 
     private static string FileIn(string dataDir)

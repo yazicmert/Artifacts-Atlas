@@ -1,7 +1,8 @@
 import Foundation
 
 /// The numbers the backend writes for the menu bar (src/graph/menu-summary.js): app names, bundle
-/// identifiers, dates and sizes only. The Mac app reads the file and nothing else; it never scans or deletes for it.
+/// identifiers, dates and sizes only. The Mac app reads the file and nothing else; Refresh has the backend
+/// look at the apps again (`SummaryWork`).
 public struct MenuSummary: Codable, Sendable, Equatable {
     public struct Point: Codable, Sendable, Equatable {
         public let at: String
@@ -27,6 +28,41 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let since: String
         /// The fall is mostly what the user moved to the Quarantine
         public let cleanedUp: Bool
+    }
+
+    /// Files that are new since the last scan the user started, found by a check without a window.
+    public struct NewFiles: Codable, Sendable, Equatable {
+        public let since: String
+        public let newFiles: Int
+        public let newBytes: Int64
+
+        public init(since: String, newFiles: Int, newBytes: Int64) {
+            self.since = since
+            self.newFiles = newFiles
+            self.newBytes = newBytes
+        }
+    }
+
+    /// The check made while no window is open (src/monitoring/background-check.js).
+    public struct Check: Codable, Sendable, Equatable {
+        /// 0 when only the user's Refresh starts it
+        public let everyMinutes: Int
+        public let at: String?
+        /// Apps the last one left to the window, because macOS would ask about their folders
+        public let needWindow: [String]
+
+        public init(everyMinutes: Int, at: String?, needWindow: [String]) {
+            self.everyMinutes = everyMinutes
+            self.at = at
+            self.needWindow = needWindow
+        }
+
+        /// A check that did not finish is tried again after the same time, not at once.
+        public func isDue(startedAt: Date?, now: Date) -> Bool {
+            guard everyMinutes > 0 else { return false }
+            guard let last = [MenuSummary.date(at), startedAt].compactMap({ $0 }).max() else { return true }
+            return now.timeIntervalSince(last) >= Double(everyMinutes) * 60
+        }
     }
 
     public struct ScannedApp: Codable, Sendable, Equatable {
@@ -58,6 +94,8 @@ public struct MenuSummary: Codable, Sendable, Equatable {
         public let parts: [Part]?
         public let grew: Growth?
         public let history: [Point]
+        /// Missing after a scan in the window, which shows its files itself, and before 0.53
+        public var changed: NewFiles? = nil
     }
 
     /// What all scanned apps have to remove, also those past the listed ones.
@@ -89,6 +127,10 @@ public struct MenuSummary: Codable, Sendable, Equatable {
     /// Missing in files written before 0.36
     public let removable: Removable?
     public let quarantine: Quarantine
+    /// Missing in files written before 0.53
+    public var check: Check? = nil
+    /// The user wants to see which app is at work (`LiveActivity`); missing before 0.55
+    public var live: Bool? = nil
 
     /// The same from the listed apps, for a file that does not say it.
     public var removableNow: Removable {
@@ -179,8 +221,12 @@ public enum MenuSummaryText {
     /// Below what an opened app consists of: its size without project folders, and how that
     /// changed over about a week and a month. Each line names the time between the two scans.
     public static func leftovers(_ app: MenuSummary.ScannedApp) -> [Line] {
-        guard let bytes = app.leftoverBytes else { return [] }
         var lines: [Line] = []
+        if let new = app.changed, new.newFiles > 0, let since = MenuSummary.date(new.since) {
+            let files = new.newFiles == 1 ? "1 file" : "\(count(new.newFiles)) files"
+            lines.append(Line(name: "New since \(day(since, template: "MMMd"))", value: "\(files), \(size(new.newBytes))"))
+        }
+        guard let bytes = app.leftoverBytes else { return lines }
         if bytes < app.bytes { lines.append(Line(name: "Without project folders", value: size(bytes))) }
         let whole = app.deltaBytes.flatMap { delta in
             app.since.map { MenuSummary.Change(deltaBytes: delta, since: $0, cleanedUp: app.cleanedUp == true) }
@@ -229,8 +275,26 @@ public enum MenuSummaryText {
     public static let noParts = "Scan it again to see what takes the space."
 
     /// The line under an app's name.
-    public static func detail(_ app: MenuSummary.ScannedApp, now: Date) -> String {
-        [ago(app, now: now), change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    public static func detail(_ app: MenuSummary.ScannedApp, now: Date, live: LiveActivity.App? = nil) -> String {
+        if let working = working(live, now: now) { return working }
+        // New files say more than the change in size, which the opened row still has
+        return [ago(app, now: now), newFiles(app) ?? change(app)].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+
+    /// "340 new files", or nil when a check found none or there was none.
+    public static func newFiles(_ app: MenuSummary.ScannedApp) -> String? {
+        guard let new = app.changed?.newFiles, new > 0 else { return nil }
+        return new == 1 ? "1 new file" : "\(count(new)) new files"
+    }
+
+    /// What the last check left to the window, or nil.
+    public static func needWindow(_ summary: MenuSummary) -> String? {
+        guard let names = summary.check?.needWindow, let first = names.first else { return nil }
+        return "Open the window to refresh \(names.count == 1 ? first : "\(names.count) apps")"
+    }
+
+    static func count(_ number: Int) -> String {
+        NumberFormatter.localizedString(from: NSNumber(value: number), number: .decimal)
     }
 
     /// The line under an app's size: what it has to remove, or that this is not known.
@@ -252,8 +316,9 @@ public enum MenuSummaryText {
     }
 
     /// The row read out in full.
-    public static func spoken(_ app: MenuSummary.ScannedApp, now: Date) -> String {
-        var parts = ["\(app.name), \(size(app.bytes))", scanned(app, now: now)]
+    public static func spoken(_ app: MenuSummary.ScannedApp, now: Date, live: LiveActivity.App? = nil) -> String {
+        var parts = ["\(app.name), \(size(app.bytes))", working(live, now: now), scanned(app, now: now)].compactMap { $0 }
+        if let new = newFiles(app) { parts.append(new.prefix(1).uppercased() + new.dropFirst()) }
         if let delta = app.deltaBytes {
             if isLittle(delta, of: app.leftoverBytes ?? app.bytes) {
                 parts.append("Little change" + (period(from: app.since, to: app.scannedAt).map { " in \($0)" } ?? ""))
@@ -338,7 +403,7 @@ public enum MenuSummaryText {
         "Version \(version) is available"
     }
 
-    private static func day(_ date: Date, template: String) -> String {
+    static func day(_ date: Date, template: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.setLocalizedDateFormatFromTemplate(template)

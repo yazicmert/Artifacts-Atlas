@@ -177,7 +177,7 @@
 
   // level: which part of the map is open; open: the file whose details are shown; picked: the
   // files the toolbar acts on; vault: what was moved to the Quarantine, newest first
-  const state = { level: 'root', open: null, picked: [], view: 'map', vault: [], risk: '', origin: '', search: '', prompt: null };
+  const state = { level: 'root', open: null, picked: [], view: 'map', vault: [], risk: '', origin: '', search: '', prompt: null, order: 'size', row: null };
   const isHeld = (id) => state.vault.some((v) => v.id === id && v.held);
   const live = () => files.filter((f) => !isHeld(f.id));
   const ofSession = (id) => live().filter((f) => f.sessions.includes(id));
@@ -329,14 +329,37 @@
   search.addEventListener('input', () => { state.search = search.value.trim(); filterChanged(); });
   const riskFilter = select('Filter by risk', [['', 'Any risk'], ...RISKS.map((r) => [r, RISK[r]])], (v) => { state.risk = v; filterChanged(); });
   const originFilter = select('Filter by origin', [['', 'Any origin'], ...Object.entries(ORIGIN)], (v) => { state.origin = v; filterChanged(); });
+  // Each view has its own tools, as in the app
+  const partsOf = () => [...page.querySelectorAll('.demo-card h4')];
+  const goTo = select('Go to a part of this page', [['', 'Go to…']], (v) => {
+    if (v !== '') partsOf()[v].closest('.demo-card').scrollIntoView({ block: 'nearest' });
+    goTo.value = '';
+  });
+  const TOOLS = {
+    sizes: [select('Order', [['size', 'Largest first'], ['files', 'Most files first'], ['name', 'By name']], (v) => { state.order = v; render(); })],
+    insights: [goTo, button('demo-link', 'Export Report', notInPreview('The report'))],
+    wrapped: [goTo],
+    network: [select('Period', [['', 'All time']], () => {}), select('Project', [['', 'neural-search-engine']], () => {})],
+    quarantine: [select('If a file already exists', [['', 'If a file exists: don’t restore'], ['both', 'If a file exists: keep both']], () => {}), button('demo-link', 'Empty Old Files…', () => toast('Files can be emptied after 30 days, from a list you confirm.'))]
+  };
+  const viewTools = h('div', 'demo-filters');
+  function renderTools() {
+    mapTools.hidden = state.view !== 'map';
+    viewTools.hidden = state.view === 'map';
+    if (!viewTools.hidden && viewTools.dataset.view !== state.view) viewTools.replaceChildren(...TOOLS[state.view]);
+    viewTools.dataset.view = state.view;
+    goTo.replaceChildren(option('', 'Go to…'), ...partsOf().map((el, i) => option(String(i), el.textContent)));
+  }
+  const mapTools = h('div', 'demo-filters', search, riskFilter, originFilter,
+    button('demo-link', 'Select Safe', () => {
+      const safe = live().filter((f) => f.risk === 'safe');
+      if (!safe.length) return toast('No file here is safe to remove.');
+      pick(safe, `Selected ${plural(safe.length, 'file')} that ${safe.length === 1 ? 'is' : 'are'} safe to remove.`);
+    }));
   const toolbar = h('div', 'demo-bar',
     h('div', 'demo-app', appTile('logo:claudecode'), h('strong', null, 'Claude Code'), totals),
     tabs,
-    h('div', 'demo-filters', search, riskFilter, originFilter,
-      button('demo-link', 'Select Safe', () => {
-        const safe = live().filter((f) => f.risk === 'safe');
-        pick(safe, `Selected ${plural(safe.length, 'file')} that ${safe.length === 1 ? 'is' : 'are'} safe to remove.`);
-      })));
+    mapTools, viewTools);
 
   const crumbBar = h('nav', 'demo-crumbbar');
   crumbBar.setAttribute('aria-label', 'Map level');
@@ -441,10 +464,10 @@
   }
 
   let nodeEls = {};
-  function drawNode(item, [x, y], index, layout) {
+  function drawNode(item, [x, y], index, layout, matches = null) {
     const isFile = item.kind === 'file';
     const isCenter = index < 0;
-    const r = radiusOf(item) * (layout.small ? 0.82 : 1);
+    const r = radiusOf(item) * (layout.small ? (item.kind === 'app' ? 0.62 : 0.82) : 1);
     const g = el('g', { class: `demo-node ${item.kind}${isFile ? ' ' + item.file.risk : ''}${isCenter ? ' center' : ''}` });
     g.append(el('circle', { cx: x, cy: y, r: r + 9, class: 'demo-hit' }));
     if (isFile && item.file.sessions.length > 1) g.append(el('circle', { cx: x, cy: y, r: r + 4, class: 'demo-shared' }));
@@ -474,14 +497,15 @@
       if (i) base += 13;
       g.append(el('text', { x, y: base, 'text-anchor': 'middle' }, fit(line, layout.labelWidth)));
     });
-    if (!isFile) g.append(el('text', { x, y: base + 14, 'text-anchor': 'middle', class: 'meta' }, countAndSize(item.files)));
+    const meta = matches === null ? countAndSize(item.files) : `${matches} of ${plural(item.files.length, 'file')}`;
+    if (!isFile) g.append(el('text', { x, y: base + 14, 'text-anchor': 'middle', class: 'meta' }, meta));
     g.style.setProperty('--d', `${isCenter ? 0 : 0.08 + index * 0.05}s`);
 
     const activate = isFile ? () => openFile(item.file) : !isCenter && item.go ? () => go(item.go) : null;
     if (activate) {
       g.setAttribute('tabindex', '0');
       g.setAttribute('role', 'button');
-      g.setAttribute('aria-label', isFile ? `${item.label}, ${RISK[item.file.risk]}` : `${item.label}, ${countAndSize(item.files)}, open`);
+      g.setAttribute('aria-label', isFile ? `${item.label}, ${RISK[item.file.risk]}` : `${item.label}, ${meta}, open`);
       g.addEventListener('click', activate);
       g.addEventListener('keydown', (ev) => {
         if (ev.key !== 'Enter' && ev.key !== ' ') return;
@@ -494,8 +518,13 @@
   }
 
   const isFiltered = () => Boolean(state.search || state.risk || state.origin);
-  const matching = () => live().filter((f) =>
-    (!state.risk || f.risk === state.risk) && (!state.origin || f.origin === state.origin) && (!state.search || f.path.toLowerCase().includes(state.search.toLowerCase())));
+  // As in the app: every word of the search is somewhere in the path, whatever its case or accents
+  const searchKey = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\u0131/g, 'i');
+  const matching = () => {
+    const words = searchKey(state.search).split(/\s+/).map((w) => w.replace(/^~(?=\/)/, '')).filter(Boolean);
+    return live().filter((f) =>
+      (!state.risk || f.risk === state.risk) && (!state.origin || f.origin === state.origin) && words.every((w) => searchKey(f.path).includes(w)));
+  };
 
   let level = null;
   function drawLevel(animate) {
@@ -512,11 +541,14 @@
     const found = matching();
     mapNote.hidden = !isFiltered();
     if (isFiltered()) {
-      // As in the app: the files are listed in the details, and the map keeps the marks that fit
+      // As in the app: the files are listed in the details, and a mark stays while a file it
+      // stands for matches
       const what = state.search ? `“${state.search}”` : 'these filters';
-      mapNote.textContent = found.length ? `${plural(found.length, 'file')} ${found.length === 1 ? 'matches' : 'match'} ${what}: listed in the details.` : `No files in this scan match ${what}.`;
+      const here = level.children.some((c) => c.files.some((f) => found.includes(f)));
+      mapNote.textContent = found.length ? `${plural(found.length, 'file')} ${found.length === 1 ? 'matches' : 'match'} ${what}${here ? '' : ', but not in the part of the map that is open'}. Listed in the details.` : `No files in this scan match ${what}.`;
     }
-    const hides = (c) => isFiltered() && !c.files.every((f) => found.includes(f));
+    const countOf = (c) => c.files.filter((f) => found.includes(f)).length;
+    const hides = (c) => isFiltered() && !countOf(c);
     const layout = placeMarks(level.children, width, height);
     level.children.forEach((c, i) => {
       if (hides(c)) return;
@@ -525,11 +557,10 @@
       line.style.setProperty('--d', `${0.08 + i * 0.05}s`);
       edgeLayer.append(line);
     });
-    if (!isFiltered()) drawNode(level.center, layout.center, -1, layout);
-    else edgeLayer.textContent = '';
+    drawNode(level.center, layout.center, -1, layout);
     level.children.forEach((c, i) => {
       if (hides(c)) return;
-      const g = drawNode(c, layout.spots[i], i, layout);
+      const g = drawNode(c, layout.spots[i], i, layout, isFiltered() ? countOf(c) : null);
       if (c.kind === 'file') nodeEls[c.file.id] = g;
     });
     svg.classList.remove('enter');
@@ -699,7 +730,32 @@
     ];
   }
 
+  // Sizes: what the chosen row consists of
+  function rowDetails() {
+    const list = live().filter((f) => f.type === state.row).sort((a, b) => b.size - a.size);
+    return [
+      ...head(iconFor({ kind: 'group', type: state.row }), 'Kind', KIND[state.row]),
+      h('div', 'demo-kvs', kv('Files', String(list.length)), kv('Size', formatBytes(bytesOf(list))), ...riskRows(list)),
+      button('demo-btn wide', list.length === 1 ? 'Select Its File' : 'Select Its Files', () => pick(list)),
+      button('demo-textlink', 'Show on Map', () => { state.view = 'map'; go(`kind:${state.row}`); }),
+      section(list.length === 1 ? 'Its file' : 'Its files', ...list.map((f) => {
+        const b = button('demo-match', null, () => openFile(f));
+        b.append(h('i', 'dot ' + f.risk), h('span', null, f.label), h('span', 'demo-muted', formatBytes(f.size)));
+        return b;
+      }))
+    ];
+  }
+
   function renderPanel() {
+    // Beside the map and the sizes; the other views have the whole window
+    panel.hidden = state.view !== 'map' && state.view !== 'sizes';
+    body.classList.toggle('wide', panel.hidden);
+    if (panel.hidden) return panel.replaceChildren();
+    if (state.view === 'sizes') {
+      panel.replaceChildren(...(state.open ? [button('demo-textlink', 'Close Details', () => { state.open = null; render(); }), ...fileDetails(byId[state.open])] : rowDetails()).filter(Boolean));
+      panel.scrollTop = 0;
+      return;
+    }
     const parts = state.open ? fileDetails(byId[state.open]) : level.id.startsWith('root') ? scanSummary() : groupDetails();
     panel.replaceChildren(...(isFiltered() ? [matchesHtml()] : []), ...parts.filter(Boolean));
     panel.scrollTop = 0;
@@ -721,8 +777,11 @@
       bar.append(seg);
     });
     const sum = (value, label, cls) => h('div', 'demo-figure small', h('strong', null, formatBytes(value)), h('span', null, cls ? h('i', 'dot ' + cls) : null, label));
-    const kinds = Object.keys(KIND).map((type) => [type, all.filter((f) => f.type === type)]).filter(([, l]) => l.length).sort((a, b) => bytesOf(b[1]) - bytesOf(a[1]));
-    const most = bytesOf(kinds[0][1]);
+    const kinds = Object.keys(KIND).map((type) => [type, all.filter((f) => f.type === type)]).filter(([, l]) => l.length);
+    const most = Math.max(...kinds.map(([, l]) => bytesOf(l)));
+    const ORDER = { size: (a, b) => bytesOf(b[1]) - bytesOf(a[1]), files: (a, b) => b[1].length - a[1].length || ORDER.size(a, b), name: (a, b) => KIND[a[0]].localeCompare(KIND[b[0]]) };
+    kinds.sort(ORDER[state.order]);
+    if (!kinds.some(([type]) => type === state.row)) state.row = kinds[0][0];
     // A kind has the color of the risk most of its space has
     const main = (list) => RISKS.reduce((a, b) => (bytesOf(list.filter((f) => f.risk === b)) > bytesOf(list.filter((f) => f.risk === a)) ? b : a));
     return [
@@ -732,7 +791,8 @@
       h('div', 'demo-rows', ...kinds.map(([type, list]) => {
         const fill = h('i', main(list));
         fill.style.width = `${Math.max(2, (bytesOf(list) / most) * 100)}%`;
-        const row = button('demo-row', null, () => { state.view = 'map'; go(`kind:${type}`); });
+        const row = button(`demo-row${type === state.row ? ' on' : ''}`, null, () => { state.row = type; state.open = null; render(); });
+        row.setAttribute('aria-pressed', String(type === state.row));
         row.append(h('span', 'demo-row-name', h('strong', null, icon(Icons.forArtifactType(type), 14), KIND[type]), h('span', 'demo-muted', plural(list.length, 'file'))), h('span', 'demo-row-bar', fill), h('span', 'demo-row-size', formatBytes(bytesOf(list))));
         return row;
       }))
@@ -915,6 +975,8 @@
   function show(view) {
     state.view = view;
     state.prompt = null;
+    // A file's details close with the view they were opened in
+    if (view !== 'map') state.open = null;
     render();
   }
   function openFile(f) {
@@ -1050,6 +1112,7 @@
     } else {
       page.textContent = '';
     }
+    renderTools();
     renderPanel();
     renderAction();
   }
@@ -1290,10 +1353,11 @@
     later(10000, () => click(nodeNamed('Set up'), () => go('session:A')));
     // 5. Which files that prompt changed, and which later prompt came back to them
     later(13400, () => click(() => tabOf.network, () => { setStep(4); show('network'); }));
-    later(16000, () => click(() => page.querySelector('[data-prompt="0"]'), () => openPrompt(0)));
-    // 6. Back in its details: what it left behind is selected and reviewed
-    later(19000, () => click(() => panel.querySelector('#demo-leftovers'), () => { setStep(5); state.view = 'map'; state.prompt = null; selectLeftovers('A'); }));
-    later(20900, () => click(() => action.querySelector('#demo-move'), () => openReview()));
+    later(15600, () => click(() => page.querySelector('[data-prompt="0"]'), () => openPrompt(0)));
+    later(17900, () => click(() => tabOf.map, () => show('map')));
+    // 6. Back on the map, in its details: what it left behind is selected and reviewed
+    later(19400, () => click(() => panel.querySelector('#demo-leftovers'), () => { setStep(5); state.view = 'map'; state.prompt = null; selectLeftovers('A'); }));
+    later(21100, () => click(() => action.querySelector('#demo-move'), () => openReview()));
     // 7. The review is confirmed, and the file waits in the Quarantine
     later(23600, () => click(() => review.querySelector('#demo-confirm'), () => { setStep(6); moveReviewed(); }));
     // 8. It can be put back
