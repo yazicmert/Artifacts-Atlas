@@ -82,6 +82,7 @@ export function hardestAcrossProjects(wrapped, max, perProject = 2) {
 
 export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxWords = 24 } = {}) {
   const n = wrapped.numbers;
+  const known = n.filesWritten - (n.filesFolderGone || 0) - (n.filesUnknown || 0);
   const sessions = [...wrapped.sessions]
     .sort((a, b) => b.numbers.promptCount - a.numbers.promptCount)
     .slice(0, maxSessions)
@@ -119,8 +120,9 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       markdown: undefined,
       skills: undefined,
       docs: undefined,
-      // Of the files that can be looked for: a project folder that moved says nothing about them
-      keptShare: n.filesWritten - (n.filesFolderGone || 0) > 0 ? n.filesKept / (n.filesWritten - (n.filesFolderGone || 0)) : null,
+      // Of the files that can be looked for: a project folder that moved says nothing about them,
+      // nor does a file whose write has no time in the record
+      keptShare: known > 0 ? n.filesKept / known : null,
       correctedStepShare: n.stepCount ? n.stepsWithCorrections / n.stepCount : null
     },
     // Each project keeps the color the timeline gave it

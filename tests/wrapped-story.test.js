@@ -15,6 +15,7 @@ test('wrapped story: sentences come from the numbers', () => {
     base(
       { stepCount: 5, promptsPerStep: 2.4, stepsWithCorrections: 2, filesWritten: 10, filesKept: 6, filesRewrittenLater: 2, filesChangedLater: 1, filesChangedOutside: 1, filesGone: 1, filesInManySessions: 3, toolCalls: 40, toolErrors: 8, tokens: { input: 1000, output: 1000, cacheRead: 8000, cacheWrite: 0 } },
       {
+        requestSizes: [{ label: '1', requests: 1 }, { label: '2', requests: 2 }, { label: '3', requests: 2 }, { label: '4–5', requests: 0 }, { label: '6+', requests: 0 }],
         hardestSteps: [{ firstPrompt: 'make the   login page work', numbers: { prompts: 4, corrections: 2, interrupts: 1, toolErrors: 0 } }],
         addedWords: [{ word: 'tests', steps: 3 }, { word: 'once', steps: 1 }],
         languages: [{ language: 'TypeScript', lines: 300 }, { language: 'CSS', lines: 100 }],
@@ -24,7 +25,7 @@ test('wrapped story: sentences come from the numbers', () => {
   );
   const t = byId(story);
   assert.equal(t.overall, 'You worked with Claude Code in 3 sessions: 12 prompts over about 1.6 hours of active time.');
-  assert.match(t.requests, /about 2 prompts/);
+  assert.match(t.requests, /^A request typically took 2 prompts\. /);
   assert.match(t.requests, /In 2 of 5 requests \(40%\)/);
   assert.equal(
     t.files,
@@ -41,8 +42,8 @@ test('wrapped story: sentences come from the numbers', () => {
 });
 
 test('wrapped story: none kept, first-prompt requests, few errors', () => {
-  const t = byId(wrappedStory(base({ stepCount: 4, promptsPerStep: 1, stepsWithCorrections: 0, filesWritten: 3, filesKept: 0, filesChangedLater: 0, filesGone: 3, toolCalls: 40, toolErrors: 1 })));
-  assert.equal(t.requests, 'Most requests went through on the first prompt. None seems to have needed a correction.');
+  const t = byId(wrappedStory(base({ stepCount: 4, promptsPerStep: 1, stepsWithCorrections: 0, filesWritten: 3, filesKept: 0, filesChangedLater: 0, filesGone: 3, toolCalls: 40, toolErrors: 1 }, { requestSizes: [{ label: '1', requests: 4 }] })));
+  assert.equal(t.requests, 'Every request took a single prompt. None seems to have needed a correction.');
   assert.equal(t.files, 'Of the 3 files it wrote, none is still as it was last left and 3 are gone.');
   assert.equal(t.errors, undefined);
   assert.equal(t.tokens, undefined);
@@ -93,6 +94,8 @@ test('wrapped timeline: weeks for a short history, months for a long one, colors
   const going = sessionTimeline([{ ...at(15, 'a'), endedAt: new Date(now - day).toISOString() }], ws, { now });
   assert.equal(going.newest, now - day);
   assert.equal(going.buckets[0].total, 1);
+  assert.ok(going.buckets.slice(1).some((b) => b.total === 0 && b.goingOn === 1), 'the weeks after can be opened too');
+  assert.equal(going.buckets[0].goingOn, 0);
   assert.equal(sessionTimeline([{ ...at(15, 'a'), endedAt: 'nonsense' }], ws, { now }).newest, now - 15 * day);
 });
 

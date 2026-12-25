@@ -266,6 +266,15 @@ function targetsOf(input, cwd, local = (p) => p) {
   return [...new Set(out)];
 }
 
+/** Files a patch only takes away: it wrote nothing in them. */
+function removedBy(input, cwd, local = (p) => p) {
+  const patch = typeof input?.input === 'string' ? input.input : typeof input?.patch === 'string' ? input.patch : null;
+  if (!patch) return null;
+  const base = typeof input.workdir === 'string' ? resolveTarget(local(input.workdir), cwd) || cwd : cwd;
+  const out = [...patch.matchAll(/^\*\*\* Delete File: (.+)$/gm)].map((m) => resolveTarget(local(m[1].trim()), base)).filter(Boolean);
+  return out.length ? new Set(out) : null;
+}
+
 function parseArgs(raw) {
   if (raw && typeof raw === 'object') return raw;
   if (typeof raw !== 'string') return {};
@@ -356,6 +365,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // The agents a session started work beside it: their tokens are counted, and apart
   const subagentTokens = noTokens();
   const models = {};
+  // The same by the time each was recorded, for a part of the session (inPeriodOf)
+  const uses = [];
   const times = [];
   // A transcript written inside WSL names Linux paths: read as the Windows paths that reach the
   // same files (wsl.js). Its commands are not read for Markdown files (the parser reads Windows paths).
@@ -405,43 +416,39 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
   // Since when the app lists the files its commands changed: earlier ones are not known
   let listsChangesFrom = null;
-  const writes = [];
-  const events = [];
+  const allWrites = [];
+  const allEvents = [];
   const skillPaths = {};
   const listedSkills = new Set();
   const loadedDocs = new Set();
-  const seenSkillReads = new Set();
   let pendingCommand = null;
 
   // Claude Code starts a skill with its Skill tool; the other apps have the model read its file
   let hasSkillTool = false;
-  const addSkill = (name, via, time, subagent, where = null) => {
+  const addSkill = (name, via, time, subagent, where = null, call = null) => {
     if (!name) return;
-    if (via === 'read' || via === 'shell') {
-      // A SKILL.md read in pages, or by several commands for one prompt, is one use
-      const key = `${name}|${turns.length}|${subagent ? 1 : 0}`;
-      if (seenSkillReads.has(key)) return;
-      seenSkillReads.add(key);
-    }
     const e = { kind: 'skill', name, via, time, subagent };
+    // A SKILL.md read in pages, or by several commands for one prompt, is one use
+    if (via === 'read' || via === 'shell') e.once = `${name}|${turns.length}|${subagent ? 1 : 0}`;
+    if (call) e.call = call;
     if (where) e.where = where;
     if (hasSkillTool && (via === 'read' || via === 'shell')) e.looked = true;
     // For the network: the prompt it belongs to, and what came before it
     if (withLinks) Object.assign(e, { turn: via === 'typed' ? current : at, order: ++order });
-    events.push(e);
+    allEvents.push(e);
   };
-  const addDoc = (p, via, time, subagent) => {
+  const addDoc = (p, via, time, subagent, call = null) => {
     if (!p) return;
     if (via === 'loaded') {
       if (loadedDocs.has(p)) return;
       loadedDocs.add(p);
     }
-    events.push({ kind: 'doc', path: p, via, time, subagent });
+    allEvents.push({ kind: 'doc', path: p, via, time, subagent, ...(call ? { call } : {}) });
   };
-  const addReadPath = (p, via, time, subagent) => {
+  const addReadPath = (p, via, time, subagent, call = null) => {
     const skill = skillOfSkillFile(p);
-    if (skill) addSkill(skill, via, time, subagent, p);
-    else if (isMarkdownPath(p)) addDoc(p, via, time, subagent);
+    if (skill) addSkill(skill, via, time, subagent, p, call);
+    else if (isMarkdownPath(p)) addDoc(p, via, time, subagent, call);
   };
   const shellReads = (shell, time, subagent) => {
     // The command is read here, in memory, for the Markdown files it reads; only paths leave
@@ -646,14 +653,16 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     const helper = helperOf(name);
     if (helper) tool.helper = helper;
     if (kind === 'write' || kind === 'edit') {
+      const removed = removedBy(input, cwd, local);
+      if (removed) tool.removed = removed;
       // Counted from the text the call carries, in memory; only numbers and headings leave here
-      for (const w of writtenContentOf(name, input, tool.targets)) writes.push({ ...w, time, subagent });
+      for (const w of writtenContentOf(name, input, tool.targets)) allWrites.push({ ...w, time, subagent, ...(id ? { call: id } : {}) });
     }
-    if (kind === 'read') for (const t of tool.targets) addReadPath(t, 'read', time, subagent);
+    if (kind === 'read') for (const t of tool.targets) addReadPath(t, 'read', time, subagent, id);
     if (kind === 'shell') shellReads(shell || commandOf(name, input), time, subagent);
     const skill = skillOfToolCall(name, input);
     if (skill) {
-      addSkill(skill, 'tool', time, subagent);
+      addSkill(skill, 'tool', time, subagent, null, id);
       tool.helper = 'skill';
     }
     if (withLinks) {
@@ -733,8 +742,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const confirmCommand = () => {
     const c = pendingCommand;
     pendingCommand = null;
-    current = { text: `/${c.name}${c.args ? ` ${c.args}` : ''}`, time: c.time, tools: [], interrupted: false };
-    turns.push(current);
+    startTurn({ text: `/${c.name}${c.args ? ` ${c.args}` : ''}`, time: c.time, tools: [], interrupted: false, picture: false, outputTokens: 0, model: null });
     if (c.promptId) turnOfPrompt.set(c.promptId, current);
     addSkill(c.name, 'typed', c.time, false);
   };
@@ -828,8 +836,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           addTool(block.name, block.input, block.id, own ?? time, subagent, null, timeOf({ timestamp: block.until }), Array.isArray(block.places) ? block.places : null);
           endTold = true;
         }
+        if (block.type === 'tool_result' && block.tool_use_id && block.is_error === true) failedCalls.add(block.tool_use_id);
         if (withLinks && block.type === 'tool_result' && block.tool_use_id) {
-          if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
           addEditPlace(record.toolUseResult, block.tool_use_id, time);
           const agent = record.toolUseResult?.agentId;
@@ -853,6 +861,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         const used = tokensOfUsage(message.usage);
         const sum = subagent ? subagentTokens : tokens;
         for (const k of Object.keys(sum)) sum[k] += used[k];
+        const use = { time, subagent, tokens: used, model: null };
+        uses.push(use);
         if (subagent) return;
         if (current) current.outputTokens += used.output;
         // What the model was given for this reply. Of a reply in several rounds, the last one
@@ -863,6 +873,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         }
         if (typeof message.model === 'string' && !message.model.startsWith('<')) {
           models[message.model] = (models[message.model] || 0) + 1;
+          use.model = message.model;
           if (current && !current.model) current.model = message.model;
         }
       }
@@ -883,6 +894,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (chosen && !codexChild) addSkill(chosen.name, 'typed', time, false, resolveTarget(local(chosen.path), cwd));
       if (record.type === 'turn_context' && typeof payload.model === 'string' && payload.model) {
         models[payload.model] = (models[payload.model] || 0) + 1;
+        uses.push({ time, subagent: false, tokens: noTokens(), model: payload.model });
         codexModel = payload.model;
         // Written before the prompt in one version, after it in another
         if (current && !current.model) current.model = codexModel;
@@ -920,6 +932,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       } else if (payload.type === 'token_count' && payload.info && payload.info.total_token_usage) {
         // Codex keeps a running total: the last one is the session's
         const u = payload.info.total_token_usage;
+        const before = { ...tokens };
         // Its input count holds what came from the cache and what went into it
         const cached = Number(u.cached_input_tokens) || 0;
         const stored = Number(u.cache_write_input_tokens) || 0;
@@ -935,6 +948,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         const written = Number(u.output_tokens) || tokens.output;
         if (current && written > tokens.output) current.outputTokens += written - tokens.output;
         tokens.output = written;
+        uses.push({ time, subagent: false, tokens: Object.fromEntries(Object.keys(tokens).map((k) => [k, Math.max(0, tokens[k] - before[k])])), model: null });
       }
     }
   };
@@ -999,29 +1013,32 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
   for (const id of ownRecords) seenRecords.add(id);
 
+  // A call that failed, or that the user refused, wrote, read and started nothing. What a failed
+  // command names it may still have read
+  const failed = (id) => Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError));
+  const done = ({ call }) => !failed(call);
+  const writes = allWrites.filter(done).map(({ call: _call, ...w }) => w);
+  const seenOnce = new Set();
+  const events = allEvents.filter(done).filter((e) => !e.once || (!seenOnce.has(e.once) && seenOnce.add(e.once))).map(({ call: _call, once: _once, ...e }) => e);
+
   // A skill the session wrote or changed is read to work on it
   const written = new Set(writes.map((w) => w.path));
   for (const e of events) if (e.kind === 'skill' && (e.via === 'read' || e.via === 'shell') && written.has(e.where)) e.looked = true;
 
   times.sort((a, b) => a - b);
-  let activeMs = 0;
-  for (let i = 1; i < times.length; i++) {
-    const gap = times[i] - times[i - 1];
-    if (gap > 0 && gap <= ACTIVE_GAP_MS) activeMs += gap;
-  }
   const indexOfTurn = withLinks ? new Map(turns.map((t, i) => [t, i])) : null;
   const toldCall = ({ turn, id, ...c }, depth = 0) => {
     // What the agent a call started did for the same prompt; one can be given more work later.
     // The agents it started itself are not told apart
     const its = c.kind === 'agent' && depth === 0 ? (agentCalls.get(agentOf.get(id)) || []).filter((x) => x.turn === turn) : [];
-    return { ...c, turn: indexOfTurn.get(turn), failed: Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError)), ...(its.length ? { agent: its.map((x) => toldCall(x, 1)) } : {}) };
+    return { ...c, turn: indexOfTurn.get(turn), failed: failed(id), ...(its.length ? { agent: its.map((x) => toldCall(x, 1)) } : {}) };
   };
   return {
     turns,
     // What a call that failed named was not read or written; a change a failed command still
     // made is in the app's own list
     links: linked
-      .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
+      .filter((l) => !failed(l.id))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
     // A change in a worktree is one to another copy of the file
     gitPlaced: gitPlaced.filter((g) => withoutWorktree(g.path) === g.path).map((g) => ({ ...g, turn: indexOfTurn.get(g.turn) })),
@@ -1042,7 +1059,54 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     models,
     startedAt: times.length ? times[0] : null,
     endedAt: times.length ? times[times.length - 1] : null,
-    activeMs
+    activeMs: activeTimeOf(times),
+    times,
+    uses
+  };
+}
+
+/** Time between records, without the gaps longer than ACTIVE_GAP_MS. `times` in order. */
+function activeTimeOf(times) {
+  let ms = 0;
+  for (let i = 1; i < times.length; i++) {
+    const gap = times[i] - times[i - 1];
+    if (gap > 0 && gap <= ACTIVE_GAP_MS) ms += gap;
+  }
+  return ms;
+}
+
+/**
+ * The part of a session inside a period. A session can go on for weeks: only the prompts given in
+ * the period count, with all they led to, and the time, tokens and replies recorded in it. A
+ * prompt without a time stands with the one before it (else the next one); a record without any
+ * times is left whole, since its dates are the session's.
+ */
+function inPeriodOf(read, isIn) {
+  const kept = new Set();
+  let time = read.turns.find((t) => t.time !== null)?.time ?? null;
+  for (const t of read.turns) {
+    time = t.time ?? time;
+    if (isIn(time)) kept.add(t);
+  }
+  const turns = read.turns.filter((t) => kept.has(t));
+  const tokens = noTokens();
+  const subagentTokens = noTokens();
+  const models = {};
+  for (const u of read.uses) {
+    if (!isIn(u.time)) continue;
+    const sum = u.subagent ? subagentTokens : tokens;
+    for (const k of Object.keys(sum)) sum[k] += u.tokens[k];
+    if (u.model) models[u.model] = (models[u.model] || 0) + 1;
+  }
+  return {
+    kept,
+    turns,
+    tokens,
+    subagentTokens,
+    models,
+    toolCalls: turns.reduce((n, t) => n + t.tools.length, 0),
+    compactions: read.compactions.filter((c) => isIn(c.time)),
+    activeMs: activeTimeOf(read.times.filter(isIn))
   };
 }
 
@@ -1198,34 +1262,57 @@ function countOutcomes(files) {
     filesChangedInOtherSession: is('changed-in-other-session'),
     filesChangedOutside: is('changed-outside'),
     filesGone: is('gone'),
-    filesFolderGone: is('folder-gone')
+    filesFolderGone: is('folder-gone'),
+    filesUnknown: is('unknown')
   };
 }
 
-function summarizeStep(step, index) {
+/**
+ * Files over several sessions: each once, as the last session that wrote it left it, and how many
+ * sessions wrote each.
+ */
+export function filesOver(flows) {
+  const last = new Map();
+  const writers = new Map();
+  for (const f of flows) {
+    for (const file of f.files || []) {
+      const prev = last.get(file.path);
+      if (!prev || (file.lastWrite ?? -Infinity) > (prev.lastWrite ?? -Infinity)) last.set(file.path, file);
+      writers.set(file.path, (writers.get(file.path) || new Set()).add(f.sessionId));
+    }
+  }
+  return { outcomes: countOutcomes([...last.values()]), writers };
+}
+
+/** A request in numbers; with `kept`, only its prompts among those (a part of the session). */
+function summarizeStep(step, index, kept = null) {
   const first = step.turns[0];
-  const tools = step.turns.flatMap((t) => t.tools);
-  const writes = tools.filter((t) => t.kind === 'write' || t.kind === 'edit');
+  const turns = kept ? step.turns.filter((t) => kept.has(t)) : step.turns;
+  const later = turns.filter((t) => t !== first);
+  const tools = turns.flatMap((t) => t.tools);
+  // A write that failed wrote nothing
+  const writes = tools.filter((t) => (t.kind === 'write' || t.kind === 'edit') && !t.isError);
   const editsByFile = new Map();
   const lastWrite = new Map();
   for (const tool of writes) {
     for (const target of tool.targets) {
+      if (tool.removed?.has(target)) continue;
       editsByFile.set(target, (editsByFile.get(target) || 0) + 1);
       if (tool.time !== null) lastWrite.set(target, Math.max(lastWrite.get(target) || 0, tool.time));
     }
   }
   const repeatEdits = [...editsByFile.values()].reduce((n, c) => n + Math.max(0, c - 1), 0);
-  const corrections = step.turns.slice(1).filter((t) => t.isCorrection).length;
-  const interrupts = step.turns.filter((t) => t.interrupted).length;
+  const corrections = later.filter((t) => t.isCorrection).length;
+  const interrupts = turns.filter((t) => t.interrupted).length;
   const toolErrors = tools.filter((t) => t.isError).length;
   // What became of each file is worked out for the whole session (analyzeSessionFlow)
   const files = [...editsByFile.keys()].map((p) => ({ path: p, edits: editsByFile.get(p), lastWrite: lastWrite.has(p) ? lastWrite.get(p) : null, status: 'unknown' }));
-  const times = step.turns.map((t) => t.time).concat(tools.map((t) => t.time)).filter((t) => t !== null);
+  const times = turns.map((t) => t.time).concat(tools.map((t) => t.time)).filter((t) => t !== null);
 
   // Words that came only after the step's first prompt: what had to be said again or added
   const firstWords = contentWords(first.text);
   const added = new Map();
-  for (const turn of step.turns.slice(1)) {
+  for (const turn of later) {
     for (const [key, shown] of contentWords(turn.text)) {
       if (!firstWords.has(key) && !added.has(key)) added.set(key, shown);
     }
@@ -1234,7 +1321,7 @@ function summarizeStep(step, index) {
   return {
     index,
     numbers: {
-      prompts: step.turns.length,
+      prompts: turns.length,
       corrections,
       interrupts,
       toolCalls: tools.length,
@@ -1244,14 +1331,14 @@ function summarizeStep(step, index) {
       repeatEdits,
       startedAt: times.length ? Math.min(...times) : null,
       endedAt: times.length ? Math.max(...times) : null,
-      // Where it was hard going: prompts beyond the first, corrections and interruptions
-      // weigh most, then failed tool calls and files written over and over
-      stuckScore: (step.turns.length - 1) + corrections * 2 + interrupts * 2 + toolErrors + repeatEdits
+      // Where it was hard going: prompts beyond the first, corrections and interruptions come
+      // first; failed tool calls and files written over and over only among those alike in that
+      stuckScore: later.length + corrections * 2 + interrupts * 2 + Math.min(0.999, (toolErrors + repeatEdits) / 1000)
     },
     files,
     display: {
       firstPrompt: promptExcerpt(first.text, EXCERPT_CHARS),
-      correctionPrompts: step.turns.slice(1).filter((t) => t.isCorrection).map((t) => promptExcerpt(t.text, 160)).slice(0, 5),
+      correctionPrompts: later.filter((t) => t.isCorrection).map((t) => promptExcerpt(t.text, 160)).slice(0, 5),
       addedWords: [...added.values()].slice(0, 20),
       addedWordKeys: [...added.keys()].slice(0, 20)
     }
@@ -1262,7 +1349,7 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, sessionEnd = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
   const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf, notesOf, seenRecords });
   const grouped = groupSteps(read.turns);
   // For the network also by the files commands changed, which the app lists itself
@@ -1272,49 +1359,64 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     for (const l of read.links) if (l.kind === 'changed' && l.how === 'command') byCommand.set(read.turns[l.turn], (byCommand.get(read.turns[l.turn]) || new Set()).add(l.path));
     groupSteps(read.turns, byCommand).forEach((s, i) => s.turns.forEach((t) => workOf.set(t, i)));
   }
-  const steps = grouped.map((s, i) => summarizeStep(s, i));
+  const inPeriod = (e) => e.time === null || e.time === undefined || ((from === null || e.time >= from) && (to === null || e.time <= to));
+  const whole = grouped.map((s, i) => summarizeStep(s, i));
+  // The network cuts by itself: a prompt is asked for there by its place in the whole session
+  const part = !withLinks && (from !== null || to !== null) ? inPeriodOf(read, (time) => inPeriod({ time })) : null;
+  const shown = part || read;
+  const steps = part ? grouped.map((s, i) => (s.turns.some((t) => part.kept.has(t)) ? summarizeStep(s, i, part.kept) : null)).filter(Boolean) : whole;
   const changes = changesOf(read.turns);
-  // Each file once for the session: what became of it after the session's last write
+  // Each file once for the session: what became of it after the session's last write, also when
+  // that came after the period. Without a time the session's end stands in; without either it
+  // is not known whether the file is as it was left
   const lastWrites = new Map();
-  for (const st of steps) for (const f of st.files) if (!lastWrites.has(f.path) || (f.lastWrite ?? -Infinity) > (lastWrites.get(f.path) ?? -Infinity)) lastWrites.set(f.path, f.lastWrite);
-  const files = [...lastWrites].map(([p, lastWrite]) => ({ path: p, lastWrite, status: fileOutcome(p, lastWrite, platformServices, { history, sessionKey, missingFolders }) }));
+  for (const st of whole) for (const f of st.files) if (!lastWrites.has(f.path) || (f.lastWrite ?? -Infinity) > (lastWrites.get(f.path) ?? -Infinity)) lastWrites.set(f.path, f.lastWrite);
+  const inSteps = new Set(steps.flatMap((st) => st.files.map((f) => f.path)));
+  const files = [...lastWrites].filter(([p]) => inSteps.has(p)).map(([p, lastWrite]) => {
+    const when = lastWrite ?? sessionEnd;
+    const status = fileOutcome(p, when, platformServices, { history, sessionKey, missingFolders });
+    return { path: p, lastWrite, status: when === null && status === 'kept' ? 'unknown' : status };
+  });
   const statusOf = new Map(files.map((f) => [f.path, f.status]));
   // In a request, a file a later request of the same session wrote again was reworked
-  steps.forEach((st, i) => {
+  const lastStep = new Map();
+  for (const st of whole) for (const f of st.files) lastStep.set(f.path, st.index);
+  steps.forEach((st) => {
     for (const f of st.files) {
-      f.status = steps.slice(i + 1).some((later) => later.files.some((g) => g.path === f.path)) ? 'reworked' : statusOf.get(f.path);
+      f.status = lastStep.get(f.path) > st.index ? 'reworked' : statusOf.get(f.path);
     }
     const outcome = countOutcomes(st.files);
     st.numbers.filesKept = outcome.filesKept;
   });
   const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
   // Writes and skill and document events count in the period they happened in
-  const inPeriod = (e) => e.time === null || e.time === undefined || ((from === null || e.time >= from) && (to === null || e.time <= to));
   const writes = read.writes.filter(inPeriod);
   const events = read.events.filter(inPeriod);
   const written = summarizeWrites(writes);
   let stuck = null;
-  for (const s of steps) if (s.numbers.stuckScore > 0 && (!stuck || s.numbers.stuckScore > stuck.numbers.stuckScore)) stuck = s;
+  steps.forEach((s, i) => {
+    if (s.numbers.stuckScore > 0 && (stuck === null || s.numbers.stuckScore > steps[stuck].numbers.stuckScore)) stuck = i;
+  });
   return {
     numbers: {
-      promptCount: read.turns.length,
+      promptCount: shown.turns.length,
       stepCount: steps.length,
       corrections: sum('corrections'),
       interrupts: sum('interrupts'),
-      toolCalls: read.toolCalls,
+      toolCalls: shown.toolCalls,
       toolErrors: sum('toolErrors'),
       ...countOutcomes(files),
       repeatEdits: sum('repeatEdits'),
       startedAt: read.startedAt,
       endedAt: read.endedAt,
-      activeMs: read.activeMs,
-      tokens: read.tokens,
-      subagentTokens: read.subagentTokens,
+      activeMs: shown.activeMs,
+      tokens: shown.tokens,
+      subagentTokens: shown.subagentTokens,
       agentSession: read.agentSession,
-      context: contextNumbers(read),
-      models: read.models,
-      stuckStepIndex: stuck ? stuck.index : null,
-      commandsOnly: promptsWithCommandsOnly(read.turns),
+      context: contextNumbers(shown),
+      models: shown.models,
+      stuckStepIndex: stuck,
+      commandsOnly: promptsWithCommandsOnly(shown.turns),
       skills: summarizeSkills(events, read.skillPaths),
       docs: summarizeDocs(events, writes)
     },
@@ -1512,7 +1614,8 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, seenRecords, ...(fileOutcome ? { fileOutcome } : {}) };
+      const ended = Date.parse(session.endedAt || '');
+      const common = { sessionId, sessionEnd: Number.isFinite(ended) ? ended : null, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, seenRecords, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript
@@ -1574,18 +1677,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   const stepCount = total('stepCount');
   // Files across sessions: each once, as the last session that wrote it left it; and those
   // more than one session wrote (the scan's recorded writes, else these sessions')
-  const lastFile = new Map();
-  const writers = new Map();
-  for (const f of flows) {
-    for (const file of f.files || []) {
-      const prev = lastFile.get(file.path);
-      if (!prev || (file.lastWrite ?? -Infinity) > (prev.lastWrite ?? -Infinity)) lastFile.set(file.path, file);
-      const set = writers.get(file.path) || new Set();
-      set.add(f.sessionId);
-      writers.set(file.path, set);
-    }
-  }
-  const fileOutcomes = countOutcomes([...lastFile.values()]);
+  const { outcomes: fileOutcomes, writers } = filesOver(flows);
   const filesInManySessions = [...writers].filter(([p, set]) => {
     const all = history ? new Set([...set, ...history.sessionsWriting(p)]) : set;
     return all.size > 1;
@@ -1674,8 +1766,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   const hardestSteps = flows
     .flatMap((f) => f.steps.map((s) => ({ sessionId: f.sessionId, title: f.title, step: s })))
     .filter((x) => x.step.numbers.stuckScore > 0)
-    .sort((a, b) => b.step.numbers.stuckScore - a.step.numbers.stuckScore)
-    .slice(0, 40);
+    .sort((a, b) => b.step.numbers.stuckScore - a.step.numbers.stuckScore);
 
   return {
     numbers: {
