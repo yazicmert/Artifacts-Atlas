@@ -457,7 +457,16 @@ function renderPermissions(payload) {
     { title: 'What a scan counts', kinds: ['SCAN_SCOPE'] },
     { title: 'macOS privacy settings', kinds: ['MACOS_PRIVACY'] }
   ];
+  // Before the long Mac part, so it is seen before the scan is started
+  const addFollow = () => {
+    if (!payload.follow || !(pending || isLive)) return;
+    const heading = document.createElement('div');
+    heading.className = 'permissions-section-title';
+    heading.textContent = 'After a scan';
+    list.append(heading, renderFollowCard(payload.follow));
+  };
   for (const section of sections) {
+    if (section.kinds.includes('MACOS_PRIVACY')) addFollow();
     // Permissions that do not exist on this system are left out
     const perms = payload.permissions.filter(
       (p) => section.kinds.includes(p.kind) && p.status !== 'NOT_APPLICABLE'
@@ -652,6 +661,34 @@ function renderPermissionCard(perm, payload) {
         await setScanScope(perm.id, action === 'scope-on');
       }
     });
+  });
+  return card;
+}
+
+/** Whether to follow what changes after a scan: asked once with the permissions, off until chosen. */
+function renderFollowCard({ on }) {
+  const card = document.createElement('div');
+  card.className = 'permission-card';
+  card.dataset.permissionId = 'follow-changes';
+  card.innerHTML = `
+    <div class="permission-card-head">
+      <span class="permission-card-title">Follow Changes<span class="permission-tag">Optional</span></span>
+      <span class="permission-status ${on ? 'is-granted' : ''}">${on ? 'On' : 'Off'}</span>
+    </div>
+    <p class="permission-card-summary">While the window is open, Atlas notices new and changed files in the scanned app's own folders and brings the scan up to date once things are quiet. It looks at names and sizes only, reads no prompt for it and removes nothing.</p>
+    <p class="permission-card-note">${on ? 'You can turn this off' : 'Leave it off if you like; you can turn it on'} at any time under Settings → General.</p>
+    <div class="permission-card-actions"><button class="secondary-btn" type="button">${on ? 'Turn Off' : 'Turn On'}</button></div>`;
+  card.querySelector('button').addEventListener('click', async () => {
+    try {
+      const now = await followChanges().set(!on);
+      const next = renderFollowCard({ on: now });
+      card.replaceWith(next);
+      next.querySelector('button').focus();
+      const box = document.getElementById('settings-follow');
+      if (box) box.checked = now;
+    } catch (err) {
+      showToast(`Could not change that: ${err.message}`);
+    }
   });
   return card;
 }

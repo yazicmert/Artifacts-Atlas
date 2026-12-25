@@ -636,6 +636,8 @@ export function createAtlasServer(options = {}) {
     // False until the user has answered the questions asked before the first real scan
     scanPermissionsReviewed: Boolean(settings.scanPermissionsReviewedAt),
     scanScope: settings.scanScope,
+    // Asked with them, once: whether to follow what changes after a scan (off until chosen)
+    follow: { on: settings.follow.on },
     // The Mac app can be reopened from the window, so macOS applies Full Disk Access
     canReopen: platform === 'darwin' && Boolean(appBundlePath) && !isWindowsUpdate,
     // This copy of the Mac app, the one Full Disk Access has to be given to
@@ -1841,6 +1843,8 @@ export function createAtlasServer(options = {}) {
       // The user has answered the questions asked before a scan
       if (url.pathname === '/api/permissions/reviewed' && req.method === 'POST') {
         settings.scanPermissionsReviewedAt = new Date().toISOString();
+        // Following was one of them: left off is an answer too, and it is not asked again
+        settings.follow = { ...settings.follow, asked: true };
         saveSettings();
         return sendJson(res, 200, { ok: true, ...permissionsPayload() });
       }

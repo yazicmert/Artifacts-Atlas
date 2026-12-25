@@ -1071,6 +1071,10 @@ Above its steps, an opened prompt shows how the AI got from your words to its ch
 
 What It Knew goes through your prompts and shows how many files each chat had opened by then, which ones it opened for the first time, and which it opened again because a new chat or a summary had lost them. A model keeps nothing of a chat by itself; what is written down for it, such as instructions and skills, goes on.
 
+#### What one chat handed on to the next
+
+Handed On lists the notes, plans and instructions one chat wrote and a later one opened, also from one app to another, with the prompt at both ends. It goes by names and times: it says what came after, not whether the note helped, and it does not read what a note says.
+
 #### Prompts that belong together
 
 An opened prompt also lists the piece of work around it: what started it and what seems to be a correction. That is an estimate, from the wording, the time and the files they share.
