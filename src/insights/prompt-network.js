@@ -24,6 +24,7 @@
  */
 import path from 'node:path';
 import { lineChain, lineMoments, lineOrigins, withoutWorktree } from './line-origins.js';
+import { workedAtOnce } from './at-once.js';
 import { networkNumbers, placeNumbers, workNumbers } from './network-numbers.js';
 import { skillsOfPrompt, skillsOver } from './network-skills.js';
 import { projectKnowledge } from './project-knowledge.js';
@@ -199,6 +200,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
   };
   // Every recorded change of a file with where it was, also by prompts outside the period
   const changesOf = new Map();
+  // And each prompt's work on it, to tell where two chats were at work at once
+  const touches = [];
   for (const [nth, flow] of flows.entries()) {
     const app = appOf(flow);
     if (flow.likely) apps[app].likely = true;
@@ -210,9 +213,9 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const named = l.kind === 'read' && l.how === 'command';
       const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
       if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
-      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: `${nth}|${l.turn}`, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null });
+      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null });
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
-      const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [] }).get(file);
+      const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [], spans: [] }).get(file);
       e[l.kind] += 1;
       const kept = l.kind === 'changed' && left.get(`${l.turn}|${l.path}`);
       if (kept) e.left = kept;
@@ -221,12 +224,18 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       if (l.kind === 'changed' && l.lines !== null) e.lines = (e.lines || 0) + l.lines;
       const when = l.kind === 'read' ? 'readAt' : 'changedAt';
       if (l.time !== null && (e[when] === null || l.time < e[when])) e[when] = l.time;
-      if (l.time !== null && l.kind === 'changed') e.times.push(l.time);
+      if (l.time !== null && l.kind === 'changed') {
+        e.times.push(l.time);
+        const at = l.change?.at ?? l.time;
+        e.spans.push([at, Math.max(at, l.until ?? at)]);
+      }
     }
     const ofTurn = (list, i) => (list || []).filter((x) => x.turn === i);
     const callsByTurn = new Map();
     for (const c of flow.calls || []) (callsByTurn.get(c.turn) || callsByTurn.set(c.turn, []).get(c.turn)).push(c);
     (flow.prompts || []).forEach((p, i) => {
+      const asked = typeof p.time === 'number' && !flow.unread ? p.time : null;
+      for (const [file, e] of byTurn.get(i) || []) if (e.spans.length) touches.push({ file, app, session: flow.sessionId, prompt: `${nth}|${i}`, copy: asked === null ? null : `${asked}|${p.text}`, asked, begun: e.readAt, changes: e.spans });
       if (flow.onlyTurns && !flow.onlyTurns.has(i)) return;
       const time = p.time ?? flow.numbers?.startedAt ?? null;
       if (time !== null && ((from !== null && time < from) || (to !== null && time > to))) return;
@@ -429,7 +438,14 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
     const once = isHere(file) ? inOrder(changes) : null;
     if (once?.length) chains.set(file, { once, chain: lineChain(once.map((c) => ({ id: c.of, place: c.place }))) });
   }
+  const atOnce = workedAtOnce(touches);
   for (const [p, i] of fileAt) {
+    const met = atOnce.get(p);
+    if (met) files[i].atOnce = { ...met, prompts: met.prompts.map((of) => shownOf.get(of)).filter((k) => k !== undefined).sort((a, b) => a - b) };
+    // Of a file several apps changed: those whose record gives no lines, or gives them in no way read here
+    const by = changesOf.get(p) || [];
+    const unplaced = new Set(by.map((c) => c.app)).size > 1 ? [...new Set(by.map((c) => c.app))].filter((a) => !by.some((c) => c.app === a && c.place)).sort((a, b) => a - b) : [];
+    if (unplaced.length) files[i].unplaced = unplaced;
     files[i].readBy = readBy.get(p) || 0;
     const { once = null, chain = null } = chains.get(p) || {};
     const lines = !files[i].gone && !files[i].folderGone ? linesOf(once, shownOf, savedAt(p)) : null;

@@ -474,6 +474,8 @@ function pruneRequest(req, withText, withNotes = false) {
     contextUsage: req.contextUsage && typeof req.contextUsage === 'object' ? { currentTokens: num(req.contextUsage.currentTokens), tokenLimit: num(req.contextUsage.tokenLimit) } : undefined,
     modelTotals: Array.isArray(req.modelTotals) ? req.modelTotals.map((t) => ({ inputTokens: num(t?.inputTokens), cachedTokens: num(t?.cachedTokens), outputTokens: num(t?.outputTokens) })) : undefined,
     message: { text: withText ? text : text.trim() ? '-' : '' },
+    // When the reply was complete: by then every change of it was made
+    modelState: { completedAt: req.modelState?.completedAt },
     result: Array.isArray(rounds)
       ? { metadata: { toolCallRounds: rounds.map((r) => ({ toolCalls: (Array.isArray(r?.toolCalls) ? r.toolCalls : []).map((c) => ({ name: c?.name, arguments: c?.arguments, id: c?.id })), ...(withNotes ? { notes: r?.notes || roundNotes(r) } : {}) })) } }
       : {},
@@ -483,6 +485,8 @@ function pruneRequest(req, withText, withNotes = false) {
             kind: p.kind,
             toolId: p.toolId,
             toolCallId: p.toolCallId,
+            startedAt: p.startedAt,
+            completedAt: p.completedAt,
             // Cut down again after a later change: what was kept stays
             failed: p.failed === true || Boolean(p.resultError) || p.resultDetails?.isError === true || p.isConfirmed?.type === 0 || p.isConfirmed === false,
             exit: p.exit ?? p.toolSpecificData?.terminalCommandState?.exitCode,
@@ -597,6 +601,11 @@ function readVscodeChat(file, { withText, withNotes, toolCall }) {
     const rounds = q.result.metadata?.toolCallRounds || [];
     let calls = rounds.flatMap((r) => r.toolCalls).map((c) => ({ name: c.name, args: c.arguments, callId: c.id }));
     if (!calls.length) calls = parts.map((p) => ({ name: p.toolId, args: p.command ? { command: p.command } : null, callId: p.toolCallId }));
+    // A request can take long: each call has a time of its own in newer versions. Without one, it
+    // was made between the request and the end of the reply
+    const ended = q.modelState.completedAt > Date.parse(time || '') ? isoTime(q.modelState.completedAt) : null;
+    const madeAt = new Map(parts.map((p) => [p.toolCallId, isoTime(p.completedAt ?? p.startedAt)]));
+    calls = calls.map((c) => ({ ...c, time: madeAt.get(c.callId) || null, until: ended }));
     const a = assistantRecord(sid, time, cwd, {
       calls,
       notes: withNotes ? requestNotes(q, rounds) : null,

@@ -3747,6 +3747,8 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
 /* A file from its first line to its last, by the prompt that changed each line last */
 .net-lines { max-width: 664px; margin: 20px 0 24px; }
 .net-lines-sum { margin: 0 0 10px; font-size: 12.5px; line-height: 1.5; }
+/* Chats that worked on it at once, and apps whose lines are not known: in words, no color */
+.net-at-once { max-width: 664px; margin: 0 0 12px; }
 .net-line-strip { position: relative; height: 26px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: crosshair; touch-action: pan-y; }
 .net-line-strip i { position: absolute; top: 0; bottom: 0; min-width: 1px; transition: opacity 0.15s ease; }
 .net-line-strip.is-lit i:not(.is-on) { opacity: 0.18; }

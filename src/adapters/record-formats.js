@@ -160,7 +160,7 @@ function structureOnly(record) {
   const content = Array.isArray(record.message?.content)
     ? record.message.content
         .filter((b) => b && b.type === 'tool_use')
-        .map((b) => ({ type: 'tool_use', name: b.name, input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.file_paths ? { file_paths: b.input.file_paths } : {}), ...(b.name === 'apply_patch' ? { input: (b.input?.input?.match(PATCH_FILE_LINES) || []).join('\n') } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
+        .map((b) => ({ type: 'tool_use', name: b.name, ...(b.time ? { time: b.time } : {}), input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.file_paths ? { file_paths: b.input.file_paths } : {}), ...(b.name === 'apply_patch' ? { input: (b.input?.input?.match(PATCH_FILE_LINES) || []).join('\n') } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
     : [];
   return { sessionId: record.sessionId || null, cwd: record.cwd || null, timestamp: record.timestamp || null, type: record.type, message: { role: record.message?.role, content } };
 }

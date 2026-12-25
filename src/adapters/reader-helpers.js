@@ -76,7 +76,8 @@ export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage =
     const id = `${sessionId}:${timestamp || ''}:${content.length}:${i}`;
     // How a command ended, where the app records it (`exit`): a call that worked can have run one that failed
     const exit = c.exit ?? exits?.get(c.callId);
-    content.push({ type: 'tool_use', id, ...toolCall(c.name, c.args, tools), ...(Number.isInteger(exit) ? { ended: true } : {}) });
+    // When this call was made, where the record's own time is not that (`until`: only by when it was)
+    content.push({ type: 'tool_use', id, ...toolCall(c.name, c.args, tools), ...(Number.isInteger(exit) ? { ended: true } : {}), ...(c.time ? { time: c.time } : c.until ? { until: c.until } : {}) });
     if (c.failed || (Number.isInteger(exit) && exit !== 0) || (c.callId && failed.has(c.callId))) failedToolIds.push(id);
   });
   const u = usage && (usage.input > 0 || usage.output > 0 || usage.cacheRead > 0)
