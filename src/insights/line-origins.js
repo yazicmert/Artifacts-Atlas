@@ -355,6 +355,9 @@ export function lineMoments(changes) {
   return moments;
 }
 
+/** The id of a change that was no prompt's: undone, or put in place by Git. */
+export const NO_PROMPT = '';
+
 const joined = (a, b) => (b.every((x) => a.includes(x)) ? a : [...a, ...b.filter((x) => !a.includes(x))]);
 
 /**
@@ -387,7 +390,9 @@ export function lineChain(changes) {
     runs = rest();
   };
   for (const [k, { id, place }] of changes.entries()) {
-    const own = by.get(id) || by.set(id, { placed: false, unplaced: false, unsure: false, lost: null }).get(id);
+    // A change of no prompt: its lines are no one's, and what stood there is gone
+    const nobody = id === NO_PROMPT;
+    const own = nobody ? { placed: false, unplaced: false, unsure: false, lost: null } : by.get(id) || by.set(id, { placed: false, unplaced: false, unsure: false, lost: null }).get(id);
     if (!place || (place.hunks && !fits(open(), place))) {
       own.unplaced = true;
       loseAll(id);
@@ -397,7 +402,7 @@ export function lineChain(changes) {
     if (!place.hunks) {
       loseAll(id);
       runs = [];
-      add(runs, place.whole, id, [id]);
+      add(runs, place.whole, nobody ? null : id, nobody ? [] : [id]);
       continue;
     }
     if (!fits(runs, place)) {
@@ -410,7 +415,7 @@ export function lineChain(changes) {
       for (const g of gone) {
         if (g.id === null) own.unsure = true;
         for (const x of g.ids) {
-          if (x === id) continue;
+          if (x === id || nobody) continue;
           const to = links.get(x) || links.set(x, new Map()).get(x);
           const link = to.get(id) || to.set(id, { from: x, to: id, own: 0, lines: 0, k }).get(id);
           link.lines += g.n;
@@ -419,7 +424,7 @@ export function lineChain(changes) {
         ids = joined(ids, g.ids);
       }
       for (const [some] of added.matchAll(/\++|!+/g)) {
-        if (some[0] === '+') add(out, some.length, id, joined(ids, [id]));
+        if (some[0] === '+' && !nobody) add(out, some.length, id, joined(ids, [id]));
         else {
           own.unsure = true;
           add(out, some.length, null, []);

@@ -1733,6 +1733,7 @@ export class ArtifactAtlasService {
       ...flow,
       // A change in a worktree says nothing about the lines of the project's own copy
       links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path), ...(l.change && keyOf.copy(l.path) ? { change: null } : {}) })),
+      gitPlaced: (flow.gitPlaced || []).filter((g) => !keyOf.copy(g.path)).map((g) => ({ ...g, path: spell(g.path) })),
       calls: (flow.calls || []).map(spellCall)
     });
     // Of a session started in one of these projects: its work outside them. Who else changed such

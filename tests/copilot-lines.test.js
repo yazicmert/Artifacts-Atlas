@@ -223,6 +223,27 @@ test('what the record leaves open is not filled in', () => {
   for (const [eventKind, n] of [[1, 2], [2, 0], [3, 0]]) assert.equal(known([{ calls: [create(one)] }, { calls: [edit] }, { calls: [], events: [{ uri: { path: F }, eventKind }] }]), n, `event ${eventKind}`);
 });
 
+test('a replacement that changed nothing is no change, and one that failed in part is one of the files it changed', () => {
+  const one = 'SECRET a\nSECRET b\n';
+  const G = '/Users/alex/demo/list.js';
+  const many = (edits, extra = [], ...list) => ({ calls: [{ name: 'multi_replace_string_in_file', file: F, args: { replacements: list.map(([filePath, o, n]) => ({ filePath, oldString: o, newString: n })) }, edits, failed: true }], extra });
+  const changed = ({ net }) => Object.fromEntries(net.files.filter((f) => f.changedBy).map((f) => [f.name.split('/').pop(), [f.changedBy, f.lines?.known ?? 0]]));
+  const made = { calls: [create(one)] };
+  for (const log of [false, true]) {
+    // The text was not found; an older version records no error, and no edit
+    assert.deepEqual(changed(linesAfter([made, { calls: [replace(one, 'SECRET b', 'SECRET B', { edits: null })] }], { log })), { 'cart.js': [1, 2] });
+    // One of two files: only that one, with the lines it got
+    const half = many([editOf(one, 'SECRET b', 'SECRET B')], [], [F, 'SECRET b', 'SECRET B'], [G, 'SECRET x', 'SECRET y']);
+    assert.deepEqual(changed(linesAfter([made, half], { log })), { 'cart.js': [2, 2] });
+    // One of two places in a file: which text it was is not recorded, but the range is
+    const part = many([editOf(one, 'SECRET b', 'SECRET B')], [], [F, 'SECRET b', 'SECRET B'], [F, 'SECRET x', 'SECRET y']);
+    assert.deepEqual(changed(linesAfter([made, part], { log })), { 'cart.js': [2, 2] });
+    assert.deepEqual(changed(linesAfter([made, many(null, [], [F, 'SECRET x', 'SECRET y'])], { log })), { 'cart.js': [1, 2] });
+  }
+  // A chat that records no edits at all says nothing by that
+  assert.deepEqual(changed(linesAfter([{ calls: [replace(one, 'SECRET b', 'SECRET B', { edits: null })] }])), { 'cart.js': [1, 0] });
+});
+
 test('a Windows path is the same file as the address VS Code writes', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-copilot-win-'));
   try {

@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { notesIn, withNoteBlocks } from '../adapters/ai-notes.js';
+import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
 
 /** At most this many messages are read per chat. */
 const MAX_BUBBLES = 20000;
@@ -172,7 +173,7 @@ export function cursorTranscriptRecord(entry, { sessionId = null, withNotes = fa
   const content = entry.message?.content;
   const base = { ...(sessionId ? { sessionId } : {}), ...(typeof entry.timestamp === 'string' ? { timestamp: entry.timestamp } : {}) };
   if (role === 'user') {
-    const text = cursorUserQuery(content);
+    const text = cursorUserQuery(content) || (isPictureAlone(content) ? IMAGE_ONLY_PROMPT : '');
     return text ? { ...base, type: 'user', message: { role: 'user', content: text } } : null;
   }
   if (role !== 'assistant' || !Array.isArray(content)) return null;
@@ -276,7 +277,7 @@ function* composerRecords(statements, composerId, { cwd = null, withNotes = fals
         if (p && /\.(md|mdx|mdc|markdown)$/i.test(p)) attached.push({ path: p });
       }
       if (attached.length) yield { ...base, type: 'attachment', attachment: { type: 'instructions', files: attached } };
-      const text = str(b.text);
+      const text = str(b.text) || ([b.images, context.selectedImages].some((l) => Array.isArray(l) && l.length) ? IMAGE_ONLY_PROMPT : '');
       if (text) yield { ...base, type: 'user', message: { role: 'user', content: text } };
       continue;
     }

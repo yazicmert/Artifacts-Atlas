@@ -26,7 +26,7 @@ function runAt(p, kind) {
 /**
  * @param {Array<object>} prompts oldest first, each with `parts`, `calls`, `files` (Map of path → link),
  *   `work`, `sessionId`, `order` (its place in the session), `place` (its project), `time`, `timed`,
- *   `unread`, `interrupted`
+ *   `unread`, `interrupted`, `wentOn` (its chat was continued as another one, which went on)
  * @returns {Array<{prompt: number, runs: string[], stopped: boolean}>} oldest first
  */
 export function unfinishedWork(prompts) {
@@ -68,7 +68,7 @@ export function unfinishedWork(prompts) {
   });
   for (const i of known) {
     const p = prompts[i];
-    if (!p.interrupted || lastOf.get(p.sessionId) !== i || untimedAfter(i).length) continue;
+    if (!p.interrupted || p.wentOn || lastOf.get(p.sessionId) !== i || untimedAfter(i).length) continue;
     const mine = known.filter((k) => prompts[k].work === p.work);
     const files = new Set(mine.flatMap(changedBy));
     if (!files.size) continue;

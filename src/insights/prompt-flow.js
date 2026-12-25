@@ -23,13 +23,13 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, shellMovesVersions } from '../provenance/shell-outputs.js';
+import { queuedTextOfRecord, userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
+import { codexShellCommand, codexShellPatch, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, gitPlaces, shellMovesVersions } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCallEnd, codexRunningSession, codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import { hunksOfDiff, placeOfDiff, placeOfHunks, withoutWorktree } from './line-origins.js';
 import { notesIn } from '../adapters/ai-notes.js';
@@ -255,8 +255,11 @@ function targetsOf(input, cwd, local = (p) => p) {
   // apply_patch: only the header lines that name a file
   const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
   if (patch) {
-    for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
-      const t = resolveTarget(local(m[1].trim()), cwd);
+    // Run through the shell, in a folder of its own
+    const base = typeof input.workdir === 'string' ? resolveTarget(local(input.workdir), cwd) || cwd : cwd;
+    // A file that is moved is known by its new name from then on
+    for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)(?:\r?\n\*\*\* Move to: (.+))?$/gm)) {
+      const t = resolveTarget(local((m[2] || m[1]).trim()), base);
       if (t) out.push(t);
     }
   }
@@ -338,11 +341,14 @@ function subagentFiles(transcriptPath) {
  * `textOf` (with `withLinks`) says for which file the changes carry their text too (change-text.js):
  * only for the one change the user opened, for display. Without it no text of a file leaves here.
  *
+ * `seenRecords` holds the names of the records other chats already gave: a chat continued as another
+ * begins with a copy of them, and what was counted once is not counted again.
+ *
  * `notesOf` (with `withLinks`) is the one prompt, by its place in the session, whose notes and
  * thinking are given too (prompt-reasoning.js): only the prompt the user opened, for display.
  * Without it nothing the AI wrote leaves here.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null, notesOf = null } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -385,6 +391,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (notesOf !== null && current && turns[notesOf] === current) notes.push({ kind: 'summary', text: '', time, order: ++order });
     if (current && trigger === 'auto') current.compactions = (current.compactions || 0) + 1;
   };
+  // Codex names when it begins and ends to work: what the person writes in between is one more
+  // prompt of the same turn. `null` while it is not at work
+  let codexPrompts = null;
   const startTurn = (turn) => {
     current = { ...turn, afterCompaction: compactedSincePrompt };
     compactedSincePrompt = false;
@@ -446,6 +455,9 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // the app writes its id on what a prompt led to, also on a subagent's records; without one
   // it is the prompt before it
   const linked = [];
+  // Files Git put in place for a command (`git merge`): changed on the disk, and by no prompt
+  const gitPlaced = [];
+  const gitOf = new Map();
   // What the AI wrote for the one prompt that was asked for, each text once
   const notes = [];
   const seenNotes = new Map();
@@ -497,6 +509,14 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (id) callById.set(id, c);
   };
   const turnOfPrompt = new Map();
+  // The prompt a subagent was started for: the app writes the id of the prompt it had begun with,
+  // also when the person typed another one before the subagent was started
+  const startOfAgent = new Map();
+  const roundOf = (turn) => {
+    let i = turns.indexOf(turn);
+    while (i > 0 && turns[i].during) i -= 1;
+    return i;
+  };
   const callTurn = new Map();
   let at = null;
   let subagentTurn = null;
@@ -514,7 +534,11 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (id && at && !pendingCommand && !turnOfPrompt.has(id)) turnOfPrompt.set(id, at);
       return;
     }
-    if (id && turnOfPrompt.has(id)) subagentTurn = turnOfPrompt.get(id);
+    if (id && turnOfPrompt.has(id)) {
+      const asked = turnOfPrompt.get(id);
+      const start = startOfAgent.get(record.agentId);
+      subagentTurn = start && start !== asked && roundOf(start) === roundOf(asked) ? start : asked;
+    }
     at = record.isSidechain && !inSubagentFile ? current : subagentTurn || turnBefore(time);
   };
   // `change` says where a change was in the file (line-origins.js) and when it was done; a change
@@ -555,7 +579,18 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       const lines = n && Number.isFinite(n.added) && Number.isFinite(n.removed) ? n.added + n.removed : null;
       const target = resolveTarget(local(p), cwd);
       const place = lines === null ? null : made.has(p) ? { whole: n.added } : placeOfHunks(hunksOf.get(p), { context: DIFF_CONTEXT, counts: n });
-      const link = addLink(target, 'changed', 'command', id, time, subagent, lines, callTurn.get(id) || at, place);
+      const turn = callTurn.get(id) || at;
+      const git = gitOf.get(id);
+      if (git === 'only') {
+        if (target && turn) gitPlaced.push({ turn, path: target, time, change: { place, at: time, call: id || null } });
+        return;
+      }
+      // Something else in the command may have written it, or Git; or another command that was
+      // at work at the same time (`shared`), also a subagent's: which one is not recorded, nor how
+      // many of the lines
+      const whose = git ? 'git' : diff.shared === true ? 'other' : null;
+      const link = addLink(target, 'changed', 'command', id, time, subagent, whose ? null : lines, turn, place);
+      if (link && whose) Object.assign(link, { likely: true, whose });
       setText(link, () => {
         const text = textOfHunks(hunksOf.get(p));
         return text && made.has(p) ? { ...text, before: 'new' } : text;
@@ -594,6 +629,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     } else if (kind === 'shell' && !fromLinux) {
       const sh = shell || commandOf(name, input);
       if (!sh || typeof sh.script !== 'string') return;
+      if (id && keepsParts && !shell) gitOf.set(id, gitPlaces(sh.script, { powershell: sh.powershell }));
       const base = typeof sh.workdir === 'string' && path.isAbsolute(sh.workdir) ? sh.workdir : sh.workdir && cwd ? path.resolve(cwd, sh.workdir) : cwd;
       // Any file a command reads in Claude Code's own records; Markdown only in other apps'
       const reads = shell || !keepsParts ? shellMarkdownReads : shellFileReads;
@@ -638,6 +674,18 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // Codex: a script that calls tools (`exec`), until what it did is recorded beside it. A script
   // whose version recorded nothing counts by the patch written in it, else as one call
   const scripts = new Map();
+  // Commands that were still at work when they were answered, by the number Codex gave them, and
+  // the later calls that ask how they went
+  const running = new Map();
+  const polls = new Map();
+  const endOfRun = (id, failed) => {
+    if (failed && toolById.has(id)) toolById.get(id).isError = true;
+    const call = callById.get(id);
+    if (call && 'untoldAtFirst' in call) {
+      call.untold = call.untoldAtFirst;
+      delete call.untoldAtFirst;
+    }
+  };
   let codexChild = null;
   let codexModel = null;
   const closeScripts = (callId = null) => {
@@ -662,7 +710,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     // A call of its own already counted: only whether it failed
     const known = item.id ? toolById.get(item.id) : null;
     if (known) {
-      if (item.failed) known.isError = true;
+      if (item.kind === 'command') endOfRun(item.id, item.failed);
+      else if (item.failed) known.isError = true;
       else if (item.kind === 'files') addItemPlaces(item, time);
       return;
     }
@@ -709,7 +758,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
   const handle = (record, subagent) => {
     if (typeof record.cwd === 'string') cwd = local(record.cwd);
-    if (record.payload && typeof record.payload.cwd === 'string') cwd = local(record.payload.cwd);
+    // A finished command names its own folder too, which is not where the session is
+    if ((record.type === 'session_meta' || record.type === 'turn_context') && typeof record.payload?.cwd === 'string') cwd = local(record.payload.cwd);
     const time = timeOf(record);
     const message = record.message;
     const payload = record.payload;
@@ -735,6 +785,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (record.type === 'session_meta' && codexChild === null) codexChild = isCodexSubagentMeta(payload);
       const text = codexChild ? '' : userTextOfRecord(record);
       if (payload && isCodexInterruption(payload) && current) current.interrupted = true;
+      if (payload?.type === 'task_started' || payload?.type === 'turn_started') codexPrompts = 0;
+      else if (payload?.type === 'task_complete' || payload?.type === 'turn_complete' || payload?.type === 'turn_aborted') codexPrompts = null;
       if (text && payload) closeScripts();
       if (text) {
         if (INTERRUPT_TEXT.test(text)) {
@@ -743,11 +795,16 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           // Codex writes one prompt twice, as a message and as an event: counted once
           if (keepsParts && hasPicture(payload)) current.picture = true;
         } else if (payload) {
-          startTurn({ text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel });
+          startTurn({ text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel, ...(codexPrompts ? { during: true } : {}) });
+          if (codexPrompts !== null) codexPrompts += 1;
         } else {
           startTurn({ text, time, tools: [], interrupted: false, picture: keepsParts ? hasPicture(record.message || record) : null, outputTokens: 0, model: null });
         }
       }
+      // Typed while the AI was at work: its own prompt from where the AI got it. What the AI does
+      // from there on can still be for the earlier one, which the record does not tell
+      const queued = withLinks && keepsParts ? queuedTextOfRecord(record) : '';
+      if (queued) startTurn({ text: queued, time, tools: [], interrupted: false, picture: hasPicture({ content: record.attachment.prompt }), outputTokens: 0, model: null, ...(current ? { during: true } : {}) });
     }
 
     if (withLinks) placeRecord(record, time, subagent);
@@ -775,7 +832,11 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
           addEditPlace(record.toolUseResult, block.tool_use_id, time);
-          if (typeof record.toolUseResult?.agentId === 'string') agentOf.set(block.tool_use_id, record.toolUseResult.agentId);
+          const agent = record.toolUseResult?.agentId;
+          if (typeof agent === 'string') {
+            agentOf.set(block.tool_use_id, agent);
+            if (!startOfAgent.has(agent) && callTurn.get(block.tool_use_id)) startOfAgent.set(agent, callTurn.get(block.tool_use_id));
+          }
         }
         if (!subagent && block.type === 'tool_result' && block.tool_use_id) {
           const tool = toolById.get(block.tool_use_id);
@@ -832,15 +893,30 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         scripts.set(String(payload.call_id), { script: payload.input, time, recorded: false });
       } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         const args = parseArgs(payload.arguments ?? payload.input);
-        const shell = CODEX_SHELL_TOOLS.has(String(payload.name || '')) ? codexShellCommand(payload, args) : null;
-        addTool(payload.name, args, payload.call_id, time, false, shell);
+        const isShell = CODEX_SHELL_TOOLS.has(String(payload.name || ''));
+        if (payload.name === 'write_stdin' && running.has(String(args.session_id))) polls.set(payload.call_id, running.get(String(args.session_id)));
+        const patch = isShell ? codexShellPatch(payload, args) : null;
+        if (patch) addTool('apply_patch', { input: patch.patch, workdir: patch.workdir }, payload.call_id, time, false);
+        else addTool(payload.name, args, payload.call_id, time, false, isShell ? codexShellCommand(payload, args) : null);
       } else if (payload.type === 'local_shell_call') {
-        addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
+        const patch = codexShellPatch(payload, null);
+        if (patch) addTool('apply_patch', { input: patch.patch, workdir: patch.workdir }, payload.call_id, time, false);
+        else addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         closeScripts(String(payload.call_id));
         const tool = toolById.get(payload.call_id);
-        const out = typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output || '');
-        if (tool && /"exit_code"\s*:\s*[1-9]|Process exited with code [1-9]|"success"\s*:\s*false/.test(out.slice(0, 2000))) tool.isError = true;
+        const end = codexCallEnd(payload.output);
+        // The answer of a call that only waits for an earlier command tells how that one ended
+        const waited = polls.get(payload.call_id);
+        if (waited && (end === 'ok' || end === 'failed')) endOfRun(waited, end === 'failed');
+        else if (tool && end === 'failed') tool.isError = true;
+        else if (end === 'running' && !waited) {
+          // Answered before it ended: how it ended may come with a later call, or not at all
+          const run = codexRunningSession(payload.output);
+          if (run) running.set(run, payload.call_id);
+          const call = callById.get(payload.call_id);
+          if (call) Object.assign(call, { untoldAtFirst: call.untold, untold: call.labels });
+        }
       } else if (payload.type === 'token_count' && payload.info && payload.info.total_token_usage) {
         // Codex keeps a running total: the last one is the session's
         const u = payload.info.total_token_usage;
@@ -863,6 +939,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   };
 
+  const ownRecords = new Set();
   const readFile = (filePath, subagentFile) => {
     for (const buf of recordLines(filePath, { maxLine: MAX_PARSED_LINE })) {
       if (buf.length === 0) continue;
@@ -885,6 +962,13 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (!record || typeof record !== 'object') continue;
       const recordSession = record.sessionId || record.session_id;
       if (sessionId && recordSession && String(recordSession) !== String(sessionId)) continue;
+      if (seenRecords && typeof record.uuid === 'string') {
+        if (seenRecords.has(record.uuid)) {
+          if (!subagentFile && typeof record.cwd === 'string') cwd = local(record.cwd);
+          continue;
+        }
+        ownRecords.add(record.uuid);
+      }
       // A subagent's records (in its own file, or in the main one in older transcripts) add
       // skills, Markdown files and writes, never prompts
       if (!subagentFile && record.isSidechain) {
@@ -913,6 +997,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   }
 
+  for (const id of ownRecords) seenRecords.add(id);
+
   // A skill the session wrote or changed is read to work on it
   const written = new Set(writes.map((w) => w.path));
   for (const e of events) if (e.kind === 'skill' && (e.via === 'read' || e.via === 'shell') && written.has(e.where)) e.looked = true;
@@ -937,6 +1023,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     links: linked
       .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
+    // A change in a worktree is one to another copy of the file
+    gitPlaced: gitPlaced.filter((g) => withoutWorktree(g.path) === g.path).map((g) => ({ ...g, turn: indexOfTurn.get(g.turn) })),
     calls: calls.map((c) => toldCall(c)),
     notes,
     // Each skill used, with the prompt it was used for
@@ -1174,8 +1262,8 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf, notesOf });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf, notesOf, seenRecords });
   const grouped = groupSteps(read.turns);
   // For the network also by the files commands changed, which the app lists itself
   const workOf = new Map();
@@ -1241,7 +1329,7 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
     // The first prompt of a chat has nothing before it to correct, whatever its words
-    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {}),
+    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction), ...(t.during ? { during: true } : {}) })), links: read.links, gitPlaced: read.gitPlaced, calls: read.calls, skillUses: read.skillUses } : {}),
     ...(notesOf !== null ? { notes: read.notes } : {})
   };
 }
@@ -1410,6 +1498,9 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   const withNotes = notesOf !== null;
   const flows = [];
   let agentSessions = 0;
+  // The network counts a copied prompt once by itself (copied-prompts.js): a prompt is asked for
+  // there by its place in its chat, which has to stay
+  const seenRecords = withLinks ? null : new Set();
   // Cursor's chats share one database: opened read-only once, closed at the end
   const cursorStores = new Map();
   const cursorStore = (dbPath) => {
@@ -1421,7 +1512,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, ...(fileOutcome ? { fileOutcome } : {}) };
+      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, seenRecords, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript

@@ -965,6 +965,27 @@ export function codexShellCommand(payload, args) {
   return script ? { script, workdir, powershell } : null;
 }
 
+/**
+ * The patch of a Codex shell call that does nothing but apply one, as its older models write it:
+ * `["apply_patch", "*** Begin Patch…"]`, or `apply_patch <<'EOF'` in a shell, in a folder it may
+ * name first (`cd app && …`). Null for any other command, also one that goes on after the patch.
+ */
+export function codexShellPatch(payload, args) {
+  const raw = args?.command ?? args?.cmd ?? payload?.action?.command ?? null;
+  const workdir = [args?.workdir, args?.working_directory, args?.cwd, payload?.action?.working_directory].find((v) => typeof v === 'string') || null;
+  const isPatch = (text) => typeof text === 'string' && /^\s*\*\*\* Begin Patch\r?\n/.test(text) && /\n\*\*\* End Patch\s*$/.test(text);
+  if (Array.isArray(raw) && raw.length === 2 && /^apply_?patch$/.test(path.basename(String(raw[0])))) return isPatch(raw[1]) ? { patch: raw[1].trim(), workdir } : null;
+  const script = codexShellCommand(payload, args)?.script;
+  if (typeof script !== 'string' || !script.includes('*** Begin Patch')) return null;
+  const lines = script.trim().split(/\r?\n/);
+  const start = /^(?:cd ([^\s'"$`*?;&|<>()]+) && )?apply_?patch <<-?\s?['"]?(\w+)['"]?$/.exec(lines[0].trim());
+  if (!start || lines.at(-1) !== start[2]) return null;
+  const patch = lines.slice(1, -1).join('\n');
+  if (!isPatch(patch) || start[1]?.startsWith('~')) return null;
+  const folder = start[1] ? (path.isAbsolute(start[1]) || !workdir ? start[1] : path.join(workdir, start[1])) : workdir;
+  return { patch: patch.trim(), workdir: folder };
+}
+
 /* ------------------------------------------------------ Markdown read by shell */
 
 const MARKDOWN_PATH = /\.(md|mdx|mdc|markdown)$/i;
@@ -1322,47 +1343,84 @@ function gitMoves(args) {
   return true;
 }
 
+/** Commands that write no file of a project by themselves; what they send elsewhere is looked at apart. */
+const WRITES_NOTHING = new Set([
+  ...HARMLESS_AFTER, 'gh', 'mkdir', 'false', 'test', '[', '[[', 'grep', 'egrep', 'fgrep', 'rg', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'comm', 'export', 'set', 'unset', 'shift',
+  'basename', 'dirname', 'realpath', 'readlink', 'which', 'type', 'jq', 'seq', 'read', 'nl', 'less', 'more', 'stat', 'du', 'df', 'wait', 'break', 'continue', 'return', 'local', 'for', 'fi', 'done', 'esac'
+]);
+/** Tests and checks change no file of the project, unless they are told to put it right. */
+const runsOnly = ({ name, args }) => ['test', 'check'].includes(kindOfCommand(name, args)) && !args.some((a) => /^(--fix|--write|-w|-u|--update.*)$/.test(a.word));
+/** Git commands that change files by what they are given, and not to another version of them. */
+const GIT_WRITES = new Set(['apply', 'am', 'mv', 'rm', 'clean', 'checkout-index', 'read-tree', 'filter-branch']);
+
+const GIT_MOVES_INSIDE = /(?:\$\(|`)\s*git\s+(?:merge|pull|rebase|cherry-pick|revert|reset|restore|checkout|switch|stash)\b/;
+/** A substitution that runs something else than Git or a command that only reads. */
+const RUNS_INSIDE = /(?:\$\(|`)\s*(?!\(|(?:git|cat|date|pwd|echo|printf|mktemp|head|tail|ls|wc|grep|basename|dirname|realpath|readlink|jq|sort|seq)\b)/;
+
 /**
  * Whether a shell command has Git put other versions of files in place (`git merge`,
- * `git checkout main`): the files it changed are then not told as written by it, for Wrapped's
- * results (AGENTS.md rule 6). Only this yes or no leaves; where the command cannot be read, one
- * that names Git counts as such.
+ * `git checkout main`), so the files that changed are not told as written by it (AGENTS.md rule
+ * 6): `only` when nothing else in it writes a file, `mixed` when something else does or may, null
+ * when it does no such thing. Nothing but this leaves; where the command cannot be read, one that
+ * names Git is `mixed`.
  */
-export function shellMovesVersions(command, { powershell = false } = {}) {
+export function gitPlaces(command, { powershell = false } = {}) {
   const text = String(command || '');
-  if (!/\bgit\b/.test(text)) return false;
+  if (!/\bgit\b/.test(text)) return null;
   // In a substitution, which is not read further
-  if (/(?:\$\(|`)\s*git\s+(?:merge|pull|rebase|cherry-pick|revert|reset|restore|checkout|switch|stash)\b/.test(text)) return true;
+  if (GIT_MOVES_INSIDE.test(text)) return 'mixed';
   const script = readable(command, powershell);
-  if (!script) return true;
+  if (!script) return 'mixed';
+  let moved = false;
+  let writes = RUNS_INSIDE.test(script);
   const run = (src, depth) => {
     let tokens;
     try {
       tokens = tokenize(src, null);
     } catch {
-      return true;
+      moved = writes = true;
+      return;
     }
     let words = [];
-    const moves = () => {
-      const cmd = words.length ? simpleCommand(words) : null;
+    const next = () => {
+      const all = words;
       words = [];
-      if (!cmd) return false;
+      const cmd = all.length ? simpleCommand(all) : null;
+      if (!cmd) {
+        const first = all.find((w) => !KEYWORDS.has(w.word) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w.word));
+        if (first && !WRITES_NOTHING.has(first.word)) writes = true;
+        return;
+      }
       if (SHELLS.has(cmd.name)) {
         const c = cmd.args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.word));
-        return c !== -1 && Boolean(cmd.args[c + 1]) && (depth >= MAX_NESTING || !cmd.args[c + 1].safe ? /\bgit\b/.test(cmd.args[c + 1].word) : run(cmd.args[c + 1].word, depth + 1));
+        const inner = c === -1 ? null : cmd.args[c + 1];
+        if (inner && depth < MAX_NESTING && inner.safe) return run(inner.word, depth + 1);
+        writes = true;
+        if (inner && /\bgit\b/.test(inner.word)) moved = true;
+        return;
       }
-      return cmd.name.toLowerCase().replace(/\.exe$/, '') === 'git' && gitMoves(cmd.args);
+      const name = cmd.name.toLowerCase().replace(/\.exe$/, '');
+      if (name === 'git') {
+        if (gitMoves(cmd.args)) moved = true;
+        else if (cmd.args.some((a) => GIT_WRITES.has(a.word))) writes = true;
+      } else if (name === 'sed' ? cmd.args.some((a) => /^(-[a-zA-Z]*i|--in-place)/.test(a.word)) : !WRITES_NOTHING.has(name) && !runsOnly(cmd)) writes = true;
     };
     for (let t = 0; t < tokens.length; t++) {
       const tok = tokens[t];
-      if (tok.op) {
-        if (moves()) return true;
-      } else if (tok.redirect === 'heredoc') continue;
+      if (tok.op) next();
+      else if (tok.redirect === 'heredoc') continue;
       else if (tok.redirect) {
-        if (tokens[t + 1]?.word !== undefined) t += 1;
+        const target = tokens[t + 1]?.word;
+        if (target === undefined) continue;
+        t += 1;
+        if (String(tok.redirect).includes('>') && !/^(\/dev\/(null|stdout|stderr)|&?\d|\/tmp\/.*)$/.test(target)) writes = true;
       } else words.push(tok);
     }
-    return moves();
+    next();
   };
-  return run(script, 0);
+  run(script, 0);
+  return moved ? (writes ? 'mixed' : 'only') : null;
 }
+
+/** The same as a yes or no, for Wrapped's results: there every file of such a command is left out. */
+export const shellMovesVersions = (command, options) => gitPlaces(command, options) !== null;
