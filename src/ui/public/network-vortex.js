@@ -41,10 +41,17 @@ export function project({ x, y, z }, { pitch, depth }) {
   return { x: x * size, y: (y * Math.cos(pitch) - z * Math.sin(pitch)) * size, size, near: z <= 0 };
 }
 
+/** How many words stand around a ring of this radius, in pixels, without touching. */
+export const rowOf = (radius) => Math.max(4, Math.floor(radius / 17));
+/** From one row of words to the one above it, in pixels. */
+const WORD_ROW = 24;
+/** A ring narrower than this has no room for words on it: they go around it at this distance, in pixels. */
+const TIGHT = 76;
+
 /** How long a step stays: longer for more to read, shorter where there are many. In milliseconds. */
 export function stayFor(row, n) {
   const letters = (row.notes || []).reduce((sum, x) => sum + x.text.length, 0);
-  return clamp(1500 + letters * 20, 1700, 6500) * clamp(14 / Math.max(1, n), 0.18, 1);
+  return clamp(1500 + letters * 20, 1700, 6500) * clamp(24 / Math.max(1, n), 0.22, 1);
 }
 
 /**
@@ -61,12 +68,13 @@ export function promptWords(prompt, rows) {
   const marks = new Map(prompt.marks.map(([a, , b]) => [a, b]));
   const seen = new Set();
   const all = [];
-  for (const m of text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}’'_-]*/gu)) {
-    const b = marks.get(m.index) ?? null;
-    const key = b ? `=${b}` : m[0].toLowerCase();
-    if (seen.has(key) || (!b && m[0].length < 4)) continue;
+  for (const [from, to] of prompt.words) {
+    const word = text.slice(from, to);
+    const b = marks.get(from) ?? null;
+    const key = b ? `=${b}` : word.toLowerCase();
+    if (seen.has(key) || (!b && word.length < 4)) continue;
     seen.add(key);
-    all.push({ text: m[0].length > 18 ? `${m[0].slice(0, 17)}…` : m[0], steps: b ? steps.get(b) || [] : [], order: all.length });
+    all.push({ text: word.length > 18 ? `${word.slice(0, 17)}…` : word, steps: b ? steps.get(b) || [] : [], order: all.length });
   }
   return [...all.filter((w) => w.steps.length), ...all.filter((w) => !w.steps.length)].slice(0, MAX_WORDS).sort((a, b) => a.order - b.order).map(({ text: t, steps: s }) => ({ text: t, steps: s }));
 }
@@ -74,7 +82,7 @@ export function promptWords(prompt, rows) {
 /** The files that had come out by step `k`, each once, in the order they were changed. */
 export function cameOut(rows, k) {
   const out = [];
-  for (const row of rows.slice(0, k + 1)) for (const f of row.files || []) if (!out.some((x) => (f.key ? x.key === f.key : x.name === f.name && !x.key))) out.push(f);
+  for (const row of rows.slice(0, k + 1)) for (const f of [...(row.passed || []), ...(row.files || [])]) if (!out.some((x) => (f.key ? x.key === f.key : x.name === f.name && !x.key))) out.push(f);
   return out;
 }
 
@@ -86,10 +94,10 @@ export const vortexHtml = (n) => `<div class="net-vortex" data-vortex>
   <div class="net-vortex-side is-got" data-flow-side><h4>What it made of it</h4><div data-flow-got></div></div>
   <div class="net-vortex-out" data-flow-side><h4>What came out</h4><div data-flow-out></div></div>
   <div class="net-vortex-tools">
-    <button type="button" class="chip-btn" data-flow="play">Play</button>
+    ${n < 2 ? '<span hidden>' : ''}<button type="button" class="chip-btn" data-flow="play">Play</button>
     <button type="button" class="chip-btn" data-flow="back" aria-label="Step before"><span aria-hidden="true">‹</span></button>
     <input type="range" min="1" max="${n}" step="1" value="1" aria-label="Step">
-    <button type="button" class="chip-btn" data-flow="next" aria-label="Next step"><span aria-hidden="true">›</span></button>
+    <button type="button" class="chip-btn" data-flow="next" aria-label="Next step"><span aria-hidden="true">›</span></button>${n < 2 ? '</span>' : ''}
     <span class="net-meta" data-flow-at></span>
   </div>
 </div>`;
@@ -108,7 +116,7 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
   const dark = window.matchMedia('(prefers-color-scheme: dark)');
   const range = box.querySelector('input');
   const play = box.querySelector('[data-flow="play"]');
-  const words = promptWords(reasoning.prompt, rows).map((w, i, all) => ({ ...w, u: -0.32 - 0.03 * i, angle: (TAU * i) / all.length, level: 0.015 + 0.05 * noise(i + 5) }));
+  const words = promptWords(reasoning.prompt, rows).map((w, i, all) => ({ ...w, u: -0.32 - 0.03 * i, angle: (TAU * i) / all.length, level: 0.015 + 0.05 * noise(i + 5), goal: (TAU * i) / all.length, tier: 0, out: 0, seen: 1 }));
   const grains = Array.from({ length: GRAINS }, (_, i) => ({ u: noise(i), angle: noise(i + 500) * TAU, off: 0.92 + noise(i + 900) * 0.2, size: 0.7 + noise(i + 1300) * 1.1 }));
   let step = -1;
   let playing = false;
@@ -126,10 +134,36 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
   let drag = null;
 
   const u = (k) => ringAt(k, n);
+  const reachedBy = (w) => w.steps.filter((k) => k <= step).at(-1);
   const wordLevel = (w) => {
-    const reached = w.steps.filter((k) => k <= step).at(-1);
-    return reached === undefined ? w.level : u(reached);
+    const reached = reachedBy(w);
+    return reached === undefined ? w.level : u(reached) + w.tier;
   };
+  /** Words at one ring stand apart from each other: evenly around it, and in rows above it when they are many. */
+  function spread() {
+    const at = new Map();
+    for (const w of words) {
+      const k = reachedBy(w) ?? -1;
+      at.set(k, [...(at.get(k) || []), w]);
+    }
+    for (const [k, group] of at) {
+      const sorted = group.map((w) => ({ w, a: ((w.angle % TAU) + TAU) % TAU })).sort((a, b) => a.a - b.a);
+      if (k < 0 || !size) {
+        for (const { w } of sorted) Object.assign(w, { goal: w.angle, tier: 0, out: 0 });
+        continue;
+      }
+      const tight = widthAt(u(k)) * size.radius < TIGHT;
+      const wide = tight ? TIGHT : widthAt(u(k)) * size.radius;
+      const many = rowOf(wide);
+      const levels = Math.ceil(sorted.length / many);
+      sorted.forEach(({ w, a }, i) => {
+        const level = i % levels;
+        const own = Math.ceil((sorted.length - level) / levels);
+        const to = sorted[0].a + (TAU * (Math.floor(i / levels) + level / levels)) / own;
+        Object.assign(w, { angle: a, goal: a + ((((to - a + Math.PI) % TAU) + TAU) % TAU) - Math.PI, tier: (-level * WORD_ROW) / size.tall, out: tight ? TIGHT : 0 });
+      });
+    }
+  }
 
   function measure() {
     const r = box.getBoundingClientRect();
@@ -138,15 +172,16 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     // Beside each other, or one below the other in a narrow window: the picture has the middle or the top
     const area = canvas.getBoundingClientRect();
-    canvas.width = Math.round(area.width * ratio);
-    canvas.height = Math.round(area.height * ratio);
+    // Setting its size empties it, so only when it is another
+    const [w, h] = [Math.round(area.width * ratio), Math.round(area.height * ratio)];
+    if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
     const sides = [...box.querySelectorAll('.net-vortex-side')].map((el) => el.getBoundingClientRect());
     const wide = sides[0].right < area.left + area.width / 2 && sides[1].left > area.left + area.width / 2;
     const from = wide ? sides[0].right - area.left : 0;
     const to = wide ? sides[1].left - area.left : area.width;
     const out = box.querySelector('.net-vortex-out').getBoundingClientRect();
-    const bottom = Math.min(area.height, out.top - area.top);
     const room = box.querySelector('.net-vortex-tools').getBoundingClientRect().top - area.top;
+    const bottom = Math.min(area.height, out.top - area.top, wide ? Infinity : room);
     // As high as there is room between what stands above it and what comes out below
     const wall = Math.max(40, (to - from) / 2 - 22);
     let tall = Math.max(80, bottom - 70);
@@ -163,12 +198,12 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     color.font = css.fontFamily;
   }
 
-  /** A place on its wall; its lower part sways a little, as a whirlwind does. `out` keeps words clear of the tip. */
+  /** A place on its wall; its lower part sways a little, as a whirlwind does. `out` keeps words clear of the tip, on a flatter round. */
   const spot = (at, angle, off = 1, out = 0) => {
     const w = Math.max(widthAt(at) * size.radius * off, out);
     const deep = clamp(at, 0, 1) ** 1.4 * size.radius * 0.12;
     const [x, z] = [Math.sin(at * 3.1 + turn * 0.45) * deep, Math.cos(at * 2.3 + turn * 0.45) * deep];
-    const p = project({ x: Math.cos(angle) * w, y: (at - 0.5) * size.tall, z: Math.sin(angle) * w }, { pitch, depth: size.tall * 2.4 });
+    const p = project({ x: Math.cos(angle) * w, y: (at - 0.5) * size.tall, z: Math.sin(angle) * w * (out ? 0.4 : 1) }, { pitch, depth: size.tall * 2.4 });
     return { ...p, x: p.x + size.cx + x, y: p.y + size.cy - z * Math.sin(pitch) };
   };
   const ellipse = (at, off, take) => {
@@ -203,6 +238,25 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     for (const [w, y0] of [[5, -2], [7, 1], [4, 4]]) g.fillRect(-3.5, y0, w, 1.2);
     g.restore();
   };
+
+  const fontOf = ({ at: { p, found, here } }) => `${found ? 600 : 400} ${(here ? 14 : found ? 12.5 : 11.5) * p.size}px ${color.font}`;
+  /** Where each word is now. One that would lie on a nearer one goes, and comes back as it turns. */
+  function placeWords() {
+    for (const w of words) w.at = { p: spot(Math.max(w.u, -0.4), w.angle + turn * 0.8, w.u < 0 ? 0.6 : 1.04, w.out), found: w.steps.some((k) => k <= step), here: w.steps.includes(step) };
+    const taken = [];
+    const rank = ({ at: { p, found, here } }) => (here ? 4 : 0) + (found ? 2 : 0) + p.size;
+    let changing = false;
+    for (const w of [...words].sort((a, b) => rank(b) - rank(a))) {
+      const { p } = w.at;
+      g.font = fontOf(w);
+      const [x, y] = [g.measureText(w.text).width / 2 + 3, 8 * p.size];
+      const free = !taken.some((o) => Math.abs(o.x - p.x) < o.w + x && Math.abs(o.y - p.y) < o.h + y);
+      if (free) taken.push({ x: p.x, y: p.y, w: x, h: y });
+      w.seen = still.matches ? Number(free) : mix(w.seen, Number(free), 0.14);
+      if (Math.abs(w.seen - Number(free)) > 0.02) changing = true;
+    }
+    return changing;
+  }
 
   /** One half of it: what lies behind the axis, then what lies before it. */
   function half(front, strands) {
@@ -260,12 +314,10 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     g.textBaseline = 'middle';
     g.lineJoin = 'round';
     for (const w of words) {
-      const p = spot(Math.max(w.u, -0.4), w.angle + turn * 0.8, w.u < 0 ? 0.6 : 1.04, w.u > 0.5 ? 58 : 0);
-      if (!mine(p)) continue;
-      const found = w.steps.some((k) => k <= step);
-      const here = w.steps.includes(step);
-      g.font = `${found ? 600 : 400} ${(here ? 14 : found ? 12.5 : 11.5) * p.size}px ${color.font}`;
-      g.globalAlpha = (here ? 1 : found ? 0.85 : 0.5) * (front ? 1 : found ? 0.6 : 0.35) * clamp((w.u + 0.4) * 9, 0, 1);
+      const { p, found, here } = w.at;
+      if (!mine(p) || w.seen < 0.02) continue;
+      g.font = fontOf(w);
+      g.globalAlpha = w.seen * (here ? 1 : found ? 0.85 : 0.5) * (front ? 1 : found ? 0.6 : 0.35) * clamp((w.u + 0.4) * 9, 0, 1);
       g.strokeStyle = color.surface;
       g.lineWidth = 4;
       g.strokeText(w.text, p.x, p.y);
@@ -301,6 +353,7 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
       g.fill();
     }
     const strands = Array.from({ length: STRANDS }, (_, s) => Array.from({ length: SMOOTH + 1 }, (_x, i) => spot(i / SMOOTH, (TAU * s) / STRANDS + turn + TAU * 1.05 * (i / SMOOTH) ** 0.75)));
+    const changing = placeWords();
     half(false, strands);
     // The prompt on its way down
     const bead = spot(place, 0, 0);
@@ -327,6 +380,7 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
       }
     }
     g.globalAlpha = 1;
+    return changing;
   }
 
   /** What a step brings in from the left, gives to the right and lets out below. */
@@ -345,6 +399,19 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     } else if (row.notes?.length) for (let i = 0; i < 12; i += 1) flights.push({ t: 0, wait: wait + i * 45, long: 760, sheet: false, x0: size.cx + w * 0.8, y0: y + (noise(i) - 0.5) * 8, x1: size.wide ? size.to : size.width - 20, y1: y + (noise(i + 40) - 0.5) * 34, lift: 8 });
   }
 
+  /** The ring whose line is drawn nearest to a point, its near side before its far side; null when none is close. */
+  function ringNear(x, y) {
+    let best = null;
+    for (let k = 0; k < n; k += 1) {
+      for (let i = 0; i < 72; i += 1) {
+        const p = spot(u(k), (TAU * i) / 72, 1.02);
+        const d = Math.hypot(p.x - x, p.y - y) + (p.near ? 0 : 6);
+        if (!best || d < best.d) best = { k, d };
+      }
+    }
+    return best && best.d <= 26 ? best.k : null;
+  }
+
   /** What stands beside it goes down with it. */
   function beside() {
     if (!size) return;
@@ -359,6 +426,7 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     const moved = next !== step;
     step = next;
     left = stayFor(rows[step], n);
+    spread();
     const p = panels(step);
     box.querySelector('[data-flow-had]').innerHTML = p.had;
     box.querySelector('[data-flow-got]').innerHTML = p.got;
@@ -366,8 +434,9 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     box.querySelector('[data-flow-at]').textContent = p.label;
     range.value = String(step + 1);
     range.setAttribute('aria-valuetext', p.label);
-    box.querySelector('[data-flow="back"]').disabled = step === 0;
-    box.querySelector('[data-flow="next"]').disabled = step === n - 1;
+    // Said, not disabled: a disabled button would lose the keyboard at the last step
+    box.querySelector('[data-flow="back"]').setAttribute('aria-disabled', String(step === 0));
+    box.querySelector('[data-flow="next"]').setAttribute('aria-disabled', String(step === n - 1));
     // Read out when the user steps; one that plays would talk without end
     box.querySelector('[data-flow-got]').setAttribute('aria-live', playing ? 'off' : 'polite');
     for (const el of box.querySelectorAll('.net-vortex-side')) el.scrollTop = 0;
@@ -376,7 +445,7 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     beside();
     if (still.matches || quiet) {
       place = u(step);
-      for (const w of words) w.u = wordLevel(w);
+      for (const w of words) Object.assign(w, { u: wordLevel(w), angle: w.goal });
     } else if (moved) {
       if (!playing) flights = [];
       send(step);
@@ -402,7 +471,8 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     for (const w of words) {
       const to = wordLevel(w);
       w.u = mix(w.u, to, calm ? 1 : 1 - 0.9975 ** dt);
-      if (Math.abs(w.u - to) > 0.002) moving = true;
+      w.angle = mix(w.angle, w.goal, calm ? 1 : 1 - 0.9975 ** dt);
+      if (Math.abs(w.u - to) > 0.002 || Math.abs(w.angle - w.goal) > 0.01) moving = true;
     }
     for (const f of flights) f.t += dt;
     flights = flights.filter((f) => f.t < f.wait + f.long);
@@ -416,7 +486,7 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
         } else go(step + 1);
       }
     }
-    draw();
+    if (draw()) moving = true;
     if (playing || moving || flights.length || speed > 0.012 || drag) wake();
     else last = 0;
     return undefined;
@@ -454,6 +524,12 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     label();
   }
 
+  // Whoever opens a file or a note there, or marks a line, is reading: it stops until Play
+  box.addEventListener('pointerdown', (e) => {
+    if (!playing || !e.target.closest('[data-flow-side]')) return;
+    playing = false;
+    label();
+  });
   box.addEventListener('click', (e) => {
     // A long note that opens needs the room above it
     if (e.target.closest('[data-note-more]')) requestAnimationFrame(beside);
@@ -495,18 +571,17 @@ export function mountVortex(box, { reasoning, at = null, panels, onStep = () => 
     if (!was || was.far || !size) return;
     const area = canvas.getBoundingClientRect();
     const [x, y] = [e.clientX - area.left, e.clientY - area.top];
-    if (Math.abs(x - size.cx) > size.radius + 12) return;
-    const near = rows.map((_, k) => ({ k, d: Math.abs(spot(u(k), 0, 0).y - y) })).sort((a, b) => a.d - b.d)[0];
-    if (near.d > 24) return;
+    const k = ringNear(x, y);
+    if (k === null) return;
     playing = false;
-    go(near.k);
+    go(k);
   });
   canvas.addEventListener('pointercancel', () => {
     drag = null;
   });
   dark.addEventListener('change', recolor);
   resized.observe(box);
-  seen.observe(box);
+  seen.observe(canvas);
   measure();
   return { stop };
 }

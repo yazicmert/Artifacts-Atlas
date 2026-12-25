@@ -25,19 +25,34 @@ export function afterText(ms) {
   return min < 60 ? `after ${min} min` : `after ${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
+const RUN = { test: ['Tests', 'Tests'], build: ['A build', 'Builds'], check: ['A code check', 'Code checks'] };
+/** Its tests, builds or code checks of one kind: how often, and how they ended where that is recorded. */
+function runWords(kind, runs) {
+  const failed = runs.filter((r) => r.failed).length;
+  const untold = runs.filter((r) => r.untold).length;
+  const all = runs.length;
+  if (all === 1) return `${RUN[kind][0]}${failed ? ' that ended with an error' : untold ? ', result not recorded' : ''}`;
+  const how = [
+    failed ? `${failed === all ? 'each' : num(failed)} ended with an error` : '',
+    untold ? (untold === all ? 'results not recorded' : `${num(untold)} without a recorded result`) : ''
+  ].filter(Boolean);
+  return [`${RUN[kind][1]}, ${num(all)} times`, ...how].join(', ');
+}
+
 /** What it had in front of it besides files, in words. */
 export function contextWords(c) {
   if (!c) return [];
-  const runs = new Map();
-  for (const r of c.runs) runs.set(r.kind, r);
-  const name = { test: 'Tests', build: 'A build', check: 'A code check' };
+  const failed = (n, one) => (n ? `${some(n, one)} that ended with an error` : '');
   return [
-    ...[...runs.values()].map((r) => `${name[r.kind]}${r.failed ? ' that ended with an error' : r.untold ? ', result not recorded' : ''}`),
+    c.summaries ? 'A summary in place of older messages' : '',
+    ...Object.keys(RUN).map((kind) => [kind, c.runs.filter((r) => r.kind === kind)]).filter(([, runs]) => runs.length).map(([kind, runs]) => runWords(kind, runs)),
     c.searches ? some(c.searches, 'search', 'searches') : '',
     c.web ? some(c.web, 'web page or search', 'web pages or searches') : '',
-    c.agents ? some(c.agents, 'subagent') : '',
+    c.agents ? `${some(c.agents, 'subagent')}${c.agentFiles ? `, which looked at ${some(c.agentFiles, 'file')}` : ''}` : '',
     c.commands ? some(c.commands, 'command') : '',
-    c.failedChanges ? `${some(c.failedChanges, 'change')} that ended with an error` : '',
+    failed(c.failedLooks, 'look'),
+    failed(c.failedCommands, 'command'),
+    failed(c.failedChanges, 'change'),
     c.other ? some(c.other, 'other tool') : ''
   ].filter(Boolean);
 }
@@ -82,37 +97,44 @@ export function firstRows(rows, whole) {
 function stepParts(r, rows, k, { escapeHtml, chip, gap = false }) {
   const row = rows[k];
   const chips = (files, changed) => `${files.slice(0, CHIPS).map((f) => chip(f, changed)).join('')}${files.length > CHIPS ? `<span class="net-meta">and ${some(files.length - CHIPS, 'more file')}</span>` : ''}`;
-  const note = (n, bare = false) => {
+  const note = (n, answer = false) => {
     const end = noteCut(n.text);
     const rest = end < n.text.length;
-    return `<div class="net-note is-${n.kind}">${bare ? '' : `<span class="net-meta">${n.kind === 'thought' ? 'Thought' : 'Wrote'}</span>`}<p>${markedHtml(n.text, n.marks, escapeHtml, 0, end)}${rest ? `<span class="net-note-dots">…</span><span class="net-note-rest" hidden>${markedHtml(n.text, n.marks, escapeHtml, end)}${n.more ? ` … (${num(n.more)} more letters not shown)` : ''}</span>` : ''}</p>${rest ? '<button type="button" class="chip-btn net-note-more" data-note-more aria-expanded="false">Show All of It</button>' : ''}</div>`;
+    return `<div class="net-note is-${n.kind}">${answer ? '<span class="net-reason-title">Its answer</span>' : `<span class="net-meta">${n.kind === 'thought' ? 'Thought' : 'Wrote'}</span>`}<p>${markedHtml(n.text, n.marks, escapeHtml, 0, end)}${rest ? `<span class="net-note-dots">…</span><span class="net-note-rest" hidden>${markedHtml(n.text, n.marks, escapeHtml, end)}${n.more ? ` … (${num(n.more)} more letters not shown)` : ''}</span>` : ''}</p>${rest ? '<button type="button" class="chip-btn net-note-more" data-note-more aria-expanded="false">Show All of It</button>' : ''}</div>`;
   };
   const words = contextWords(row.context);
   const files = row.context?.files || [];
   const had = files.length || words.length
     ? `${chips(files, false)}${words.map((w) => `<span class="net-reason-word">${escapeHtml(w)}</span>`).join('')}`
     : `<span class="net-reason-word">${k === 0 ? 'Your prompt' : row.kind === 'did' ? '' : rows[k - 1].kind === 'did' && !gap ? 'After that change' : 'What it had by then'}</span>`;
-  if (row.kind === 'did') return { had, got: `<span class="net-reason-title">Changed</span>${chips(row.files, true)}` };
+  // What the record says besides: a thought without its text, a stop, a change no step holds
+  const last = k === rows.length - 1;
+  const aside = [
+    row.hidden ? `It ${row.hidden > 1 ? `thought ${num(row.hidden)} times` : 'thought'} here, but the text is not in the record.` : '',
+    last && r.stopped ? 'You stopped it here.' : ''
+  ].filter(Boolean).map((t) => `<span class="net-meta net-reason-aside">${t}</span>`).join('')
+    + (last && r.also ? `<span class="net-meta net-reason-aside">Changed too, at a step that is not recorded:</span><span class="net-reason-also">${chips(r.also, true)}</span>` : '');
+  if (row.kind === 'did') return { had, got: `<span class="net-reason-title">${row.agent ? 'Changed by a subagent' : 'Changed'}</span>${chips(row.files, true)}${aside}` };
   const silent = r.notes.said || r.notes.thought ? 'Wrote nothing here' : 'What it wrote here is not recorded';
-  return { had, got: `${row.answer ? '<span class="net-reason-title">Its answer</span>' : ''}${row.notes.map((n, j) => note(n, row.answer && j === row.notes.length - 1 && row.notes.length === 1)).join('') || `<span class="net-meta">${silent}</span>`}` };
+  return { had, got: `${row.notes.map((n, j) => note(n, Boolean(row.answer) && j === row.notes.length - 1)).join('') || (row.hidden ? '' : `<span class="net-meta">${silent}</span>`)}${aside}` };
 }
 
 /** What stands beside the vortex at step `k`: the step, what had come out by then, and its place. */
 export function stepPanels(r, k, how) {
   const { had, got } = stepParts(r, r.rows, k, how);
-  const files = cameOut(r.rows, k);
   const n = r.rows.length;
+  const files = [...cameOut(r.rows, k), ...(k === n - 1 ? r.also || [] : [])];
   const when = afterText(r.rows[k].after);
   const out = files.length
     ? `${files.slice(-CHIPS).map((f) => how.chip(f, true)).join('')}${files.length > CHIPS ? `<span class="net-meta">and ${some(files.length - CHIPS, 'more file')} before</span>` : ''}`
-    : `<span class="net-meta">${k === n - 1 ? 'No file was changed' : 'No file changed yet'}</span>`;
+    : `<span class="net-meta">${k === n - 1 ? 'No change to a file is recorded' : 'No change so far'}</span>`;
   const row = r.rows[k];
   // Beside the picture an empty place would look like something missing
   return { had: k && !row.context ? '<span class="net-reason-word">Nothing new</span>' : had, got: `<div class="net-reason-got is-${row.kind}">${got}</div>`, out, label: `Step ${num(k + 1)} of ${num(n)}${when ? ` · ${when}` : ''}` };
 }
 
 /** What is said below the steps. */
-const footText = (r) => `${r.words.found ? 'Underlined words stand in your prompt too, found by how they begin. ' : ''}What an AI writes down is what it said, which need not be all that led it there. Read from the record of this one prompt, shown here only and kept nowhere.${r.left ? ` ${some(r.left, 'step')} in between not shown.` : ''}`;
+const footText = (r) => `${r.words.found ? 'Underlined words stand in your prompt too, found by their letters, so some can be missing or wrong. ' : ''}What an AI writes down is what it said, which need not be all that led it there. Read from the record of this one prompt, shown here only and kept nowhere.${r.left ? ` ${some(r.left, 'step')} in between not shown.` : ''}`;
 
 /** The same steps as a list. */
 export function stepListHtml(r, { whole, escapeHtml, chip }) {

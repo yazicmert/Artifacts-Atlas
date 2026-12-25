@@ -880,10 +880,14 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     if (!reasoning?.value) return '<p class="insight-quiet">Reading its record…</p>';
     return reasoningHtml(reasoning.value, { app: net.apps[net.prompts[i].app].name || 'The app', whole, listed: Boolean(reasoning.listed), escapeHtml, chip: reasoningChip(i) });
   };
-  /** The picture of its steps starts, or stands where it stood when the view is drawn again. */
-  function startVortex(i) {
+  /** The picture goes with the texts it holds, as soon as the prompt is left. */
+  function endVortex() {
     vortex?.stop();
     vortex = null;
+  }
+  /** The picture of its steps starts, or stands where it stood when the view is drawn again. */
+  function startVortex(i) {
+    endVortex();
     const box = root.querySelector('[data-vortex]');
     if (!box || !reasoning?.value) return;
     const mine = reasoning;
@@ -1271,6 +1275,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   function render({ focusRow = null } = {}) {
     if (!net) return;
     history.leave();
+    endVortex();
     const up = focus?.from ? { history: 'File History', skill: 'Skill', prompt: 'Prompt' }[focus.from.kind] || 'Its Story' : query ? 'Results' : { latest: 'Latest', story: 'Between Apps', history: 'Files', skills: 'Skills', knowledge: 'What It Knew' }[view] || 'Links and Numbers';
     const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${up}</button></nav>` : query ? '' : viewsHtml();
     if (focus?.kind !== 'prompt' || reasoning?.prompt !== focus.index) reasoning = null;
@@ -1535,6 +1540,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     },
     clear() {
       history.leave();
+      endVortex();
       panel.clear();
       net = null;
       focus = null;

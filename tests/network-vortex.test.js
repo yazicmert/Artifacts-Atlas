@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cameOut, project, promptWords, ringAt, stayFor, vortexHtml, widthAt } from '../src/ui/public/network-vortex.js';
+import { cameOut, project, promptWords, ringAt, rowOf, stayFor, vortexHtml, widthAt } from '../src/ui/public/network-vortex.js';
 import { promptReasoning } from '../src/insights/prompt-reasoning.js';
 
 /* The vortex shows the record: a ring for each step, in order, and words only where they were found. */
@@ -35,7 +35,10 @@ test('a word goes only to the steps it was found in, by a text or by the name of
   const drawn = promptWords(long.prompt, long.rows);
   assert.equal(drawn.length, 22);
   assert.deepEqual(drawn.at(-1), { text: 'cart', steps: [0] });
-  assert.deepEqual(promptWords({ text: '', marks: [] }, []), []);
+  assert.deepEqual(promptWords({ text: '', marks: [], words: [] }, []), []);
+  // Each part of a joined word is a word: here only the second was found
+  const joined = promptReasoning({ text: 'fix cart-total', notes: [{ order: 1, kind: 'said', text: 'the total', time: 1 }] });
+  assert.deepEqual(promptWords(joined.prompt, joined.rows), [{ text: 'cart', steps: [] }, { text: 'total', steps: [0] }]);
 });
 
 test('what came out by a step, each file once', () => {
@@ -51,4 +54,8 @@ test('a step stays as long as there is to read, and many steps do not take forev
   assert.ok(stayFor({ kind: 'did' }, 5) >= 1500);
   assert.ok(300 * stayFor(row(0), 300) < 120000);
   assert.match(vortexHtml(7), /max="7"/);
+  // One step has nothing to play
+  assert.match(vortexHtml(1), /<span hidden><button[^>]*data-flow="play"/);
+  // More words around a wide ring than around a narrow one
+  assert.ok(rowOf(200) > rowOf(80) && rowOf(10) === 4);
 });

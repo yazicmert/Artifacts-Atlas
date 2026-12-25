@@ -381,6 +381,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     compactedSinceReply = true;
     compactedSincePrompt = true;
     compactions.push({ time, trigger, before: before > 0 ? before : lastContext });
+    // That it happened stands among the steps of the prompt that is read; what the summary says is not read
+    if (notesOf !== null && current && turns[notesOf] === current) notes.push({ kind: 'summary', text: '', time, order: ++order });
     if (current && trigger === 'auto') current.compactions = (current.compactions || 0) + 1;
   };
   const startTurn = (turn) => {
@@ -446,12 +448,15 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const linked = [];
   // What the AI wrote for the one prompt that was asked for, each text once
   const notes = [];
-  const seenNotes = new Set();
+  const seenNotes = new Map();
   const addNote = ({ kind, text }, time) => {
     const key = text ? `${kind}|${text}` : null;
-    if (key && seenNotes.has(key)) return;
-    if (key) seenNotes.add(key);
+    // Recorded twice is written once: at the same moment, or with nothing in between. The same
+    // words again after another step were written again
+    const before = key ? seenNotes.get(key) : null;
+    if (before && (before.order === order || before.time === time)) return;
     notes.push({ kind, text, time, order: ++order });
+    if (key) seenNotes.set(key, { order, time });
   };
   // The order things stand in the record, for those of the same moment
   let order = 0;

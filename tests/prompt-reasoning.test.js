@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_NOTE_CHARS, promptReasoning, withoutKeys } from '../src/insights/prompt-reasoning.js';
+import { MAX_NOTE_CHARS, MAX_ROWS, promptReasoning, sameWord, withoutKeys } from '../src/insights/prompt-reasoning.js';
 import { afterText, contextWords, firstRows, markedHtml, notesText, reasoningHtml, stepPanels } from '../src/ui/public/network-reasoning.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
@@ -55,11 +55,92 @@ test('what looks like a key is left out, and a long note says how much of it is 
   const text = `Use sk-abcdefghijklmnop1234 and API_KEY="abc123def456" now, AKIAABCDEFGHIJKLMNOP, ghp_${'a1'.repeat(15)}\n-----BEGIN RSA PRIVATE KEY-----\nMII\n-----END RSA PRIVATE KEY-----`;
   const out = withoutKeys(text);
   for (const key of ['abcdefghijklmnop1234', 'abc123def456', 'AKIAABCDEFGHIJKLMNOP', 'a1a1a1', 'MII']) assert.ok(!out.includes(key), key);
+  const more = withoutKeys(`postgres://me:hunter2@db/x, Authorization: Bearer abcDEF123456789012345, hf_${'b2'.repeat(12)}`);
+  for (const key of ['hunter2', 'abcDEF', 'b2b2']) assert.ok(!more.includes(key), key);
+  assert.equal(withoutKeys('See http://a.b/c:d, Basic information about everything'), 'See http://a.b/c:d, Basic information about everything');
   assert.equal(withoutKeys('The token: refreshed on login. A secret = nothing'), 'The token: refreshed on login. A secret = nothing');
   const r = promptReasoning({ text: `sk-abcdefghijklmnop1234`, notes: [note(1, 'word '.repeat(MAX_NOTE_CHARS))] });
   assert.ok(!r.prompt.text.includes('abcdefghijklmnop'));
   const [n] = r.rows[0].notes;
   assert.ok(n.text.length <= MAX_NOTE_CHARS && n.more > 0 && r.cut === n.more);
+});
+
+const texts = { escapeHtml: String, chip: (f, changed) => `[${f.name}${changed ? '*' : ''}]` };
+
+test('what a call named: read files also of a command that tests, and none of a call that failed', () => {
+  const r = promptReasoning({
+    text: 'x',
+    calls: [
+      call(1, 'command', { labels: ['test'], read: ['/p/a.js'] }),
+      call(2, 'look', { read: ['/p/gone.js'], failed: true }),
+      call(3, 'command', { read: ['/p/b.js'], failed: true }),
+      call(4, 'command', { read: ['/p/c.js'], changed: ['/p/d.js'], labels: ['test'], failed: true }),
+      call(5, 'command', { labels: ['test'], failed: true })
+    ]
+  });
+  assert.deepEqual(r.rows.map((x) => [x.kind, x.context.files.map((f) => f.name)]), [['did', ['a.js']], ['drew', []]]);
+  assert.deepEqual(contextWords(r.rows[0].context), ['Tests', '1 look that ended with an error', '1 command that ended with an error']);
+  assert.deepEqual(contextWords(r.rows[1].context), ['Tests, 2 times, each ended with an error']);
+  // Runs that failed before one that did not are told too
+  const run = (failed, untold) => ({ kind: 'test', failed, ...(untold ? { untold } : {}) });
+  assert.deepEqual(contextWords({ files: [], runs: [run(true), run(true), run(false)] }), ['Tests, 3 times, 2 ended with an error']);
+  assert.deepEqual(contextWords({ files: [], runs: [run(false, true), run(false)] }), ['Tests, 2 times, 1 without a recorded result']);
+});
+
+test('what a subagent changed is a step of its own, where it was done; what no step holds is said', () => {
+  const agent = [call(1, 'change', { changed: ['/p/late.js'], time: 6500 }), call(2, 'change', { changed: ['/p/not.js'], failed: true, time: 6600 }), call(3, 'look', { read: ['/p/seen.js'], time: 6700 })];
+  const r = promptReasoning({
+    text: 'x', time: 0,
+    notes: [note(3, 'It works on that. I go on.'), note(8, 'Both are done.')],
+    calls: [call(2, 'agent', { agent }), call(5, 'change', { changed: ['/p/own.js'] })],
+    changed: ['/p/late.js', '/p/own.js', '/p/other.js']
+  });
+  assert.deepEqual(r.rows.map((x) => [x.kind, x.agent || false, (x.files || []).map((f) => f.name)]), [['drew', false, []], ['did', false, ['own.js']], ['did', true, ['late.js']], ['drew', false, []]]);
+  // The AI did not look at what its subagent looked at
+  assert.ok(!JSON.stringify(r.rows).includes('seen.js'));
+  assert.deepEqual(contextWords(r.rows[0].context), ['1 subagent, which looked at 1 file']);
+  assert.match(stepPanels(r, 2, texts).got, /Changed by a subagent/);
+  assert.deepEqual(r.also.map((f) => f.name), ['other.js']);
+  assert.equal(stepPanels(r, 2, texts).out, '[own.js*][late.js*]');
+  assert.equal(stepPanels(r, 3, texts).out, '[own.js*][late.js*][other.js*]');
+  assert.match(stepPanels(r, 3, texts).got, /at a step that is not recorded/);
+});
+
+test('a stop, a thought without its text and a summary stand at their step', () => {
+  const r = promptReasoning({
+    text: 'x', interrupted: true,
+    notes: [note(1, 'I start.'), { order: 2, kind: 'summary', text: '', time: 2000 }, note(3, '', 'thought'), note(4, 'On I go.'), note(5, 'I check it.')],
+    calls: [call(6, 'look', { read: ['/p/a.js'] })]
+  });
+  assert.deepEqual(r.rows.map((x) => x.hidden || 0), [0, 1, 0]);
+  assert.match(stepPanels(r, 1, texts).had, /A summary in place of older messages/);
+  assert.match(stepPanels(r, 1, texts).got, /It thought here, but the text is not in the record/);
+  assert.match(stepPanels(r, 2, texts).got, /Wrote nothing here.*You stopped it here/);
+  assert.ok(!stepPanels(r, 1, texts).got.includes('You stopped'));
+  assert.deepEqual(r.notes, { said: 3, thought: 0, hidden: 1 });
+  // Only the last of what it wrote is its answer; a thought before it is none
+  const told = promptReasoning({ text: 'x', notes: [note(1, 'Is it so?', 'thought'), note(2, 'It is.')] });
+  assert.match(stepPanels(told, 0, texts).got, /Thought<\/span><p>Is it so.*Its answer<\/span><p>It is\./);
+  // Without a recorded change, none is claimed or denied
+  assert.match(stepPanels(told, 0, texts).out, /No change to a file is recorded/);
+});
+
+test('of very many steps, the files of those left out still come out', () => {
+  const calls = Array.from({ length: MAX_ROWS }, (_, i) => [call(2 * i + 1, 'look'), call(2 * i + 2, 'change', { changed: [`/p/f${i}.js`] })]).flat();
+  const r = promptReasoning({ text: 'x', calls, notes: [note(5000, 'Done.')] });
+  assert.equal(r.rows.length, MAX_ROWS);
+  assert.equal(r.left, 1);
+  assert.match(stepPanels(r, MAX_ROWS - 1, texts).out, new RegExp(`\\[f${MAX_ROWS - 1}\\.js\\*\\].*and ${MAX_ROWS - 6} more files before`));
+});
+
+test('one word with other endings is known again, and words that only begin alike are not', () => {
+  const same = ['remove removing', 'removed removing', 'cart carts', 'story stories', 'compute computation', 'test testing', 'tax taxes', 'dosya dosyalari', 'dosyayi dosyalar', 'kitap kitabi', 'renk rengi', 'kod kodu', 'mantik mantigi'];
+  const other = ['content context', 'cart care', 'form format', 'log login', 'state static', 'class clash', 'interface internet', 'component compose', 'tab table', 'app apply'];
+  for (const p of same) assert.ok(sameWord(...p.split(' ')), p);
+  for (const p of other) assert.ok(!sameWord(...p.split(' ')), p);
+  // Writing without spaces is told apart into words too
+  const r = promptReasoning({ text: '购物车的总价不对', notes: [note(1, '我先看购物车。')] });
+  assert.equal(r.prompt.text.slice(...r.prompt.marks[0]), '购物');
 });
 
 test('beside the vortex: the step, what had come out by then, and where it is', () => {
@@ -70,7 +151,7 @@ test('beside the vortex: the step, what had come out by then, and where it is', 
   });
   const at = (k) => stepPanels(r, k, { escapeHtml: String, chip: (f, changed) => `[${f.name}${changed ? '*' : ''}]` });
   assert.match(at(0).had, /Your prompt/);
-  assert.match(at(0).out, /No file changed yet/);
+  assert.match(at(0).out, /No change so far/);
   assert.deepEqual([at(1).out, at(2).out, at(3).out], ['[cart.js*]', '[cart.js*][tax.js*]', '[cart.js*][tax.js*]']);
   assert.equal(at(2).had, '[tax.js]');
   assert.match(at(3).got, /Its answer/);
@@ -80,7 +161,7 @@ test('beside the vortex: the step, what had come out by then, and where it is', 
 
 test('its words in the window', () => {
   assert.deepEqual([afterText(4000), afterText(65000), afterText(3900000), afterText(null)], ['after 4 s', 'after 1 min', 'after 1 h 5 min', '']);
-  assert.deepEqual(contextWords({ files: [], runs: [{ kind: 'test', failed: true }, { kind: 'test', failed: false }], searches: 2, web: 0, agents: 1, commands: 1, other: 0 }), ['Tests', '2 searches', '1 subagent', '1 command']);
+  assert.deepEqual(contextWords({ files: [], runs: [{ kind: 'test', failed: true }, { kind: 'test', failed: false }], searches: 2, web: 0, agents: 1, commands: 1, other: 0 }), ['Tests, 2 times, 1 ended with an error', '2 searches', '1 subagent', '1 command']);
   assert.equal(markedHtml('a <b> c', [[2, 5]], (t) => t.replaceAll('<', '&lt;')), 'a <mark class="net-found">&lt;b></mark> c');
   const rows = Array.from({ length: 30 }, (_, i) => i);
   assert.deepEqual([firstRows(rows, false).rows.length, firstRows(rows, false).rows.at(-1), firstRows(rows, false).skipped, firstRows(rows, true).skipped], [12, 29, 18, 0]);
