@@ -24,12 +24,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, gitPlaces, shellMovesVersions } from '../provenance/shell-outputs.js';
+import { codexShellCommand, codexShellPatch, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, gitPlaces, shellMovesVersions } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCallEnd, codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import { hunksOfDiff, placeOfDiff, placeOfHunks, withoutWorktree } from './line-origins.js';
 import { notesIn } from '../adapters/ai-notes.js';
@@ -255,8 +255,11 @@ function targetsOf(input, cwd, local = (p) => p) {
   // apply_patch: only the header lines that name a file
   const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
   if (patch) {
-    for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
-      const t = resolveTarget(local(m[1].trim()), cwd);
+    // Run through the shell, in a folder of its own
+    const base = typeof input.workdir === 'string' ? resolveTarget(local(input.workdir), cwd) || cwd : cwd;
+    // A file that is moved is known by its new name from then on
+    for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)(?:\r?\n\*\*\* Move to: (.+))?$/gm)) {
+      const t = resolveTarget(local((m[2] || m[1]).trim()), base);
       if (t) out.push(t);
     }
   }
@@ -725,7 +728,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
   const handle = (record, subagent) => {
     if (typeof record.cwd === 'string') cwd = local(record.cwd);
-    if (record.payload && typeof record.payload.cwd === 'string') cwd = local(record.payload.cwd);
+    // A finished command names its own folder too, which is not where the session is
+    if ((record.type === 'session_meta' || record.type === 'turn_context') && typeof record.payload?.cwd === 'string') cwd = local(record.payload.cwd);
     const time = timeOf(record);
     const message = record.message;
     const payload = record.payload;
@@ -848,15 +852,22 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         scripts.set(String(payload.call_id), { script: payload.input, time, recorded: false });
       } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         const args = parseArgs(payload.arguments ?? payload.input);
-        const shell = CODEX_SHELL_TOOLS.has(String(payload.name || '')) ? codexShellCommand(payload, args) : null;
-        addTool(payload.name, args, payload.call_id, time, false, shell);
+        const isShell = CODEX_SHELL_TOOLS.has(String(payload.name || ''));
+        const patch = isShell ? codexShellPatch(payload, args) : null;
+        if (patch) addTool('apply_patch', { input: patch.patch, workdir: patch.workdir }, payload.call_id, time, false);
+        else addTool(payload.name, args, payload.call_id, time, false, isShell ? codexShellCommand(payload, args) : null);
       } else if (payload.type === 'local_shell_call') {
-        addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
+        const patch = codexShellPatch(payload, null);
+        if (patch) addTool('apply_patch', { input: patch.patch, workdir: patch.workdir }, payload.call_id, time, false);
+        else addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         closeScripts(String(payload.call_id));
         const tool = toolById.get(payload.call_id);
-        const out = typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output || '');
-        if (tool && /"exit_code"\s*:\s*[1-9]|Process exited with code [1-9]|"success"\s*:\s*false/.test(out.slice(0, 2000))) tool.isError = true;
+        const end = codexCallEnd(payload.output);
+        if (tool && end === 'failed') tool.isError = true;
+        // Answered before it ended: how it ended is not in this record
+        const call = end === 'running' ? callById.get(payload.call_id) : null;
+        if (call) call.untold = call.labels;
       } else if (payload.type === 'token_count' && payload.info && payload.info.total_token_usage) {
         // Codex keeps a running total: the last one is the session's
         const u = payload.info.total_token_usage;

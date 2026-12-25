@@ -169,6 +169,8 @@ function newTextByTarget(name, input, targets) {
         out.push(current);
         continue;
       }
+      const moved = current && !current.lines.length ? /^\*\*\* Move to: (.+)$/.exec(line) : null;
+      if (moved) current.name = moved[1].trim();
       if (current && line.startsWith('+') && !line.startsWith('+++')) current.lines.push(line.slice(1));
     }
     return out

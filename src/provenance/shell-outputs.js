@@ -965,6 +965,27 @@ export function codexShellCommand(payload, args) {
   return script ? { script, workdir, powershell } : null;
 }
 
+/**
+ * The patch of a Codex shell call that does nothing but apply one, as its older models write it:
+ * `["apply_patch", "*** Begin Patch…"]`, or `apply_patch <<'EOF'` in a shell, in a folder it may
+ * name first (`cd app && …`). Null for any other command, also one that goes on after the patch.
+ */
+export function codexShellPatch(payload, args) {
+  const raw = args?.command ?? args?.cmd ?? payload?.action?.command ?? null;
+  const workdir = [args?.workdir, args?.working_directory, args?.cwd, payload?.action?.working_directory].find((v) => typeof v === 'string') || null;
+  const isPatch = (text) => typeof text === 'string' && /^\s*\*\*\* Begin Patch\r?\n/.test(text) && /\n\*\*\* End Patch\s*$/.test(text);
+  if (Array.isArray(raw) && raw.length === 2 && /^apply_?patch$/.test(path.basename(String(raw[0])))) return isPatch(raw[1]) ? { patch: raw[1].trim(), workdir } : null;
+  const script = codexShellCommand(payload, args)?.script;
+  if (typeof script !== 'string' || !script.includes('*** Begin Patch')) return null;
+  const lines = script.trim().split(/\r?\n/);
+  const start = /^(?:cd ([^\s'"$`*?;&|<>()]+) && )?apply_?patch <<-?\s?['"]?(\w+)['"]?$/.exec(lines[0].trim());
+  if (!start || lines.at(-1) !== start[2]) return null;
+  const patch = lines.slice(1, -1).join('\n');
+  if (!isPatch(patch) || start[1]?.startsWith('~')) return null;
+  const folder = start[1] ? (path.isAbsolute(start[1]) || !workdir ? start[1] : path.join(workdir, start[1])) : workdir;
+  return { patch: patch.trim(), workdir: folder };
+}
+
 /* ------------------------------------------------------ Markdown read by shell */
 
 const MARKDOWN_PATH = /\.(md|mdx|mdc|markdown)$/i;

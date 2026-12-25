@@ -2,20 +2,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claudeTempLocations } from '../discovery/claude-temp.js';
 import { claudeConfigLocations } from '../discovery/claude-config.js';
-import { shellOutputs, codexShellCommand, isPowerShellTool, CODEX_SHELL_TOOLS } from '../provenance/shell-outputs.js';
+import { shellOutputs, codexShellCommand, codexShellPatch, isPowerShellTool, CODEX_SHELL_TOOLS } from '../provenance/shell-outputs.js';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
 import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCallEnd, codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import {
   ProvenanceConfidence,
   createWorkspaceModel,
   createSessionModel,
-  createOperationModel
+  createOperationModel,
+  WRITE_OPERATION_TYPES
 } from '../models/entities.js';
 
 function normalizeFileUriOrPath(rawPath, baseCwd = null) {
@@ -34,7 +35,8 @@ function normalizeFileUriOrPath(rawPath, baseCwd = null) {
   if (!path.isAbsolute(cleaned) && baseCwd) {
     return path.resolve(baseCwd, cleaned);
   }
-  return path.resolve(cleaned);
+  // Without a folder it is not known which file is meant; never one of the folder Atlas runs in
+  return path.isAbsolute(cleaned) ? path.resolve(cleaned) : null;
 }
 
 function safeWalkJsonlFiles(rootDir, maxDepth = 5, currentDepth = 0, wanted = (name) => name.endsWith('.jsonl')) {
@@ -297,6 +299,7 @@ export class ClaudeCodeAdapter {
             } else if (lowerTool === 'bash' || lowerTool === 'powershell' || lowerTool === 'run_command') {
               operationType = 'SHELL';
             }
+            if (block.failed && WRITE_OPERATION_TYPES.has(operationType)) operationType = 'TOOL_CALL';
 
             if (normalizedTarget || operationType === 'SHELL') {
               opSeq += 1;
@@ -347,12 +350,11 @@ export class ClaudeCodeAdapter {
             if (Array.isArray(input.edits)) {
               for (const subEdit of input.edits) {
                 const subPath = subEdit?.file_path || subEdit?.path;
-                if (subPath) {
+                const namedSub = subPath ? normalizeFileUriOrPath(local(subPath), cwd) : null;
+                if (namedSub) {
                   opSeq += 1;
                   session.operationCount += 1;
-                  const resolvedSub = real(
-                    normalizeFileUriOrPath(local(subPath), cwd)
-                  );
+                  const resolvedSub = real(namedSub);
                   operations.push(
                     createOperationModel({
                       sessionId: session.id,
@@ -360,7 +362,7 @@ export class ClaudeCodeAdapter {
                       workspaceId: session.workspaceId,
                       sequence: opSeq,
                       toolName,
-                      operationType: 'EDIT',
+                      operationType: block.failed ? 'TOOL_CALL' : 'EDIT',
                       targetPath: resolvedSub,
                       timestamp,
                       sourceRecordRef: `${real(jsonlPath)}#L${lineIdx + 1}`,
@@ -433,7 +435,14 @@ function toolUseStructure(block, cwd = null, homeDir = null) {
     const workdir = typeof input.working_directory === 'string' && path.isAbsolute(input.working_directory) ? input.working_directory : cwd;
     kept.shellOutputs = shellOutputs(input.command, workdir, { homeDir, powershell: isPowerShellTool(block.name) });
   }
-  return { type: 'tool_use', name: block.name, input: kept };
+  return { type: 'tool_use', name: block.name, input: kept, ...(typeof block.id === 'string' ? { id: block.id } : {}) };
+}
+
+/** The calls a record says ended with an error: their IDs only, never what the error says. */
+function failedCallIds(record) {
+  const content = record?.message?.content;
+  if (!Array.isArray(content)) return [];
+  return content.filter((b) => b && b.type === 'tool_result' && b.is_error === true && typeof b.tool_use_id === 'string').map((b) => b.tool_use_id);
 }
 
 function recordStructure(record, homeDir = null) {
@@ -460,17 +469,20 @@ export function readTranscriptStructure(jsonlPath, { homeDir = null } = {}) {
   if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.homeDir === homeDir) return cached;
   const records = [];
   const malformed = [];
+  const failed = new Set();
   let lineIdx = -1;
   try {
     for (const bytes of recordLines(jsonlPath, { strict: true })) {
       lineIdx += 1;
       // A large line without a tool call is a tool's output or pasted text: it holds nothing read
       // here (the session's ID, time and folder are on the other lines), so it is not parsed
-      if (bytes.length > 65536 && !bytes.includes('"tool_use"')) continue;
+      if (bytes.length > 65536 && !bytes.includes('"tool_use"') && !bytes.includes('"is_error":true')) continue;
       const line = bytes.toString('utf8').trim();
       if (!line) continue;
       try {
-        records.push({ lineIdx, record: recordStructure(JSON.parse(line), homeDir) });
+        const parsed = JSON.parse(line);
+        for (const id of failedCallIds(parsed)) failed.add(id);
+        records.push({ lineIdx, record: recordStructure(parsed, homeDir) });
       } catch (err) {
         malformed.push({ sourcePath: jsonlPath, lineNumber: lineIdx + 1, error: err.message });
       }
@@ -479,6 +491,8 @@ export function readTranscriptStructure(jsonlPath, { homeDir = null } = {}) {
     // Not allowed, or the disk stopped answering part of the way
     return null;
   }
+  // A call that ended with an error or was refused changed nothing: it is no write
+  if (failed.size) for (const { record } of records) for (const block of record.message.content) if (failed.has(block.id)) block.failed = true;
   const result = { size: st.size, mtimeMs: st.mtimeMs, homeDir, bytes: st.size, records, malformed };
   transcriptCache.set(jsonlPath, result);
   if (transcriptCache.size > 20000) transcriptCache.delete(transcriptCache.keys().next().value);
@@ -594,10 +608,10 @@ export class CursorAdapter {
         if (fs.existsSync(workspaceJsonPath)) {
           try {
             const wsRaw = JSON.parse(fs.readFileSync(workspaceJsonPath, 'utf8'));
-            if (wsRaw.folder) {
-              workspaceFolder = platformServices.resolveRealPathSafe(
-                normalizeFileUriOrPath(wsRaw.folder)
-              );
+            // A folder on another computer (`vscode-remote://…`) is none on this disk
+            const wsFolder = normalizeFileUriOrPath(wsRaw.folder);
+            if (wsFolder) {
+              workspaceFolder = platformServices.resolveRealPathSafe(wsFolder);
               if (!workspacesByPath.has(workspaceFolder)) {
                 workspacesByPath.set(
                   workspaceFolder,
@@ -674,14 +688,13 @@ export class CursorAdapter {
               let seq = 0;
               for (const fop of fileOps) {
                 const rawTarget = fop.filePath || fop.uri || fop.targetPath;
-                if (!rawTarget) {
+                const namedTarget = normalizeFileUriOrPath(rawTarget, workspaceFolder);
+                if (!namedTarget) {
                   continue;
                 }
                 seq += 1;
                 session.operationCount += 1;
-                const resolvedTarget = platformServices.resolveRealPathSafe(
-                  normalizeFileUriOrPath(rawTarget, workspaceFolder)
-                );
+                const resolvedTarget = platformServices.resolveRealPathSafe(namedTarget);
                 operations.push(
                   createOperationModel({
                     sessionId: session.id,
@@ -771,7 +784,8 @@ export class CursorAdapter {
       for (const { lineIdx, record } of read.records) {
         for (const block of record.message.content) {
           const toolName = String(block.name || 'tool');
-          const operationType = cursorOperationType(toolName);
+          const kind = cursorOperationType(toolName);
+          const operationType = block.failed && WRITE_OPERATION_TYPES.has(kind) ? 'TOOL_CALL' : kind;
           const raw = block.input.path || block.input.file_path || block.input.target_file || null;
           const target = raw && (path.isAbsolute(raw) || raw.startsWith('file://') || cwd) ? normalizeFileUriOrPath(raw, cwd) : null;
           const ref = `${real}#L${lineIdx + 1}`;
@@ -991,9 +1005,12 @@ export class CodexAdapter {
         // A rollout written inside WSL names Linux paths (see the Claude Code reader)
         const fromLinux = linuxPathMapper(rolloutPath);
         const local = fromLinux || ((p) => p);
+        // The folder the session is in at that line: a later turn can be in another one
+        const folders = new Map();
         for (const { lineIdx, rec } of read.records) {
           const sessionId = String(rec.sessionId || read.fileSessionId);
           const cwd = rec.cwd ? real(local(rec.cwd)) : null;
+          if (cwd) folders.set(sessionId, cwd);
           let workspace = null;
           if (cwd) {
             if (!workspacesByPath.has(cwd)) {
@@ -1033,9 +1050,10 @@ export class CodexAdapter {
             if (!session.endedAt || rec.timestamp > session.endedAt) session.endedAt = rec.timestamp;
           }
           for (const op of rec.ops) {
+            const named = normalizeFileUriOrPath(local(op.target), folders.get(sessionId) || null);
+            if (!named) continue;
             seq += 1;
             session.operationCount += 1;
-            const baseDir = cwd || (session.workspaceId ? [...workspacesByPath.values()].find((w) => w.id === session.workspaceId)?.canonicalPath : null);
             operations.push(
               createOperationModel({
                 sessionId: session.id,
@@ -1044,7 +1062,7 @@ export class CodexAdapter {
                 sequence: seq,
                 toolName: op.toolName,
                 operationType: op.operationType,
-                targetPath: real(normalizeFileUriOrPath(local(op.target), baseDir)),
+                targetPath: real(named),
                 timestamp: rec.timestamp || null,
                 sourceRecordRef: `${sourcePath}#L${lineIdx + 1}`,
                 confidence: ProvenanceConfidence.VERIFIED
@@ -1145,15 +1163,25 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
     } else if (Array.isArray(payload.action?.command)) {
       text = payload.action.command.filter((v) => typeof v === 'string').join('\n');
     }
-    const patches = patchTargets(text);
+    const isShell = payload.type === 'local_shell_call' || CODEX_SHELL_TOOLS.has(String(payload.name || ''));
+    // A shell command that only holds text looking like a patch (a file it prints, …) applies none
+    const ran = isShell ? codexShellPatch(payload, args && typeof args === 'object' ? args : null) : null;
+    const inFolder = (target) => {
+      if (!ran?.workdir || path.isAbsolute(target)) return target;
+      // A Linux folder stays one, also when the rollout is read on Windows (WSL)
+      if (ran.workdir.startsWith('/')) return path.posix.join(ran.workdir, target);
+      return path.isAbsolute(ran.workdir) ? path.join(ran.workdir, target) : lastCwd ? path.join(lastCwd, ran.workdir, target) : target;
+    };
+    const patches = isShell && !/\bapply_?patch\b/.test(text) ? [] : patchTargets(ran ? ran.patch : text).map((t) => ({ ...t, target: inFolder(t.target) }));
     for (const t of patches) {
       rec.ops.push({ toolName: String(payload.name || 'apply_patch'), ...t });
     }
     // A script that calls tools: its patches count only when what it did is not recorded beside it
     rec.fromScript = payload.name === 'exec' && patches.length > 0;
     if (patches.length > 0 && !rec.fromScript) rec.callId = payload.call_id || null;
+    // What stands behind a patch in the same command can end with an error of its own
+    if (patches.length > 0 && (ran || (!isShell && !rec.fromScript))) rec.patchId = payload.call_id || null;
     // A shell command: only the paths it names as output are kept, never the command
-    const isShell = payload.type === 'local_shell_call' || CODEX_SHELL_TOOLS.has(String(payload.name || ''));
     const shell = isShell && patches.length === 0 ? codexShellCommand(payload, args && typeof args === 'object' ? args : null) : null;
     if (shell) {
       const base = shell.workdir ? (path.isAbsolute(shell.workdir) ? shell.workdir : lastCwd ? path.resolve(lastCwd, shell.workdir) : null) : lastCwd;
@@ -1166,6 +1194,7 @@ function rolloutRecordStructure(entry, { cwd: lastCwd = null, homeDir = null } =
   const item = codexCompletedItem(payload);
   if (item) {
     rec.itemId = item.id;
+    if (item.kind === 'files' && item.failed) rec.failedId = item.id;
     if (item.kind === 'files' && !item.failed) {
       for (const c of item.changes) {
         if (c.type === 'delete') continue;
@@ -1191,6 +1220,9 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
   if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.homeDir === homeDir) return cached;
   let records = [];
   const malformed = [];
+  // The patches of this rollout, and those that did not go through, by their call's ID
+  const patchIds = new Set();
+  const failed = new Set();
   let fileSessionId = null;
   // The folder the session is in, from its session_meta and turn_context lines, for commands
   // that name no folder of their own
@@ -1209,6 +1241,15 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
       // Nor is a reply, the model's thinking or a tool's output of any size: only its time counts
       const passive = PASSIVE_ROLLOUT_LINE.exec(line);
       if (passive && line.endsWith('}')) {
+        // Of a patch's answer, only whether the patch went through
+        const id = patchIds.size && line.includes('_call_output"') ? /"call_id":"([^"\\]+)"/.exec(line)?.[1] : null;
+        if (id && patchIds.has(id)) {
+          try {
+            if (codexCallEnd(JSON.parse(line).payload.output) === 'failed') failed.add(id);
+          } catch {
+            // Not a whole line: nothing is known of it
+          }
+        }
         records.push({ lineIdx, rec: { sessionId: null, cwd: null, timestamp: passive[1], title: null, ops: [], shellOutputs: [], shellTool: null } });
         continue;
       }
@@ -1216,6 +1257,8 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
         const rec = rolloutRecordStructure(JSON.parse(line), { cwd: lastCwd, homeDir });
         if (rec.cwd && path.isAbsolute(rec.cwd)) lastCwd = rec.cwd;
         if (!fileSessionId && rec.sessionId) fileSessionId = String(rec.sessionId);
+        if (rec.patchId) patchIds.add(rec.patchId);
+        if (rec.failedId) failed.add(rec.failedId);
         records.push({ lineIdx, rec });
       } catch (err) {
         malformed.push({ sourcePath: rolloutPath, lineNumber: lineIdx + 1, error: err.message });
@@ -1229,6 +1272,8 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
   const itemised = records.some(({ rec }) => rec.itemId);
   records = records.filter(({ rec }) => !(rec.itemId && calls.has(rec.itemId)));
   if (itemised) for (const { rec } of records) if (rec.fromScript) rec.ops = [];
+  // A patch that did not go through changed nothing: it is no write
+  if (failed.size) for (const { rec } of records) if (failed.has(rec.patchId)) rec.ops = rec.ops.map((op) => ({ ...op, operationType: 'TOOL_CALL' }));
   const result = {
     size: st.size,
     mtimeMs: st.mtimeMs,
@@ -1379,7 +1424,7 @@ export class GenericMacOSAppAdapter {
       const many = Boolean(reader && reader.many);
       const groups = new Map();
       const groupOf = (key) => {
-        if (!groups.has(key)) groups.set(key, { externalId: many ? key.slice(0, 120) : null, first: null, last: null, calls: [], folders: new Map() });
+        if (!groups.has(key)) groups.set(key, { externalId: many ? key.slice(0, 120) : null, first: null, last: null, calls: [], failed: new Set(), folders: new Map() });
         return groups.get(key);
       };
       let line = 0;
@@ -1394,6 +1439,7 @@ export class GenericMacOSAppAdapter {
         const key = many ? String(record.sessionId || '') : '';
         if (many && !key) continue;
         const g = groupOf(key);
+        for (const id of failedCallIds(record)) g.failed.add(id);
         if (!g.externalId && record.sessionId) g.externalId = String(record.sessionId).slice(0, 120);
         const t = Date.parse(record.timestamp || '');
         if (Number.isFinite(t)) {
@@ -1454,7 +1500,8 @@ export class GenericMacOSAppAdapter {
         const folder = [...g.folders].sort((x, y) => y[1] - x[1]).map(([dir]) => dir).find((dir) => isWorkFolder(dir, platformServices.homeDir) && !inDataDirs(dir));
         if (folder) session.recordFolder = path.resolve(folder);
         sessionsById.set(externalId, session);
-        for (const { block, cwd, time, line: at } of g.calls) for (const [raw, operationType] of recognisedTargets(block)) {
+        for (const { block, cwd, time, line: at } of g.calls) for (const [raw, kind] of recognisedTargets(block)) {
+          const operationType = kind.startsWith('LIKELY_') && g.failed.has(block.id) ? 'TOOL_CALL' : kind;
           // A path without its folder is read from the folder the record names, never guessed
           const full = raw && !path.isAbsolute(raw) && cwd && path.isAbsolute(cwd) ? path.join(cwd, raw) : raw;
           const target = full && path.isAbsolute(full) ? platformServices.resolveRealPathSafe(full) : null;
