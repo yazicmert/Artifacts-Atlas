@@ -25,6 +25,8 @@ const middle = (values) => {
   const at = v.length / 2;
   return v.length % 2 ? v[Math.floor(at)] : (v[at - 1] + v[at]) / 2;
 };
+/** A change that may be none of the prompt's own (`whose` in prompt-flow.js): never counted as one. */
+const maybeNot = (e) => Boolean(e.likely && e.whose);
 const dayOf = (t) => new Date(t).toDateString();
 
 /**
@@ -39,8 +41,12 @@ export function networkNumbers(prompts, { isHere = () => true, folderOf = () => 
   const byFile = new Map();
   const reach = { prompts: 0, one: 0, few: 0, many: 0, typical: null, widest: [] };
   const sizes = [];
+  // Changes Git or another command may have made instead: which is not recorded
+  let unsure = 0;
   prompts.forEach((p, prompt) => {
-    const changed = [...p.files].filter(([, e]) => e.changed);
+    const all = [...p.files].filter(([, e]) => e.changed);
+    const changed = all.filter(([, e]) => !maybeNot(e));
+    unsure += all.length - changed.length;
     for (const [file, e] of changed) {
       const times = e.times.length ? e.times : p.timed ? [p.time] : [];
       (byFile.get(file) || byFile.set(file, []).get(file)).push({ app: p.app, unread: p.unread, from: times.length ? Math.min(...times) : null, to: times.length ? Math.max(...times) : null });
@@ -55,7 +61,7 @@ export function networkNumbers(prompts, { isHere = () => true, folderOf = () => 
   if (sizes.length) reach.typical = middle(sizes.map((s) => s.files));
   reach.widest = sizes.filter((s) => s.files > 1).sort((a, b) => b.files - a.files || b.prompt - a.prompt).slice(0, MAX_WIDEST);
 
-  const files = { total: 0, again: 0, elsewhere: 0, top: [] };
+  const files = { total: 0, again: 0, elsewhere: 0, unsure, top: [] };
   // Every file has a last change, so what is counted is the waits between changes, not the share
   // of changes that had a next one: that would only be the number of files again
   const again = { waits: 0, hour: 0, day: 0, week: 0, later: 0, untimed: 0, typicalMs: null, longest: [] };
@@ -149,7 +155,7 @@ export function workNumbers(prompts) {
   const out = { total: 0, one: 0, few: 0, more: 0, longest: [] };
   const longest = [];
   for (const list of works.values()) {
-    if (!list.some((i) => [...prompts[i].files.values()].some((e) => e.changed))) continue;
+    if (!list.some((i) => [...prompts[i].files.values()].some((e) => e.changed && !maybeNot(e)))) continue;
     const n = list.length;
     out.total += 1;
     out[n === 1 ? 'one' : n <= 3 ? 'few' : 'more'] += 1;

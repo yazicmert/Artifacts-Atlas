@@ -149,6 +149,8 @@ test('a change made while another command was at work is likely, and its lines a
     [['cart.js', 1, 1, true, 'other', null], ['list.js', 0, 1, true, 'other', null]]
   ]);
   assert.equal(net.files.find((x) => x.name === 'cart.js').lines, undefined);
+  const { files: counted, reach } = net.stats;
+  assert.deepEqual([counted.total, counted.again, counted.unsure, reach.prompts], [1, 0, 2, 1], 'what is not sure is in no number, and counted apart');
   const files = new Map([['a.js', { read: 1, changed: 0, likely: false }], ['b.js', { read: 0, changed: 1, likely: true, whose: 'other' }]]);
   const { apps } = projectKnowledge([{ app: 0, sessionId: 'one', timed: true, time: 1, text: 'x', files }]);
   assert.equal(apps[0].files, 1, 'b.js was not opened by the chat');

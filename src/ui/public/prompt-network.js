@@ -672,6 +672,8 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
         ${work.longest.length ? `<h3 class="net-column-title">Work that had the most prompts</h3>${work.longest.map((w) => promptRow(w.prompt, { note: [plural(w.prompts, 'prompt'), w.ms === null ? '' : `over ${spanText(w.ms)}`, w.corrections ? `${w.corrections} ${w.corrections === 1 ? 'seems a correction' : 'seem corrections'}` : '', runAtEnd(w.run)].filter(Boolean).join(' · ') })).join('')}` : ''}
         <p class="insight-quiet">Which prompts belong together is an estimate, from their wording, their time and the files they changed. More prompts can simply mean more work: it is a count, not a grade.</p>`;
     }
+    // Changes Git or another command may have made instead
+    const unsure = files.unsure ? ` ${plural(files.unsure, 'likely change')} ${files.unsure === 1 ? 'is' : 'are'} left out too: Git or another command may have made ${files.unsure === 1 ? 'it' : 'them'}.` : '';
     if (key === 'files') {
       const rows = allTop ? files.top : files.top.slice(0, TOP_FILES);
       const list = rows.map((r) => {
@@ -681,19 +683,19 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       const more = files.top.length - rows.length;
       const left = files.again - files.top.length;
       return `<h3 class="net-column-title">Files prompts came back to the most</h3><div class="net-counts">${list.join('')}</div>${more ? `<button type="button" class="chip-btn net-all" data-top>Show ${more} More</button>` : left ? `<p class="net-more">${plural(left, 'more file')} not listed</p>` : ''}
-        <p class="insight-quiet">Often changed can mean it was hard to get right, or simply that the work was there.${files.elsewhere ? ` ${plural(files.elsewhere, 'file')} outside the ${many() ? 'projects' : 'project'} ${files.elsewhere === 1 ? 'is' : 'are'} not counted: who else changed ${files.elsewhere === 1 ? 'it' : 'them'} is not looked up.` : ''}</p>`;
+        <p class="insight-quiet">Often changed can mean it was hard to get right, or simply that the work was there.${files.elsewhere ? ` ${plural(files.elsewhere, 'file')} outside the ${many() ? 'projects' : 'project'} ${files.elsewhere === 1 ? 'is' : 'are'} not counted: who else changed ${files.elsewhere === 1 ? 'it' : 'them'} is not looked up.` : ''}${unsure}</p>`;
     }
     if (key === 'again') {
       const once = files.total - files.again;
       return `<h3 class="net-column-title">From one change of a file to the next</h3>${barsHtml([{ label: 'Within an hour', n: again.hour }, { label: '1 hour to a day', n: again.day }, { label: '1 to 7 days', n: again.week }, { label: 'After a week', n: again.later }])}
         ${once ? `<p class="insight-quiet">${plural(once, 'file')} ${once === 1 ? 'was' : 'were'} changed by one prompt and not again so far.</p>` : ''}
         ${again.longest.length ? `<h3 class="net-column-title">Longest wait before a file was changed again</h3><div class="net-counts">${again.longest.map((r) => numberRow(r, `after ${spanText(r.ms)}`)).join('')}</div>` : ''}
-        <p class="insight-quiet">All that one prompt did to a file is one change.${again.untimed ? ` ${plural(again.untimed, 'file')} ${again.untimed === 1 ? 'is' : 'are'} left out: the time of a change is not recorded.` : ''}</p>`;
+        <p class="insight-quiet">All that one prompt did to a file is one change.${again.untimed ? ` ${plural(again.untimed, 'file')} ${again.untimed === 1 ? 'is' : 'are'} left out: the time of a change is not recorded.` : ''}${unsure}</p>`;
     }
     if (key === 'reach') {
       return `<h3 class="net-column-title">Files one prompt changed</h3>${barsHtml([{ label: '1 file', n: reach.one }, { label: '2 to 5 files', n: reach.few }, { label: '6 or more', n: reach.many }])}
         ${reach.widest.length ? `<h3 class="net-column-title">Prompts that changed the most files</h3>${reach.widest.map((w) => promptRow(w.prompt, { note: `${w.files} files in ${plural(w.folders, 'folder')}` })).join('')}` : ''}
-        <p class="insight-quiet">Files it only looked at are not counted: apps record those differently.</p>`;
+        <p class="insight-quiet">Files it only looked at are not counted: apps record those differently.${unsure}</p>`;
     }
     return `<h3 class="net-column-title">Who took a file over from whom</h3><ul class="net-ways">${story.handovers.map((h) => `<li><span class="net-turn-marks" aria-hidden="true">${[h.from, h.to].map((a) => `<span style="--lane-ink:${appInk(a)}">${appMark(net.apps[a])}</span>`).join('')}</span><span>${escapeHtml(net.apps[h.to].name)} from ${escapeHtml(net.apps[h.from].name)}</span><span class="net-meta">${h.count === 1 ? 'once' : h.count === 2 ? 'twice' : `${h.count} times`} · ${wait(h)}</span></li>`).join('')}</ul>
       <p class="insight-quiet">Counted file by file, only between changes whose times both apps recorded.</p>`;
