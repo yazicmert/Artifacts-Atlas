@@ -43,6 +43,7 @@ test('the numbers beside the lines, and what is said of a change', () => {
   assert.deepEqual(numberedLines({ oldStart: null, newStart: null, lines: ['-b', '+c'] }).map((l) => [l.from, l.to]), [[null, null], [null, null]]);
   const hunks = [{ oldStart: null, newStart: null, lines: ['+a'] }];
   assert.equal(changeNote({ by: 'tool', text: { before: 'unknown', hunks } }), 'only the new text is recorded, not what was there before · where in the file is not recorded');
+  assert.equal(changeNote({ by: 'tool', text: { before: 'known', hunks } }, { placed: true }), '', 'the strip above says where');
   assert.equal(changeNote({ by: 'command', text: null }, { time: '1 Nov' }), '1 Nov · by a command it ran · the record does not say what the lines were');
   assert.equal(changeNote({ by: 'tool', subagent: true, copy: true, text: { before: 'known', hunks: [{ oldStart: 1, newStart: 1, lines: [] }] } }), 'by a subagent · in a copy of the project (a worktree)');
 });

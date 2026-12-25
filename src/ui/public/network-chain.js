@@ -26,6 +26,7 @@ export function promptChain(net, index) {
       if (!of) return { file: link.file, link, state: 'unknown', before: [], after: [], unsure: true, lost: false, lostBy: null, elsewhere: 0 };
       return {
         file: link.file,
+        index,
         link,
         state: !of.placed ? 'unplaced' : of.unplaced ? 'partly' : 'placed',
         // Only those whose own lines it took out; who was there before them is their chain
@@ -64,6 +65,7 @@ export function chainEnd(net, c, own, rangeText) {
   else if (own) out.push(`After the last recorded change, ${rangeText(own)} ${own.length === 1 && own[0][0] === own[0][1] ? 'was' : 'were'} still as it left ${own.length === 1 && own[0][0] === own[0][1] ? 'it' : 'them'}.`);
   else if (!c.lost && c.after.length && c.state === 'placed') out.push('None of its lines were left as it wrote them.');
   if (c.lost) out.push('From there its lines cannot be followed: a later change is not recorded, or not with its lines.');
+  if (c.state !== 'unknown' && file.atOnce?.prompts.includes(c.index)) out.push('Another chat worked on this file at the same time, so this may be off.');
   if (c.elsewhere) out.push(`${num(c.elsewhere)} more ${c.elsewhere === 1 ? 'prompt' : 'prompts'} that changed these lines ${c.elsewhere === 1 ? 'is' : 'are'} not listed here.`);
   return out.join(' ');
 }

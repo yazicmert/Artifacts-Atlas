@@ -282,6 +282,31 @@ export function linesSummary(lines, day) {
   return `${share}${lines.later ? ` This is how the file was after its last change here, ${day}. It was saved again later, so lines may have moved.` : ''}`;
 }
 
+/**
+ * Of a file chats worked on at the same time (src/insights/at-once.js), in words: who, and what
+ * may be wrong here because of it. Empty when there was none.
+ */
+export function atOnceText(net, i) {
+  const f = net.files[i];
+  if (!f.atOnce) return '';
+  const { apps, chats, loose } = f.atOnce;
+  const names = (list) => list.map((a) => net.apps[a].name);
+  const join = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
+  const who = apps.length > 1 ? join(names(apps)) : `${chats === 2 ? 'Two' : chats} chats of ${names(apps)[0]}`;
+  return [
+    `${who} worked on this file at the same time.`,
+    loose.length ? `${join(names(loose))} ${loose.length === 1 ? 'does' : 'do'} not record when a file was changed there, so the order below may be wrong.` : '',
+    f.lines ? 'One may have written over the other without seeing it, so whose line is whose may be wrong.' : ''
+  ].filter(Boolean).join(' ');
+}
+
+/** Of a file several apps changed: the apps whose lines are not known, in words. */
+export function unplacedText(net, i) {
+  const names = (net.files[i].unplaced || []).map((a) => net.apps[a].name);
+  if (!names.length) return '';
+  return `Which lines ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} changed is not known here, so lines cannot be told apart by app.`;
+}
+
 /** What a prompt did to the file, in words. */
 export function storyNote(net, e) {
   const p = net.prompts[e.prompt];
@@ -721,7 +746,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       ${undated.length ? `<details class="net-looks"><summary>${plural(undated.length, 'prompt')} without a recorded time</summary>${undated.map((e) => promptRow(e.prompt)).join('')}</details>` : ''}
       <section class="net-follow"><h3 class="net-column-title">Follow one file</h3>${rows.map(({ file, passes: n, turns }) => {
         const shown = turns.slice(-7);
-        return `<button type="button" class="net-row net-turns" data-file="${file}" title="${escapeHtml(net.files[file].name)}"><span class="net-name">${escapeHtml(base(file))}</span><span class="net-turn-marks" aria-hidden="true">${turns.length > shown.length ? '<span class="net-meta">…</span>' : ''}${shown.map((a) => `<span style="--lane-ink:${appInk(a)}">${appMark(net.apps[a])}</span>`).join('')}</span><span class="net-meta">${escapeHtml(n ? `passed ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}` : andList(net.files[file].apps.map((a) => net.apps[a].name)))}</span></button>`;
+        return `<button type="button" class="net-row net-turns" data-file="${file}" title="${escapeHtml(net.files[file].name)}"><span class="net-name">${escapeHtml(base(file))}</span><span class="net-turn-marks" aria-hidden="true">${turns.length > shown.length ? '<span class="net-meta">…</span>' : ''}${shown.map((a) => `<span style="--lane-ink:${appInk(a)}">${appMark(net.apps[a])}</span>`).join('')}</span><span class="net-meta">${escapeHtml(n ? `passed ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}` : andList(net.files[file].apps.map((a) => net.apps[a].name)))}${net.files[file].atOnce ? ' · at the same time' : ''}</span></button>`;
       }).join('')}${files.length > rows.length ? `<button type="button" class="chip-btn net-all" data-files>Show ${files.length - rows.length} More</button>` : ''}</section>
       <p class="insight-quiet net-story-note">From the apps' own records. What you or another program changed in between is not in them.</p>${likelyHtml()}`;
   }
@@ -847,10 +872,12 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       return list.length ? `<div class="net-chain-quiet"><p class="insight-quiet">${title}</p>${shown.rows.map((c) => changeToggle(i, c.file, { label: escapeHtml(base(c.file)) })).join('')}</div>` : '';
     };
     const placed = quiet.filter((c) => c.state === 'placed' && !c.lost && !c.elsewhere);
+    const shared = placed.filter((c) => net.files[c.file].atOnce?.prompts.includes(i));
     const html = `<section class="net-steps net-changes"><h3 class="net-column-title">What it changed, and what became of it</h3>
       ${items.length ? `<p class="insight-quiet">Prompts that changed the same lines, file by file, from the first to the last. What you changed by hand is not recorded.</p>${items.join('')}` : ''}
       ${chips(`No other prompt is recorded to have changed these lines${items.length ? ' in' : ''}:`, placed)}
-      ${chips('Which lines were changed, by this prompt or after it, is not recorded in full here:', quiet.filter((c) => !placed.includes(c)))}</section>`;
+      ${chips('Which lines were changed, by this prompt or after it, is not recorded in full here:', quiet.filter((c) => !placed.includes(c)))}
+      ${shared.length ? `<p class="insight-quiet">${escapeHtml(`Another chat worked on ${andList(shared.map((c) => base(c.file)))} at the same time, so this may be off there.`)}</p>` : ''}</section>`;
     return { hidden, html: all.length ? html : '' };
   }
 
@@ -966,7 +993,9 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   /** The file from its first line to its last, by the prompt that changed each line last. */
   function linesHtml(i) {
     const { lines, apps } = net.files[i];
-    if (!lines) return '';
+    // One after the other they are told apart by when; line by line only where the records say where
+    const notes = [atOnceText(net, i), unplacedText(net, i)].filter(Boolean).map((t) => `<p class="insight-quiet net-at-once">${escapeHtml(t)}</p>`).join('');
+    if (!lines) return notes;
     const several = new Set(lines.runs.filter((r) => r.prompt !== null).map((r) => net.prompts[r.prompt].app)).size > 1;
     const order = [...new Set(lines.runs.map((r) => r.prompt))].filter((p) => p !== null).sort((a, b) => a - b);
     // One app: the later the change, the darker. Several: each in its color
@@ -986,7 +1015,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       ? apps.filter((a) => order.some((p) => net.prompts[p].app === a)).map((a) => `<span><i class="net-line-key" style="background:${appInk(a)}"></i>${escapeHtml(net.apps[a].name)}</span>`).join('')
       : order.length > 1 ? `<span><i class="net-line-key" style="background:linear-gradient(90deg, ${ink(order[0])}, ${ink(order.at(-1))})"></i>Earlier to later</span>` : '';
     return `<section class="net-lines"><h3 class="net-column-title">Who changed which lines last</h3>
-      <p class="net-lines-sum">${escapeHtml(linesSummary(lines, day(lines.at)))}</p>
+      <p class="net-lines-sum">${escapeHtml(linesSummary(lines, day(lines.at)))}</p>${notes}
       <div class="net-line-strip${lines.length === null ? ' is-open' : ''}" data-lines="${i}" data-total="${total}" role="img" aria-label="${escapeHtml(`The file from its first line to its last. ${plural(order.length, 'prompt')} changed the lines that are known; each says which below.`)}">${parts.join('')}</div>
       <div class="net-legend">${keys}${lines.known !== lines.length ? '<span><i class="net-line-key is-unknown"></i>Older, or not recorded</span>' : ''}</div>
       <div class="net-line-said"><p class="insight-quiet">Choose a part to see its prompt.</p></div></section>`;

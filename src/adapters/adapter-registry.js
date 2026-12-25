@@ -1403,7 +1403,11 @@ export class GenericMacOSAppAdapter {
         if (record.cwd) g.folders.set(record.cwd, (g.folders.get(record.cwd) || 0) + 1);
         if (record.type === 'assistant') {
           for (const block of record.message.content) if (block.input.workdir) g.folders.set(block.input.workdir, (g.folders.get(block.input.workdir) || 0) + 1);
-          for (const block of record.message.content) g.calls.push({ block, cwd: record.cwd, time: Number.isFinite(t) ? new Date(t).toISOString() : null, line });
+          for (const block of record.message.content) {
+            // The call's own time, where the record gives the whole reply that of its request
+            if (block.time && g.last !== null && Date.parse(block.time) > g.last) g.last = Date.parse(block.time);
+            g.calls.push({ block, cwd: record.cwd, time: block.time || (Number.isFinite(t) ? new Date(t).toISOString() : null), line });
+          }
         }
       }
       if (!line || !groups.size) continue;

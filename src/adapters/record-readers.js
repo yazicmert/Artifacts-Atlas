@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { noteOf, notesIn } from './ai-notes.js';
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
 import { TOOL_READERS } from './record-readers-tools.js';
+import { placeOfRanges } from '../insights/line-origins.js';
 
 /* ---------- OpenCode and Kilo Code 7 (opencode.db, kilo.db) ---------- */
 
@@ -453,6 +454,22 @@ const CHAT_FOLDERS = new Set(['chatSessions', 'emptyWindowChatSessions', 'transf
 /** What Copilot wrote in one round, before the calls it made in it. */
 const roundNotes = (r) => [...(Array.isArray(r?.thinking) ? r.thinking : [r?.thinking]).flatMap((t) => (t && typeof t === 'object' ? notesIn([{ type: 'thinking', text: Array.isArray(t.text) ? t.text.join('') : t.text }]) : notesIn(t, 'thought'))), ...notesIn(r?.response)];
 
+/** An edit VS Code made for the chat, as the numbers placeOfRanges takes: never its text. */
+function rangeOf(e) {
+  if (Array.isArray(e) || !e) return e || null;
+  const { range: r, text } = e;
+  if (!r || typeof r !== 'object' || typeof text !== 'string') return null;
+  const lines = text.replace(/\r/g, '').split('\n');
+  const size = lines.reduce((n, l) => n + l.length, lines.length - 1);
+  return [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn, lines.length - 1, lines.at(-1).length, size];
+}
+
+/** The path of an address VS Code wrote, to hold two against each other: `/c:/a` is `C:\a`. */
+const pathKey = (p) => (typeof p === 'string' && p ? p.replace(/\\/g, '/').replace(/^\/(?=[a-z]:)/i, '').replace(/^[A-Z]:/, (d) => d.toLowerCase()) : null);
+
+/** The files the user undid or changed by hand before asking on (ChatRequestEditedFileEventKind 2 and 3). */
+const undoneFiles = (events) => (Array.isArray(events) ? events.map((e) => (typeof e === 'string' ? e : e?.eventKind === 2 || e?.eventKind === 3 ? pathKey(e.uri?.path) : null)).filter(Boolean) : []);
+
 /**
  * One request kept with only what is read later: its prompt (or a mark without text), times,
  * model, token counts, state, and its tool calls (from Copilot's record of them, else VS Code's
@@ -474,20 +491,27 @@ function pruneRequest(req, withText, withNotes = false) {
     contextUsage: req.contextUsage && typeof req.contextUsage === 'object' ? { currentTokens: num(req.contextUsage.currentTokens), tokenLimit: num(req.contextUsage.tokenLimit) } : undefined,
     modelTotals: Array.isArray(req.modelTotals) ? req.modelTotals.map((t) => ({ inputTokens: num(t?.inputTokens), cachedTokens: num(t?.cachedTokens), outputTokens: num(t?.outputTokens) })) : undefined,
     message: { text: withText ? text : text.trim() ? '-' : '' },
+    // When the reply was complete: by then every change of it was made
+    modelState: { completedAt: req.modelState?.completedAt },
     result: Array.isArray(rounds)
       ? { metadata: { toolCallRounds: rounds.map((r) => ({ toolCalls: (Array.isArray(r?.toolCalls) ? r.toolCalls : []).map((c) => ({ name: c?.name, arguments: c?.arguments, id: c?.id })), ...(withNotes ? { notes: r?.notes || roundNotes(r) } : {}) })) } }
       : {},
+    undone: withText ? undoneFiles(req.undone || req.editedFileEvents) : [],
     response: (Array.isArray(req.response) ? req.response : []).map((p) =>
       p && p.kind === 'toolInvocationSerialized'
         ? {
             kind: p.kind,
             toolId: p.toolId,
             toolCallId: p.toolCallId,
+            startedAt: p.startedAt,
+            completedAt: p.completedAt,
             // Cut down again after a later change: what was kept stays
             failed: p.failed === true || Boolean(p.resultError) || p.resultDetails?.isError === true || p.isConfirmed?.type === 0 || p.isConfirmed === false,
             exit: p.exit ?? p.toolSpecificData?.terminalCommandState?.exitCode,
             command: typeof p.command === 'string' ? p.command : p.toolSpecificData?.kind === 'terminal' ? p.toolSpecificData.commandLine?.original : undefined
           }
+        : withText && p && p.kind === 'textEditGroup'
+          ? { kind: p.kind, file: p.file ?? (p.isExternalEdit ? null : pathKey(p.uri?.path)), edits: (Array.isArray(p.edits) ? p.edits : []).map((batch) => (Array.isArray(batch) ? batch.map(rangeOf) : [null])) }
         : withNotes && p && (p.kind === undefined || p.kind === 'thinking' || p.kind === 'markdownContent')
           ? { kind: p.kind, note: true, value: p.kind === 'markdownContent' ? p.content?.value ?? p.value : Array.isArray(p.value) ? p.value.join('') : p.value }
           : null
@@ -554,6 +578,55 @@ function replayChatLog(file, withText, withNotes) {
   return root;
 }
 
+const COPILOT_REPLACES = new Set(['replace_string_in_file', 'multi_replace_string_in_file', 'copilot_replaceString', 'copilot_multiReplaceString']);
+const COPILOT_CREATES = new Set(['create_file', 'copilot_createFile']);
+
+/**
+ * Where in their files a request's calls made their changes, from the ranges VS Code recorded
+ * (numbers only) and the old and new text of the call itself: a new file's length, and what Copilot
+ * replaced. A patch and a rewritten file replace all of it, which says nothing of what changed.
+ * VS Code gives each call one group a file and names no call in it: they are matched in order, only
+ * when there is one for each. Gives each call its `places` (marks and numbers), and the files
+ * something else was done to.
+ */
+function placeCalls(calls, groups, { failed, toolCall }) {
+  const byFile = new Map();
+  const of = (file) => byFile.get(file) || byFile.set(file, { calls: [], groups: [] }).get(file);
+  for (const g of groups) if (g.file) of(g.file).groups.push(g);
+  for (const c of calls) {
+    if (failed.has(c.callId)) continue;
+    const { name, input } = toolCall(c.name, c.args, VSCODE_CHAT_TOOLS);
+    const files = name === 'apply_patch' ? [...String(input.input || '').matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1].trim()) : ['Write', 'Edit'].includes(name) ? [input.file_path] : [];
+    for (const file of new Set(files)) if (pathKey(file)) of(pathKey(file)).calls.push({ call: c, file });
+  }
+  const other = [];
+  for (const [key, { calls: made, groups: at }] of byFile) {
+    if (!made.length) other.push(key);
+    if (made.length !== at.length) continue;
+    made.forEach(({ call, file }, i) => {
+      const edits = at[i].edits.flat();
+      let place = null;
+      if (COPILOT_REPLACES.has(call.name)) {
+        // Held against each other in placeOfRanges, which gives marks and numbers only
+        const plain = (text) => (typeof text === 'string' ? text.replace(/\r/g, '') : null);
+        const args = resolveArgs(call.args) || {};
+        const all = Array.isArray(args.replacements) ? args.replacements : [args];
+        place = placeOfRanges(edits, all.map((r) => ({ before: plain(r?.oldString), after: plain(r?.newString) })));
+      } else if (COPILOT_CREATES.has(call.name) && edits.length === 1 && edits[0]?.[0] === 1 && edits[0][1] === 1) place = { whole: edits[0][4] + (edits[0][5] ? 1 : 0) };
+      if (place) (call.places ||= []).push({ path: file, place });
+    });
+  }
+  return other;
+}
+
+/** From `time` on nothing is known of these files' lines: said with the last change made to each. */
+function loseLines(out, files, time) {
+  for (const key of files) {
+    const last = out.flatMap((r) => (r.type === 'assistant' ? r.message.content : [])).flatMap((b) => b.places || []).findLast((x) => pathKey(x.path) === key);
+    if (last) last.after = time;
+  }
+}
+
 /**
  * A chat session VS Code keeps for its chat view, where GitHub Copilot Chat works
  * (microsoft/vscode, chatSessionStore.ts): `<id>.json` (1.99 to 1.108) or the `<id>.jsonl`
@@ -587,16 +660,23 @@ function readVscodeChat(file, { withText, withNotes, toolCall }) {
   for (const q of root.requests) {
     if (!q) continue;
     const time = isoTime(q.timestamp) || start;
+    loseLines(out, q.undone, time);
     if (!q.isSystemInitiated) {
       const u = userRecord(sid, time, cwd, q.message.text);
       if (u) out.push(u);
     }
-    const parts = q.response.filter((p) => p && !p.note);
+    const parts = q.response.filter((p) => p?.kind === 'toolInvocationSerialized');
     const failed = new Set(parts.filter((p) => p.failed).map((p) => p.toolCallId));
     const exits = new Map(parts.map((p) => [p.toolCallId, p.exit]));
     const rounds = q.result.metadata?.toolCallRounds || [];
     let calls = rounds.flatMap((r) => r.toolCalls).map((c) => ({ name: c.name, args: c.arguments, callId: c.id }));
     if (!calls.length) calls = parts.map((p) => ({ name: p.toolId, args: p.command ? { command: p.command } : null, callId: p.toolCallId }));
+    // A request can take long: each call has a time of its own in newer versions. Without one, it
+    // was made between the request and the end of the reply
+    const ended = q.modelState.completedAt > Date.parse(time || '') ? isoTime(q.modelState.completedAt) : null;
+    const madeAt = new Map(parts.map((p) => [p.toolCallId, isoTime(p.completedAt ?? p.startedAt)]));
+    calls = calls.map((c) => ({ ...c, time: madeAt.get(c.callId) || null, until: ended }));
+    if (withText) loseLines(out, placeCalls(calls, q.response.filter((p) => p?.kind === 'textEditGroup'), { failed, toolCall }), ended || time);
     const a = assistantRecord(sid, time, cwd, {
       calls,
       notes: withNotes ? requestNotes(q, rounds) : null,
@@ -629,8 +709,8 @@ function requestNotes(q, rounds) {
   const shown = [];
   let calls = 0;
   for (const p of q.response) {
-    if (p && !p.note) calls += 1;
-    else if (p && typeof p.value === 'string') {
+    if (p?.kind === 'toolInvocationSerialized') calls += 1;
+    else if (p?.note && typeof p.value === 'string') {
       const kind = p.kind === 'thinking' ? 'thought' : 'said';
       const last = shown.at(-1);
       if (last && last.kind === kind && last.before === calls) last.text += p.value;

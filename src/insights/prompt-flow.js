@@ -576,11 +576,19 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const commandOf = (name, input) => (input && typeof input.command === 'string'
     ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null, powershell: isPowerShellTool(keepsParts ? name : name === 'PowerShell' ? name : 'shell') }
     : null);
-  const linkTool = (kind, name, tool, input, id, time, subagent, shell) => {
+  const linkTool = (kind, name, tool, input, id, time, subagent, shell, until, places) => {
     if (id) callTurn.set(id, at);
     if (kind === 'write' || kind === 'edit') {
       const lines = new Map(writtenContentOf(name, input, tool.targets).map((w) => [w.path, w.lines]));
-      for (const t of tool.targets) setText(addLink(t, 'changed', 'tool', id, time, subagent, lines.get(t) ?? null), () => textOfCall(input, (named) => t === named || t.endsWith(path.sep + path.normalize(named))));
+      // `until`: the change was made between `time` and then; the app does not say when
+      for (const t of tool.targets) {
+        const link = addLink(t, 'changed', 'tool', id, time, subagent, lines.get(t) ?? null);
+        if (link && until !== null) link.until = until;
+        // Where in the file, when the record says so with the call: numbers only
+        const where = link?.change && places?.find((x) => resolveTarget(local(x.path), cwd) === t);
+        if (where) link.change = { ...link.change, place: where.place, ...(where.after ? { after: timeOf({ timestamp: where.after }) } : {}) };
+        setText(link, () => textOfCall(input, (named) => t === named || t.endsWith(path.sep + path.normalize(named))));
+      }
     } else if (kind === 'read') {
       for (const t of tool.targets) addLink(t, 'read', 'tool', id, time, subagent);
     } else if (kind === 'shell' && !fromLinux) {
@@ -596,7 +604,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   };
 
-  const addTool = (name, input, id, time, subagent, shell = null) => {
+  const addTool = (name, input, id, time, subagent, shell = null, until = null, places = null) => {
     const kind = toolKind(name);
     const tool = { kind, targets: kind === 'shell' ? [] : targetsOf(input, cwd, local), isError: false, time };
     const helper = helperOf(name);
@@ -615,7 +623,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (withLinks) {
       const list = !subagent ? calls : subagentId ? agentCalls.get(subagentId) || agentCalls.set(subagentId, []).get(subagentId) : null;
       if (list) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null, input?.run_in_background === true, list);
-      linkTool(kind, name, tool, input, id, time, subagent, shell);
+      linkTool(kind, name, tool, input, id, time, subagent, shell, until, places);
     }
     if (subagent) return;
     if (kind === 'shell' && keepsParts) {
@@ -757,7 +765,10 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         if (askedReply && block.type !== 'tool_use') for (const n of notesIn([block])) addNote(n, time);
         if (block.type === 'tool_use') {
           endTold = keepsParts || block.ended === true;
-          addTool(block.name, block.input, block.id, time, subagent);
+          // Some apps date the whole reply by its request; the call's own time is told apart then
+          const own = timeOf({ timestamp: block.time });
+          if (own !== null) times.push(own);
+          addTool(block.name, block.input, block.id, own ?? time, subagent, null, timeOf({ timestamp: block.until }), Array.isArray(block.places) ? block.places : null);
           endTold = true;
         }
         if (withLinks && block.type === 'tool_result' && block.tool_use_id) {
