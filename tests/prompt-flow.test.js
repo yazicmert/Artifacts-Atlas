@@ -105,7 +105,7 @@ test('a session flow: steps, corrections, interruptions, errors, outcomes and ad
     assert.equal(first.numbers.corrections, 2);
     assert.equal(first.numbers.interrupts, 1);
     assert.equal(first.numbers.toolErrors, 1);
-    assert.equal(first.numbers.repeatEdits, 2, 'login.tsx was written three times');
+    assert.equal(first.numbers.repeatEdits, 1, 'login.tsx was written twice; the edit that failed wrote nothing');
     assert.equal(first.numbers.shellCalls, 1);
     assert.deepEqual(first.files.map((f) => [path.basename(f.path), f.status]), [['login.tsx', 'kept']]);
     assert.equal(flow.numbers.stuckStepIndex, 0);
@@ -113,7 +113,7 @@ test('a session flow: steps, corrections, interruptions, errors, outcomes and ad
     assert.equal(second.numbers.prompts, 2, '"devam" carries on with the same step');
     const outcomes = Object.fromEntries(second.files.map((f) => [path.basename(f.path), f.status]));
     assert.deepEqual(outcomes, { 'README.md': 'gone', 'notes.md': 'changed-later' });
-    // Each file once for the session, though login.tsx was written three times
+    // Each file once for the session, though login.tsx was written twice
     assert.deepEqual(
       [flow.numbers.filesWritten, flow.numbers.filesKept, flow.numbers.filesChangedLater, flow.numbers.filesGone],
       [3, 1, 1, 1]
@@ -171,6 +171,93 @@ test('wrapped: totals across sessions, the hardest steps and the words most ofte
     const ac = new AbortController();
     ac.abort();
     await assert.rejects(buildWrapped(sessions, { signal: ac.signal }), /WRAPPED_CANCELLED/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a period: only what falls in it counts of a session that goes on longer', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-part-'));
+  try {
+    const project = path.join(root, 'proj');
+    const day = (d, min = 0) => new Date(Date.UTC(2026, 10, d, 10, min)).toISOString();
+    let id = 0;
+    const line = (type, time, content, extra = {}) => ({ type, sessionId: SID, cwd: project, timestamp: time, message: { role: type, content, ...extra } });
+    const write = (time, file, fails = false) => {
+      id += 1;
+      return [
+        line('assistant', time, [{ type: 'tool_use', id: `t${id}`, name: 'Write', input: { file_path: path.join(project, file), content: 'a\nb\n' } }], { id: `m${id}`, model: time < day(5) ? 'old-model' : 'new-model', usage: { input_tokens: 10, output_tokens: 7 } }),
+        line('user', time, [{ type: 'tool_result', tool_use_id: `t${id}`, is_error: fails, content: 'x' }])
+      ];
+    };
+    const records = [
+      line('user', day(1), 'Build the invoice page'),
+      ...write(day(1, 1), 'invoice.js'),
+      line('user', day(1, 2), 'Wrong, the total is missing'),
+      ...write(day(1, 3), 'invoice.js'),
+      line('user', day(10), 'Wrong, add the currency'),
+      ...write(day(10, 1), 'invoice.js'),
+      line('user', day(10, 40), 'Write a guide'),
+      ...write(day(10, 41), 'guide.md'),
+      ...write(day(10, 42), 'refused.md', true)
+    ];
+    const file = path.join(root, `${SID}.jsonl`);
+    fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n'));
+    const sessions = [{ id: 's1', externalSessionId: SID, sourcePath: file, startedAt: day(1), endedAt: day(10, 42) }];
+    const all = await buildWrapped(sessions);
+    const n = (w) => [w.numbers.promptCount, w.numbers.stepCount, w.numbers.corrections, w.numbers.toolCalls, w.numbers.toolErrors, w.numbers.tokens.output, w.numbers.filesWritten];
+    assert.deepEqual(n(all), [4, 2, 2, 5, 1, 35, 2]);
+    const early = await buildWrapped(sessions, { from: Date.parse(day(1)), to: Date.parse(day(2)) });
+    const late = await buildWrapped(sessions, { from: Date.parse(day(9)) });
+    assert.deepEqual(n(early), [2, 1, 1, 2, 0, 14, 1]);
+    assert.deepEqual(n(late), [2, 2, 1, 3, 1, 21, 2], 'the correction belongs to the request begun before the period');
+    assert.deepEqual([early, late].map((w) => Object.keys(w.sessions[0].numbers.models)), [['old-model'], ['new-model']]);
+    assert.equal(early.numbers.activeMs + late.numbers.activeMs, all.numbers.activeMs);
+    assert.equal(early.sessions[0].files[0].lastWrite, Date.parse(day(10, 1)), 'what became of a file is told from its last write, also a later one');
+    assert.match(late.sessions[0].steps[0].display.firstPrompt, /^Build the invoice page/, 'a request is named by how it began');
+    assert.equal(late.sessions[0].numbers.stuckStepIndex, 0);
+    const between = await buildWrapped(sessions, { from: Date.parse(day(4)), to: Date.parse(day(6)) });
+    assert.equal(between.numbers.sessionCount, 0, 'a session that rested in the period is not part of it');
+    assert.equal(all.numbers.languages.reduce((sum, l) => sum + l.lines, 0), 8, 'a refused write has no lines');
+    assert.ok(!all.numbers.docs.files.some((d) => d.path.endsWith('refused.md')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a file whose write has no time: judged by the session\'s end, else not known', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-untimed-'));
+  try {
+    const target = path.join(root, 'a.js');
+    fs.writeFileSync(target, 'x');
+    const end = Date.UTC(2026, 10, 1);
+    fs.utimesSync(target, new Date(end + 5 * 86400000), new Date(end + 5 * 86400000));
+    const file = path.join(root, `${SID}.jsonl`);
+    const line = (role, content) => JSON.stringify({ type: role, sessionId: SID, cwd: root, message: { role, content } });
+    fs.writeFileSync(file, [line('user', 'Write it'), line('assistant', [{ type: 'tool_use', id: 't', name: 'Write', input: { file_path: target, content: 'x' } }])].join('\n'));
+    assert.equal(analyzeSessionFlow(file, { sessionId: SID }).files[0].status, 'unknown');
+    assert.equal(analyzeSessionFlow(file, { sessionId: SID, sessionEnd: end }).files[0].status, 'changed-later');
+    fs.rmSync(target);
+    assert.equal(analyzeSessionFlow(file, { sessionId: SID }).files[0].status, 'gone');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('where it got stuck: prompts and corrections come before failed calls', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-wrapped-stuck-'));
+  try {
+    const at = (min) => new Date(Date.UTC(2026, 10, 1, 10, min)).toISOString();
+    const line = (role, min, content) => JSON.stringify({ type: role, sessionId: SID, cwd: root, timestamp: at(min), message: { role, content } });
+    const failed = Array.from({ length: 30 }, (_, i) => [
+      line('assistant', 1, [{ type: 'tool_use', id: `f${i}`, name: 'Bash', input: { command: 'x' } }]),
+      line('user', 1, [{ type: 'tool_result', tool_use_id: `f${i}`, is_error: true, content: 'x' }])
+    ]).flat();
+    const file = path.join(root, `${SID}.jsonl`);
+    fs.writeFileSync(file, [line('user', 0, 'Check the disk'), ...failed, line('user', 50, 'Build a form'), line('assistant', 51, [{ type: 'text', text: 'ok' }]), line('user', 52, 'Wrong, it does not work')].join('\n'));
+    const flow = analyzeSessionFlow(file, { sessionId: SID });
+    assert.deepEqual(flow.steps.map((s) => s.numbers.toolErrors), [30, 0]);
+    assert.equal(flow.numbers.stuckStepIndex, 1);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

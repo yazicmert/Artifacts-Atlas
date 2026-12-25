@@ -81,7 +81,7 @@ test('Cursor chats: prompts, tool calls, skills and Markdown files from its data
     assert.equal(docs[path.join('docs', 'settings.md')].written, 1);
     assert.deepEqual([docs['README.md'].sessions, docs['README.md'].read], [2, 2]);
     assert.equal(Object.keys(docs).some((k) => k.endsWith('a.ts')), false);
-    assert.deepEqual(w.numbers.languages.map((l) => [l.language, l.lines]).sort(), [['Markdown', 3], ['TypeScript', 3]]);
+    assert.deepEqual(w.numbers.languages.map((l) => [l.language, l.lines]).sort(), [['Markdown', 3]], 'the edit that failed wrote no TypeScript');
     assert.deepEqual(w.display.markdownHeadings.map((h) => h.text).sort(), ['Settings', 'Theme']);
     const readme = w.sessions.find((f) => f.sessionId === 'chat-2');
     assert.equal(readme.steps[0].display.firstPrompt, 'Explain the readme', 'messages without a list come in time order');

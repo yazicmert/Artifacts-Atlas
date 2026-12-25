@@ -127,11 +127,11 @@
         <p class="tale-lede" id="tale-lede" aria-live="polite">You worked with Claude Code in 102 sessions: 409 prompts over about 41.5 hours of active time.</p>
         <dl class="tale-lines" id="tale-lines">
           <div data-id="projects"><dt>Where it went</dt><dd>Your prompts went to 3 projects; web-app had the most (48%).</dd></div>
-          <div data-id="requests"><dt>How requests went</dt><dd>A request usually took one follow-up prompt. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.</dd></div>
+          <div data-id="requests"><dt>How requests went</dt><dd>A request typically took 2 prompts. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.</dd></div>
           <div data-id="files"><dt>What stayed</dt><dd>Of the 164 files it wrote, 138 are still as they were last left, 3 were rewritten later by another app you added to the scan, 16 were changed by you or another program while no session ran and 7 are gone. 108 files were worked on in more than one session.</dd></div>
-          <div data-id="stuck"><dt>Where it got stuck</dt><dd>The request that took the most rounds was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.</dd></div>
-          <div data-id="words"><dt>Say it up front</dt><dd>You often added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.</dd></div>
-          <div data-id="languages"><dt>What it wrote</dt><dd>It wrote 35,197 lines in 8 languages, TypeScript the most (35%).</dd></div>
+          <div data-id="stuck"><dt>Where it got stuck</dt><dd>The request with the most going back and forth was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.</dd></div>
+          <div data-id="words"><dt>Say it up front</dt><dd>In more than one request you added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.</dd></div>
+          <div data-id="languages"><dt>What it wrote</dt><dd>It wrote 35,158 lines in 8 languages, TypeScript the most (35%).</dd></div>
         </dl>
       </div>
       <details class="table"><summary>Show the weeks as a table</summary><div class="table-scroll"><table><thead><tr><th scope="col">Week</th><th scope="col">web-app</th><th scope="col">garden-shop</th><th scope="col">recipe-notes</th><th scope="col">Sessions</th></tr></thead><tbody><tr><th scope="row">28 Sep – 4 Oct 2026</th><td>1</td><td>0</td><td>4</td><td>5</td></tr><tr><th scope="row">5 Oct – 11 Oct 2026</th><td>2</td><td>0</td><td>5</td><td>7</td></tr><tr><th scope="row">12 Oct – 18 Oct 2026</th><td>1</td><td>2</td><td>3</td><td>6</td></tr><tr><th scope="row">19 Oct – 25 Oct 2026</th><td>3</td><td>3</td><td>2</td><td>8</td></tr><tr><th scope="row">26 Oct – 1 Nov 2026</th><td>2</td><td>5</td><td>1</td><td>8</td></tr><tr><th scope="row">2 Nov – 8 Nov 2026</th><td>3</td><td>6</td><td>0</td><td>9</td></tr><tr><th scope="row">9 Nov – 15 Nov 2026</th><td>2</td><td>2</td><td>0</td><td>4</td></tr><tr><th scope="row">16 Nov – 22 Nov 2026</th><td>5</td><td>4</td><td>1</td><td>10</td></tr><tr><th scope="row">23 Nov – 29 Nov 2026</th><td>7</td><td>4</td><td>1</td><td>12</td></tr><tr><th scope="row">30 Nov – 6 Dec 2026</th><td>8</td><td>2</td><td>0</td><td>10</td></tr><tr><th scope="row">7 Dec – 13 Dec 2026</th><td>6</td><td>1</td><td>2</td><td>9</td></tr><tr><th scope="row">14 Dec – 20 Dec 2026</th><td>7</td><td>3</td><td>1</td><td>11</td></tr><tr><th scope="row">21 Dec – 27 Dec 2026</th><td>3</td><td>0</td><td>0</td><td>3</td></tr></tbody></table></div></details>
@@ -142,7 +142,7 @@
   <section class="part" id="requests">
     <div class="part-head">
       <h2>Where it got stuck</h2>
-      <p>Prompts that carry on with the same work count as one request. Wrapped shows the requests that took the most rounds, and how each round went.</p>
+      <p>Prompts that carry on with the same work count as one request. Wrapped shows the requests with the most going back and forth, and how each round went.</p>
     </div>
     <ol class="rounds">
       <li><p class="said">Show delivery dates at checkout</p><p class="read">Wrote one file and changed two. The first test run failed, the second passed.</p></li>
@@ -162,7 +162,7 @@
       <div class="aside">
         <h3>An estimate, and it says so</h3>
         <p>A correction is read from clear wording in English or Turkish. It can be wrong both ways: “Add an undo button” counts as one, because of “undo”, and “I do not like the colour” does not.</p>
-        <p>The words you often added late are listed too. Saying them at the start may save a round.</p>
+        <p>The words you added late in more than one request are listed too. Saying them at the start may save a round.</p>
       </div>
     </div>
   </section>
@@ -234,7 +234,7 @@
       <p>Lines by language, the skills your sessions used and in which projects, and the Markdown files they loaded, read or wrote. For Claude Code, Codex and Copilot Chat also how full the model’s context was when it answered, and how often older messages were replaced by a summary.</p>
     </div>
     <div class="three">
-      <div><h3>Languages</h3><ul class="ranks"><li><span class="rk-name">TypeScript</span><span class="rk-num">12,235 lines</span><span class="rk-track"><i style="width:100%"></i></span></li><li><span class="rk-name">Python</span><span class="rk-num">6,992 lines</span><span class="rk-track"><i style="width:57%"></i></span></li><li><span class="rk-name">CSS</span><span class="rk-num">5,635 lines</span><span class="rk-track"><i style="width:46%"></i></span></li><li><span class="rk-name">Swift</span><span class="rk-num">4,151 lines</span><span class="rk-track"><i style="width:34%"></i></span></li><li><span class="rk-name">HTML</span><span class="rk-num">3,417 lines</span><span class="rk-track"><i style="width:28%"></i></span></li></ul><p class="foot">35,197 lines in all, 3 more languages: Markdown, SQL, JSON.</p></div>
+      <div><h3>Languages</h3><ul class="ranks"><li><span class="rk-name">TypeScript</span><span class="rk-num">12,227 lines</span><span class="rk-track"><i style="width:100%"></i></span></li><li><span class="rk-name">Python</span><span class="rk-num">6,981 lines</span><span class="rk-track"><i style="width:57%"></i></span></li><li><span class="rk-name">CSS</span><span class="rk-num">5,627 lines</span><span class="rk-track"><i style="width:46%"></i></span></li><li><span class="rk-name">Swift</span><span class="rk-num">4,151 lines</span><span class="rk-track"><i style="width:34%"></i></span></li><li><span class="rk-name">HTML</span><span class="rk-num">3,409 lines</span><span class="rk-track"><i style="width:28%"></i></span></li></ul><p class="foot">35,158 lines in all, 3 more languages: Markdown, SQL, JSON.</p></div>
       <div><h3>Skills</h3><ul class="ranks"><li><span class="rk-name">write-tests</span><span class="rk-num">28×</span><span class="rk-track"><i style="width:100%"></i></span></li><li><span class="rk-name">tidy-css</span><span class="rk-num">14×</span><span class="rk-track"><i style="width:50%"></i></span></li><li><span class="rk-name">release-notes</span><span class="rk-num">8×</span><span class="rk-track"><i style="width:29%"></i></span></li><li><span class="rk-name">recipe-units</span><span class="rk-num">7×</span><span class="rk-track"><i style="width:25%"></i></span></li></ul><p class="foot">6 installed. No session used <span class="mono">accessibility</span> and <span class="mono">check-links</span>. The app also shows where each skill came from.</p></div>
       <div><h3>Instructions and notes</h3><ul class="ranks ranks-docs"><li><span class="rk-name mono">web-app/CLAUDE.md</span><span class="rk-sub">loaded in 50 sessions</span></li><li><span class="rk-name mono">garden-shop/CLAUDE.md</span><span class="rk-sub">loaded in 32 sessions</span></li><li><span class="rk-name mono">recipe-notes/notes/recipe-import.md</span><span class="rk-sub">read 1× · written 6×</span></li><li><span class="rk-name mono">recipe-notes/notes/meal-plan.md</span><span class="rk-sub">written 5×</span></li></ul><p class="foot">What the files say is not shown, only their names, counts and the headings it wrote.</p></div>
     </div>
@@ -382,7 +382,7 @@
   </div>
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans. Logos are trademarks of their owners.</span></div>
 </footer>
-<script src="example.js?v=1" defer></script>
+<script src="example.js?v=2" defer></script>
 <script src="wrapped.js?v=1" defer></script>
 <script src="../motion.js?v=27" defer></script>
 <script src="../header.js?v=27" defer></script>

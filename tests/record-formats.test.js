@@ -261,7 +261,7 @@ test('An application without an adapter: its records are read by definition and 
     assert.ok(flow);
     assert.equal(flow.numbers.promptCount, 2);
     assert.equal(flow.numbers.corrections, 1);
-    assert.equal(flow.numbers.filesWritten, 2);
+    assert.equal(flow.numbers.filesWritten, 1, 'the edit that failed wrote nothing');
     assert.equal(flow.numbers.toolErrors, 1);
     // Token use counted once, cached input apart; the model by name
     assert.deepEqual(flow.numbers.tokens, { input: 200, output: 100, cacheRead: 1000, cacheWrite: 0 });

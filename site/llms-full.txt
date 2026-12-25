@@ -138,7 +138,7 @@ Example numbers. In the app, a week or a project opens that period, and the stor
 
 #### Where it got stuck
 
-The requests that took the most rounds, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.
+The requests with the most going back and forth, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.
 
 #### What became of the files
 
@@ -474,13 +474,13 @@ Pick a week or a project, and the story is told again for it. The arrow keys mov
 You worked with Claude Code in 102 sessions: 409 prompts over about 41.5 hours of active time.
 
 - Where it went: Your prompts went to 3 projects; web-app had the most (48%).
-- How requests went: A request usually took one follow-up prompt. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.
+- How requests went: A request typically took 2 prompts. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.
 
 - What stayed: Of the 164 files it wrote, 138 are still as they were last left, 3 were rewritten later by another app you added to the scan, 16 were changed by you or another program while no session ran and 7 are gone. 108 files were worked on in more than one session.
-- Where it got stuck: The request that took the most rounds was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.
+- Where it got stuck: The request with the most going back and forth was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.
 
-- Say it up front: You often added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.
-- What it wrote: It wrote 35,197 lines in 8 languages, TypeScript the most (35%).
+- Say it up front: In more than one request you added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.
+- What it wrote: It wrote 35,158 lines in 8 languages, TypeScript the most (35%).
 
 Show the weeks as a table
 
@@ -503,7 +503,7 @@ An example: the projects and prompts are invented. The numbers and the sentences
 
 ### Where it got stuck
 
-Prompts that carry on with the same work count as one request. Wrapped shows the requests that took the most rounds, and how each round went.
+Prompts that carry on with the same work count as one request. Wrapped shows the requests with the most going back and forth, and how each round went.
 
 - Show delivery dates at checkout
 
@@ -554,7 +554,7 @@ Show as a table
 
 A correction is read from clear wording in English or Turkish. It can be wrong both ways: “Add an undo button” counts as one, because of “undo”, and “I do not like the colour” does not.
 
-The words you often added late are listed too. Saying them at the start may save a round.
+The words you added late in more than one request are listed too. Saying them at the start may save a round.
 
 ### 29 comparisons. One held up.
 
@@ -622,13 +622,13 @@ Lines by language, the skills your sessions used and in which projects, and the 
 
 #### Languages
 
-- TypeScript 12,235 lines
-- Python 6,992 lines
-- CSS 5,635 lines
+- TypeScript 12,227 lines
+- Python 6,981 lines
+- CSS 5,627 lines
 - Swift 4,151 lines
-- HTML 3,417 lines
+- HTML 3,409 lines
 
-35,197 lines in all, 3 more languages: Markdown, SQL, JSON.
+35,158 lines in all, 3 more languages: Markdown, SQL, JSON.
 
 #### Skills
 

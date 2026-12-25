@@ -66,7 +66,7 @@ export function sessionTimeline(sessions, workspaces, { now = Date.now() } = {})
   const buckets = [];
   for (let d = startOf(oldest); d.getTime() <= now; d = nextBucket(d, unit)) {
     const to = nextBucket(d, unit).getTime() - 1;
-    buckets.push({ from: d.getTime(), to, ...bucketLabels(d, unit), total: 0, byProject: {} });
+    buckets.push({ from: d.getTime(), to, ...bucketLabels(d, unit), total: 0, goingOn: 0, byProject: {} });
   }
   const shown = buckets.slice(-TIMELINE_MAX_BUCKETS);
   const firstShown = shown[0].from;
@@ -85,6 +85,8 @@ export function sessionTimeline(sessions, workspaces, { now = Date.now() } = {})
 
   let earlier = 0;
   for (const s of dated) {
+    // Begun before a bar and used again in it or after it: work of that week too
+    for (const x of shown) if (s.t < x.from && s.end >= x.from) x.goingOn += 1;
     if (s.t < firstShown) {
       earlier += 1;
       continue;

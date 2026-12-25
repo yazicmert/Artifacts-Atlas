@@ -836,7 +836,7 @@
       card('Claude Code in all recorded time',
         h('div', 'demo-figures', figure('2', 'sessions'), figure('5', 'prompts'), figure('5 min', 'active time'), figure('7', 'files written')),
         h('p', 'demo-say', 'You worked with Claude Code in 2 sessions: 5 prompts over about 5 minutes of active time.')),
-      card('How requests went', h('p', 'demo-say', 'A request usually took one follow-up prompt. In 1 of 3 requests (33%) you seem to have had to correct it, going by your wording.')),
+      card('How requests went', h('p', 'demo-say', 'Most requests took a single prompt (67%). In 1 of 3 requests (33%) you seem to have had to correct it, going by your wording.')),
       card('What stayed', h('p', 'demo-say', 'Of the 7 files it wrote, 4 were changed by you or another program while no session ran and 3 are gone.'), ...partsBar([['Changed outside sessions', 57], ['Gone', 43]])),
       card('What it wrote', h('p', 'demo-say', 'Most of what it wrote was TypeScript: 54% of 214 lines.'), ...partsBar([['TypeScript', 54], ['JavaScript', 19], ['Markdown', 14], ['Python', 12], ['JSON', 1]]))
     ];

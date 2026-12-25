@@ -3802,8 +3802,8 @@ function wrappedFilterBarHtml(w) {
   const parts = [];
   if (uiState.wrappedRange && w.range) parts.push(escapeHtml(uiState.wrappedRange.label));
   else if (w.days) parts.push(`last ${w.days} days`);
-  const project = w.projectId ? (uiState.wrappedProjects || []).find((p) => p.id === w.projectId) : null;
-  if (project) parts.push(escapeHtml(project.name));
+  const project = w.projectId ? wrappedProjectChoices(w).find((p) => p.id === w.projectId) : null;
+  if (w.projectId) parts.push(escapeHtml(project?.name || 'one project'));
   if (w.extensions?.picked) parts.unshift(escapeHtml(w.extensions.picked.name));
   if (!parts.length) return '';
   return `<div class="wrapped-filterbar"><span>Showing ${parts.join(' · ')}</span><button type="button" class="link-btn" data-wrapped-clear>Show everything</button></div>`;
@@ -3826,10 +3826,12 @@ function wrappedTimelineHtml(w) {
         .map(([slot, n]) => `<span class="viz-col-seg viz-s-${slot}${pickedProject && pickedProject.slot !== slot ? ' viz-dim' : ''}" style="flex-grow:${n}"></span>`)
         .join('');
       const breakdown = slots.map(([slot, n]) => `${nameOfSlot(slot)} ${n}`).join(', ');
-      const tip = b.total ? `${b.long}: ${pluralize(b.total, 'session')} · ${breakdown}. Click to see this ${unitWord}.` : `${b.long}: no sessions`;
+      const goingOn = b.goingOn ? `${pluralize(b.goingOn, 'session')} begun earlier still in use` : '';
+      const open = b.total || b.goingOn;
+      const tip = open ? `${b.long}: ${[b.total ? `${pluralize(b.total, 'session')} · ${breakdown}` : 'no session began', goingOn].filter(Boolean).join('; ')}. Click to see this ${unitWord}.` : `${b.long}: no sessions`;
       const on = picked && picked.from === b.from;
-      return `<button type="button" class="viz-col${on ? ' is-picked' : ''}${picked && !on ? ' is-faded' : ''}" style="--i:${i}" ${b.total ? `data-wrapped-range="${b.from}:${b.to}" data-range-label="${escapeHtml(b.long)}"` : 'disabled'} data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" aria-pressed="${on ? 'true' : 'false'}">
-        <span class="viz-col-track"><span class="viz-col-stack" style="height:${b.total ? Math.max(4, Math.round((b.total / max) * 100)) : 0}%">${segs}</span></span>
+      return `<button type="button" class="viz-col${on ? ' is-picked' : ''}${picked && !on ? ' is-faded' : ''}" style="--i:${i}" ${open ? `data-wrapped-range="${b.from}:${b.to}" data-range-label="${escapeHtml(b.long)}"` : 'disabled'} data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" aria-pressed="${on ? 'true' : 'false'}">
+        <span class="viz-col-track"><span class="viz-col-stack" style="height:${b.total ? Math.max(4, Math.round((b.total / max) * 100)) : open ? 4 : 0}%">${segs || (open ? '<span class="viz-col-seg viz-s-other viz-dim" style="flex-grow:1"></span>' : '')}</span></span>
         <span class="viz-col-label">${i % every === 0 || i === t.buckets.length - 1 ? escapeHtml(b.label) : ''}</span>
       </button>`;
     })
@@ -4299,7 +4301,7 @@ function wrappedAllNumbersHtml(w) {
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files changed by commands count in Results only.</p>`;
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}${n.filesUnknown ? `; what became of ${n.filesUnknown} is not known` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files changed by commands count in Results only.</p>`;
 }
 
 function wrappedStepHtml(step) {
@@ -4315,7 +4317,7 @@ function wrappedStepHtml(step) {
     <div class="wrapped-ask-did">
       <div><div class="insight-subtitle">You asked</div><p class="wrapped-prompt">${escapeHtml(step.firstPrompt || '')}</p></div>
       <div><div class="insight-subtitle">What happened</div>
-        <p class="insight-quiet">${pluralize(n.filesWritten, 'file')} written${n.repeatEdits ? `, ${pluralize(n.repeatEdits, 'rewrite')} of the same files` : ''}${n.shellCalls ? `, ${pluralize(n.shellCalls, 'command')} run` : ''}.</p>
+        <p class="insight-quiet">${pluralize(n.filesWritten, 'file')} written${n.repeatEdits ? `, with ${pluralize(n.repeatEdits, 'more edit')} to the same ${n.filesWritten === 1 ? 'file' : 'files'}` : ''}${n.shellCalls ? `, ${pluralize(n.shellCalls, 'command')} run` : ''}.</p>
         <div class="wrapped-files">${files}${step.moreFiles ? `<span class="insight-quiet">and ${step.moreFiles} more</span>` : ''}</div>
       </div>
     </div>
@@ -4700,6 +4702,12 @@ function ensureVizTooltip() {
   return tip;
 }
 
+/** The projects to pick from: those of the period first, then every other one of the scan. */
+function wrappedProjectChoices(w) {
+  const list = uiState.wrappedProjects || [];
+  return list.concat((w.timeline?.projects || []).filter((p) => p.id && !list.some((x) => x.id === p.id)));
+}
+
 function fillWrappedFilters(w) {
   const days = document.getElementById('wrapped-days');
   const project = document.getElementById('wrapped-project');
@@ -4718,7 +4726,7 @@ function fillWrappedFilters(w) {
   // The project list comes from the whole period, so a chosen project can be changed back
   if (!w.projectId) uiState.wrappedProjects = w.projects.filter((p) => p.id);
   project.innerHTML = ['<option value="">All projects</option>']
-    .concat((uiState.wrappedProjects || []).map((p) => `<option value="${escapeHtml(p.id)}"${w.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
+    .concat(wrappedProjectChoices(w).map((p) => `<option value="${escapeHtml(p.id)}"${w.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
     .join('');
 }
 

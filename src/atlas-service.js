@@ -44,7 +44,7 @@ import { buildCleanupHistory, groupLeftOut } from './graph/cleanup-history.js';
 import { explainDecision } from './graph/decision-factors.js';
 import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
-import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
+import { buildWrapped, fileStatus, filesOver, writeHistory } from './insights/prompt-flow.js';
 import { buildPromptNetwork, withoutWorktree } from './insights/prompt-network.js';
 import { appWorktrees, outOfWorktrees } from './discovery/app-worktrees.js';
 import { UNDO } from './insights/undo-reach.js';
@@ -1462,6 +1462,7 @@ export class ArtifactAtlasService {
     // Projects: the sessions' folders, with their totals. AI extensions: the same, by extension
     const byProject = new Map();
     const byExtension = new Map();
+    const flowsOf = new Map();
     const extensionBySession = new Map(extensions.length ? sessions.map((s) => [s.id, extensionOfSession(s)]) : []);
     for (const flow of wrapped.sessions) {
       const ext = extensionBySession.get(flow.sessionId);
@@ -1472,10 +1473,9 @@ export class ArtifactAtlasService {
         e.prompts += flow.numbers.promptCount;
         e.steps += flow.numbers.stepCount;
         e.corrections += flow.numbers.corrections;
-        e.filesWritten += flow.numbers.filesWritten;
-        e.filesKept += flow.numbers.filesKept;
         e.activeMs += flow.numbers.activeMs;
         byExtension.set(ext.key, e);
+        flowsOf.set(e, [...(flowsOf.get(e) || []), flow]);
       }
       const ws = workspaces.get(flow.workspaceId);
       flow.project = ws ? { name: ws.name, path: ws.canonicalPath } : null;
@@ -1485,11 +1485,14 @@ export class ArtifactAtlasService {
       p.prompts += flow.numbers.promptCount;
       p.steps += flow.numbers.stepCount;
       p.corrections += flow.numbers.corrections;
-      p.filesWritten += flow.numbers.filesWritten;
-      p.filesKept += flow.numbers.filesKept;
-      p.filesFolderGone += flow.numbers.filesFolderGone || 0;
       p.activeMs += flow.numbers.activeMs;
       byProject.set(key, p);
+      flowsOf.set(p, [...(flowsOf.get(p) || []), flow]);
+    }
+    // A file several of its sessions wrote is one file, as in the totals
+    for (const [row, flows] of flowsOf) {
+      const { filesWritten, filesKept, filesFolderGone } = filesOver(flows).outcomes;
+      Object.assign(row, { filesWritten, filesKept, filesFolderGone });
     }
     wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
     // How the work was asked and done, set against what became of it (work-results.js)
