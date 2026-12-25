@@ -25,6 +25,7 @@ export const FILES_PER_PAGE = 22;
 /** As much of a prompt as the window gets (EXCERPT_CHARS in src/insights/prompt-network.js). */
 const EXCERPT_CHARS = 280;
 const SIDE_ROWS = 10;
+const STEP_ROWS = 8;
 const PATH_ROWS = 14;
 const PATH_FILES = 6;
 const WORK_ROWS = 8;
@@ -112,7 +113,8 @@ export function fileStory(net, file) {
   const several = new Set(entries.map((e) => e.app)).size > 1;
   const undated = several ? entries.filter((e) => e.at === null) : [];
   const told = entries.filter((e) => !undated.includes(e));
-  if (several) told.sort((a, b) => a.at - b.at || a.prompt - b.prompt);
+  // Two chats at work at once: by when each changed it, where that is known of all
+  if (several || told.every((e) => e.at !== null)) told.sort((a, b) => a.at - b.at || a.prompt - b.prompt);
   const chapters = [];
   for (const e of told) {
     if (chapters.at(-1)?.app !== e.app) chapters.push({ app: e.app, entries: [] });
@@ -494,7 +496,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       ? `<div class="net-pager"><button type="button" class="chip-btn" data-page="${page + 1}"${page + 1 >= p.pages ? ' disabled' : ''}>Earlier Prompts</button><span class="net-meta">${page + 1} of ${p.pages}</span><button type="button" class="chip-btn" data-page="${page - 1}"${page === 0 ? ' disabled' : ''}>Later Prompts</button></div>`
       : '';
     const crossed = net.steps.some((s) => s.changed.length && net.prompts[s.from].app !== net.prompts[s.to].app && p.prompts.includes(s.from) && p.prompts.includes(s.to));
-    return `${severalApps() && !net.meetings.length ? `<p class="insight-quiet net-meet-none">No file here was changed by more than one of ${escapeHtml(andList(net.apps.map((a) => a.name)))}.</p>` : ''}<p class="net-summary">${n.changing.toLocaleString('en-US')} of ${plural(n.prompts, 'prompt')} changed files, ${plural(n.filesChanged, 'file')} in all.${n.cameBack ? ` ${n.cameBack.toLocaleString('en-US')} came back to a file an earlier prompt had changed.` : ''}</p>
+    return `${severalApps() && !net.meetings.length ? `<p class="insight-quiet net-meet-none">No file here was changed by more than one of ${escapeHtml(andList(net.apps.map((a) => a.name)))}.</p>` : ''}<p class="net-summary">${n.changing.toLocaleString('en-US')} of ${plural(n.prompts, 'prompt')} changed files, ${plural(n.filesChanged, 'file')} in all.${n.cameBack ? ` ${n.cameBack.toLocaleString('en-US')} came back to a file an earlier prompt had changed${n.hubs && !p.hubsDrawn ? ', those below that most work passes through left out' : ''}.` : ''}</p>
       <div class="net-stage net-overview" data-stage="overview">
         <svg class="net-links" aria-hidden="true"></svg>
         <div class="net-column"><h3 class="net-column-title">Prompts, newest first</h3>${p.prompts.map((i) => promptRow(i)).join('')}</div>
@@ -730,16 +732,16 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
 
   const legendHtml = (arcs, crossed = false) => `<div class="net-legend"><span><i class="net-key net-key-changed"></i>Changed</span><span><i class="net-key net-key-read"></i>Looked at</span><span><i class="net-key net-key-likely"></i>Likely looked at, from a command</span>${arcs ? '<span><i class="net-key net-key-back"></i>Came back to its file</span>' : ''}${crossed ? '<span><i class="net-key net-key-other"></i>Another app came back to it</span>' : ''}</div>`;
   const cut = (list) => ({ rows: whole ? list : list.slice(0, SIDE_ROWS), more: whole ? 0 : Math.max(0, list.length - SIDE_ROWS) });
+  const cutSteps = (steps) => ({ rows: whole ? steps : steps.slice(0, STEP_ROWS), more: whole ? 0 : Math.max(0, steps.length - STEP_ROWS) });
   const stepList = (title, steps, key) =>
     steps.length
-      ? `<section class="net-steps"><h3 class="net-column-title">${title}</h3>${steps
-          .slice(0, 8)
+      ? `<section class="net-steps"><h3 class="net-column-title">${title}</h3>${cutSteps(steps).rows
           .map((s) => {
             const names = (list) => list.slice(0, 3).map((f) => splitName(net.files[f].name).base).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
             const note = [s.changed.length ? `changed again: ${names(s.changed)}` : '', s.read.length ? `looked at: ${names(s.read)}` : ''].filter(Boolean).join(' · ');
             return promptRow(s[key], { note });
           })
-          .join('')}${steps.length > 8 ? `<p class="net-more">${plural(steps.length - 8, 'more prompt')}</p>` : ''}</section>`
+          .join('')}</section>`
       : '';
 
   const took = (ms) => {
@@ -924,9 +926,13 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     if (reasoning !== asked || focus?.kind !== 'prompt' || focus.index !== i) return;
     const place = root.querySelector('[data-reasoning] > div');
     if (!place) return;
+    // What the user reads further down stays where it is when this grows above it
+    const below = [...root.children].find((el) => el.getBoundingClientRect().top >= (stage()?.getBoundingClientRect().top ?? 0));
+    const top = below?.getBoundingClientRect().top;
     place.innerHTML = reasoningBody(i);
     root.querySelector('.net-asked .net-cell-text').innerHTML = askedHtml(i);
     startVortex(i);
+    if (below && stage()?.scrollTop) stage().scrollTop += below.getBoundingClientRect().top - top;
     mark();
     drawLinks();
   }
@@ -943,6 +949,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const on = continueHtml(p, i);
     if (!n.read.length && !n.changed.length) return `${head}${reasoningSection(i)}${way.html}${showAll(way.hidden + work.hidden)}${on}${work.html}`;
     const chain = chainHtml(i);
+    const steps = cutSteps(n.before).more + cutSteps(n.after).more;
     return `${head}${reasoningSection(i)}${chain.html}${way.html}${on}${work.html}
       <h3 class="net-column-title net-files-title">All its files</h3>
       <div class="net-stage net-focus" data-stage="focus">
@@ -951,8 +958,9 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
         <div class="net-column net-center"><div class="net-cell"><p class="net-cell-name">${p.unread ? 'This work' : 'This prompt'}</p></div></div>
         ${column('Changed', changed.rows.map((l) => fileRow(l.file, linkNote(l), 'is-changed')), 0, 'It changed no file.')}
       </div>
-      ${showAll(read.more + changed.more + way.hidden + work.hidden + chain.hidden)}${legendHtml(false)}
-      ${stepList('It built on', n.before, 'from')}${stepList('Later prompts that came back to its files', n.after, 'to')}`;
+      ${legendHtml(false)}
+      ${stepList('It built on', n.before, 'from')}${stepList('Later prompts that came back to its files', n.after, 'to')}
+      ${showAll(read.more + changed.more + way.hidden + work.hidden + chain.hidden + steps)}`;
   }
 
   /** The file from its first line to its last, by the prompt that changed each line last. */
@@ -1276,8 +1284,10 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     if (!net) return;
     history.leave();
     endVortex();
-    const up = focus?.from ? { history: 'File History', skill: 'Skill', prompt: 'Prompt' }[focus.from.kind] || 'Its Story' : query ? 'Results' : { latest: 'Latest', story: 'Between Apps', history: 'Files', skills: 'Skills', knowledge: 'What It Knew' }[view] || 'Links and Numbers';
-    const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${up}</button></nav>` : query ? '' : viewsHtml();
+    const home = query ? 'Results' : { latest: 'Latest', story: 'Between Apps', history: 'Files', skills: 'Skills', knowledge: 'What It Knew' }[view] || 'Links and Numbers';
+    const up = focus?.from ? { history: 'File History', skill: 'Skill', prompt: 'Prompt' }[focus.from.kind] || 'Its Story' : home;
+    // From one prompt or file to the next: one step back, or out of them all
+    const back = focus ? `<nav class="net-crumb" aria-label="Network level"><button type="button" class="chip-btn" data-back><span aria-hidden="true">‹</span> ${up}</button>${focus.from ? `<button type="button" class="chip-btn" data-out>${home}</button>` : ''}</nav>` : query ? '' : viewsHtml();
     if (focus?.kind !== 'prompt' || reasoning?.prompt !== focus.index) reasoning = null;
     const opened = () => (focus.kind === 'prompt' ? promptHtml(focus.index) : focus.kind === 'skill' ? skillHtml(focus.index) : focus.kind === 'history' ? history.html(net, focus.index, fileStory(net, focus.index), focus.at || 0) : fileHtml(focus.index));
     root.innerHTML = back + (focus ? opened() : query ? resultsHtml() : { latest: latestHtml, knowledge: knowledgeHtml, story: storyHtml, skills: skillsHtml, history: () => history.filesHtml(net) }[view]?.() ?? figuresHtml() + overviewHtml());
@@ -1293,24 +1303,38 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
   }
 
   const stage = () => root.closest('.stage-panel');
+  /** Below what is read of a prompt when it opens: how far from the end, which that does not change; else null. */
+  const pastReasoning = () => {
+    const [box, at] = [root.querySelector('[data-reasoning]'), stage()];
+    return box && at && box.getBoundingClientRect().bottom <= at.getBoundingClientRect().top ? at.scrollHeight - at.scrollTop : null;
+  };
   /** @param {boolean} withPreview the change that is shown belongs to what opens */
   const open = (next, withPreview = false) => {
     if (withPreview) panel.keep();
     else panel.clear();
     if (!focus) stood = stage()?.scrollTop || 0;
-    // Into a file's history, and from one of its steps to a prompt: back leads where it was opened
-    if (focus && [focus.kind, next.kind].some((k) => k === 'history' || k === 'skill')) next.from = { ...focus, at: history.at(), stood: stage()?.scrollTop || 0 };
+    // Back leads where it was opened, and one already on the way there is gone back to, not opened twice
+    if (focus) {
+      const way = [];
+      for (let f = { ...focus, at: focus.kind === 'history' ? history.at() : 0, stood: stage()?.scrollTop || 0, fromEnd: pastReasoning(), whole }; f; f = f.from) way.push(f);
+      const seen = way.findIndex((f) => f.kind === next.kind && f.index === next.index);
+      next.from = way[seen < 0 ? 0 : seen + 1] || null;
+    }
     focus = next;
     whole = false;
     render({ focusRow: '[data-back]' });
     stage()?.scrollTo({ top: 0 });
   };
-  const goBack = () => {
-    const was = focus;
+  /** @param {boolean} out all the way, to where the first one was opened */
+  const goBack = (out = false) => {
+    let was = focus;
+    if (out) while (was.from) was = was.from;
     panel.clear();
     focus = was.from || null;
+    whole = Boolean(focus?.whole);
     render({ focusRow: `[data-${was.kind}="${was.index}"]${was.kind === 'file' ? `, [data-change-file="${was.index}"]` : ''}` });
-    stage()?.scrollTo({ top: was.from ? was.from.stood : stood });
+    const end = was.from?.fromEnd ?? null;
+    stage()?.scrollTo({ top: end === null ? (was.from ? was.from.stood : stood) : stage().scrollHeight - end });
   };
 
   root.addEventListener('click', (e) => {
@@ -1329,10 +1353,14 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     }
     if (el.dataset.found !== undefined) {
       allFound.add(el.dataset.found);
-      const list = { files: '.net-file', skills: '.net-skill' }[el.dataset.found] || (view === 'knowledge' && !query ? '.net-knew .net-row' : '.net-prompt');
-      const shown = root.querySelectorAll(list).length;
+      // The rows of the list the button stands under, which is one of several with several apps
+      const list = { files: '.net-file', skills: '.net-skill', prompts: '.net-prompt' }[el.dataset.found] || '.net-latest-item';
+      const boxes = () => [...root.querySelectorAll('.net-knew, .net-results section, .net-skills')];
+      const nth = boxes().indexOf(el.closest('.net-knew, .net-results section, .net-skills'));
+      const shown = boxes()[nth].querySelectorAll(list).length;
       render();
-      root.querySelectorAll(list)[shown]?.focus();
+      const next = boxes()[nth]?.querySelectorAll(list)[shown];
+      (next?.querySelector('button') || next)?.focus();
     } else if (el.dataset.allProjects !== undefined) onAllProjects();
     else if (el.dataset.step !== undefined) history.go(Number(el.dataset.step));
     else if (el.dataset.stepBy !== undefined) history.go(history.at() + Number(el.dataset.stepBy));
@@ -1343,6 +1371,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       render({ focusRow: `.net-history-files .net-row:nth-of-type(${first + 1})` });
     }
     else if (el.dataset.back !== undefined) goBack();
+    else if (el.dataset.out !== undefined) goBack(true);
     else if (el.dataset.view !== undefined) {
       view = el.dataset.view;
       panel.clear();
@@ -1371,11 +1400,18 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       render({ focusRow: `.net-turns:nth-of-type(${STORY_FILES + 1})` });
     } else if (el.dataset.all !== undefined) {
       whole = true;
-      render({ focusRow: '[data-back]' });
+      const at = stage()?.scrollTop || 0;
+      render();
+      // Its button is gone. What it added stands above and below, so the page stays where it was
+      root.querySelector('[data-back]')?.focus({ preventScroll: true });
+      stage()?.scrollTo({ top: at });
     }
     else if (el.dataset.page !== undefined) {
       page = Number(el.dataset.page);
       render();
+      const first = root.querySelector('.net-overview');
+      if (first && stage()) stage().scrollTop += first.getBoundingClientRect().top - stage().getBoundingClientRect().top - 12;
+      first?.querySelector('.net-prompt')?.focus({ preventScroll: true });
     } else if (el.dataset.skill !== undefined) open({ kind: 'skill', index: Number(el.dataset.skill) });
     else if (el.dataset.prompt !== undefined) open({ kind: 'prompt', index: Number(el.dataset.prompt) });
     else if (el.dataset.file !== undefined) {
@@ -1497,6 +1533,7 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       net = next;
       page = 0;
       focus = null;
+      whole = false;
       story = next.meetings.length ? projectStory(next) : null;
       allFound = new Set();
       view = 'latest';
@@ -1518,7 +1555,9 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
       panel.clear();
       allFound = new Set();
       focus = null;
+      whole = false;
       render();
+      stage()?.scrollTo({ top: 0 });
     },
     /** From the box to the first thing found. */
     enterResults() {

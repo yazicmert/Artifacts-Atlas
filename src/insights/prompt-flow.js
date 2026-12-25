@@ -1229,7 +1229,8 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     listsChangesFrom: read.listsChangesFrom,
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
-    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {}),
+    // The first prompt of a chat has nothing before it to correct, whatever its words
+    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {}),
     ...(notesOf !== null ? { notes: read.notes } : {})
   };
 }

@@ -47,6 +47,20 @@ test('what does not count: subagents, a copied chat, other apps, work without it
   assert.deepEqual(projectKnowledge([]).apps, []);
 });
 
+test('a chat has all its prompts, and one that only repeats another is not counted', () => {
+  const first = prompt('A', 2, { 'a.js': 'r' });
+  const { apps: [a], knew } = projectKnowledge([
+    prompt('A', 1, {}),
+    first,
+    { ...first, sessionId: 'copy' },
+    prompt('B', 3, { 'b.js': 'r' }),
+    prompt('B', 4, {})
+  ]);
+  assert.deepEqual(a.chats.map((c) => [c.nth, c.prompts, c.first, c.from, c.to]), [[0, 2, 1, 1, 2], [1, 2, 3, 3, 4]]);
+  assert.deepEqual(a.points.map((p) => p.chat), [0, 1]);
+  assert.equal(knew.get(3).chat, 1);
+});
+
 test('what later chats can read again', () => {
   for (const f of ['/p/CLAUDE.md', '/p/docs/AGENTS.md', '/h/.claude/skills/x/SKILL.md', '/h/.claude/projects/p/memory/build.md', 'C:\\p\\.cursorrules', '/p/.cursor/rules/a.mdc']) assert.ok(isWrittenDown(f), f);
   for (const f of ['/p/README.md', '/p/src/memory/cache.js', '/p/src/rules/engine.ts', '/p/notes.md']) assert.ok(!isWrittenDown(f), f);
