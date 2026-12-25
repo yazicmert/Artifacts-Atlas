@@ -30,9 +30,9 @@ const KEYS = [
   /\b(?:hf_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9+/=]{16,}|ya29\.[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})/g,
   // The password of an address, and what follows Bearer or Basic
   /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s/@]+(?=@)/gi,
-  /(?<=\b(?:Bearer|Basic)\s+)(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*/g
+  /(?<=\b(?:Bearer|Basic)\s{1,8})(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*/g
 ];
-const NAMED_KEY = /\b((?:[A-Za-z0-9]+[-_])*(?:password|passwd|secret|token|api[-_]?key|access[-_]?key)["'`]?\s*[:=]\s*["'`]?)([^\s"'`,;)]{8,})/gi;
+const NAMED_KEY = /(?<![A-Za-z0-9])((?:password|passwd|secret|token|api[-_]?key|access[-_]?key)["'`]?\s{0,8}[:=]\s{0,8}["'`]?)([^\s"'`,;)]{8,})/gi;
 /** A text with what looks like a key, a token or a password left out. */
 export function withoutKeys(text) {
   let out = String(text || '');
@@ -55,8 +55,20 @@ function wordsOf(text) {
 }
 const says = (w) => w.length >= (UNSPACED.test(w) ? 2 : 3) && !/^\d+$/.test(w) && !isStopword(w);
 
-// Endings of English and Turkish words (folded), one after the other
-const ENDING = /^(?:s|es|ed|d|ing|ings|er|ers|ly|able|ion|ions|ation|ations|ment|ments|(?:l[ae]r|[dt][ae]n?|[nysm]?[iu]n?|[ys]?[ae]|[mn][iu]z|l[iu]k?|s[iu]z|c[iu]|m[ae]k?|[iu]?yor|[dt][iu]|m[iu]s|[ae]c[ae][kg]|y?l[ae]|n?d?[ae]?k[iu]|m|k|r|n)+)$/;
+// Endings of words (folded): an English one stands alone, Turkish ones also one after the other
+const ENGLISH_ENDING = /^(?:s|es|ed|d|ing|ings|er|ers|ly|able|ion|ions|ation|ations|ment|ments)$/;
+const TURKISH_ENDING = /^(?:l[ae]r|[dt][ae]n?|[nysm]?[iu]n?|[ys]?[ae]|[mn][iu]z|l[iu]k?|s[iu]z|c[iu]|m[ae]k?|[iu]?yor|[dt][iu]|m[iu]s|[ae]c[ae][kg]|y?l[ae]|n?d?[ae]?k[iu]|m|k|r|n)$/;
+/** Whether a text is such an ending. Told letter by letter: one pattern for it could take forever. */
+function isEnding(text) {
+  if (!text || text.length > 24) return false;
+  if (ENGLISH_ENDING.test(text)) return true;
+  const reached = [true];
+  for (let to = 1; to <= text.length; to += 1) {
+    reached[to] = false;
+    for (let from = Math.max(0, to - 4); from < to && !reached[to]; from += 1) reached[to] = reached[from] && TURKISH_ENDING.test(text.slice(from, to));
+  }
+  return reached[text.length];
+}
 // A short word has little to know it by: only its commonest endings count
 const SHORT_ENDING = /^(?:s|es|ed|ing|[aeiu]|[dt][ae]n?|[ny][iuae]|s[iu]|l[ae]r.{0,4})$/;
 const SOFT = { k: 'g', p: 'b', t: 'd', c: 'c' };
@@ -68,12 +80,12 @@ export function sameWord(a, b) {
   while (p < short.length && short[p] === long[p]) p += 1;
   const [x, y] = [short.slice(p), long.slice(p)];
   if (UNSPACED.test(a) || p < 3) return false;
-  if (!x) return (short.length < 5 ? SHORT_ENDING : ENDING).test(y);
+  if (!x) return short.length < 5 ? SHORT_ENDING.test(y) : isEnding(y);
   // remove, removing; story, stories; kitap, kitabı
   if (x === 'e' && p >= 4 && /^(?:ing|ings|ion|ions|ation|ations|able)$/.test(y)) return true;
   if (x === 'y' && p >= 3 && /^(?:ies|ied)$/.test(y)) return true;
-  if (p >= 3 && SOFT[x] && y[0] === SOFT[x] && ENDING.test(y.slice(1) || 's')) return y.length > 1;
-  return p >= 5 && ENDING.test(x) && ENDING.test(y);
+  if (p >= 3 && SOFT[x] && y[0] === SOFT[x] && isEnding(y.slice(1))) return true;
+  return p >= 5 && isEnding(x) && isEnding(y);
 }
 
 /** The words that were asked, and each word of another text as the asked one it is, or null. */
@@ -102,7 +114,7 @@ const plain = (text) =>
   text
     .replace(/^```.*$/gm, '')
     .replace(/^#{1,6} +/gm, '')
-    .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, '$1')
+    .replace(/\[([^\]\n]{1,400})\]\([^)\s]{1,2000}\)/g, '$1')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/`([^`\n]+)`/g, '$1')
     .replace(/\n{3,}/g, '\n\n')

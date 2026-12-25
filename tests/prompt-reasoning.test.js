@@ -135,9 +135,16 @@ test('of very many steps, the files of those left out still come out', () => {
 
 test('one word with other endings is known again, and words that only begin alike are not', () => {
   const same = ['remove removing', 'removed removing', 'cart carts', 'story stories', 'compute computation', 'test testing', 'tax taxes', 'dosya dosyalari', 'dosyayi dosyalar', 'kitap kitabi', 'renk rengi', 'kod kodu', 'mantik mantigi'];
-  const other = ['content context', 'cart care', 'form format', 'log login', 'state static', 'class clash', 'interface internet', 'component compose', 'tab table', 'app apply'];
+  const other = ['content context', 'cart care', 'form format', 'log login', 'state static', 'class clash', 'interface internet', 'component compose', 'print printingers', 'tab table', 'app apply'];
   for (const p of same) assert.ok(sameWord(...p.split(' ')), p);
   for (const p of other) assert.ok(!sameWord(...p.split(' ')), p);
+  // A word made to be slow is answered at once, and so is a long note
+  const start = performance.now();
+  assert.ok(!sameWord('kitap', `kitap${'ki'.repeat(5000)}!`) && !sameWord('kitap', `kitap${'ki'.repeat(11)}!`));
+  for (const part of ['a-', 'token ', '[', '[a](', 'Basic  ']) withoutKeys(part.repeat(20000));
+  withoutKeys(`token${' '.repeat(100000)}Basic${' '.repeat(100000)}`);
+  promptReasoning({ text: 'x', notes: [note(1, '['.repeat(100000)), note(2, '[a]('.repeat(25000))] });
+  assert.ok(performance.now() - start < 2000);
   // Writing without spaces is told apart into words too
   const r = promptReasoning({ text: '购物车的总价不对', notes: [note(1, '我先看购物车。')] });
   assert.equal(r.prompt.text.slice(...r.prompt.marks[0]), '购物');
