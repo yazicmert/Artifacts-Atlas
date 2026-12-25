@@ -214,7 +214,7 @@ export function sceneNote(net, scene) {
   const fixes = scene.entries.slice(1).filter((e) => !e.again && net.prompts[e.prompt].correction).length;
   return [
     lines ? `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'} changed` : '',
-    links.length && links.every((l) => l.likely) ? likelyWord({ byGit: links.every((l) => l.byGit) }) : '',
+    links.length && links.every((l) => l.likely) ? likelyWord({ whose: links.every((l) => l.whose === links[0].whose) ? links[0].whose : null }) : '',
     !tries ? '' : tries === 1 ? 'one try to change a file ended with an error' : `${tries} tries to change a file ended with an error`,
     fixes ? `${fixes} ${fixes === 1 ? 'prompt seems a correction' : 'prompts seem corrections'}` : '',
     runAtEnd(run),
@@ -308,7 +308,8 @@ export function unplacedText(net, i) {
 }
 
 /** Why a link is only likely: Git put files in place in the same command, or the app's records are only recognised. */
-const likelyWord = (l) => (l.byGit ? 'likely, Git put files in place in the same command' : 'likely');
+const LIKELY_WHY = { git: 'Git put files in place in the same command', other: 'another command was at work at the same time' };
+const likelyWord = (l) => (LIKELY_WHY[l.whose] ? `likely, ${LIKELY_WHY[l.whose]}` : 'likely');
 
 /** What a prompt did to the file, in words. */
 export function storyNote(net, e) {

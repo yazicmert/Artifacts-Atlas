@@ -565,15 +565,17 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       const target = resolveTarget(local(p), cwd);
       const place = lines === null ? null : made.has(p) ? { whole: n.added } : placeOfHunks(hunksOf.get(p), { context: DIFF_CONTEXT, counts: n });
       const turn = callTurn.get(id) || at;
-      const byGit = gitOf.get(id);
-      if (byGit === 'only') {
+      const git = gitOf.get(id);
+      if (git === 'only') {
         if (target && turn) gitPlaced.push({ turn, path: target, time, change: { place, at: time, call: id || null } });
         return;
       }
-      // Something else in the command may have written it, or Git: which one is not recorded, nor
-      // how many of the lines
-      const link = addLink(target, 'changed', 'command', id, time, subagent, byGit ? null : lines, turn, place);
-      if (link && byGit) Object.assign(link, { likely: true, byGit: true });
+      // Something else in the command may have written it, or Git; or another command that was
+      // at work at the same time (`shared`), also a subagent's: which one is not recorded, nor how
+      // many of the lines
+      const whose = git ? 'git' : diff.shared === true ? 'other' : null;
+      const link = addLink(target, 'changed', 'command', id, time, subagent, whose ? null : lines, turn, place);
+      if (link && whose) Object.assign(link, { likely: true, whose });
       setText(link, () => {
         const text = textOfHunks(hunksOf.get(p));
         return text && made.has(p) ? { ...text, before: 'new' } : text;

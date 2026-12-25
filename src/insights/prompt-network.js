@@ -234,22 +234,24 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
       const named = l.kind === 'read' && l.how === 'command';
       const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
       if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
-      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: l.byGit ? NO_PROMPT : `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null, after: l.change?.after || null });
+      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: l.whose ? NO_PROMPT : `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null, after: l.change?.after || null });
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
-      const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [], spans: [] }).get(file);
+      const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, sure: new Set(), likely: true, subagent: true, readAt: null, changedAt: null, times: [], spans: [] }).get(file);
       e[l.kind] += 1;
       const kept = l.kind === 'changed' && left.get(`${l.turn}|${l.path}`);
       if (kept) e.left = kept;
-      if (!likely) e.likely = false;
-      if (l.byGit) e.byGit = true;
+      // A file surely looked at and only likely changed is a likely change
+      if (!likely) e.sure.add(l.kind);
+      e.likely = !e.sure.has(e.changed ? 'changed' : 'read');
+      if (l.whose) e.whose = !e.whose || e.whose === l.whose ? l.whose : 'either';
       if (!l.subagent) e.subagent = false;
       if (l.kind === 'changed' && l.lines !== null) e.lines = (e.lines || 0) + l.lines;
       const when = l.kind === 'read' ? 'readAt' : 'changedAt';
       if (l.time !== null && (e[when] === null || l.time < e[when])) e[when] = l.time;
       if (l.time !== null && l.kind === 'changed') {
         e.times.push(l.time);
-        // Work Git brought in was not written over another chat's just now
-        if (l.byGit) continue;
+        // Work Git brought in, or that may be another command's, was not written over a chat's just now
+        if (l.whose) continue;
         const at = l.change?.at ?? l.time;
         e.spans.push([at, Math.max(at, l.until ?? at)]);
       }
@@ -410,7 +412,7 @@ export function buildPromptNetwork(sessions, { from = null, to = null, nameOf = 
         unread: p.unread,
         timed: p.timed,
         text: p.unread ? null : promptExcerpt(p.text, EXCERPT_CHARS),
-        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.likely && e.byGit ? { byGit: true } : {}), ...(e.turns ? { turns: e.turns } : {}), ...(e.left ? { left: e.left } : {}) })),
+        files: [...p.files].map(([file, e]) => ({ file: indexOf(file), changed: e.changed, read: e.read, lines: e.lines, likely: e.likely, subagent: e.subagent, at: e.at, ...(e.likely && e.whose ? { whose: e.whose } : {}), ...(e.turns ? { turns: e.turns } : {}), ...(e.left ? { left: e.left } : {}) })),
         tried: [...triedBy(p)].map(([file, n]) => ({ file: indexOf(file), n })),
         // The skills it used, with the files that changed after each (network-skills.js)
         skills: p.skills.map((s) => ({ ...s, files: s.files.map(indexOf) })),

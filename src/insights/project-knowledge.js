@@ -20,6 +20,9 @@ export function isWrittenDown(p) {
   return /\.(?:md|mdc|mdx)$/i.test(p) && (kind === 'Agent instructions' || kind === 'Skills' || /[\\/]memor(?:y|ies)[\\/]/i.test(p)) || /[\\/]\.cursorrules$/i.test(p);
 }
 
+/** A file only Git or another command may have changed while the chat's own was at work: it opened none. */
+const onlyMaybe = (e) => Boolean(e.whose && e.likely && !e.read);
+
 /**
  * @param {Array<object>} prompts of one project, oldest first: `{ app, sessionId, unread, timed,
  *   time, text, files: Map(path -> {changed, read, subagent}), compactions, afterCompaction }`
@@ -34,7 +37,7 @@ export function projectKnowledge(prompts, { inProject = () => true, loadedOf = (
   prompts.forEach((p, i) => {
     if (p.unread) return;
     const app = byApp.get(p.app) || byApp.set(p.app, { app: p.app, ever: new Set(), chats: new Map(), points: [], seen: new Set(), quiet: new Map(), reopened: new Map() }).get(p.app);
-    const files = [...p.files].filter(([file, e]) => !e.subagent && inProject(file, p)).map(([file]) => file);
+    const files = [...p.files].filter(([file, e]) => !e.subagent && !onlyMaybe(e) && inProject(file, p)).map(([file]) => file);
     // A chat continued as another one holds the same prompts once more: they opened nothing anew
     const copy = p.timed ? `${p.time}|${p.text}` : null;
     const copied = copy !== null && app.seen.has(copy);
@@ -71,7 +74,7 @@ export function projectKnowledge(prompts, { inProject = () => true, loadedOf = (
       chat.open.add(file);
     }
     if (copied) return;
-    for (const [file, e] of p.files) if (e.changed && isWrittenDown(file)) chat.wrote.push({ file, prompt: i });
+    for (const [file, e] of p.files) if (e.changed && !onlyMaybe(e) && isWrittenDown(file)) chat.wrote.push({ file, prompt: i });
     chat.replaced = Boolean(p.compactions);
     // Replaced by a summary while it worked: what it had before this prompt is gone
     if (p.compactions) {
