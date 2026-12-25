@@ -26,15 +26,15 @@ export function numberedLines({ oldStart, newStart, lines }) {
   });
 }
 
-/** What is to say about a change besides its lines, in words. */
-export function changeNote(change, { time = '' } = {}) {
+/** What is to say about a change besides its lines, in words. `placed`: where it was is shown already. */
+export function changeNote(change, { time = '', placed = false } = {}) {
   const t = change.text;
   return [
     time,
     change.subagent ? 'by a subagent' : change.by === 'command' ? 'by a command it ran' : '',
     change.copy ? 'in a copy of the project (a worktree)' : '',
     !t ? 'the record does not say what the lines were' : t.before === 'new' ? 'it made the file' : t.before === 'unknown' ? 'only the new text is recorded, not what was there before' : '',
-    t && t.hunks.length && t.hunks.every((h) => h.oldStart === null) ? 'where in the file is not recorded' : ''
+    !placed && t && t.hunks.length && t.hunks.every((h) => h.oldStart === null) ? 'where in the file is not recorded' : ''
   ].filter(Boolean).join(' · ');
 }
 
@@ -194,9 +194,9 @@ export function createChangeView({ root, escapeHtml, plural, copy = (text) => na
     return pairedRows(hunk).map((r) => `<div class="net-sides">${cell(r.before, r.before?.from, r.words?.before)}${cell(r.after, r.after?.to, r.words?.after)}</div>`).join('');
   }
 
-  function partHtml(c, k, name, clock) {
+  function partHtml(c, k, name, clock, placed) {
     const t = c.text && c.text.hunks.length ? c.text : null;
-    const note = `<p class="net-meta">${escapeHtml(changeNote(c, { time: clock(c.at) }))}</p>`;
+    const note = `<p class="net-meta">${escapeHtml(changeNote(c, { time: clock(c.at), placed }))}</p>`;
     if (!t) return `<section class="net-code-part">${note}</section>`;
     const sides = split && roomy() && t.before === 'known' && has(t, '-') && has(t, '+');
     const button = (side, label) => `<button type="button" class="chip-btn" data-copy="${side}" data-copy-of="${k}">${label}</button>`;
@@ -209,7 +209,7 @@ export function createChangeView({ root, escapeHtml, plural, copy = (text) => na
   function draw(el) {
     const { got, name, clock } = shown.get(el);
     const both = got.changes.some((c) => c.text && c.text.before === 'known' && has(c.text, '-') && has(c.text, '+'));
-    el.innerHTML = `${both && roomy() ? `<div class="net-code-ways net-views" role="group" aria-label="How to show it">${[[false, 'One Column'], [true, 'Side by Side']].map(([way, label]) => `<button type="button" data-sides="${way}" aria-pressed="${split === way}">${label}</button>`).join('')}</div>` : ''}${got.changes.map((c, k) => partHtml(c, k, name, clock)).join('')}<p class="insight-quiet" data-copied role="status">How it was then. The file may read differently now.</p>`;
+    el.innerHTML = `${both && roomy() ? `<div class="net-code-ways net-views" role="group" aria-label="How to show it">${[[false, 'One Column'], [true, 'Side by Side']].map(([way, label]) => `<button type="button" data-sides="${way}" aria-pressed="${split === way}">${label}</button>`).join('')}</div>` : ''}${got.changes.map((c, k) => partHtml(c, k, name, clock, got.placed)).join('')}<p class="insight-quiet" data-copied role="status">How it was then. The file may read differently now.</p>`;
   }
 
   let wasRoomy = null;

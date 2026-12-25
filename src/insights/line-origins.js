@@ -7,7 +7,9 @@
  * A place is one of
  *   { whole: n }                 the change wrote the whole file, n lines
  *   { hunks: [hunk], context }   hunk: { oldStart, oldLines, newStart, newLines, marks }, marks one
- *                                character a line: ' ' unchanged, '-' removed, '+' added;
+ *                                character a line: ' ' unchanged, '-' removed, '+' added; and
+ *                                where an app records only that lines were replaced: '?' a line
+ *                                before, '!' a line after, of which it may be the same one;
  *                                `context` is how many unchanged lines the app keeps around a
  *                                change (0 when that is not known)
  *   null                         a change whose place is not recorded: what was known is given up
@@ -81,6 +83,61 @@ export function hunksOfDiff(diff) {
 /** The place of a change from such a diff. */
 export const placeOfDiff = (diff) => placeOfHunks(hunksOfDiff(diff));
 
+/**
+ * The place of a change from the ranges an editor replaced (VS Code's chat), as numbers only:
+ * `edits` in the order they were made, each [start line, start column, end line, end column,
+ * line ends in its text, length of its last line, length of its text, whether it starts with a line
+ * end]; `written` the length of each new text the call carried. The tool cuts off what old and
+ * new text share at both ends, by character, so a range goes from the first change to the last.
+ * Which lines in between stayed is not recorded, nor always whether the line at an end did: only
+ * what follows from the numbers is said to be changed. A range as long as the call's text was not
+ * cut (older versions): then no line of it is sure.
+ */
+export function placeOfRanges(edits, written) {
+  if (!Array.isArray(edits) || !edits.length) return null;
+  const parts = [];
+  let above = Infinity;
+  for (const e of edits) {
+    if (!Array.isArray(e) || e.length < 8 || !e.slice(0, 7).every(whole)) return null;
+    const [startLine, startCol, endLine, endCol, ends, last, size, endFirst] = e;
+    if (startLine < 1 || startCol < 1 || endCol < 1 || endLine < startLine || (endLine === startLine && endCol < startCol)) return null;
+    const inserted = startLine === endLine && startCol === endCol;
+    if (inserted && !size) continue;
+    // Up to the start of a line, and the text ends one: the line there is not touched
+    const clean = endCol === 1 && !last && (startCol === 1 || (endLine > startLine && size > 0));
+    const n = endLine - startLine + (clean ? 0 : 1);
+    const m = ends + (clean ? 0 : 1);
+    // From the bottom up, so each range has the numbers the file had before the call
+    if (startLine + n > above) return null;
+    above = startLine;
+    let [old, now] = ['-'.repeat(n), '+'.repeat(m)];
+    const oneLine = n === 1 && m === 1;
+    if (!oneLine && size > 0 && written.includes(size)) [old, now] = ['?'.repeat(n), '!'.repeat(m)];
+    else if (oneLine || !n || !m) { /* sure */ }
+    else if (inserted) {
+      // Put in where two lines begin alike, or after a line's end: one of them can be the old one
+      const first = endFirst ? '!' : '+';
+      const end = last === startCol - 1 ? '!' : '+';
+      now = first + (first === end ? '!' : '+').repeat(m - 2) + end;
+      if (now.includes('!')) old = '?';
+    } else if (!size) [old, now] = [`?${'-'.repeat(n - 2)}?`, '!'];
+    else if (n === 1) {
+      if (m > 2) [old, now] = ['?', `+${'!'.repeat(m - 2)}+`];
+    } else if (m === 1) {
+      if (n > 2) [old, now] = [`-${'?'.repeat(n - 2)}-`, '!'];
+    } else [old, now] = ['?'.repeat(n), '!'.repeat(m)];
+    parts.push({ startLine, old, now });
+  }
+  if (!parts.length) return null;
+  let shift = 0;
+  const hunks = parts.reverse().map(({ startLine, old, now }) => {
+    const hunk = { oldStart: old ? startLine : startLine - 1, oldLines: old.length, newStart: startLine + shift, newLines: now.length, marks: old + now };
+    shift += now.length - old.length;
+    return hunk;
+  });
+  return { hunks, context: 0 };
+}
+
 /** Unchanged lines at the end of a change, fewer than the app keeps: the file ended there. */
 const endsFile = (place) => {
   const last = place.hunks.at(-1);
@@ -104,7 +161,8 @@ function fits(runs, place) {
 
 /**
  * Goes through the lines of a file as a change left them, top to bottom: `keep` for those that
- * stayed, `swap` for each spot with the runs taken out there and how many lines were put in.
+ * stayed, `swap` for each spot with the runs taken out there and the marks of the lines put in.
+ * An old line that may still be there is neither: it is not told whose line stands there now.
  */
 function walk(runs, place, keep, swap) {
   let at = 0;
@@ -126,15 +184,14 @@ function walk(runs, place, keep, swap) {
   };
   for (const h of place.hunks) {
     take((h.oldLines ? h.oldStart - 1 : h.newStart - 1 - shift) - pos, keep);
-    for (const [part] of h.marks.matchAll(/ +|[-+]+/g)) {
+    for (const [part] of h.marks.matchAll(/ +|[-+?!]+/g)) {
       if (part[0] === ' ') {
         take(part.length, keep);
         continue;
       }
       const gone = [];
-      const removed = part.split('-').length - 1;
-      take(removed, (n, run) => gone.push({ ...run, n }));
-      swap(gone, part.length - removed);
+      for (const [some] of part.matchAll(/-+|\?+/g)) take(some.length, (n, run) => some[0] === '-' && gone.push({ ...run, n }));
+      swap(gone, part.replace(/[-?]+/g, ''));
     }
     shift += h.newLines - h.oldLines;
   }
@@ -143,7 +200,9 @@ function walk(runs, place, keep, swap) {
 
 function applied(runs, place, id) {
   const out = [];
-  walk(runs, place, (n, run) => push(out, n, run.id), (_gone, added) => push(out, added, id));
+  walk(runs, place, (n, run) => push(out, n, run.id), (_gone, added) => {
+    for (const [some] of added.matchAll(/\++|!+/g)) push(out, some.length, some[0] === '+' ? id : null);
+  });
   return out;
 }
 
@@ -178,7 +237,8 @@ export function lineOrigins(changes) {
  * The file as it was after each stretch of changes by one id, oldest first: [{ id, at, length,
  * spans, cuts }]. `spans` are the lines [from, to] that are this id's at that moment; `cuts`, for
  * a change that only took lines out, the line each part was taken from. A change whose place is
- * not recorded gives neither, and no length.
+ * not recorded gives neither, and no length. `near`: of a change of which no line is sure, the
+ * lines it was made in.
  */
 export function lineMoments(changes) {
   const moments = [];
@@ -193,8 +253,9 @@ export function lineMoments(changes) {
       if (r.id === id) spans.push([line, line + r.n - 1]);
       line += r.n;
     }
-    const cuts = spans.length || !place?.hunks ? [] : place.hunks.filter((h) => h.marks.includes('-')).map((h) => Math.max(1, (h.newLines ? h.newStart : h.newStart + 1) + h.marks.slice(0, h.marks.indexOf('-')).replace(/-/g, '').length));
-    moments.push({ id, at, length, spans, cuts });
+    const cuts = spans.length || !place?.hunks ? [] : place.hunks.filter((h) => h.marks.includes('-')).map((h) => Math.max(1, (h.newLines ? h.newStart : h.newStart + 1) + h.marks.slice(0, h.marks.indexOf('-')).replace(/[-?]/g, '').length));
+    const near = spans.length || cuts.length || !place?.hunks ? [] : place.hunks.filter((h) => h.marks.includes('!')).map((h) => [h.newStart, h.newStart + h.newLines - 1]);
+    moments.push({ id, at, length, spans, cuts, ...(near.length ? { near } : {}) });
   });
   return moments;
 }
@@ -262,7 +323,13 @@ export function lineChain(changes) {
         }
         ids = joined(ids, g.ids);
       }
-      add(out, added, id, joined(ids, [id]));
+      for (const [some] of added.matchAll(/\++|!+/g)) {
+        if (some[0] === '+') add(out, some.length, id, joined(ids, [id]));
+        else {
+          own.unsure = true;
+          add(out, some.length, null, []);
+        }
+      }
     });
     runs = out;
   }

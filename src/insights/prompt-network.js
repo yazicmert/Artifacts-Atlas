@@ -137,14 +137,16 @@ function inOrder(changes) {
     const key = c.call ? `${c.call}|${c.at}` : null;
     return !key || (!seen.has(key) && seen.add(key));
   });
-  return once.sort((a, b) => a.at - b.at);
+  // Undone, or changed by hand before it was kept: from then on nothing is known of its lines
+  const lost = once.filter((c) => c.after).map((c) => ({ of: '', at: Math.max(c.at, c.after), place: null }));
+  return [...once, ...lost].sort((a, b) => a.at - b.at);
 }
 
 /** Where each shown prompt changed a file, and how long the file was then (lineMoments): numbers only. */
 function momentsOf(once, shownOf) {
   if (!once) return [];
   return lineMoments(once.map((c) => ({ id: shownOf.get(c.of) ?? null, at: c.at, place: c.place })))
-    .filter((m) => m.spans.length || m.cuts.length)
+    .filter((m) => m.spans.length || m.cuts.length || m.near)
     .map(({ id, ...m }) => ({ prompt: id, ...m }));
 }
 
@@ -213,7 +215,7 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       const named = l.kind === 'read' && l.how === 'command';
       const likely = named || Boolean(l.likely || (flow.likely && l.how !== 'command'));
       if (named && !recorded.has(file) && !isInside(flow.project?.path, file)) continue;
-      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null });
+      if (l.kind === 'changed' && l.change !== null) (changesOf.get(file) || changesOf.set(file, []).get(file)).push({ of: `${nth}|${l.turn}`, app, place: l.change?.place || null, at: l.change?.at ?? l.time, call: l.change?.call || null, after: l.change?.after || null });
       const files = byTurn.get(l.turn) || byTurn.set(l.turn, new Map()).get(l.turn);
       const e = files.get(file) || files.set(file, { read: 0, changed: 0, lines: null, likely: true, subagent: true, readAt: null, changedAt: null, times: [], spans: [] }).get(file);
       e[l.kind] += 1;

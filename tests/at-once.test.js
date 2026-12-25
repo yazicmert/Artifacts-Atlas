@@ -168,8 +168,9 @@ test('Cursor, Antigravity and two extensions in VS Code: told from each one’s 
   const id = '44444444-4444-4444-8444-444444444444';
   const edit = (n, file) => ({ id: n, name: 'replace_string_in_file', arguments: JSON.stringify({ filePath: file, oldString: 'a', newString: 'b' }) });
   const done = (n, m) => ({ kind: 'toolInvocationSerialized', toolId: 'copilot_replaceString', toolCallId: n, isComplete: true, startedAt: at(m), completedAt: at(m) });
+  const swap = { kind: 'textEditGroup', uri: { scheme: 'file', path: (process.platform === 'win32' ? '/' : '') + cart.replace(/\\/g, '/') }, edits: [[{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 }, text: 'b' }], []], done: true };
   put(path.join(support, 'Code', 'User', 'workspaceStorage', bucket, 'workspace.json'), folder);
-  put(path.join(support, 'Code', 'User', 'workspaceStorage', bucket, 'chatSessions', `${id}.json`), JSON.stringify({ version: 3, sessionId: id, creationDate: T0, requests: [{ requestId: 'r', timestamp: at(0), message: { text: 'Sketch the cart' }, response: [done('a', 1), done('b', 6)], result: { metadata: { toolCallRounds: [{ toolCalls: [edit('a', cart), edit('b', cart)] }] } } }] }));
+  put(path.join(support, 'Code', 'User', 'workspaceStorage', bucket, 'chatSessions', `${id}.json`), JSON.stringify({ version: 3, sessionId: id, creationDate: T0, requests: [{ requestId: 'r', timestamp: at(0), message: { text: 'Sketch the cart' }, response: [done('a', 1), swap, done('b', 6), swap], result: { metadata: { toolCallRounds: [{ toolCalls: [edit('a', cart), edit('b', cart)] }] } } }] }));
   // Roo Code, one edit at 3; and the theme on its own, long after
   const task = '55555555-4444-4444-8444-444444444444';
   const roo = path.join(support, 'Code', 'User', 'globalStorage', 'rooveterinaryinc.roo-cline', 'tasks', task);
@@ -203,7 +204,9 @@ test('Cursor, Antigravity and two extensions in VS Code: told from each one’s 
       const once = net.files[of('cart.js')].atOnce;
       assert.deepEqual(once?.apps.map((a) => net.apps[a].name).sort(), apps);
       assert.deepEqual(once.loose, [], 'each one recorded when it made its change');
+      // Of these only Copilot Chat's lines are recorded in a way read here
       assert.match(unplacedText(net, of('cart.js')), /^Which lines .* changed is not known here/);
+      assert.deepEqual(net.files[of('cart.js')].unplaced.map((a) => net.apps[a].name).sort(), apps.filter((a) => a !== 'GitHub Copilot'));
       assert.equal(net.files[of('theme.css')].atOnce, undefined, 'one after the other');
     }
   } finally {
