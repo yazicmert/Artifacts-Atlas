@@ -126,7 +126,7 @@ export function stepPanels(r, k, how) {
   const files = [...cameOut(r.rows, k), ...(k === n - 1 ? r.also || [] : [])];
   const when = afterText(r.rows[k].after);
   const out = files.length
-    ? `${files.slice(-CHIPS).map((f) => how.chip(f, true)).join('')}${files.length > CHIPS ? `<span class="net-meta">and ${some(files.length - CHIPS, 'more file')} before</span>` : ''}`
+    ? `${files.slice(-CHIPS).map((f) => how.chip(f, true)).join('')}${files.length > CHIPS ? `<span class="net-meta">and ${some(files.length - CHIPS, 'more file')}${k > 0 && cameOut(r.rows, k - 1).length >= files.length - CHIPS ? ' before' : ''}</span>` : ''}`
     : `<span class="net-meta">${k === n - 1 ? 'No change to a file is recorded' : 'No change so far'}</span>`;
   const row = r.rows[k];
   // Beside the picture an empty place would look like something missing

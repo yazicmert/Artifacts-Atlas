@@ -402,7 +402,8 @@ export function buildPromptNetwork(flows, { from = null, to = null, nameOf = (p)
       withFiles: withFiles.length,
       changing: prompts.filter((p) => !p.unread && [...p.files.values()].some((e) => e.changed)).length,
       files: new Set(prompts.flatMap((p) => [...p.files.keys()])).size,
-      filesChanged: changedBy.size,
+      // By the prompts that are counted: work shown without its prompts is not in the sentence
+      filesChanged: new Set(prompts.flatMap((p) => (p.unread ? [] : [...p.files].filter(([, e]) => e.changed).map(([file]) => file)))).size,
       cameBack,
       changes,
       lookedFirst,

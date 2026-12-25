@@ -3446,7 +3446,7 @@ button.viz-ranked-row {
 .net-key-back { border-top: 2px dotted var(--series-1); }
 .net-empty { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0 -8px; }
 .net-pager { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
-.net-crumb { margin-bottom: 14px; }
+.net-crumb { display: flex; gap: 12px; margin-bottom: 14px; }
 .net-crumb .chip-btn,
 .net-all { margin-left: -8px; }
 .net-all { margin-top: 10px; }

@@ -112,3 +112,13 @@ test('where a step was comes from its own moment, and is not said when it is not
   delete net.files[0].moments;
   assert.equal(placeOfStep(net, 0, steps[0]), null);
 });
+
+test('two chats of one app at work at once: a file is told by when each changed it, not by who was asked first', () => {
+  const prompt = (app, at) => ({ time: at - 100, timed: true, app, unread: false, tried: [], path: { parts: [] }, files: [{ file: 0, changed: 1, read: 0, lines: 1, at }] });
+  const net = (...prompts) => ({ apps: [{ name: 'One' }], files: [{ name: 'a.js', key: 'k', changedBy: prompts.length }], prompts });
+  assert.deepEqual(stepsOf(net(prompt(0, 900), prompt(0, 300))).steps.map((s) => s.prompt), [1, 0]);
+  // Where one has no time, the order of the prompts is all there is
+  const open = prompt(0, 900);
+  open.files[0].at = null;
+  assert.deepEqual(stepsOf(net(open, prompt(0, 300), prompt(0, 200))).steps.map((s) => s.prompt), [0, 1, 2]);
+});

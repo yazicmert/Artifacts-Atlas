@@ -33,17 +33,20 @@ export function projectKnowledge(prompts, { inProject = () => true, loadedOf = (
   const knew = new Map();
   prompts.forEach((p, i) => {
     if (p.unread) return;
-    const app = byApp.get(p.app) || byApp.set(p.app, { app: p.app, ever: new Set(), chats: new Map(), points: [], seen: new Set(), reopened: new Map() }).get(p.app);
+    const app = byApp.get(p.app) || byApp.set(p.app, { app: p.app, ever: new Set(), chats: new Map(), points: [], seen: new Set(), quiet: new Map(), reopened: new Map() }).get(p.app);
     const files = [...p.files].filter(([file, e]) => !e.subagent && inProject(file, p)).map(([file]) => file);
-    let chat = app.chats.get(p.sessionId);
-    if (!chat) {
-      if (!files.length) return;
-      app.chats.set(p.sessionId, (chat = { nth: app.chats.size, open: new Set(), before: new Set(), prompts: [], fresh: 0, back: 0, again: 0, summaries: 0, replaced: false, wrote: [], loaded: loadedOf(p.sessionId) }));
-    }
     // A chat continued as another one holds the same prompts once more: they opened nothing anew
     const copy = p.timed ? `${p.time}|${p.text}` : null;
     const copied = copy !== null && app.seen.has(copy);
     if (copy !== null) app.seen.add(copy);
+    let chat = app.chats.get(p.sessionId);
+    if (!chat) {
+      if (!files.length) {
+        if (!copied) (app.quiet.get(p.sessionId) || app.quiet.set(p.sessionId, []).get(p.sessionId)).push(i);
+        return;
+      }
+      app.chats.set(p.sessionId, (chat = { nth: app.chats.size, open: new Set(), before: new Set(), prompts: app.quiet.get(p.sessionId) || [], first: null, fresh: 0, back: 0, again: 0, summaries: 0, replaced: false, wrote: [], loaded: loadedOf(p.sessionId) }));
+    }
     const summary = Boolean(p.compactions) || (p.afterCompaction && !chat.replaced);
     if (p.afterCompaction && !copied && !chat.replaced) {
       for (const f of chat.open) chat.before.add(f);
@@ -78,6 +81,7 @@ export function projectKnowledge(prompts, { inProject = () => true, loadedOf = (
       chat.summaries += p.compactions;
     }
     chat.prompts.push(i);
+    chat.first ??= i;
     chat.fresh += now.fresh;
     chat.back += now.back;
     chat.again += now.again;
@@ -87,7 +91,12 @@ export function projectKnowledge(prompts, { inProject = () => true, loadedOf = (
   const apps = [...byApp.values()]
     .filter((a) => a.points.length)
     .map(({ app, ever, chats, points, reopened }) => {
-      const list = [...chats.values()].filter((c) => c.prompts.length).map(({ open, before, replaced, prompts: own, ...c }) => ({ ...c, prompts: own.length, first: own[0], from: prompts[own[0]].time, to: prompts[own.at(-1)].time }));
+      // A chat that only repeats another one is none: the others are counted without it
+      const told = [...chats.values()].filter((c) => c.first !== null);
+      const at = new Map(told.map((c, k) => [c.nth, k]));
+      for (const x of points) x.chat = at.get(x.chat);
+      for (const c of told) for (const i of c.prompts) if (knew.has(i)) knew.get(i).chat = at.get(c.nth);
+      const list = told.map(({ open, before, replaced, prompts: own, ...c }) => ({ ...c, nth: at.get(c.nth), prompts: own.length, from: prompts[own[0]].time, to: prompts[own.at(-1)].time }));
       const sum = (key) => list.reduce((n, c) => n + c[key], 0);
       return { app, files: ever.size, fresh: sum('fresh'), back: sum('back'), again: sum('again'), chats: list, reopened: [...reopened].map(([file, n]) => ({ file, n })).sort((a, b) => b.n - a.n || a.file.localeCompare(b.file)), points: points.slice(-MAX_POINTS), earlier: Math.max(0, points.length - MAX_POINTS) };
     })
