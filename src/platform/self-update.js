@@ -428,13 +428,15 @@ export function launchReopen({ appBundlePath, appPid, spawnImpl = spawn }) {
   if (typeof appBundlePath !== 'string' || !/^\/.+\.app$/.test(appBundlePath)) throw new Error('NOT_PACKAGED');
   const pid = Number(appPid);
   if (!Number.isInteger(pid) || pid <= 1) throw new Error('NO_APP_PROCESS');
+  // The path is handed over in the environment, never as part of a command
   const script =
-    'kill -TERM "$1" 2>/dev/null; ' +
+    'APP="$ATLAS_REOPEN_APP"; unset ATLAS_REOPEN_APP; kill -TERM "$1" 2>/dev/null; ' +
     'for _ in $(seq 1 150); do kill -0 "$1" 2>/dev/null || break; sleep 0.1; done; ' +
-    'kill -0 "$1" 2>/dev/null && exit 1; sleep 0.3; /usr/bin/open "$2"';
-  const child = spawnImpl('/bin/bash', ['-c', script, 'atlas-reopen', String(pid), appBundlePath], {
+    'kill -0 "$1" 2>/dev/null && exit 1; sleep 0.3; /usr/bin/open "$APP"';
+  const child = spawnImpl('/bin/bash', ['-c', script, 'atlas-reopen', String(pid)], {
     detached: true,
-    stdio: 'ignore'
+    stdio: 'ignore',
+    env: { ...process.env, ATLAS_REOPEN_APP: appBundlePath }
   });
   child.unref();
 }
