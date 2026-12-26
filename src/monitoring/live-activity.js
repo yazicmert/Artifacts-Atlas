@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { replaceFile } from '../platform/write-file.js';
 import { outermost } from './folder-follow.js';
 
 export const LIVE_FILE = 'live.json';
@@ -139,13 +140,10 @@ export class LiveActivity {
     clearTimeout(this.writeTimer);
     this.writeTimer = null;
     if (this.closed) return;
-    const file = path.join(this.dataDir, LIVE_FILE);
     try {
-      fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(this.view()), { encoding: 'utf8', mode: 0o600 });
-      fs.renameSync(`${file}.${process.pid}.tmp`, file);
+      replaceFile(path.join(this.dataDir, LIVE_FILE), JSON.stringify(this.view()), { mode: 0o600 });
     } catch {
       // The summary shows nothing live until the next time
-      fs.rmSync(`${file}.${process.pid}.tmp`, { force: true });
     }
   }
 

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { scheduleCheck } from './schedule-check.js';
 import { databaseChecker, databaseOf, databaseReason, keepDatabasesWhole, whyNotPutBack } from './database-files.js';
 import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
+import { replaceFile, writeFileDurable } from '../platform/write-file.js';
 import {
   RiskCategory,
   ProvenanceConfidence,
@@ -620,7 +621,7 @@ export class CleanupEngine {
    */
   writeManifest(entry, manifestPath = entry.manifestPath) {
     try {
-      fs.writeFileSync(manifestPath, JSON.stringify(entry, null, 2));
+      replaceFile(manifestPath, JSON.stringify(entry, null, 2));
     } catch {
       // The row records it
     }
@@ -662,13 +663,7 @@ export class CleanupEngine {
           // The manifest did not reach the disk: the group's journal, forced to disk before
           // any of its files moved, holds it; the manifest is written again from it
           manifest = journalEntry(path.join(batchesDir, batchName), entryId);
-          if (manifest) {
-            try {
-              fs.writeFileSync(path.join(entryDir, 'manifest.json'), JSON.stringify({ ...manifest, status: 'QUARANTINED' }, null, 2));
-            } catch {
-              // The record below still lists it
-            }
-          }
+          if (manifest) this.writeManifest({ ...manifest, status: 'QUARANTINED' }, path.join(entryDir, 'manifest.json'));
         }
         if (!manifest || manifest.id !== entryId || !manifest.originalPath) continue;
         missing.push(
@@ -1172,19 +1167,4 @@ function journalEntry(batchDir, entryId) {
     if (journalCache.size > 50) journalCache.delete(journalCache.keys().next().value);
   }
   return entries.get(entryId) || null;
-}
-
-/** Writes a file and fsyncs it so the recovery descriptor survives a crash right after the move. */
-function writeFileDurable(filePath, contents) {
-  const fd = fs.openSync(filePath, 'w');
-  try {
-    fs.writeFileSync(fd, contents, 'utf8');
-    try {
-      fs.fsyncSync(fd);
-    } catch {
-      // fsync is unsupported on some filesystems; the write itself still succeeded
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
 }

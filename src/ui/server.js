@@ -16,6 +16,7 @@ import {
   normalizeScanScope,
   SCAN_SCOPE_PERMISSIONS
 } from '../platform/permissions.js';
+import { replaceFile } from '../platform/write-file.js';
 import { openInBrowser } from '../platform/open-url.js';
 import { newIssueUrl, reportFacts, ReportError } from '../platform/problem-report.js';
 import { findKnownAppProfile, findStorePackageProfile, listKnownApplicationsWithData, profileDisplayName, profileLocations } from '../discovery/app-footprint.js';
@@ -233,79 +234,61 @@ export function createAtlasServer(options = {}) {
     // `prompts`: those whose prompts the Network view may show too, asked apart
     return { included, declined: keys(raw?.declined).filter((key) => !included.includes(key)), prompts: keys(raw?.prompts).filter((key) => included.includes(key)) };
   };
+  /** Field by field: what is missing or not understood means the default. */
   const loadSettings = () => {
+    let raw = null;
     try {
-      const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-      return {
-        homeScanConsentAt: typeof raw.homeScanConsentAt === 'string' ? raw.homeScanConsentAt : null,
-        mode: raw.mode === 'live' ? 'live' : 'demo',
-        updateCheckEnabled: raw.updateCheckEnabled !== false,
-        scanScope: normalizeScanScope(raw.scanScope),
-        pendingUpdate:
-          raw.pendingUpdate && typeof raw.pendingUpdate.version === 'string' && typeof raw.pendingUpdate.stagingDir === 'string'
-            ? {
-                version: raw.pendingUpdate.version,
-                stagingDir: raw.pendingUpdate.stagingDir,
-                ...(typeof raw.pendingUpdate.relocatedFrom === 'string' ? { relocatedFrom: raw.pendingUpdate.relocatedFrom } : {}),
-                ...(typeof raw.pendingUpdate.from === 'string' ? { from: raw.pendingUpdate.from } : {})
-              }
-            : null,
-        scanPermissionsReviewedAt:
-          typeof raw.scanPermissionsReviewedAt === 'string' ? raw.scanPermissionsReviewedAt : null,
-        // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
-        keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
-        suggestAgain: raw.suggestAgain && typeof raw.suggestAgain === 'object' ? raw.suggestAgain : {},
-        // How long files wait in the Quarantine, chosen in Settings
-        quarantineWaits: normalizeQuarantineWaits(raw.quarantineWaits),
-        // The Mac app's menu bar summary is on: its numbers are written (see menu-summary.js)
-        menuBar: raw.menuBar === true,
-        // Follow changes in the scanned app's folders while the app is open (off until the user
-        // turns it on), and whether the window has asked about it
-        follow: { on: raw.follow?.on === true, asked: raw.follow?.asked === true },
-        // How often the scanned apps are looked at while no window is open, in minutes; 0: never
-        checkEveryMinutes: normalizeCheckEvery(raw.checkEveryMinutes),
-        // Whether the summary shows which app is at work now (off until the user turns it on)
-        live: raw.live === true,
-        // The app name each of those keys belongs to, for Settings
-        keptReviewGroupNames:
-          raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
-        // What the last scheduled deletion did, told once on the next start
-        lastScheduledDeletion:
-          raw.lastScheduledDeletion && typeof raw.lastScheduledDeletion.at === 'string' ? raw.lastScheduledDeletion : null,
-        // Everything scheduled deletions did so far, kept for Settings (numbers only)
-        scheduledDeletionTotals:
-          raw.scheduledDeletionTotals && typeof raw.scheduledDeletionTotals.lastAt === 'string' ? raw.scheduledDeletionTotals : null,
-        // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
-        wslHomes: normalizeWslHomes(raw.wslHomes),
-        extensionHomes: normalizeExtensionHomes(raw.extensionHomes),
-        peerApps: normalizePeerApps(raw.peerApps),
-        // The same for scans of an editor: a yes given for a coding app's scans is not one for these
-        editorPeerApps: normalizePeerApps(raw.editorPeerApps)
-      };
+      raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     } catch {
-      return {
-        homeScanConsentAt: null,
-        mode: 'demo',
-        updateCheckEnabled: true,
-        scanScope: normalizeScanScope(null),
-        pendingUpdate: null,
-        scanPermissionsReviewedAt: null,
-        extensionHomes: normalizeExtensionHomes(null),
-        peerApps: normalizePeerApps(null),
-        editorPeerApps: normalizePeerApps(null),
-        keptReviewGroups: {},
-        suggestAgain: {},
-        quarantineWaits: normalizeQuarantineWaits(null),
-        menuBar: false,
-        follow: { on: false, asked: false },
-        checkEveryMinutes: 0,
-        live: false,
-        keptReviewGroupNames: {},
-        lastScheduledDeletion: null,
-        scheduledDeletionTotals: null,
-        wslHomes: []
-      };
+      // The first start, or a file that cannot be read: every default
     }
+    raw = raw && typeof raw === 'object' ? raw : {};
+    return {
+      homeScanConsentAt: typeof raw.homeScanConsentAt === 'string' ? raw.homeScanConsentAt : null,
+      mode: raw.mode === 'live' ? 'live' : 'demo',
+      updateCheckEnabled: raw.updateCheckEnabled !== false,
+      scanScope: normalizeScanScope(raw.scanScope),
+      pendingUpdate:
+        raw.pendingUpdate && typeof raw.pendingUpdate.version === 'string' && typeof raw.pendingUpdate.stagingDir === 'string'
+          ? {
+              version: raw.pendingUpdate.version,
+              stagingDir: raw.pendingUpdate.stagingDir,
+              ...(typeof raw.pendingUpdate.relocatedFrom === 'string' ? { relocatedFrom: raw.pendingUpdate.relocatedFrom } : {}),
+              ...(typeof raw.pendingUpdate.from === 'string' ? { from: raw.pendingUpdate.from } : {})
+            }
+          : null,
+      scanPermissionsReviewedAt:
+        typeof raw.scanPermissionsReviewedAt === 'string' ? raw.scanPermissionsReviewedAt : null,
+      // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
+      keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
+      suggestAgain: raw.suggestAgain && typeof raw.suggestAgain === 'object' ? raw.suggestAgain : {},
+      // How long files wait in the Quarantine, chosen in Settings
+      quarantineWaits: normalizeQuarantineWaits(raw.quarantineWaits),
+      // The Mac app's menu bar summary is on: its numbers are written (see menu-summary.js)
+      menuBar: raw.menuBar === true,
+      // Follow changes in the scanned app's folders while the app is open (off until the user
+      // turns it on), and whether the window has asked about it
+      follow: { on: raw.follow?.on === true, asked: raw.follow?.asked === true },
+      // How often the scanned apps are looked at while no window is open, in minutes; 0: never
+      checkEveryMinutes: normalizeCheckEvery(raw.checkEveryMinutes),
+      // Whether the summary shows which app is at work now (off until the user turns it on)
+      live: raw.live === true,
+      // The app name each of those keys belongs to, for Settings
+      keptReviewGroupNames:
+        raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
+      // What the last scheduled deletion did, told once on the next start
+      lastScheduledDeletion:
+        raw.lastScheduledDeletion && typeof raw.lastScheduledDeletion.at === 'string' ? raw.lastScheduledDeletion : null,
+      // Everything scheduled deletions did so far, kept for Settings (numbers only)
+      scheduledDeletionTotals:
+        raw.scheduledDeletionTotals && typeof raw.scheduledDeletionTotals.lastAt === 'string' ? raw.scheduledDeletionTotals : null,
+      // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
+      wslHomes: normalizeWslHomes(raw.wslHomes),
+      extensionHomes: normalizeExtensionHomes(raw.extensionHomes),
+      peerApps: normalizePeerApps(raw.peerApps),
+      // The same for scans of an editor: a yes given for a coding app's scans is not one for these
+      editorPeerApps: normalizePeerApps(raw.editorPeerApps)
+    };
   };
   const settings = loadSettings();
   // The Dock menu, or the jump list and notification area on Windows (shell-bridge.js). `write`
@@ -319,7 +302,7 @@ export function createAtlasServer(options = {}) {
   const saveSettings = () => {
     if (isBackgroundCheck) return;
     fs.mkdirSync(defaultBaseDir, { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
+    replaceFile(settingsPath, JSON.stringify(settings, null, 2), { sync: true });
   };
 
   // New-version check. This is the app's only network request; it can be turned off, and its

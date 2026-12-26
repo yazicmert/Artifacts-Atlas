@@ -332,13 +332,34 @@ function quarantineRowToEntry(r) {
   };
 }
 
+/** SQLite's codes for a file it cannot read as a database: SQLITE_CORRUPT and SQLITE_NOTADB. */
+const DAMAGED = new Set([11, 26]);
+
 export class SQLiteStore {
   constructor(dbPath = ':memory:') {
     this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
     }
-    this.db = new DatabaseSync(dbPath);
+    try {
+      this.open();
+    } catch (err) {
+      if (dbPath === ':memory:' || !DAMAGED.has(err.errcode)) throw err;
+      // Set aside, not deleted. Its rows of the Quarantine come back from the manifests in the
+      // vault (CleanupEngine.reconcileManifests); the numbers of earlier scans start again
+      try {
+        this.db?.close();
+      } catch {
+        // Not opened far enough to be closed
+      }
+      fs.renameSync(dbPath, `${dbPath}.damaged`);
+      for (const side of ['-wal', '-shm']) fs.rmSync(dbPath + side, { force: true });
+      this.open();
+    }
+  }
+
+  open() {
+    this.db = new DatabaseSync(this.dbPath);
     // The background check writes its numbers beside an open window (monitoring/background-check.js)
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA journal_mode = WAL;');

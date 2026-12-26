@@ -338,7 +338,9 @@ test('S5. Quarantine is crash-safe: manifest precedes the move, a failed move le
     assert.deepEqual(fs.readdirSync(failedBatchDir).filter((n) => !/^journal-\d+\.json$/.test(n)), ['batch-manifest.json']);
 
     // (c) Cross-volume (EXDEV) quarantine + restore: copy is verified before the source is removed
-    const exdev = () => {
+    // (a manifest replaced in its own folder never crosses volumes)
+    const exdev = (src, dest) => {
+      if (path.basename(dest).endsWith('manifest.json')) return realRename(src, dest);
       const err = new Error('simulated EXDEV');
       err.code = 'EXDEV';
       throw err;
