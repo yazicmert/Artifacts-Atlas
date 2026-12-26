@@ -1687,7 +1687,7 @@ export class ArtifactAtlasService {
     // A file is named by its name only, and by its key where the window has it already
     const known = new Map([...opened.files].map(([key, p]) => [opened.keyOf(p), key]));
     const nameOf = (p) => ({ name: path.basename(p), key: known.get(opened.keyOf(p)) || null });
-    return promptReasoning({ text: prompt.text, time: prompt.time, interrupted: prompt.interrupted, notes: flow.notes, calls: flow.calls.filter((c) => c.turn === turn), changed: flow.links.filter((l) => l.turn === turn && l.kind === 'changed').map((l) => l.path) }, nameOf);
+    return promptReasoning({ text: prompt.text, time: prompt.time, interrupted: prompt.interrupted, notes: flow.notes, calls: flow.calls.filter((c) => c.turn === turn), skills: flow.skillUses.filter((s) => s.turn === turn && !s.subagent && !s.looked), changed: flow.links.filter((l) => l.turn === turn && l.kind === 'changed').map((l) => l.path) }, nameOf);
   }
 
   /**

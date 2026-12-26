@@ -3504,29 +3504,42 @@ button.viz-ranked-row {
 .net-row.is-still { cursor: default; }
 /* How it got from the prompt to what it did: what it had in front of it, and what it made of it */
 .net-reason-section { margin-top: 22px; }
-.net-wrap:has(.net-vortex) { max-width: 1280px; }
-.net-vortex { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 1.35fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; height: clamp(540px, 74vh, 760px); margin: 14px 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
-.net-vortex canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
-.net-vortex canvas:active { cursor: grabbing; }
-.net-vortex h4 { margin: 0 0 8px; font-size: 11px; font-weight: 400; color: var(--ink-2); }
-.net-vortex-in { position: absolute; top: 12px; left: 0; right: 0; text-align: center; font-size: 11px; color: var(--ink-2); pointer-events: none; }
-.net-vortex-side { position: relative; align-self: start; max-height: 100%; padding: 18px 20px; overflow-y: auto; transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.net-vortex-side.is-had { text-align: right; }
-.net-vortex-side.is-had { grid-column: 1; grid-row: 1 / 3; }
-.net-vortex-side.is-got { grid-column: 3; grid-row: 1 / 3; }
-.net-vortex-side [data-flow-had] { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.net-vortex .word-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface-raised); }
-.net-vortex .net-reason-got.is-did { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.net-vortex .net-reason-got.is-did .net-reason-title { flex-basis: 100%; }
-.net-vortex-out { position: relative; grid-column: 2; grid-row: 2; justify-self: center; max-width: 100%; min-height: 58px; padding: 0 20px 12px; text-align: center; }
-.net-vortex-out h4 { margin-bottom: 5px; }
-.net-vortex-out [data-flow-out] { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
-.net-vortex-tools { position: relative; grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface); }
-.net-vortex-tools input { flex: 1; min-width: 60px; accent-color: var(--ink); }
-.net-vortex-tools [data-flow="play"] { min-width: 86px; }
-.net-vortex-tools .chip-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
-.net-vortex-tools .net-meta { min-width: 150px; margin-left: auto; text-align: right; }
-@media (prefers-reduced-motion: reduce) { .net-vortex-side { transition: none; } }
+.net-wrap:has(.net-flow) { max-width: 1280px; }
+.net-flow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 1.6fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: clamp(540px, 74vh, 760px); margin: 14px 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.net-flow canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.net-flow h4 { margin: 0; font-size: 11px; font-weight: 400; color: var(--ink-2); }
+.net-flow-asked { position: relative; grid-column: 1 / -1; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--surface); text-align: center; }
+.net-flow-asked p { position: relative; max-width: 760px; max-height: 4.5em; margin: 4px auto 0; overflow-y: auto; font-size: 14px; line-height: 1.5; color: var(--ink-2); white-space: pre-line; overflow-wrap: anywhere; }
+.net-flow-asked mark { color: var(--ink); }
+.net-flow-side { position: relative; display: flex; flex-direction: column; gap: 18px; align-self: center; max-height: 100%; padding: 16px 20px; overflow-y: auto; }
+.net-flow-part { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.net-flow-side.is-had,
+.net-flow-side.is-had .net-flow-part { align-items: flex-end; text-align: right; }
+.net-flow-side.is-had .net-flow-part { width: 100%; }
+.net-flow-side .net-reason-word { flex-basis: auto; }
+.net-flow .word-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface-raised); }
+.net-flow-before { max-width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-raised); font: inherit; font-size: 12px; line-height: 1.45; color: var(--ink-2); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.net-flow-before:hover { border-color: var(--line-strong); color: var(--ink); }
+.net-flow-before .net-meta { margin-right: 7px; font-size: 11px; }
+.net-flow-start { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 2px; }
+.net-flow-card { position: relative; align-self: center; box-sizing: border-box; max-height: calc(100% - 90px); margin: 0 44px; padding: 16px 20px 18px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-raised); }
+.net-flow-card .net-note.is-said p,
+.net-flow-card .net-note.is-thought p,
+.net-flow-none { max-width: none; margin: 6px 0 0; font-size: 15.5px; line-height: 1.55; color: var(--ink); }
+.net-flow-none { color: var(--ink-2); }
+.net-flow-when { float: right; margin-left: 12px; }
+.net-flow-tools { position: relative; grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.net-flow-tools [data-flow="play"] { min-width: 86px; }
+.net-flow-mid { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
+.net-flow-tools [hidden] { display: none; }
+.net-flow-mid input { flex: 1; min-width: 60px; accent-color: var(--ink); }
+.net-flow-track { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; }
+.net-flow-track button { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.net-flow-track button::before { content: ''; display: block; box-sizing: border-box; width: 9px; height: 9px; margin: auto; border: 1.5px solid var(--ink-3); border-radius: 50%; }
+.net-flow-track .is-did::before { border-radius: 2px; }
+.net-flow-track .is-past::before { background: var(--ink-3); }
+.net-flow-track [aria-current="step"]::before { width: 13px; height: 13px; border-color: var(--ink); background: var(--ink); }
+.net-flow-tools > .net-meta { min-width: 92px; margin-left: auto; text-align: right; }
 .net-reason-list { max-width: 900px; margin: 14px 0; }
 .net-reason-list summary { cursor: pointer; font-size: 12.5px; }
 .net-reason-heads,
@@ -3559,14 +3572,15 @@ button.viz-ranked-row {
 .net-reason-gap { padding: 8px 0; border-top: 1px solid var(--line); }
 .net-reason-gap .chip-btn { margin-left: -8px; }
 @container (max-width: 820px) {
-  .net-vortex { grid-template-columns: minmax(0, 1fr); grid-template-rows: 380px auto auto auto auto; height: auto; overflow: visible; }
-  .net-vortex canvas { height: 400px; }
-  .net-vortex-tools { grid-column: 1; grid-row: 2; border-bottom: 1px solid var(--line); }
-  .net-vortex-out { grid-column: 1; grid-row: 3; padding-top: 12px; }
-  .net-vortex-side { transition: none; }
-  .net-vortex-side.is-had { grid-column: 1; grid-row: 4; padding: 14px 20px 4px; text-align: left; }
-  .net-vortex-side [data-flow-had] { justify-content: flex-start; }
-  .net-vortex-side.is-got { grid-column: 1; grid-row: 5; min-height: 150px; max-height: 60vh; align-self: start; padding-top: 10px; }
+  .net-flow { display: flex; flex-direction: column; height: auto; }
+  /* The picture has a place of its own, and the buttons stay where they are from step to step */
+  .net-flow canvas { position: static; order: 1; height: 150px; }
+  .net-flow-tools { order: 2; border-bottom: 1px solid var(--line); }
+  .net-flow-card { order: 3; align-self: stretch; max-height: 60vh; margin: 16px 16px 0; }
+  .net-flow-side { order: 4; align-self: stretch; max-height: none; }
+  .net-flow-side.is-had,
+  .net-flow-side.is-had .net-flow-part { align-items: flex-start; text-align: left; }
+  .net-flow-side.is-did { padding-top: 0; }
 }
 @container (max-width: 640px) {
   .net-reason-heads { display: none; }

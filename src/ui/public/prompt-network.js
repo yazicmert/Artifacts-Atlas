@@ -16,7 +16,7 @@ import { copyResume, noResumeText, resumeButton, resumeWhere, undoOfChange, undo
 import { HANDED_ROWS, PASS_ROWS, QUIET_ROWS, handedNote, handedSummary, handedTo, openedNote, wroteNote } from './network-handed.js';
 import { CHAT_ROWS, MIN_COLUMNS, columnText, knewText, knowledgeChart, knowledgeText } from './network-knowledge.js';
 import { LATEST_FILES, LATEST_ROWS, latestNotes, latestWork } from './network-latest.js';
-import { markedHtml, reasoningHtml, stepPanels } from './network-reasoning.js';
+import { markedHtml, momentsOf, reasoningHtml, stepPanels } from './network-reasoning.js';
 import { mountVortex } from './network-vortex.js';
 import { RESULT_ROWS, matchRanges, searchNetwork, wordsOf } from './network-search.js';
 import { SKILL_ROWS, skillNote, skillSummary, useNote } from './network-skills.js';
@@ -937,6 +937,11 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     return used.length ? `<div class="net-used-skills"><span class="net-meta">${used.length === 1 ? 'Skill' : 'Skills'} it used</span>${used.map((s) => `<button type="button" class="word-chip net-hub" data-skill="${net.skills.findIndex((x) => x.name === s.name)}" title="${escapeHtml(useNote(s))}">${escapeHtml(s.name)}</button>`).join('')}</div>` : '';
   };
 
+  /** A skill of its steps, leading to where else it was used. */
+  const skillChip = (name) => {
+    const at = net.skills.findIndex((s) => s.name === name);
+    return at < 0 ? `<span class="net-reason-file">${escapeHtml(name)}</span>` : `<button type="button" class="word-chip net-hub" data-skill="${at}">${escapeHtml(name)}</button>`;
+  };
   /** What a file of its steps is drawn as. */
   const reasoningChip = (i) => {
     const p = net.prompts[i];
@@ -970,11 +975,13 @@ export function createPromptNetworkView({ root, preview, escapeHtml, pluralize, 
     const box = root.querySelector('[data-vortex]');
     if (!box || !reasoning?.value) return;
     const mine = reasoning;
-    const how = { escapeHtml, chip: reasoningChip(i) };
+    const how = { escapeHtml, chip: reasoningChip(i), skill: skillChip };
+    const { rows } = mine.value;
+    const moments = momentsOf(rows);
     vortex = mountVortex(box, {
-      reasoning: mine.value,
-      at: mine.at ?? null,
-      panels: (k) => stepPanels(mine.value, k, how),
+      steps: moments.map((m) => ({ changed: m.did.length > 0, letters: (rows[m.from].notes || []).reduce((sum, n) => sum + n.text.length, 0) })),
+      at: mine.at ?? 0,
+      panels: (k) => stepPanels(mine.value, moments, k, how),
       onStep: (k) => {
         mine.at = k;
         mark();

@@ -7,7 +7,7 @@
  * It says what is recorded and what is not. It adds no names to the steps ("doubt", "idea"), judges
  * no thought and makes up none: a step without a note is a step without a note.
  */
-import { cameOut, vortexHtml } from './network-vortex.js';
+import { vortexHtml } from './network-vortex.js';
 
 const ROWS_FIRST = 11;
 const CHIPS = 6;
@@ -81,7 +81,7 @@ export function firstRows(rows, whole) {
 }
 
 /**
- * What stands beside one step: what it had in front of it, and what it made of it.
+ * One row of the list: what it had in front of it, and what it made of it.
  * @param {{escapeHtml: Function, chip: Function, gap: boolean}} how `chip(file,
  *   changed)` is the button or the plain name of a file; `gap` when steps before it are not shown
  */
@@ -93,8 +93,9 @@ function stepParts(r, rows, k, { escapeHtml, chip, gap = false }) {
     `<div class="net-note is-${n.kind}">${answer ? '<span class="net-reason-title">Its answer</span>' : `<span class="net-meta">${n.kind === 'said' ? 'Wrote' : n.summary ? 'Thought, kept as a summary' : 'Thought'}</span>`}<p>${markedHtml(n.text, n.marks, escapeHtml)}</p>${n.more ? `<span class="net-meta">${num(n.more)} more letters not shown</span>` : ''}</div>`;
   const words = contextWords(row.context);
   const files = row.context?.files || [];
-  const had = files.length || words.length
-    ? `${chips(files, false)}${words.map((w) => `<span class="net-reason-word">${escapeHtml(w)}</span>`).join('')}`
+  const skills = (row.context?.skills || []).map((name) => `<span class="net-reason-word">Skill: ${escapeHtml(name)}</span>`).join('');
+  const had = files.length || words.length || skills
+    ? `${chips(files, false)}${skills}${words.map((w) => `<span class="net-reason-word">${escapeHtml(w)}</span>`).join('')}`
     : `<span class="net-reason-word">${k === 0 ? 'Your prompt' : row.kind === 'did' ? '' : rows[k - 1].kind === 'did' && !gap ? 'After that change' : 'What it had by then'}</span>`;
   // What the record says besides: a thought without its text, a stop, a change no step holds
   const last = k === rows.length - 1;
@@ -108,18 +109,102 @@ function stepParts(r, rows, k, { escapeHtml, chip, gap = false }) {
   return { had, got: `${row.notes.map((n, j) => note(n, Boolean(row.answer) && j === row.notes.length - 1)).join('') || (row.hidden ? '' : `<span class="net-meta">${silent}</span>`)}${aside}` };
 }
 
-/** What stands beside the vortex at step `k`: the step, what had come out by then, and its place. */
-export function stepPanels(r, k, how) {
-  const { had, got } = stepParts(r, r.rows, k, how);
-  const n = r.rows.length;
-  const files = [...cameOut(r.rows, k), ...(k === n - 1 ? r.also || [] : [])];
-  const when = afterText(r.rows[k].after);
-  const out = files.length
-    ? `${files.slice(-CHIPS).map((f) => how.chip(f, true)).join('')}${files.length > CHIPS ? `<span class="net-meta">and ${some(files.length - CHIPS, 'more file')}${k > 0 && cameOut(r.rows, k - 1).length >= files.length - CHIPS ? ' before' : ''}</span>` : ''}`
-    : `<span class="net-meta">${k === n - 1 ? 'No change to a file is recorded' : 'No change so far'}</span>`;
-  const row = r.rows[k];
-  // Beside the picture an empty place would look like something missing
-  return { had: k && !row.context ? '<span class="net-reason-word">Nothing new</span>' : had, got: `<div class="net-reason-got is-${row.kind}">${got}</div>`, out, label: `Step ${num(k + 1)} of ${num(n)}${when ? ` · ${when}` : ''}` };
+/** Whether there was anything new in front of it. */
+const has = (c) => Boolean(c && (c.files.length || c.skills?.length || contextWords(c).length));
+
+/**
+ * The steps as they are read, one at a time: what it had looked at, what it wrote or thought then,
+ * and the change right after it, when nothing was looked at in between. { from, did }: the row a
+ * step begins with, and the rows of its changes.
+ */
+export function momentsOf(rows) {
+  const out = [];
+  rows.forEach((row, k) => {
+    const now = out.at(-1);
+    if (row.kind === 'did' && now && !has(row.context)) now.did.push(k);
+    else out.push({ from: k, did: row.kind === 'did' ? [k] : [] });
+  });
+  return out;
+}
+
+/** What it had in front of it, by how it came there: what it opened, and what it ran. */
+function hadTitle(c) {
+  const looked = c.files.length || c.searches || c.web || c.failedLooks;
+  const ran = c.runs.length || c.commands || c.agents || c.failedCommands || c.failedChanges || c.other;
+  return looked ? (ran ? 'Looked at and ran' : 'Looked at') : ran ? 'Ran' : 'Had';
+}
+
+const EXCERPT = 180;
+/**
+ * One step of the picture: the prompt with the words that came up here, what it had (left), what
+ * it wrote or thought (middle), what it changed then (right), and its place.
+ *
+ * Of the thoughts before it the last one is told, by the order of the record alone, with its
+ * beginning (it stands whole at its own step), and the steps where a name in this one stood
+ * already. That one thought builds on another is recorded by no app and never said.
+ */
+export function stepPanels(r, moments, i, { escapeHtml, chip, skill = (name) => escapeHtml(name) }) {
+  const { rows } = r;
+  const { from, did } = moments[i];
+  const row = rows[from];
+  const last = i === moments.length - 1;
+  const chips = (files, changed) => `${files.slice(0, CHIPS).map((f) => chip(f, changed)).join('')}${files.length > CHIPS ? `<span class="net-meta">and ${some(files.length - CHIPS, 'more file')}</span>` : ''}`;
+  const part = (title, html) => `<div class="net-flow-part"><h4>${title}</h4>${html}</div>`;
+  const stepOf = (k) => moments.findLastIndex((m) => m.from <= k);
+  const go = (k, text) => `<button type="button" class="net-flow-before" data-go="${stepOf(k)}"><span class="net-meta">Step ${num(stepOf(k) + 1)}</span>${text}</button>`;
+
+  const c = row.context;
+  const words = contextWords(c).map((w) => `<span class="net-reason-word">${escapeHtml(w)}</span>`).join('');
+  const had = [];
+  if (c?.files.length || words) had.push(part(hadTitle(c), `${chips(c.files, false)}${words}`));
+  if (c?.skills?.length) had.push(part(c.skills.length === 1 ? 'Skill it used' : 'Skills it used', c.skills.map(skill).join('')));
+  if (!had.length) had.push(`<span class="net-reason-word">${i ? 'Looked at nothing new' : 'Only your prompt'}</span>`);
+  // Of what a summary replaced it had the summary, not the thoughts
+  const begin = rows.findLastIndex((x, k) => k <= from && x.context?.summaries);
+  const before = rows.findLastIndex((x, k) => k < from && k >= begin && x.notes?.length);
+  if (before >= 0) {
+    const n = rows[before].notes.at(-1);
+    had.push(part(n.kind === 'said' ? 'Wrote before this' : 'Thought before this', go(before, `<span class="net-flow-start">${escapeHtml(n.text.slice(0, EXCERPT))}</span>`)));
+  }
+  const again = (row.earlier || []).filter((e) => stepOf(e.row) !== i);
+  if (again.length) had.push(part('Came up before', again.map((e) => go(e.row, escapeHtml(e.names.join(', ')))).join('')));
+
+  const when = afterText(row.after);
+  const label = (text, title = false) => `<span class="${title ? 'net-reason-title' : 'net-meta'}">${text}</span>`;
+  const notes = (row.notes || []).map((n, j) => {
+    const answer = Boolean(row.answer) && j === row.notes.length - 1;
+    return `<div class="net-note is-${n.kind}">${answer ? label('Its answer', true) : label(n.kind === 'said' ? 'Wrote' : n.summary ? 'Thought, kept as a summary' : 'Thought')}<p>${markedHtml(n.text, n.marks, escapeHtml)}</p>${n.more ? `<span class="net-meta">${num(n.more)} more letters not shown</span>` : ''}</div>`;
+  }).join('');
+  const hidden = [from, ...did.filter((k) => k !== from)].reduce((sum, k) => sum + (rows[k].hidden || 0), 0);
+  const told = r.notes.said || r.notes.thought;
+  const silent = row.agent ? 'A subagent worked here. What it wrote is not read.'
+    : !told ? 'What it wrote here is not recorded.'
+      : row.kind === 'did' ? (has(c) ? 'It looked, then changed files, and wrote nothing in between.' : 'It changed files and wrote nothing before it.')
+        : 'It wrote nothing here.';
+  const asides = [
+    hidden ? `It ${hidden > 1 ? `thought ${num(hidden)} times` : 'thought'} here, but the text is not in the record.` : '',
+    last && r.stopped ? 'You stopped it here.' : ''
+  ].filter(Boolean).map((t) => `<span class="net-meta net-reason-aside">${t}</span>`).join('');
+
+  const out = did.map((k) => part(rows[k].agent ? 'Then changed by a subagent' : 'Then changed', chips(rows[k].files, true)));
+  const passed = rows[from].passed || did.map((k) => rows[k].passed).find(Boolean);
+  if (passed?.length) out.push(part('Changed at the steps not shown', chips(passed, true)));
+  if (last && r.also) out.push(part('Changed too, at a step that is not recorded', chips(r.also, true)));
+  const changedAny = rows.some((x) => x.files?.length || x.passed?.length) || r.also;
+  if (!out.length) out.push(`<span class="net-reason-word">${last && !changedAny ? 'No change to a file is recorded' : 'No change at this step'}</span>`);
+
+  // The words of the prompt that came up here
+  const here = new Set([...(row.notes || []).flatMap((n) => n.marks.map(([, , w]) => w)), ...[from, ...did].flatMap((k) => rows[k].named || [])]);
+  const asked = markedHtml(r.prompt.text, r.prompt.marks.filter(([, , w]) => here.has(w)), escapeHtml) + (r.prompt.more ? ' …' : '');
+  return {
+    asked,
+    had: had.join(''),
+    looked: has(c) || i === 0,
+    got: `${when ? `<span class="net-meta net-flow-when">${when}</span>` : ''}${notes || (hidden ? '' : `<p class="net-flow-none">${silent}</p>`)}${asides}`,
+    out: out.join(''),
+    changed: did.length > 0,
+    label: `Step ${num(i + 1)} of ${num(moments.length)}`
+  };
 }
 
 /** What is said below the steps. */
@@ -144,8 +229,8 @@ export function stepListHtml(r, { whole, escapeHtml, chip }) {
 export function reasoningHtml(r, { app, whole, listed = false, escapeHtml, chip }) {
   const lead = `<p class="insight-quiet">${escapeHtml(notesText(r, app))}</p>`;
   if (!r.rows.length) return lead;
-  return `${lead}${vortexHtml(r.rows.length)}
-    <p class="insight-quiet net-story-note">A picture of the record, not of the model: each ring is a step, the first at the top. A word of your prompt goes down as far as the last step it came up in. Drag it to turn it, or click a ring.</p>
+  return `${lead}${vortexHtml(momentsOf(r.rows).length)}
+    <p class="insight-quiet net-story-note">A picture of the record, not of the model: each ring is a step, the first at the top, and a thick one changed files. What it wrote before a step, and where the same file or code name came up before, is told by the record. Which thought built on which is not recorded.</p>
     <details class="net-reason-list"${listed ? ' open' : ''}><summary>All Steps as a List</summary>${stepListHtml(r, { whole, escapeHtml, chip })}</details>
     <p class="insight-quiet net-story-note">${footText(r)}</p>`;
 }
