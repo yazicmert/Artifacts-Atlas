@@ -63,11 +63,18 @@ await launchWindowsSwap({ installDir: install, stagedDir: staged, appPid: Number
     return $null
   }
   $LogText = $null
-  for ($i = 0; $i -lt 900; $i++) {
+  # By the clock and not by rounds, whose length differs from run to run. The helper waits half a
+  # minute for the app, which here never quits by itself, and then copies the whole package while
+  # Windows checks every file: about two minutes on GitHub's machines
+  $Clock = [System.Diagnostics.Stopwatch]::StartNew()
+  $InstalledAfter = $null
+  while ($Clock.Elapsed.TotalSeconds -lt 300) {
     $LogText = Read-UpdateLog
+    if ($LogText -and -not $InstalledAfter -and $LogText.Contains('installed')) { $InstalledAfter = [int]$Clock.Elapsed.TotalSeconds }
     if ($LogText -and $LogText.Contains('update finished')) { break }
     Start-Sleep -Milliseconds 100
   }
+  Write-Host "  installed after $InstalledAfter s, helper done or given up after $([int]$Clock.Elapsed.TotalSeconds) s"
   # Read once more so the last lines the helper wrote are shown too
   Start-Sleep -Milliseconds 300
   $Final = Read-UpdateLog
