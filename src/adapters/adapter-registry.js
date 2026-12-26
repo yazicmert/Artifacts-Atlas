@@ -4,11 +4,11 @@ import { claudeTempLocations } from '../discovery/claude-temp.js';
 import { claudeConfigLocations } from '../discovery/claude-config.js';
 import { shellOutputs, codexShellCommand, codexShellPatch, isPowerShellTool, CODEX_SHELL_TOOLS } from '../provenance/shell-outputs.js';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
 import { isoTime } from './reader-helpers.js';
 import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
+import { pathOfAddress } from '../platform/file-address.js';
 import { linuxPathMapper } from '../platform/wsl.js';
 import { codexCallEnd, codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
@@ -24,15 +24,7 @@ function normalizeFileUriOrPath(rawPath, baseCwd = null) {
   if (!rawPath || typeof rawPath !== 'string') {
     return null;
   }
-  let cleaned = rawPath.trim();
-  if (cleaned.startsWith('file://')) {
-    try {
-      // Handles drive letters and encoded characters ("file:///c%3A/Users/me")
-      cleaned = fileURLToPath(cleaned);
-    } catch {
-      cleaned = decodeURIComponent(cleaned.replace(/^file:\/\//, ''));
-    }
-  }
+  const cleaned = pathOfAddress(rawPath.trim());
   if (!path.isAbsolute(cleaned) && baseCwd) {
     return path.resolve(baseCwd, cleaned);
   }

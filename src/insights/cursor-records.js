@@ -24,6 +24,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { notesIn, withNoteBlocks } from '../adapters/ai-notes.js';
 import { isoTime } from '../adapters/reader-helpers.js';
+import { pathOfAddress } from '../platform/file-address.js';
 import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
 
 /** At most this many messages are read per chat. */
@@ -78,7 +79,7 @@ const before = (e) => { const v = str(e.old_string) ?? str(e.oldString); return 
 
 function filePathOf(uri) {
   if (!uri) return null;
-  if (typeof uri === 'string') return uri.startsWith('file://') ? decodeURIComponent(uri.slice(7)) : uri;
+  if (typeof uri === 'string') return pathOfAddress(uri);
   if (typeof uri === 'object') return str(uri.fsPath) || str(uri.path) || null;
   return null;
 }

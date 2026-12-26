@@ -5,9 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isoTime } from '../src/adapters/reader-helpers.js';
+import { ClaudeCodeAdapter } from '../src/adapters/adapter-registry.js';
 import { readRecordFile, sniffRecordShape } from '../src/adapters/record-formats.js';
 import { openCursorStore } from '../src/insights/cursor-records.js';
 import { promptHistorySessions } from '../src/insights/prompt-history.js';
+import { readTurns } from '../src/insights/prompt-flow.js';
+import { PlatformServices } from '../src/platform/platform-services.js';
 
 const T = Date.UTC(2026, 11, 1, 10);
 const ISO = new Date(T).toISOString();
@@ -71,4 +74,25 @@ test('Record times: Cursor messages with an odd time are kept, and those timed b
       store.close();
     }
   });
+});
+
+test('A file address that is not well formed, or a call without arguments, does not end the scan or Wrapped', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-address-'));
+  try {
+    const folder = path.join(home, '.claude', 'projects', '-w');
+    fs.mkdirSync(folder, { recursive: true });
+    const timestamp = '2026-05-01T10:00:00.000Z';
+    const write = (id, name) => ({ type: 'assistant', sessionId: 's', cwd: home, timestamp, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Write', input: { file_path: name, content: 'x' } }] } });
+    const record = path.join(folder, 's.jsonl');
+    fs.writeFileSync(record, [{ type: 'user', sessionId: 's', cwd: home, timestamp, message: { role: 'user', content: 'Write the notes' } }, write('a', path.join(home, 'one.md')), write('b', 'file:///w/100%.md'), write('c', path.join(home, 'two.md'))].map((r) => JSON.stringify(r)).join('\n'));
+    const read = await new ClaudeCodeAdapter().parseProvenanceRecordsAsync({ application: { id: 'app', knownDataDirectories: [] }, authorizedRoots: [home], platformServices: new PlatformServices({ homeDir: home, platform: 'darwin' }) }, {});
+    assert.deepEqual(read.operations.map((o) => path.basename(o.targetPath)), ['one.md', '100%.md', 'two.md']);
+    assert.equal(readTurns(record).toolCalls, 3);
+
+    const rollout = path.join(home, 'rollout.jsonl');
+    fs.writeFileSync(rollout, [{ type: 'event_msg', payload: { type: 'user_message', message: 'Go on' } }, { type: 'response_item', payload: { type: 'function_call', name: 'write_stdin', call_id: 'c', arguments: 'null' } }].map((r) => JSON.stringify({ timestamp, ...r })).join('\n'));
+    assert.equal(readTurns(rollout).toolCalls, 1);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
