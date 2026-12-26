@@ -15,7 +15,7 @@
 <meta property="og:image" content="https://artifactatlas.muzaffermertyazici.engineer/og-image.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="Artifact Atlas beside its map of the files one AI app left on disk, grouped by kind, with a color for how safe each is to remove." />
+<meta property="og:image:alt" content="See what AI coding tools leave on your disk, and which prompt made it. Beside it an example: one prompt, the two code files it wrote and what else it left on disk." />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="favicon.ico" sizes="48x48" />
 <link rel="icon" href="favicon-192.png" sizes="192x192" type="image/png" />
@@ -24,8 +24,8 @@
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
 <link rel="alternate" type="text/plain" href="llms.txt" title="A short map of this site for AI readers" />
-<link rel="stylesheet" href="style.css?v=37" />
-<link rel="stylesheet" href="home.css?v=1" />
+<link rel="stylesheet" href="style.css?v=38" />
+<link rel="stylesheet" href="home.css?v=2" />
 <link rel="stylesheet" href="network/river.css?v=2" />
 <script type="application/ld+json">
 {
@@ -102,18 +102,93 @@
 
 <main>
   <header class="hero">
-    <h1>Know which AI session made a file before you delete it.</h1>
+    <h1>See what AI coding tools leave on your disk, and which prompt made it.</h1>
     <p class="lead">
-      See the files Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made them when a record shows it, and remove the leftovers safely.
+      Artifact Atlas is a free desktop app. It shows the caches, logs, screenshots and chat records they leave beside your code, and what is safe to remove. You can undo a cleanup.
     </p>
     <div class="actions">
       <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg">Download for macOS</a>
       <a class="btn primary" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe">Download for Windows</a>
     </div>
-    <p class="hero-facts">Free and open source. macOS 14 or later on Apple silicon, Windows 10 and 11. Your files stay on your computer.</p>
+    <p class="hero-facts">Free and open source. macOS 14 or later on Apple silicon, Windows 10 and 11.</p>
+    <ul class="trust">
+      <li><strong>Stays on your computer</strong>No account, nothing uploaded.</li>
+      <li><strong>Asks before it reads</strong>Nothing is read until you allow it.</li>
+      <li><strong>Can be put back</strong>For at least 7 days after you remove it.</li>
+    </ul>
+    <div class="works">
+      <span>Works with</span>
+      <ul>
+        <li><i class="app-logo" style="-webkit-mask-image:url(logos/claudecode.svg);mask-image:url(logos/claudecode.svg)" aria-hidden="true"></i>Claude Code</li>
+        <li><i class="app-logo" style="-webkit-mask-image:url(logos/codex.svg);mask-image:url(logos/codex.svg)" aria-hidden="true"></i>Codex</li>
+        <li><i class="app-logo" style="-webkit-mask-image:url(logos/cursor.svg);mask-image:url(logos/cursor.svg)" aria-hidden="true"></i>Cursor</li>
+        <li><i class="app-logo" style="-webkit-mask-image:url(logos/antigravity.svg);mask-image:url(logos/antigravity.svg)" aria-hidden="true"></i>Antigravity</li>
+        <li><i class="app-logo" style="-webkit-mask-image:url(logos/visualstudiocode.svg);mask-image:url(logos/visualstudiocode.svg)" aria-hidden="true"></i>VS Code</li>
+        <li><a href="#supported">and more</a></li>
+      </ul>
+    </div>
   </header>
 
-  <figure class="shot">
+  <section class="part story" id="story" aria-label="One prompt and what it leaves on disk">
+    <div class="part-head">
+      <h2>One prompt. Everything behind it.</h2>
+      <p>You ask for a checkout page. The assistant writes your code, and quietly leaves more on disk.</p>
+    </div>
+    <div class="story-stage">
+      <div class="story-pane">
+        <div class="story-pane-title">Conversation</div>
+        <div class="story-chat"></div>
+      </div>
+      <div class="story-pane story-disk">
+        <div class="story-pane-title">On your disk</div>
+        <div class="story-disk-list"></div>
+        <div class="story-foot"><span class="story-total">1 prompt</span><span class="story-beyond"></span></div>
+      </div>
+    </div>
+    <p class="story-note"><span>An illustration with example numbers. npm’s packages are not counted, and the app never cleans them up.</span> <button class="story-again" type="button">Play again</button></p>
+  </section>
+
+  <section class="part" id="how-links-are-known">
+    <div class="part-head">
+      <h2>The tools keep a record. The app reads it.</h2>
+      <p>Claude Code, Codex and Cursor save every conversation on your disk: what you asked, and which files the AI then wrote or changed. Artifact Atlas reads those records on your own computer. That is how it knows which prompt made a file, and why it says so when it does not.</p>
+    </div>
+    <div class="cards uneven">
+      <div class="card-plain">
+        <h3>What it says about each file</h3>
+        <dl class="rows">
+        <div class="row">
+          <span class="sample" aria-hidden="true"><svg viewBox="0 0 56 12"><line x1="4" y1="6" x2="52" y2="6" /><circle cx="4" cy="6" r="3" /><circle cx="52" cy="6" r="3" /></svg></span>
+          <dt>Recorded</dt>
+          <dd>The record says the AI wrote exactly this file.</dd>
+        </div>
+        <div class="row">
+          <span class="sample" aria-hidden="true"><svg viewBox="0 0 56 12"><line x1="4" y1="6" x2="52" y2="6" stroke-dasharray="5 4" /><circle cx="4" cy="6" r="3" /><circle cx="52" cy="6" r="3" /></svg></span>
+          <dt>Likely</dt>
+          <dd>A command names the file as its output, or the file’s path holds the conversation’s ID.</dd>
+        </div>
+        <div class="row">
+          <span class="sample" aria-hidden="true"><svg viewBox="0 0 56 12"><line x1="4" y1="6" x2="52" y2="6" stroke-dasharray="1.5 4" stroke-linecap="round" /><circle cx="4" cy="6" r="3" /><circle cx="52" cy="6" r="3" /></svg></span>
+          <dt>Unknown</dt>
+          <dd>No record ties it to a conversation. A matching time is never enough.</dd>
+        </div>
+        </dl>
+      </div>
+      <div class="card-plain" id="leftovers">
+        <h3>The records do not stay</h3>
+        <p class="big-fact" id="numbers">30 days</p>
+        <p>is how long Claude Code keeps them unless you <a href="https://code.claude.com/docs/en/settings-reference">set another time</a>. The files it left elsewhere stay on your disk, without the record of which prompt made them.</p>
+        <p class="card-foot">What each folder holds: <a href="guides/claude-folder/">~/.claude</a> and <a href="guides/codex-folder/">~/.codex</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="insights">
+    <div class="part-head">
+      <h2>Clean up, and change your mind</h2>
+      <p>Every file gets a label that says how safe it is to remove. What you remove waits in the Quarantine, a folder of its own, and can be put back from there.</p>
+    </div>
+    <figure class="shot">
     <div class="mac" id="mac">
       <div class="mac-screen">
         <div class="mac-menubar" aria-hidden="true">
@@ -135,145 +210,87 @@
       <div class="mac-neck" aria-hidden="true"></div>
       <div class="mac-foot" aria-hidden="true"></div>
     </div>
-    <figcaption>A walkthrough on sample data.<span class="needs-script"> Click inside the window to try it yourself.</span></figcaption>
-  </figure>
-
-  <section class="part" aria-labelledby="map-title">
-    <div class="part-head">
-      <h2 id="map-title">How to read the map</h2>
-      <p>Two keys for what you see in the window above: the style of a line and the color of a mark.</p>
-    </div>
-    <div class="cards two">
-      <div class="card-plain" id="how-links-are-known">
-        <h3>How a link is known</h3>
-        <p>Every line on the map says how a file is tied to a session.</p>
-        <dl class="rows">
-        <div class="row">
-          <span class="sample" aria-hidden="true"><svg viewBox="0 0 56 12"><line x1="4" y1="6" x2="52" y2="6" /><circle cx="4" cy="6" r="3" /><circle cx="52" cy="6" r="3" /></svg></span>
-          <dt>Recorded</dt>
-          <dd>A tool call of the session wrote this exact file.</dd>
-        </div>
-        <div class="row">
-          <span class="sample" aria-hidden="true"><svg viewBox="0 0 56 12"><line x1="4" y1="6" x2="52" y2="6" stroke-dasharray="5 4" /><circle cx="4" cy="6" r="3" /><circle cx="52" cy="6" r="3" /></svg></span>
-          <dt>Likely</dt>
-          <dd>Indirect evidence, such as the session’s ID in the file’s path, or a command of the session that names the file as its output.</dd>
-        </div>
-        <div class="row">
-          <span class="sample" aria-hidden="true"><svg viewBox="0 0 56 12"><line x1="4" y1="6" x2="52" y2="6" stroke-dasharray="1.5 4" stroke-linecap="round" /><circle cx="4" cy="6" r="3" /><circle cx="52" cy="6" r="3" /></svg></span>
-          <dt>Unknown</dt>
-          <dd>Nothing ties it to a session. A matching time is never enough.</dd>
-        </div>
-      </dl>
-      </div>
-      <div class="card-plain" id="risk">
-        <h3>Cleanup risk</h3>
-        <p>Decided by where a file lives and how it is used, never by its extension alone.</p>
-        <dl class="rows">
-        <div class="row">
-          <span class="sample" aria-hidden="true"><i class="dot safe"></i></span>
-          <dt>Safe to remove</dt>
-          <dd>Caches, logs and temporary files in a tool’s own folders.</dd>
-        </div>
-        <div class="row">
-          <span class="sample" aria-hidden="true"><i class="dot review"></i></span>
-          <dt>Review first</dt>
-          <dd>Build outputs, a background job’s temp files, and files shared by several sessions.</dd>
-        </div>
-        <div class="row">
-          <span class="sample" aria-hidden="true"><i class="dot high"></i></span>
-          <dt>High risk</dt>
-          <dd>Session records, chats and prompt history, an editor’s local history, model weights and checkpoints.</dd>
-        </div>
-        <div class="row">
-          <span class="sample" aria-hidden="true"><i class="dot protected"></i></span>
-          <dt>Protected</dt>
-          <dd>Source code, Git data, credentials, your own project files, an editor’s settings and the files it has not saved yet.</dd>
-        </div>
-      </dl>
-      </div>
-    </div>
-    <p class="note">What a folder holds, one by one: <a href="guides/claude-folder/">~/.claude</a> and <a href="guides/codex-folder/">~/.codex</a>.</p>
-  </section>
-
-  <section class="part story" id="story" aria-label="One prompt and what it leaves on disk">
-    <div class="part-head">
-      <h2>One prompt. Everything behind it.</h2>
-      <p>While you talk to a coding assistant, it writes your code and quietly leaves more on disk.</p>
-    </div>
-    <div class="story-stage">
-      <div class="story-pane">
-        <div class="story-pane-title">Conversation</div>
-        <div class="story-chat"></div>
-      </div>
-      <div class="story-pane story-disk">
-        <div class="story-pane-title">On your disk</div>
-        <div class="story-disk-list"></div>
-        <div class="story-foot"><span class="story-total">1 prompt</span><span class="story-beyond"></span></div>
-      </div>
-    </div>
-    <p class="story-note"><span>An illustration with example numbers. A scan shows the real ones for your computer.</span> <button class="story-again" type="button">Play again</button></p>
-  </section>
-
-  <section class="part" id="insights">
-    <div class="part-head">
-      <h2>What grew, and what can go</h2>
-      <p>After a scan, the Insights tab says where the space went and what you can do about it. <a href="guides/reading-a-scan/">How to read a scan</a></p>
-    </div>
-    <div class="cards three">
-      <div class="card-plain wide">
+    <figcaption>A walkthrough on a small made-up sample. The app calls a conversation a session.<span class="needs-script"> Click inside the window to try it yourself.</span></figcaption>
+    </figure>
+    <dl class="risk-key" id="risk">
+      <div><dt><i class="dot safe" aria-hidden="true"></i>Safe to remove</dt><dd>Caches, logs and temporary files in a tool’s own folders.</dd></div>
+      <div><dt><i class="dot review" aria-hidden="true"></i>Review first</dt><dd>Build outputs, working files, and files several conversations share.</dd></div>
+      <div><dt><i class="dot high" aria-hidden="true"></i>High risk</dt><dd>Your chats and their records, AI models and checkpoints.</dd></div>
+      <div><dt><i class="dot protected" aria-hidden="true"></i>Protected</dt><dd>Your code, Git data, settings and passwords.</dd></div>
+    </dl>
+    <p class="note">Decided by where a file is and how it is used, never by its extension alone. The app suggests neither High risk nor Protected files for cleanup.</p>
+    <div class="cards uneven">
+      <div class="card-plain">
         <h3>Space you get back</h3>
-        <p>The app suggests the folders it left untouched and lists the safe files that went unused for 30 days or more, and shows by how much your free space would grow.</p>
+        <p>The app suggests what an AI tool left untouched in its own folders, and shows how much your free space would grow.</p>
         <div class="space-fig" role="img" aria-label="Example: 62 GB free now, 9 GB more after the cleanup">
           <div class="space-bar"><i class="used"></i><i class="back"></i><i class="free"></i></div>
           <div class="space-key"><span><i class="used"></i>Used</span><span><i class="back"></i>Back after the wait, 9 GB</span><span><i class="free"></i>Free now, 62 GB</span></div>
         </div>
-        <p class="card-foot">Example numbers. What you confirm goes to the Quarantine in one step and is deleted after 7 days, or a longer wait you choose, unless the app makes it again. A folder you put files back from is not suggested again unless you ask.</p>
+        <p class="card-foot">Example numbers. You confirm the list once. It waits 7 days, or longer if you choose, and is then deleted.</p>
       </div>
       <div class="card-plain">
-        <h3>Review first, by folder</h3>
-        <p>Thousands of files to check become a few folders, each with one decision: move it or keep it.</p>
+        <h3>Review by folder</h3>
+        <p>Thousands of files become a few folders, each with one decision: move it or keep it.</p>
         <ul class="mini-list" aria-label="Example folders">
           <li><code>jobs/*/tmp</code><span>1,204 files</span></li>
           <li><code>web-app/dist</code><span>386 files</span></li>
           <li><code>shell-snapshots</code><span>97 files</span></li>
         </ul>
       </div>
-      <div class="card-plain">
-        <h3>What changed since last time</h3>
-        <p>How much each app grew, and in which sessions.</p>
-        <ul class="mini-list" aria-label="Example changes">
-          <li>Claude Code <span>+1.8 GB</span></li>
-          <li>Codex <span>+420 MB</span></li>
-          <li>Cursor <span>−160 MB</span></li>
-        </ul>
-      </div>
-      <div class="card-plain"><h3>What is new since your last scan</h3><p>Turn it on, and Atlas notices the files an app adds while you work and scans again once things are quiet. With the window closed it can look every few hours, as often as you choose. It removes nothing by itself.</p></div>
-      <div class="card-plain"><h3>Projects two apps share</h3><p>Claude Code, Codex, Cursor and Antigravity in one project: add the other app after a scan, and each file is counted once, by who wrote it. Files its open sessions worked on stay where they are.</p></div>
     </div>
     <details class="more">
-      <summary>Six more things it shows</summary>
+      <summary>What else a scan shows</summary>
       <div class="points three">
-        <div><h3>Worktrees and build outputs</h3><p>Second copies of your projects, and what a build can make again.</p></div>
+        <div><h3>What grew</h3><p>How much each app grew since the last scan, in which conversations, and which files are new.</p></div>
+        <div><h3>Copies of your projects</h3><p>Worktrees AI tools made, and build outputs that can be made again.</p></div>
+        <div><h3>Projects two apps share</h3><p>Each file is counted once, by which app wrote it.</p></div>
         <div><h3>Identical files</h3><p>The same content in different places, found when you ask.</p></div>
         <div><h3>Shared caches</h3><p>What npx, uv, browser tools and model downloads take up, and the command that clears each.</p></div>
-        <div><h3>A summary at hand</h3><p>What can be removed, what takes each app's space and how its leftovers changed over about a week and up to a month, in the Mac's menu bar or beside the Windows clock. Refresh looks again without opening the window, and it can show which app is at work now. Off until you turn it on.</p></div>
-        <div><h3>From the app's icon</h3><p>The Dock icon's menu, or the taskbar's on Windows, scans an app again and opens Wrapped, the Quarantine or Settings. A mark on the icon says when a new version is out.</p></div>
-        <div><h3>Take it with you</h3><p>A page and a spreadsheet of the scan, without your prompts. A spread selection lists its folders, and you open the one you want.</p></div>
+        <div><h3>A summary at hand</h3><p>In the Mac’s menu bar or beside the Windows clock. Off until you turn it on.</p></div>
       </div>
+      <p class="note"><a href="guides/reading-a-scan/">How to read a scan</a></p>
     </details>
+  </section>
+
+  <section class="part" id="network">
+    <div class="split flip">
+      <div class="part-head">
+        <h2>Which prompt changed what</h2>
+        <p>Did a later prompt undo what an earlier one built? Network shows every prompt that changed a file, in order, with the lines before and after.</p>
+        <p>When several AI tools work on one project, it tells their work as one story.</p>
+        <p><a class="btn" href="network/">See what Network shows</a></p>
+        <p class="note">It tells what the records say, and when they say nothing. Another app joins only when you add it.</p>
+      </div>
+      <figure class="net-fig">
+          <div class="river" style="--lanes:3">
+          <svg class="river-svg" aria-hidden="true"></svg>
+          <ol>
+            <li class="rv-scene" data-app="0" style="--lane:0;--lane-ink:var(--rv-1)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/claudecode.svg);mask-image:url(logos/claudecode.svg)" aria-hidden="true"></i></span>
+            <h3 class="rv-app">Claude Code <span>7 Dec</span></h3><p class="rv-what">Began with <b>cart.ts</b>, <b>CartPage.tsx</b> and <b>cart.css</b>.</p><p class="rv-quote">Build the cart page with a running total and a remove button.</p><details class="rv-more"><summary>1 more prompt</summary><p>The total is wrong when I remove an item, fix it.<span>7 Dec · 1 changed</span></p></details><p class="rv-note">256 lines changed · 1 prompt seems a correction · ran tests at the end</p></li>
+            <li class="rv-scene" data-app="1" data-took="0:1" style="--lane:1;--lane-ink:var(--rv-2)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/codex.svg);mask-image:url(logos/codex.svg)" aria-hidden="true"></i></span>
+            <h3 class="rv-app">Codex <span>7 Dec</span></h3><p class="rv-what">Took over <b>cart.ts</b> from Claude Code, 5 hours later.</p><p class="rv-quote">Split the cart into smaller functions and keep how it works.</p><details class="rv-more"><summary>1 more prompt</summary><p>Tests fail, still broken. Fix the import.<span>7 Dec · 1 changed</span></p></details><p class="rv-note">49 lines changed · 1 prompt seems a correction · ran tests at the end</p></li>
+            <li class="rv-scene" data-app="2" data-took="0:2" style="--lane:2;--lane-ink:var(--rv-3)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/antigravity.svg);mask-image:url(logos/antigravity.svg)" aria-hidden="true"></i></span>
+            <h3 class="rv-app">Antigravity <span>8 Dec</span></h3><p class="rv-what">Took over <b>CartPage.tsx</b> and <b>cart.css</b> from Claude Code.</p><p class="rv-quote">Make the cart look right on a phone.</p><p class="rv-note">58 lines changed · likely</p></li>
+          </ol>
+          </div>
+        <figcaption>Each app has a lane. A band shows files passing from one to another; the more files, the wider. Example with an invented project.</figcaption>
+      </figure>
+    </div>
   </section>
 
   <section class="part" id="wrapped">
     <div class="split">
       <div class="part-head">
         <h2>How the work went</h2>
-        <p>Wrapped tells your sessions back to you: what you worked on, where it got stuck and what became of the files, in a few plain sentences.</p>
+        <p>Wrapped looks back over your weeks: what you worked on, where it got stuck, and what became of the files the AI wrote.</p>
         <p><a class="btn" href="wrapped/">See what Wrapped shows</a></p>
+        <p class="note">Your prompts are shown only in the window. None of their text is stored.</p>
       </div>
       <figure class="wrapped-fig">
-        <div class="wrapped-fig-head"><span class="wrapped-fig-title">Sessions per week</span><span class="wrapped-legend"><span><i class="key s1"></i>web-app</span><span><i class="key s2"></i>api</span></span></div>
+        <div class="wrapped-fig-head"><span class="wrapped-fig-title">Conversations per week</span><span class="wrapped-legend"><span><i class="key s1"></i>web-app</span><span><i class="key s2"></i>api</span></span></div>
         <svg class="wrapped-chart" viewBox="0 0 480 156" role="img" aria-labelledby="wrapped-chart-title">
-<title id="wrapped-chart-title">Example: sessions per week over twelve weeks, split between two projects, web-app and api</title>
+<title id="wrapped-chart-title">Example: conversations per week over twelve weeks, split between two projects, web-app and api</title>
 <line class="grid" x1="22" x2="480" y1="73.0" y2="73.0" /><text class="tick" x="0" y="76.5">5</text>
 <line class="grid" x1="22" x2="480" y1="14.0" y2="14.0" /><text class="tick" x="0" y="17.5">10</text>
 <g class="wcol" style="--i:0"><title>Week of Sep 1: 3 sessions, 2 in web-app, 1 in api</title><rect class="hit" x="15.4" y="14" width="39.3" height="118" /><rect class="s1" x="22" y="108.4" width="26" height="23.6" /><path class="s2" d="M22 106.4V99.6q0 -3 3 -3h20q3 0 3 3V106.4z" /></g>
@@ -293,105 +310,43 @@
 <g class="wcol" style="--i:11"><title>Week of Nov 17: 10 sessions, 8 in web-app, 2 in api</title><rect class="hit" x="447.4" y="14" width="39.3" height="118" /><rect class="s1" x="454" y="37.6" width="26" height="94.4" /><path class="s2" d="M454 35.6V17.0q0 -3 3 -3h20q3 0 3 3V35.6z" /></g>
 <line class="axis" x1="22" x2="480" y1="132" y2="132" />
 </svg>
-        <figcaption>Example numbers. In the app, a week or a project opens that period, and the story is told again for it.</figcaption>
+        <figcaption>Example numbers. In the app, a week or a project opens its own story.</figcaption>
       </figure>
-    </div>
-    <div class="points four">
-        <div><h3>Where it got stuck</h3><p>The requests with the most going back and forth, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.</p></div>
-        <div><h3>What became of the files</h3><p>Still as it was left, rewritten in a later session or by another app, changed while no session ran, or gone.</p></div>
-        <div><h3>Skills and notes</h3><p>Which skills and Markdown files your sessions used, where the skills came from, and which installed ones no session called.</p></div>
-        <div><h3>Results that hold up</h3><p>How a change was asked for, set against files written again and failed tool calls. A difference is shown only when it is unlikely to be chance, and never as a cause.</p></div>
-    </div>
-    <p class="note">Your prompts are read in memory when you open the view and shown only in the window. None of their text is stored.</p>
-  </section>
-
-  <section class="part" id="network">
-    <div class="split flip">
-      <div class="part-head">
-        <h2>What each prompt changed</h2>
-        <p>Network lists your newest prompts with the files each changed, the lines as they were before and after, and where one app took over from another. Several apps that worked on one project are told as one story.</p>
-        <p><a class="btn" href="network/">See what Network shows</a></p>
-        <div class="points">
-        <div><h3>One prompt, step by step</h3><p>What the app looked at, what it changed, when it ran tests or a build, and what ended with an error.</p></div>
-        <div><h3>One file, from first to last</h3><p>Every prompt that changed it, in order, with the app that did it and the tries that failed.</p></div>
-        </div>
-        <p class="note">Another app joins the story only when you add it, and its prompts show only if you allow that too. The steps are what the records say. What the AI wrote or thought is read only for the prompt you open, shown there and not kept.</p>
-      </div>
-      <figure class="net-fig">
-          <div class="river" style="--lanes:3">
-          <svg class="river-svg" aria-hidden="true"></svg>
-          <ol>
-            <li class="rv-scene" data-app="0" style="--lane:0;--lane-ink:var(--rv-1)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/claudecode.svg);mask-image:url(logos/claudecode.svg)" aria-hidden="true"></i></span>
-            <h3 class="rv-app">Claude Code <span>7 Dec</span></h3><p class="rv-what">Began with <b>cart.ts</b>, <b>CartPage.tsx</b> and <b>cart.css</b>.</p><p class="rv-quote">Build the cart page with a running total and a remove button.</p><details class="rv-more"><summary>1 more prompt</summary><p>The total is wrong when I remove an item, fix it.<span>7 Dec · 1 changed</span></p></details><p class="rv-note">256 lines changed · 1 prompt seems a correction · ran tests at the end</p></li>
-            <li class="rv-scene" data-app="1" data-took="0:1" style="--lane:1;--lane-ink:var(--rv-2)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/codex.svg);mask-image:url(logos/codex.svg)" aria-hidden="true"></i></span>
-            <h3 class="rv-app">Codex <span>7 Dec</span></h3><p class="rv-what">Took over <b>cart.ts</b> from Claude Code, 5 hours later.</p><p class="rv-quote">Split the cart into smaller functions and keep how it works.</p><details class="rv-more"><summary>1 more prompt</summary><p>Tests fail, still broken. Fix the import.<span>7 Dec · 1 changed</span></p></details><p class="rv-note">49 lines changed · 1 prompt seems a correction · ran tests at the end</p></li>
-            <li class="rv-scene" data-app="2" data-took="0:2" style="--lane:2;--lane-ink:var(--rv-3)"><span class="rv-node"><i class="app-logo" style="-webkit-mask-image:url(logos/antigravity.svg);mask-image:url(logos/antigravity.svg)" aria-hidden="true"></i></span>
-            <h3 class="rv-app">Antigravity <span>8 Dec</span></h3><p class="rv-what">Took over <b>CartPage.tsx</b> and <b>cart.css</b> from Claude Code.</p><p class="rv-quote">Make the cart look right on a phone.</p><p class="rv-note">58 lines changed · likely</p></li>
-          </ol>
-          </div>
-        <figcaption>Each app has a lane. A band shows files passing from one to another; the more files, the wider. Example with an invented project.</figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <section class="part" aria-labelledby="where-title">
-    <div class="part-head">
-      <h2 id="where-title">In your editor, and in your chat</h2>
-    </div>
-    <div class="cards two">
-      <div class="card-plain" id="editor-ai">
-        <h3>AI inside VS Code</h3>
-        <p>One editor, many assistants. A scan of VS Code, VS Code Insiders or VSCodium tells its AI extensions apart by the folder each file is in: GitHub Copilot, Claude Code, Codex, Cline, Roo Code, Kilo Code, Gemini Code Assist and others.</p>
-        <div class="points">
-        <div><h3>What each one left</h3><p>The map opens by extension, and the Insights tab shows its size, its chats and where its files are.</p></div>
-        <div><h3>Versions left behind</h3><p>Earlier versions the editor no longer uses, by its own list, move to the Quarantine after your review. Data of an extension that is no longer installed is marked.</p></div>
-        <div><h3>Its own Wrapped</h3><p>Compare the extensions side by side, or open one with its own timeline, projects and story.</p></div>
-        <div><h3>Sessions kept elsewhere</h3><p>Some extensions, such as Claude Code and Codex, keep their sessions outside the editor. After the scan the app offers to add those folders, for one map and one Wrapped.</p></div>
-        </div>
-        <p class="card-foot">Wrapped shows prompts for Copilot Chat, Cline, Roo Code and Kilo Code in the editor’s folders. The checkpoints Cline, Roo Code and Kilo Code keep are Git repositories: they are shown, and never moved one file at a time.</p>
-      </div>
-      <div class="card-plain" id="in-your-chat">
-        <h3>From inside your AI app</h3>
-        <p>Clone the repository and open it in your coding AI. The <strong>artifact-atlas</strong> skill loads on its own: ask what it left on your disk, and it answers in the chat.</p>
-<pre><span class="c"># once</span>
-git clone https://github.com/yazicmert/Artifacts-Atlas
-cd Artifacts-Atlas
-<span class="c"># then, in Claude Code, Codex or Cursor</span>
-What have you left on my disk?</pre>
-        <div class="points">
-        <div><h3>It asks first</h3><p>Nothing is read until you say yes in the chat.</p></div>
-        <div><h3>Numbers, not prompts</h3><p>Totals, cleanup risk, kinds and the sessions that left the most, drawn as bars in the chat. Paths only when you ask; conversation text never.</p></div>
-        <div><h3>It only looks</h3><p>Nothing is written, moved or deleted. Cleanup stays in the app, through the Quarantine.</p></div>
-        </div>
-        <p class="card-foot">Needs Node.js 22.13 or newer. Its answer becomes part of your chat, and so goes to the AI provider you are talking to.</p>
-      </div>
     </div>
   </section>
 
   <section class="part" id="supported">
     <div class="part-head">
       <h2>Supported apps</h2>
-      <p>And any other app, found by its identifier and name.</p>
+      <p>How much it can tell depends on what each app records.</p>
     </div>
       <div class="app-tiers">
         <div class="app-tier">
-          <div class="app-tier-head"><h3>Traced to the tool call</h3><p>Each file a session’s tool call wrote is linked to that session and the tool call, and sessions are listed with the prompt that started them.</p></div>
+          <div class="app-tier-head"><h3>File by file</h3><p>Their records name the files the AI wrote, so a file leads back to its prompt.</p></div>
           <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/claudecode.svg);mask-image:url(logos/claudecode.svg)"></i></span>Claude Code</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/claude.svg);mask-image:url(logos/claude.svg)"></i></span>Claude <small>Code view</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/codex.svg);mask-image:url(logos/codex.svg)"></i></span>Codex <small>CLI and ChatGPT</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/cursor.svg);mask-image:url(logos/cursor.svg)"></i></span>Cursor <small>agent chats</small></li></ul>
         </div>
         <div class="app-tier">
-          <div class="app-tier-head"><h3>Sessions and prompts</h3><p>Recognised from each app’s own records, as its source or documentation describes them, and listed with their prompts. Not yet checked against every version. They count as likely and never link a file to a session.</p></div>
+          <div class="app-tier-head"><h3>Conversations and prompts</h3><p>Listed from each app’s own records. They count as likely and never tie a file to a conversation. Not yet checked against every version.</p></div>
           <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/antigravity.svg);mask-image:url(logos/antigravity.svg)"></i></span>Antigravity</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/googlegemini.svg);mask-image:url(logos/googlegemini.svg)"></i></span>Gemini CLI</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/githubcopilot.svg);mask-image:url(logos/githubcopilot.svg)"></i></span>GitHub Copilot CLI</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/githubcopilot.svg);mask-image:url(logos/githubcopilot.svg)"></i></span>Copilot Chat <small>in VS Code</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/cline.svg);mask-image:url(logos/cline.svg)"></i></span>Cline <small>in editors</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/roocode.svg);mask-image:url(logos/roocode.svg)"></i></span>Roo Code <small>in editors</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/kilocode.svg);mask-image:url(logos/kilocode.svg)"></i></span>Kilo Code <small>in editors</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/opencode.svg);mask-image:url(logos/opencode.svg)"></i></span>OpenCode</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/goose.svg);mask-image:url(logos/goose.svg)"></i></span>Goose</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/qwen.svg);mask-image:url(logos/qwen.svg)"></i></span>Qwen Code</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/kiro.svg);mask-image:url(logos/kiro.svg)"></i></span>Kiro</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/zedindustries.svg);mask-image:url(logos/zedindustries.svg)"></i></span>Zed <small>agent threads</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/warp.svg);mask-image:url(logos/warp.svg)"></i></span>Warp <small>agent chats</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/mistralai.svg);mask-image:url(logos/mistralai.svg)"></i></span>Mistral Vibe</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/kimi.svg);mask-image:url(logos/kimi.svg)"></i></span>Kimi <small>CLI and Kimi Code</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/grok.svg);mask-image:url(logos/grok.svg)"></i></span>Grok <small>command line</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/amp.svg);mask-image:url(logos/amp.svg)"></i></span>Amp</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/openhands.svg);mask-image:url(logos/openhands.svg)"></i></span>OpenHands</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/openclaw.svg);mask-image:url(logos/openclaw.svg)"></i></span>OpenClaw</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/pi.svg);mask-image:url(logos/pi.svg)"></i></span>Pi</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/hermesagent.svg);mask-image:url(logos/hermesagent.svg)"></i></span>Hermes Agent</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/codebuddy.svg);mask-image:url(logos/codebuddy.svg)"></i></span>CodeBuddy</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/qoder.svg);mask-image:url(logos/qoder.svg)"></i></span>Qoder</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/ollama.svg);mask-image:url(logos/ollama.svg)"></i></span>Ollama <small>its own window</small></li><li>Factory Droid</li><li>Auggie</li><li>iFlow</li><li>Continue</li><li>Jan</li></ul>
         </div>
         <div class="app-tier">
-          <div class="app-tier-head"><h3>Sessions counted, never opened</h3><p>Their conversation files are encoded, or in a format the app says not to rely on, so they are never opened: each file counts as one session, with its dates.</p></div>
+          <div class="app-tier-head"><h3>Conversations counted</h3><p>Their chat files are encoded or not made to be read by others. They are counted by date, never opened.</p></div>
           <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/openai.svg);mask-image:url(logos/openai.svg)"></i></span>ChatGPT Classic</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/windsurf.svg);mask-image:url(logos/windsurf.svg)"></i></span>Windsurf Cascade <small>now Devin Desktop</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/lmstudio.svg);mask-image:url(logos/lmstudio.svg)"></i></span>LM Studio</li><li>GPT4All</li></ul>
         </div>
         <div class="app-tier">
-          <div class="app-tier-head"><h3>Found by their data</h3><p>Located through their known data folders. Any other app is found by its identifier and name.</p></div>
+          <div class="app-tier-head"><h3>Files and sizes</h3><p>What their data folders hold, as for any other app you choose.</p></div>
           <ul class="app-list"><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/visualstudiocode.svg);mask-image:url(logos/visualstudiocode.svg)"></i></span>VS Code <small>Insiders and VSCodium too</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/trae.svg);mask-image:url(logos/trae.svg)"></i></span>Trae</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/perplexity.svg);mask-image:url(logos/perplexity.svg)"></i></span>Perplexity</li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/junie.svg);mask-image:url(logos/junie.svg)"></i></span>Junie <small>command line</small></li><li><span class="app-mark"><i class="app-logo" style="-webkit-mask-image:url(logos/cherrystudio.svg);mask-image:url(logos/cherrystudio.svg)"></i></span>Cherry Studio</li><li>Amazon Q <small>command line</small></li><li>AnythingLLM</li><li>Crush</li><li>Letta</li><li>Aider</li><li>Msty</li><li class="app-any">and any other app</li></ul>
         </div>
       </div>
-      <p class="spec-more">Another app that keeps its chats in JSON files can be added in <strong>Settings → Session records of other apps</strong>: a small definition file says where its records are and which fields hold what. A definition only reads inside the app’s own folders, and what it finds counts as likely, never as recorded. On Windows, Claude Code and Codex inside WSL are read from the Linux homes you add in Settings.</p>
+      <div class="documented" id="editor-ai">
+        <h3>AI inside VS Code</h3>
+        <p>One editor, many assistants. A scan of VS Code shows what each AI extension left: GitHub Copilot, Claude Code, Codex, Cline, Roo Code, Kilo Code, Gemini Code Assist and others, each with its own size, chats and old versions.</p>
+        <p>Some, such as Claude Code and Codex, keep their conversations outside the editor. The app offers to add those folders after the scan.</p>
+      </div>
+      <details class="more">
+        <summary>Another app, or Windows with WSL</summary>
+        <p class="spec-more">An app that keeps its chats in JSON files can be added in <strong>Settings → Session records of other apps</strong>: a small definition file says where its records are and which fields hold what. It only reads inside the app’s own folders, and what it finds counts as likely. On Windows, Claude Code and Codex inside WSL are read from the Linux homes you add in Settings.</p>
+      </details>
       <p class="note">Logos are trademarks of their owners, shown only to name the apps. Artifact Atlas is not affiliated with these companies.</p>
   </section>
 
@@ -400,63 +355,19 @@ What have you left on my disk?</pre>
       <h2>What it guarantees</h2>
     </div>
     <div class="points three">
-        <div><h3>Reads, never runs</h3><p>Apps are identified from their metadata. Nothing you scan is ever started.</p></div>
-        <div><h3>Stays on your computer</h3><p>No account, no upload. The network is used only to check for updates and to download one when you click. Files that iCloud Drive or OneDrive keeps online only are not downloaded.</p></div>
-        <div><h3>Keeps conversations private</h3><p>Prompts are read when you open a session, Wrapped or Network, shown in the window, and never stored.</p></div>
-        <div><h3>Asks before it scans</h3><p>Nothing on your disk is read until you <a href="permissions/home-folder-scan/">allow it</a>, and you choose what is counted.</p></div>
-        <div><h3>Never guesses a link</h3><p>A file is tied to a session only by the session’s own record, its ID in the file’s path or a command that names the file, never by a matching time.</p></div>
-        <div><h3>Quarantine before deletion</h3><p>Everything can be put back first. Nothing is deleted without a list you confirmed and a wait.</p></div>
+        <div><h3>Asks before it reads</h3><p>Nothing on your disk is read until you <a href="permissions/home-folder-scan/">allow it</a>, and you choose what is counted.</p></div>
+        <div><h3>Stays on your computer</h3><p>No account, no upload. The network is used only to check for updates and to download one when you click.</p></div>
+        <div><h3>Keeps conversations private</h3><p>Prompts are read to show them in the window, and never stored.</p></div>
+        <div><h3>Leaves your chats and code alone</h3><p>Chats are High risk; code, settings and passwords are Protected. It suggests neither for cleanup.</p></div>
+        <div><h3>Reads, never runs</h3><p>The apps you scan are never started.</p></div>
+        <div><h3>Undo before deletion</h3><p>Nothing is deleted before 7 days, and never without a list you confirmed.</p></div>
     </div>
-  </section>
-
-  <section class="part" id="numbers">
-    <div class="part-head">
-      <h2>AI use in numbers</h2>
-      <p>From published surveys. Each grid is 100 people; the filled dots are the share the survey found.</p>
-    </div>
-      <dl class="stats">
-        <div class="stat">
-          <dt>84%</dt>
-          <svg class="stat-viz waffle" viewBox="0 0 200 50" role="img" aria-label="84 of every 100"><circle class="on" cx="4" cy="4" r="3.2" /><circle class="on" cx="14" cy="4" r="3.2" /><circle class="on" cx="24" cy="4" r="3.2" /><circle class="on" cx="34" cy="4" r="3.2" /><circle class="on" cx="44" cy="4" r="3.2" /><circle class="on" cx="54" cy="4" r="3.2" /><circle class="on" cx="64" cy="4" r="3.2" /><circle class="on" cx="74" cy="4" r="3.2" /><circle class="on" cx="84" cy="4" r="3.2" /><circle class="on" cx="94" cy="4" r="3.2" /><circle class="on" cx="104" cy="4" r="3.2" /><circle class="on" cx="114" cy="4" r="3.2" /><circle class="on" cx="124" cy="4" r="3.2" /><circle class="on" cx="134" cy="4" r="3.2" /><circle class="on" cx="144" cy="4" r="3.2" /><circle class="on" cx="154" cy="4" r="3.2" /><circle class="on" cx="164" cy="4" r="3.2" /><circle class="on" cx="174" cy="4" r="3.2" /><circle class="on" cx="184" cy="4" r="3.2" /><circle class="on" cx="194" cy="4" r="3.2" /><circle class="on" cx="4" cy="14" r="3.2" /><circle class="on" cx="14" cy="14" r="3.2" /><circle class="on" cx="24" cy="14" r="3.2" /><circle class="on" cx="34" cy="14" r="3.2" /><circle class="on" cx="44" cy="14" r="3.2" /><circle class="on" cx="54" cy="14" r="3.2" /><circle class="on" cx="64" cy="14" r="3.2" /><circle class="on" cx="74" cy="14" r="3.2" /><circle class="on" cx="84" cy="14" r="3.2" /><circle class="on" cx="94" cy="14" r="3.2" /><circle class="on" cx="104" cy="14" r="3.2" /><circle class="on" cx="114" cy="14" r="3.2" /><circle class="on" cx="124" cy="14" r="3.2" /><circle class="on" cx="134" cy="14" r="3.2" /><circle class="on" cx="144" cy="14" r="3.2" /><circle class="on" cx="154" cy="14" r="3.2" /><circle class="on" cx="164" cy="14" r="3.2" /><circle class="on" cx="174" cy="14" r="3.2" /><circle class="on" cx="184" cy="14" r="3.2" /><circle class="on" cx="194" cy="14" r="3.2" /><circle class="on" cx="4" cy="24" r="3.2" /><circle class="on" cx="14" cy="24" r="3.2" /><circle class="on" cx="24" cy="24" r="3.2" /><circle class="on" cx="34" cy="24" r="3.2" /><circle class="on" cx="44" cy="24" r="3.2" /><circle class="on" cx="54" cy="24" r="3.2" /><circle class="on" cx="64" cy="24" r="3.2" /><circle class="on" cx="74" cy="24" r="3.2" /><circle class="on" cx="84" cy="24" r="3.2" /><circle class="on" cx="94" cy="24" r="3.2" /><circle class="on" cx="104" cy="24" r="3.2" /><circle class="on" cx="114" cy="24" r="3.2" /><circle class="on" cx="124" cy="24" r="3.2" /><circle class="on" cx="134" cy="24" r="3.2" /><circle class="on" cx="144" cy="24" r="3.2" /><circle class="on" cx="154" cy="24" r="3.2" /><circle class="on" cx="164" cy="24" r="3.2" /><circle class="on" cx="174" cy="24" r="3.2" /><circle class="on" cx="184" cy="24" r="3.2" /><circle class="on" cx="194" cy="24" r="3.2" /><circle class="on" cx="4" cy="34" r="3.2" /><circle class="on" cx="14" cy="34" r="3.2" /><circle class="on" cx="24" cy="34" r="3.2" /><circle class="on" cx="34" cy="34" r="3.2" /><circle class="on" cx="44" cy="34" r="3.2" /><circle class="on" cx="54" cy="34" r="3.2" /><circle class="on" cx="64" cy="34" r="3.2" /><circle class="on" cx="74" cy="34" r="3.2" /><circle class="on" cx="84" cy="34" r="3.2" /><circle class="on" cx="94" cy="34" r="3.2" /><circle class="on" cx="104" cy="34" r="3.2" /><circle class="on" cx="114" cy="34" r="3.2" /><circle class="on" cx="124" cy="34" r="3.2" /><circle class="on" cx="134" cy="34" r="3.2" /><circle class="on" cx="144" cy="34" r="3.2" /><circle class="on" cx="154" cy="34" r="3.2" /><circle class="on" cx="164" cy="34" r="3.2" /><circle class="on" cx="174" cy="34" r="3.2" /><circle class="on" cx="184" cy="34" r="3.2" /><circle class="on" cx="194" cy="34" r="3.2" /><circle class="on" cx="4" cy="44" r="3.2" /><circle class="on" cx="14" cy="44" r="3.2" /><circle class="on" cx="24" cy="44" r="3.2" /><circle class="on" cx="34" cy="44" r="3.2" /><circle class="off" cx="44" cy="44" r="3.2" /><circle class="off" cx="54" cy="44" r="3.2" /><circle class="off" cx="64" cy="44" r="3.2" /><circle class="off" cx="74" cy="44" r="3.2" /><circle class="off" cx="84" cy="44" r="3.2" /><circle class="off" cx="94" cy="44" r="3.2" /><circle class="off" cx="104" cy="44" r="3.2" /><circle class="off" cx="114" cy="44" r="3.2" /><circle class="off" cx="124" cy="44" r="3.2" /><circle class="off" cx="134" cy="44" r="3.2" /><circle class="off" cx="144" cy="44" r="3.2" /><circle class="off" cx="154" cy="44" r="3.2" /><circle class="off" cx="164" cy="44" r="3.2" /><circle class="off" cx="174" cy="44" r="3.2" /><circle class="off" cx="184" cy="44" r="3.2" /><circle class="off" cx="194" cy="44" r="3.2" /></svg>
-          <dd>of developers use or plan to use AI tools in their work, up from 76% a year earlier. <a href="https://survey.stackoverflow.co/2025/ai">Stack Overflow Developer Survey 2025</a></dd>
-        </div>
-        <div class="stat">
-          <dt>51%</dt>
-          <svg class="stat-viz waffle" viewBox="0 0 200 50" role="img" aria-label="51 of every 100"><circle class="on" cx="4" cy="4" r="3.2" /><circle class="on" cx="14" cy="4" r="3.2" /><circle class="on" cx="24" cy="4" r="3.2" /><circle class="on" cx="34" cy="4" r="3.2" /><circle class="on" cx="44" cy="4" r="3.2" /><circle class="on" cx="54" cy="4" r="3.2" /><circle class="on" cx="64" cy="4" r="3.2" /><circle class="on" cx="74" cy="4" r="3.2" /><circle class="on" cx="84" cy="4" r="3.2" /><circle class="on" cx="94" cy="4" r="3.2" /><circle class="on" cx="104" cy="4" r="3.2" /><circle class="on" cx="114" cy="4" r="3.2" /><circle class="on" cx="124" cy="4" r="3.2" /><circle class="on" cx="134" cy="4" r="3.2" /><circle class="on" cx="144" cy="4" r="3.2" /><circle class="on" cx="154" cy="4" r="3.2" /><circle class="on" cx="164" cy="4" r="3.2" /><circle class="on" cx="174" cy="4" r="3.2" /><circle class="on" cx="184" cy="4" r="3.2" /><circle class="on" cx="194" cy="4" r="3.2" /><circle class="on" cx="4" cy="14" r="3.2" /><circle class="on" cx="14" cy="14" r="3.2" /><circle class="on" cx="24" cy="14" r="3.2" /><circle class="on" cx="34" cy="14" r="3.2" /><circle class="on" cx="44" cy="14" r="3.2" /><circle class="on" cx="54" cy="14" r="3.2" /><circle class="on" cx="64" cy="14" r="3.2" /><circle class="on" cx="74" cy="14" r="3.2" /><circle class="on" cx="84" cy="14" r="3.2" /><circle class="on" cx="94" cy="14" r="3.2" /><circle class="on" cx="104" cy="14" r="3.2" /><circle class="on" cx="114" cy="14" r="3.2" /><circle class="on" cx="124" cy="14" r="3.2" /><circle class="on" cx="134" cy="14" r="3.2" /><circle class="on" cx="144" cy="14" r="3.2" /><circle class="on" cx="154" cy="14" r="3.2" /><circle class="on" cx="164" cy="14" r="3.2" /><circle class="on" cx="174" cy="14" r="3.2" /><circle class="on" cx="184" cy="14" r="3.2" /><circle class="on" cx="194" cy="14" r="3.2" /><circle class="on" cx="4" cy="24" r="3.2" /><circle class="on" cx="14" cy="24" r="3.2" /><circle class="on" cx="24" cy="24" r="3.2" /><circle class="on" cx="34" cy="24" r="3.2" /><circle class="on" cx="44" cy="24" r="3.2" /><circle class="on" cx="54" cy="24" r="3.2" /><circle class="on" cx="64" cy="24" r="3.2" /><circle class="on" cx="74" cy="24" r="3.2" /><circle class="on" cx="84" cy="24" r="3.2" /><circle class="on" cx="94" cy="24" r="3.2" /><circle class="on" cx="104" cy="24" r="3.2" /><circle class="off" cx="114" cy="24" r="3.2" /><circle class="off" cx="124" cy="24" r="3.2" /><circle class="off" cx="134" cy="24" r="3.2" /><circle class="off" cx="144" cy="24" r="3.2" /><circle class="off" cx="154" cy="24" r="3.2" /><circle class="off" cx="164" cy="24" r="3.2" /><circle class="off" cx="174" cy="24" r="3.2" /><circle class="off" cx="184" cy="24" r="3.2" /><circle class="off" cx="194" cy="24" r="3.2" /><circle class="off" cx="4" cy="34" r="3.2" /><circle class="off" cx="14" cy="34" r="3.2" /><circle class="off" cx="24" cy="34" r="3.2" /><circle class="off" cx="34" cy="34" r="3.2" /><circle class="off" cx="44" cy="34" r="3.2" /><circle class="off" cx="54" cy="34" r="3.2" /><circle class="off" cx="64" cy="34" r="3.2" /><circle class="off" cx="74" cy="34" r="3.2" /><circle class="off" cx="84" cy="34" r="3.2" /><circle class="off" cx="94" cy="34" r="3.2" /><circle class="off" cx="104" cy="34" r="3.2" /><circle class="off" cx="114" cy="34" r="3.2" /><circle class="off" cx="124" cy="34" r="3.2" /><circle class="off" cx="134" cy="34" r="3.2" /><circle class="off" cx="144" cy="34" r="3.2" /><circle class="off" cx="154" cy="34" r="3.2" /><circle class="off" cx="164" cy="34" r="3.2" /><circle class="off" cx="174" cy="34" r="3.2" /><circle class="off" cx="184" cy="34" r="3.2" /><circle class="off" cx="194" cy="34" r="3.2" /><circle class="off" cx="4" cy="44" r="3.2" /><circle class="off" cx="14" cy="44" r="3.2" /><circle class="off" cx="24" cy="44" r="3.2" /><circle class="off" cx="34" cy="44" r="3.2" /><circle class="off" cx="44" cy="44" r="3.2" /><circle class="off" cx="54" cy="44" r="3.2" /><circle class="off" cx="64" cy="44" r="3.2" /><circle class="off" cx="74" cy="44" r="3.2" /><circle class="off" cx="84" cy="44" r="3.2" /><circle class="off" cx="94" cy="44" r="3.2" /><circle class="off" cx="104" cy="44" r="3.2" /><circle class="off" cx="114" cy="44" r="3.2" /><circle class="off" cx="124" cy="44" r="3.2" /><circle class="off" cx="134" cy="44" r="3.2" /><circle class="off" cx="144" cy="44" r="3.2" /><circle class="off" cx="154" cy="44" r="3.2" /><circle class="off" cx="164" cy="44" r="3.2" /><circle class="off" cx="174" cy="44" r="3.2" /><circle class="off" cx="184" cy="44" r="3.2" /><circle class="off" cx="194" cy="44" r="3.2" /></svg>
-          <dd>of professional developers use AI tools every day. <a href="https://survey.stackoverflow.co/2025/ai">Stack Overflow Developer Survey 2025</a></dd>
-        </div>
-        <div class="stat">
-          <dt>85%</dt>
-          <svg class="stat-viz waffle" viewBox="0 0 200 50" role="img" aria-label="85 of every 100"><circle class="on" cx="4" cy="4" r="3.2" /><circle class="on" cx="14" cy="4" r="3.2" /><circle class="on" cx="24" cy="4" r="3.2" /><circle class="on" cx="34" cy="4" r="3.2" /><circle class="on" cx="44" cy="4" r="3.2" /><circle class="on" cx="54" cy="4" r="3.2" /><circle class="on" cx="64" cy="4" r="3.2" /><circle class="on" cx="74" cy="4" r="3.2" /><circle class="on" cx="84" cy="4" r="3.2" /><circle class="on" cx="94" cy="4" r="3.2" /><circle class="on" cx="104" cy="4" r="3.2" /><circle class="on" cx="114" cy="4" r="3.2" /><circle class="on" cx="124" cy="4" r="3.2" /><circle class="on" cx="134" cy="4" r="3.2" /><circle class="on" cx="144" cy="4" r="3.2" /><circle class="on" cx="154" cy="4" r="3.2" /><circle class="on" cx="164" cy="4" r="3.2" /><circle class="on" cx="174" cy="4" r="3.2" /><circle class="on" cx="184" cy="4" r="3.2" /><circle class="on" cx="194" cy="4" r="3.2" /><circle class="on" cx="4" cy="14" r="3.2" /><circle class="on" cx="14" cy="14" r="3.2" /><circle class="on" cx="24" cy="14" r="3.2" /><circle class="on" cx="34" cy="14" r="3.2" /><circle class="on" cx="44" cy="14" r="3.2" /><circle class="on" cx="54" cy="14" r="3.2" /><circle class="on" cx="64" cy="14" r="3.2" /><circle class="on" cx="74" cy="14" r="3.2" /><circle class="on" cx="84" cy="14" r="3.2" /><circle class="on" cx="94" cy="14" r="3.2" /><circle class="on" cx="104" cy="14" r="3.2" /><circle class="on" cx="114" cy="14" r="3.2" /><circle class="on" cx="124" cy="14" r="3.2" /><circle class="on" cx="134" cy="14" r="3.2" /><circle class="on" cx="144" cy="14" r="3.2" /><circle class="on" cx="154" cy="14" r="3.2" /><circle class="on" cx="164" cy="14" r="3.2" /><circle class="on" cx="174" cy="14" r="3.2" /><circle class="on" cx="184" cy="14" r="3.2" /><circle class="on" cx="194" cy="14" r="3.2" /><circle class="on" cx="4" cy="24" r="3.2" /><circle class="on" cx="14" cy="24" r="3.2" /><circle class="on" cx="24" cy="24" r="3.2" /><circle class="on" cx="34" cy="24" r="3.2" /><circle class="on" cx="44" cy="24" r="3.2" /><circle class="on" cx="54" cy="24" r="3.2" /><circle class="on" cx="64" cy="24" r="3.2" /><circle class="on" cx="74" cy="24" r="3.2" /><circle class="on" cx="84" cy="24" r="3.2" /><circle class="on" cx="94" cy="24" r="3.2" /><circle class="on" cx="104" cy="24" r="3.2" /><circle class="on" cx="114" cy="24" r="3.2" /><circle class="on" cx="124" cy="24" r="3.2" /><circle class="on" cx="134" cy="24" r="3.2" /><circle class="on" cx="144" cy="24" r="3.2" /><circle class="on" cx="154" cy="24" r="3.2" /><circle class="on" cx="164" cy="24" r="3.2" /><circle class="on" cx="174" cy="24" r="3.2" /><circle class="on" cx="184" cy="24" r="3.2" /><circle class="on" cx="194" cy="24" r="3.2" /><circle class="on" cx="4" cy="34" r="3.2" /><circle class="on" cx="14" cy="34" r="3.2" /><circle class="on" cx="24" cy="34" r="3.2" /><circle class="on" cx="34" cy="34" r="3.2" /><circle class="on" cx="44" cy="34" r="3.2" /><circle class="on" cx="54" cy="34" r="3.2" /><circle class="on" cx="64" cy="34" r="3.2" /><circle class="on" cx="74" cy="34" r="3.2" /><circle class="on" cx="84" cy="34" r="3.2" /><circle class="on" cx="94" cy="34" r="3.2" /><circle class="on" cx="104" cy="34" r="3.2" /><circle class="on" cx="114" cy="34" r="3.2" /><circle class="on" cx="124" cy="34" r="3.2" /><circle class="on" cx="134" cy="34" r="3.2" /><circle class="on" cx="144" cy="34" r="3.2" /><circle class="on" cx="154" cy="34" r="3.2" /><circle class="on" cx="164" cy="34" r="3.2" /><circle class="on" cx="174" cy="34" r="3.2" /><circle class="on" cx="184" cy="34" r="3.2" /><circle class="on" cx="194" cy="34" r="3.2" /><circle class="on" cx="4" cy="44" r="3.2" /><circle class="on" cx="14" cy="44" r="3.2" /><circle class="on" cx="24" cy="44" r="3.2" /><circle class="on" cx="34" cy="44" r="3.2" /><circle class="on" cx="44" cy="44" r="3.2" /><circle class="off" cx="54" cy="44" r="3.2" /><circle class="off" cx="64" cy="44" r="3.2" /><circle class="off" cx="74" cy="44" r="3.2" /><circle class="off" cx="84" cy="44" r="3.2" /><circle class="off" cx="94" cy="44" r="3.2" /><circle class="off" cx="104" cy="44" r="3.2" /><circle class="off" cx="114" cy="44" r="3.2" /><circle class="off" cx="124" cy="44" r="3.2" /><circle class="off" cx="134" cy="44" r="3.2" /><circle class="off" cx="144" cy="44" r="3.2" /><circle class="off" cx="154" cy="44" r="3.2" /><circle class="off" cx="164" cy="44" r="3.2" /><circle class="off" cx="174" cy="44" r="3.2" /><circle class="off" cx="184" cy="44" r="3.2" /><circle class="off" cx="194" cy="44" r="3.2" /></svg>
-          <dd>of developers regularly use AI tools for coding, in a survey of 24,534 developers. <a href="https://blog.jetbrains.com/research/2025/10/state-of-developer-ecosystem-2025/">JetBrains State of Developer Ecosystem 2025</a></dd>
-        </div>
-        <div class="stat">
-          <dt>90%</dt>
-          <svg class="stat-viz waffle" viewBox="0 0 200 50" role="img" aria-label="90 of every 100"><circle class="on" cx="4" cy="4" r="3.2" /><circle class="on" cx="14" cy="4" r="3.2" /><circle class="on" cx="24" cy="4" r="3.2" /><circle class="on" cx="34" cy="4" r="3.2" /><circle class="on" cx="44" cy="4" r="3.2" /><circle class="on" cx="54" cy="4" r="3.2" /><circle class="on" cx="64" cy="4" r="3.2" /><circle class="on" cx="74" cy="4" r="3.2" /><circle class="on" cx="84" cy="4" r="3.2" /><circle class="on" cx="94" cy="4" r="3.2" /><circle class="on" cx="104" cy="4" r="3.2" /><circle class="on" cx="114" cy="4" r="3.2" /><circle class="on" cx="124" cy="4" r="3.2" /><circle class="on" cx="134" cy="4" r="3.2" /><circle class="on" cx="144" cy="4" r="3.2" /><circle class="on" cx="154" cy="4" r="3.2" /><circle class="on" cx="164" cy="4" r="3.2" /><circle class="on" cx="174" cy="4" r="3.2" /><circle class="on" cx="184" cy="4" r="3.2" /><circle class="on" cx="194" cy="4" r="3.2" /><circle class="on" cx="4" cy="14" r="3.2" /><circle class="on" cx="14" cy="14" r="3.2" /><circle class="on" cx="24" cy="14" r="3.2" /><circle class="on" cx="34" cy="14" r="3.2" /><circle class="on" cx="44" cy="14" r="3.2" /><circle class="on" cx="54" cy="14" r="3.2" /><circle class="on" cx="64" cy="14" r="3.2" /><circle class="on" cx="74" cy="14" r="3.2" /><circle class="on" cx="84" cy="14" r="3.2" /><circle class="on" cx="94" cy="14" r="3.2" /><circle class="on" cx="104" cy="14" r="3.2" /><circle class="on" cx="114" cy="14" r="3.2" /><circle class="on" cx="124" cy="14" r="3.2" /><circle class="on" cx="134" cy="14" r="3.2" /><circle class="on" cx="144" cy="14" r="3.2" /><circle class="on" cx="154" cy="14" r="3.2" /><circle class="on" cx="164" cy="14" r="3.2" /><circle class="on" cx="174" cy="14" r="3.2" /><circle class="on" cx="184" cy="14" r="3.2" /><circle class="on" cx="194" cy="14" r="3.2" /><circle class="on" cx="4" cy="24" r="3.2" /><circle class="on" cx="14" cy="24" r="3.2" /><circle class="on" cx="24" cy="24" r="3.2" /><circle class="on" cx="34" cy="24" r="3.2" /><circle class="on" cx="44" cy="24" r="3.2" /><circle class="on" cx="54" cy="24" r="3.2" /><circle class="on" cx="64" cy="24" r="3.2" /><circle class="on" cx="74" cy="24" r="3.2" /><circle class="on" cx="84" cy="24" r="3.2" /><circle class="on" cx="94" cy="24" r="3.2" /><circle class="on" cx="104" cy="24" r="3.2" /><circle class="on" cx="114" cy="24" r="3.2" /><circle class="on" cx="124" cy="24" r="3.2" /><circle class="on" cx="134" cy="24" r="3.2" /><circle class="on" cx="144" cy="24" r="3.2" /><circle class="on" cx="154" cy="24" r="3.2" /><circle class="on" cx="164" cy="24" r="3.2" /><circle class="on" cx="174" cy="24" r="3.2" /><circle class="on" cx="184" cy="24" r="3.2" /><circle class="on" cx="194" cy="24" r="3.2" /><circle class="on" cx="4" cy="34" r="3.2" /><circle class="on" cx="14" cy="34" r="3.2" /><circle class="on" cx="24" cy="34" r="3.2" /><circle class="on" cx="34" cy="34" r="3.2" /><circle class="on" cx="44" cy="34" r="3.2" /><circle class="on" cx="54" cy="34" r="3.2" /><circle class="on" cx="64" cy="34" r="3.2" /><circle class="on" cx="74" cy="34" r="3.2" /><circle class="on" cx="84" cy="34" r="3.2" /><circle class="on" cx="94" cy="34" r="3.2" /><circle class="on" cx="104" cy="34" r="3.2" /><circle class="on" cx="114" cy="34" r="3.2" /><circle class="on" cx="124" cy="34" r="3.2" /><circle class="on" cx="134" cy="34" r="3.2" /><circle class="on" cx="144" cy="34" r="3.2" /><circle class="on" cx="154" cy="34" r="3.2" /><circle class="on" cx="164" cy="34" r="3.2" /><circle class="on" cx="174" cy="34" r="3.2" /><circle class="on" cx="184" cy="34" r="3.2" /><circle class="on" cx="194" cy="34" r="3.2" /><circle class="on" cx="4" cy="44" r="3.2" /><circle class="on" cx="14" cy="44" r="3.2" /><circle class="on" cx="24" cy="44" r="3.2" /><circle class="on" cx="34" cy="44" r="3.2" /><circle class="on" cx="44" cy="44" r="3.2" /><circle class="on" cx="54" cy="44" r="3.2" /><circle class="on" cx="64" cy="44" r="3.2" /><circle class="on" cx="74" cy="44" r="3.2" /><circle class="on" cx="84" cy="44" r="3.2" /><circle class="on" cx="94" cy="44" r="3.2" /><circle class="off" cx="104" cy="44" r="3.2" /><circle class="off" cx="114" cy="44" r="3.2" /><circle class="off" cx="124" cy="44" r="3.2" /><circle class="off" cx="134" cy="44" r="3.2" /><circle class="off" cx="144" cy="44" r="3.2" /><circle class="off" cx="154" cy="44" r="3.2" /><circle class="off" cx="164" cy="44" r="3.2" /><circle class="off" cx="174" cy="44" r="3.2" /><circle class="off" cx="184" cy="44" r="3.2" /><circle class="off" cx="194" cy="44" r="3.2" /></svg>
-          <dd>of technology professionals use AI at work, among nearly 5,000 surveyed. <a href="https://cloud.google.com/resources/content/2025-dora-ai-assisted-software-development-report">DORA State of AI-assisted Software Development 2025</a></dd>
-        </div>
-        <div class="stat">
-          <dt>1.1M</dt>
-          <svg class="stat-viz bars" viewBox="0 0 200 50" role="img" aria-label="1.1 million repositories, 2.78 times as many as a year earlier"><rect class="off" x="0" y="6" width="72" height="12" rx="3" /><text x="78" y="16">a year earlier</text><rect class="on" x="0" y="30" width="200" height="12" rx="3" /></svg>
-          <dd>public GitHub repositories import an LLM SDK, up 178% in one year. <a href="https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/">GitHub Octoverse 2025</a></dd>
-        </div>
-        <div class="stat">
-          <dt>66%</dt>
-          <svg class="stat-viz waffle" viewBox="0 0 200 50" role="img" aria-label="66 of every 100"><circle class="on" cx="4" cy="4" r="3.2" /><circle class="on" cx="14" cy="4" r="3.2" /><circle class="on" cx="24" cy="4" r="3.2" /><circle class="on" cx="34" cy="4" r="3.2" /><circle class="on" cx="44" cy="4" r="3.2" /><circle class="on" cx="54" cy="4" r="3.2" /><circle class="on" cx="64" cy="4" r="3.2" /><circle class="on" cx="74" cy="4" r="3.2" /><circle class="on" cx="84" cy="4" r="3.2" /><circle class="on" cx="94" cy="4" r="3.2" /><circle class="on" cx="104" cy="4" r="3.2" /><circle class="on" cx="114" cy="4" r="3.2" /><circle class="on" cx="124" cy="4" r="3.2" /><circle class="on" cx="134" cy="4" r="3.2" /><circle class="on" cx="144" cy="4" r="3.2" /><circle class="on" cx="154" cy="4" r="3.2" /><circle class="on" cx="164" cy="4" r="3.2" /><circle class="on" cx="174" cy="4" r="3.2" /><circle class="on" cx="184" cy="4" r="3.2" /><circle class="on" cx="194" cy="4" r="3.2" /><circle class="on" cx="4" cy="14" r="3.2" /><circle class="on" cx="14" cy="14" r="3.2" /><circle class="on" cx="24" cy="14" r="3.2" /><circle class="on" cx="34" cy="14" r="3.2" /><circle class="on" cx="44" cy="14" r="3.2" /><circle class="on" cx="54" cy="14" r="3.2" /><circle class="on" cx="64" cy="14" r="3.2" /><circle class="on" cx="74" cy="14" r="3.2" /><circle class="on" cx="84" cy="14" r="3.2" /><circle class="on" cx="94" cy="14" r="3.2" /><circle class="on" cx="104" cy="14" r="3.2" /><circle class="on" cx="114" cy="14" r="3.2" /><circle class="on" cx="124" cy="14" r="3.2" /><circle class="on" cx="134" cy="14" r="3.2" /><circle class="on" cx="144" cy="14" r="3.2" /><circle class="on" cx="154" cy="14" r="3.2" /><circle class="on" cx="164" cy="14" r="3.2" /><circle class="on" cx="174" cy="14" r="3.2" /><circle class="on" cx="184" cy="14" r="3.2" /><circle class="on" cx="194" cy="14" r="3.2" /><circle class="on" cx="4" cy="24" r="3.2" /><circle class="on" cx="14" cy="24" r="3.2" /><circle class="on" cx="24" cy="24" r="3.2" /><circle class="on" cx="34" cy="24" r="3.2" /><circle class="on" cx="44" cy="24" r="3.2" /><circle class="on" cx="54" cy="24" r="3.2" /><circle class="on" cx="64" cy="24" r="3.2" /><circle class="on" cx="74" cy="24" r="3.2" /><circle class="on" cx="84" cy="24" r="3.2" /><circle class="on" cx="94" cy="24" r="3.2" /><circle class="on" cx="104" cy="24" r="3.2" /><circle class="on" cx="114" cy="24" r="3.2" /><circle class="on" cx="124" cy="24" r="3.2" /><circle class="on" cx="134" cy="24" r="3.2" /><circle class="on" cx="144" cy="24" r="3.2" /><circle class="on" cx="154" cy="24" r="3.2" /><circle class="on" cx="164" cy="24" r="3.2" /><circle class="on" cx="174" cy="24" r="3.2" /><circle class="on" cx="184" cy="24" r="3.2" /><circle class="on" cx="194" cy="24" r="3.2" /><circle class="on" cx="4" cy="34" r="3.2" /><circle class="on" cx="14" cy="34" r="3.2" /><circle class="on" cx="24" cy="34" r="3.2" /><circle class="on" cx="34" cy="34" r="3.2" /><circle class="on" cx="44" cy="34" r="3.2" /><circle class="on" cx="54" cy="34" r="3.2" /><circle class="off" cx="64" cy="34" r="3.2" /><circle class="off" cx="74" cy="34" r="3.2" /><circle class="off" cx="84" cy="34" r="3.2" /><circle class="off" cx="94" cy="34" r="3.2" /><circle class="off" cx="104" cy="34" r="3.2" /><circle class="off" cx="114" cy="34" r="3.2" /><circle class="off" cx="124" cy="34" r="3.2" /><circle class="off" cx="134" cy="34" r="3.2" /><circle class="off" cx="144" cy="34" r="3.2" /><circle class="off" cx="154" cy="34" r="3.2" /><circle class="off" cx="164" cy="34" r="3.2" /><circle class="off" cx="174" cy="34" r="3.2" /><circle class="off" cx="184" cy="34" r="3.2" /><circle class="off" cx="194" cy="34" r="3.2" /><circle class="off" cx="4" cy="44" r="3.2" /><circle class="off" cx="14" cy="44" r="3.2" /><circle class="off" cx="24" cy="44" r="3.2" /><circle class="off" cx="34" cy="44" r="3.2" /><circle class="off" cx="44" cy="44" r="3.2" /><circle class="off" cx="54" cy="44" r="3.2" /><circle class="off" cx="64" cy="44" r="3.2" /><circle class="off" cx="74" cy="44" r="3.2" /><circle class="off" cx="84" cy="44" r="3.2" /><circle class="off" cx="94" cy="44" r="3.2" /><circle class="off" cx="104" cy="44" r="3.2" /><circle class="off" cx="114" cy="44" r="3.2" /><circle class="off" cx="124" cy="44" r="3.2" /><circle class="off" cx="134" cy="44" r="3.2" /><circle class="off" cx="144" cy="44" r="3.2" /><circle class="off" cx="154" cy="44" r="3.2" /><circle class="off" cx="164" cy="44" r="3.2" /><circle class="off" cx="174" cy="44" r="3.2" /><circle class="off" cx="184" cy="44" r="3.2" /><circle class="off" cx="194" cy="44" r="3.2" /></svg>
-          <dd>of developers use an AI coding assistant or agent, and 73% of those use it daily. <a href="https://stackoverflow.co/company/press/archive/stack-overflow-annual-developer-survey-ai-trust-conditional">Stack Overflow Developer Survey 2026</a></dd>
-        </div>
-      </dl>
-      <p class="note">Each figure is quoted as its source published it. The surveys ask different questions of different people, so the figures are not comparable with each other. Retrieved November 2026.</p>
-      <div class="documented" id="leftovers">
-        <h3>And what it leaves on disk, as the tools document it</h3>
-        <p><strong>30 days</strong> is how long Claude Code keeps session records by default (<a href="https://code.claude.com/docs/en/settings-reference">settings reference</a>). One local model, Llama 3.1, takes <strong>4.9 to 243&nbsp;GB</strong>, from its smallest build to its largest (<a href="https://ollama.com/library/llama3.1">Ollama library</a>).</p>
-      </div>
   </section>
 
   <section class="part last" id="install">
     <div class="part-head">
       <h2>See what your AI apps left behind.</h2>
-      <p>One scan shows the files, and the prompt that made them when a record says so.</p>
+      <p>One scan is enough to find out.</p>
     </div>
       <div class="install-cards">
         <div class="install-card">
@@ -478,6 +389,18 @@ What have you left on my disk?</pre>
           <a class="btn primary install-btn" href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe">Download for Windows</a>
         </div>
       </div>
+      <div class="card-plain try-first" id="in-your-chat">
+        <div>
+          <h3>Rather ask your AI first?</h3>
+          <p>Open the repository in Claude Code, Codex or Cursor and ask. It reads nothing until you say yes, answers in numbers, never with your prompts, and changes nothing.</p>
+          <p class="card-foot">Needs Node.js 22.13 or newer. File names only when you ask for them. The answer is part of your chat, so it goes to your AI provider.</p>
+        </div>
+        <pre><span class="c"># once</span>
+git clone https://github.com/yazicmert/Artifacts-Atlas
+cd Artifacts-Atlas
+<span class="c"># then, in your AI tool</span>
+What have you left on my disk?</pre>
+      </div>
       <p class="install-foot"><a href="install/">The steps with pictures</a>, also for the ZIPs. The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest">release page</a> and in <a href="https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>. Prefer to build it yourself? <a href="https://github.com/yazicmert/Artifacts-Atlas#run-from-source">Run from source</a>.</p>
       <p class="install-foot">Something wrong, or an idea? <strong>Settings → Help</strong> in the app makes a report from what you write and shows its full text. You read it, change it, and submit it on GitHub yourself, or copy it; the app sends nothing. You can also <a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">open an issue on GitHub</a> directly.</p>
   </section>
@@ -487,7 +410,7 @@ What have you left on my disk?</pre>
   <div class="footer-inner footer-rich">
     <div class="footer-brand">
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
-      <p>Know which AI session made a file before you delete it.</p>
+      <p>See what AI coding tools leave on your disk, and which prompt made it.</p>
     </div>
     <nav aria-label="Product"><h3>Product</h3><a href="#install">Download</a><a href="install/">How to install</a><a href="#insights">Insights</a><a href="wrapped/">Wrapped</a><a href="network/">Network</a><a href="#editor-ai">AI in VS Code</a><a href="#supported">Supported apps</a><a href="permissions/">Permissions</a><a href="guides/">Guides</a><a href="teams/">For teams</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="feedback/">Feedback</a></nav>
@@ -497,9 +420,9 @@ What have you left on my disk?</pre>
 </footer>
 <script src="icons.js?v=26" defer></script>
 <script src="demo.js?v=36" defer></script>
-<script src="story.js?v=28" defer></script>
+<script src="story.js?v=29" defer></script>
 <script src="network/river.js?v=1" defer></script>
-<script src="motion.js?v=27" defer></script>
+<script src="motion.js?v=28" defer></script>
 <script src="header.js?v=27" defer></script>
 <link rel="stylesheet" href="download-hold.css?v=1" />
 <script src="download-hold.js?v=2" defer data-to-install></script>

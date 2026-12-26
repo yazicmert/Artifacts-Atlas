@@ -3117,79 +3117,6 @@ button.demo-netrow:hover {
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 
-/* ---------- Published figures ---------- */
-
-.stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 36px;
-}
-
-.stat-viz {
-  display: block;
-  width: 100%;
-  max-width: 220px;
-  height: auto;
-  margin: 6px 0 4px;
-}
-.stat-viz .on {
-  fill: var(--ink);
-}
-.stat-viz .off {
-  fill: var(--line-strong);
-}
-.stat-viz text {
-  fill: var(--ink-3);
-  font-family: var(--font-sans);
-  font-size: 10px;
-}
-
-.stat {
-  display: grid;
-  gap: 6px;
-  align-content: start;
-  padding-block: 18px 20px;
-  border-top: 1px solid var(--line);
-}
-
-.stat dt {
-  font-family: var(--font-display);
-  font-size: clamp(30px, 4.4vw, 44px);
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat dd {
-  color: var(--ink-2);
-  font-size: 15.5px;
-  max-width: 44ch;
-}
-
-.stat dd a {
-  display: block;
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--ink-3);
-}
-
-.stat dd a:hover {
-  color: var(--ink);
-}
-
-@media (max-width: 960px) {
-  .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 560px) {
-  .stats {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .marquee {
     -webkit-mask-image: none;
@@ -3700,22 +3627,6 @@ h3.platform span {
 .motion .row.in .dot {
   transform: scale(1);
 }
-/* Survey grids fill dot by dot, in step with the number */
-.motion .stat .waffle circle.on {
-  fill: var(--line-strong);
-  transition: fill 0.2s ease;
-}
-.motion .stat .waffle circle.on.lit {
-  fill: var(--ink);
-}
-.motion .stat .bars rect.on {
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) 0.25s;
-}
-.motion .stat.in .bars rect.on {
-  transform: scaleX(1);
-}
 /* Install steps: the step number leads */
 .motion .steps li.reveal {
   transform: translateX(-10px);
@@ -3946,7 +3857,6 @@ footer .footer-base::before {
   .places dl > div,
   .reading,
   .row,
-  .stat,
   .story-stage,
   .mac,
   .window,
@@ -3971,12 +3881,8 @@ footer .footer-base::before {
     clip-path: none;
   }
   .motion .row .dot,
-  .motion .stat .bars rect.on,
   .motion .wrapped-fig .wcol {
     transform: none;
-  }
-  .motion .stat .waffle circle.on {
-    fill: var(--ink);
   }
   .story-msg,
   .story-file,
