@@ -274,6 +274,22 @@ const MIGRATIONS = [
       DROP INDEX IF EXISTS idx_operations_target_path;
       DROP TABLE IF EXISTS operations;
     `
+  },
+  {
+    // And for the rest of a scan: its sessions (with their titles), project folders, groups and
+    // a row for every scan ever made, written each time and never read back. What stays is what
+    // is read: the applications scanned, the numbers of their scans, and the Quarantine.
+    version: 11,
+    name: '011_drop_scan_rows',
+    sql: `
+      DROP TABLE IF EXISTS workspaces;
+      DROP TABLE IF EXISTS sessions;
+      DROP TABLE IF EXISTS scans;
+      DROP TABLE IF EXISTS artifact_groups;
+      DROP TABLE IF EXISTS evidence;
+      DROP TABLE IF EXISTS provenance_edges;
+      DROP TABLE IF EXISTS cleanup_recommendations;
+    `
   }
 ];
 
@@ -288,31 +304,31 @@ function parseIdList(raw) {
 
 function quarantineRowToEntry(r) {
   return {
-      schemaVersion: r.schema_version,
-      id: r.id,
-      batchId: r.batch_id,
-      artifactId: r.artifact_id,
-      artifactName: r.artifact_name,
-      originalPath: r.original_path,
-      quarantinePath: r.quarantine_path,
-      manifestPath: r.manifest_path,
-      sizeBytes: r.size_bytes,
-      originalMode: r.original_mode,
-      originalMtimeMs: r.original_mtime_ms,
-      originalInodeKey: r.original_inode_key,
-      sha256: r.sha256,
-      riskCategory: r.risk_category,
-      artifactType: r.artifact_type,
-      provenanceConfidence: r.provenance_confidence,
-      reason: r.reason,
-      quarantinedAt: r.quarantined_at,
-      restoredAt: r.restored_at,
-      purgedAt: r.purged_at || null,
-      autoPurgeAt: r.auto_purge_at || null,
-      scheduledBy: r.scheduled_by || null,
-      neededAgainAt: r.needed_again_at || null,
-      status: r.status,
-      sessionIds: parseIdList(r.session_ids)
+    schemaVersion: r.schema_version,
+    id: r.id,
+    batchId: r.batch_id,
+    artifactId: r.artifact_id,
+    artifactName: r.artifact_name,
+    originalPath: r.original_path,
+    quarantinePath: r.quarantine_path,
+    manifestPath: r.manifest_path,
+    sizeBytes: r.size_bytes,
+    originalMode: r.original_mode,
+    originalMtimeMs: r.original_mtime_ms,
+    originalInodeKey: r.original_inode_key,
+    sha256: r.sha256,
+    riskCategory: r.risk_category,
+    artifactType: r.artifact_type,
+    provenanceConfidence: r.provenance_confidence,
+    reason: r.reason,
+    quarantinedAt: r.quarantined_at,
+    restoredAt: r.restored_at,
+    purgedAt: r.purged_at || null,
+    autoPurgeAt: r.auto_purge_at || null,
+    scheduledBy: r.scheduled_by || null,
+    neededAgainAt: r.needed_again_at || null,
+    status: r.status,
+    sessionIds: parseIdList(r.session_ids)
   };
 }
 
@@ -351,30 +367,36 @@ export class SQLiteStore {
       if (appliedVersions.has(migration.version)) {
         continue;
       }
-      if (migration.version === 9 || migration.version === 10) droppedRows = true;
-      this.db.exec('BEGIN TRANSACTION;');
-      try {
+      // The rows of an earlier version go; a new database never had any
+      if (migration.version >= 9 && appliedRows.length > 0) droppedRows = true;
+      this.inTransaction(() => {
         this.db.exec(migration.sql);
         this.db
           .prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
           .run(migration.version, migration.name, new Date().toISOString());
-        this.db.exec('COMMIT;');
-      } catch (err) {
-        this.db.exec('ROLLBACK;');
-        throw err;
-      }
+      });
     }
     if (droppedRows) this.vacuumAfterDrop();
   }
 
-  /** Gives the space of dropped rows back to the disk, once, when there is much of it. */
+  /** All of it or nothing. */
+  inTransaction(work) {
+    this.db.exec('BEGIN TRANSACTION;');
+    try {
+      work();
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  /** Gives the space of dropped rows back to the disk, and leaves nothing of them in the file. */
   vacuumAfterDrop() {
     try {
-      const free = Number(this.db.prepare('PRAGMA freelist_count').get()?.freelist_count || 0);
-      const pageSize = Number(this.db.prepare('PRAGMA page_size').get()?.page_size || 4096);
-      if (free * pageSize >= 8 * 1024 * 1024) this.db.exec('VACUUM;');
+      this.db.exec('VACUUM;');
     } catch {
-      // Space not given back now: SQLite reuses the free pages for new rows
+      // Not now: SQLite reuses the free pages for new rows
     }
   }
 
@@ -383,223 +405,85 @@ export class SQLiteStore {
   }
 
   /**
-   * Persists a complete scan and provenance snapshot transactionally.
-   * Zero raw conversation prompt/response text is ever persisted.
+   * The scanned application, for the lists of apps scanned before. What the scan found (files,
+   * sessions, project folders, evidence) lives in memory only and is made anew by the next scan.
    */
-  saveSnapshot({
-    application = null,
-    workspaces = [],
-    sessions = [],
-    operations = [],
-    scan = null,
-    artifacts = [],
-    artifactGroups = [],
-    evidence = [],
-    provenanceEdges = [],
-    recommendations = []
-  }) {
-    this.db.exec('BEGIN TRANSACTION;');
-    try {
-      if (application) {
-        this.db
-          .prepare(`
-            INSERT OR REPLACE INTO applications (
-              id, schema_version, name, bundle_id, bundle_path, executable_path,
-              version, adapter_id, is_supported_ai_app, recognition_status,
-              developer_metadata_json, known_data_directories_json, discovered_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `)
-          .run(
-            application.id,
-            application.schemaVersion,
-            application.name,
-            application.bundleId,
-            application.bundlePath,
-            application.executablePath,
-            application.version,
-            application.adapterId,
-            application.isSupportedAIApp ? 1 : 0,
-            application.recognitionStatus,
-            JSON.stringify(application.developerMetadata || {}),
-            JSON.stringify(application.knownDataDirectories || []),
-            application.discoveredAt
-          );
-      }
-
-      const wsStmt = this.db.prepare(`
-        INSERT OR REPLACE INTO workspaces (
-          id, schema_version, name, canonical_path, application_ids_json,
-          has_git_repository, discovered_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const ws of workspaces) {
-        wsStmt.run(
-          ws.id,
-          ws.schemaVersion,
-          ws.name,
-          ws.canonicalPath,
-          JSON.stringify(ws.applicationIds || []),
-          ws.hasGitRepository ? 1 : 0,
-          ws.discoveredAt
-        );
-      }
-
-      const sessStmt = this.db.prepare(`
-        INSERT OR REPLACE INTO sessions (
-          id, schema_version, external_session_id, application_id, workspace_id,
-          title, started_at, ended_at, source_path, adapter_id, operation_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const sess of sessions) {
-        sessStmt.run(
-          sess.id,
-          sess.schemaVersion,
-          sess.externalSessionId,
-          sess.applicationId,
-          sess.workspaceId,
-          sess.title,
-          sess.startedAt,
-          sess.endedAt,
-          sess.sourcePath,
-          sess.adapterId,
-          sess.operationCount
-        );
-      }
-
-      // Tool calls stay in memory (see migration 10)
-      void operations;
-
-      if (scan) {
-        this.db
-          .prepare(`
-            INSERT OR REPLACE INTO scans (
-              id, schema_version, status, application_id, authorized_roots_json,
-              scanned_locations_json, discovered_artifact_count, total_logical_bytes,
-              total_physical_bytes, deduplicated_hardlink_count,
-              permission_limitations_json, skipped_symlinks_json, started_at, completed_at,
-              truncated, max_files_limit
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `)
-          .run(
-            scan.id,
-            scan.schemaVersion,
-            scan.status,
-            scan.applicationId,
-            JSON.stringify(scan.authorizedRoots || []),
-            // A scan can walk a hundred thousand folders: the row keeps the first thousand
-            JSON.stringify((scan.scannedLocations || []).slice(0, 1000)),
-            scan.discoveredArtifactCount,
-            scan.totalLogicalBytes,
-            scan.totalPhysicalBytes,
-            scan.deduplicatedHardlinkCount,
-            JSON.stringify((scan.permissionLimitations || []).slice(0, 1000)),
-            JSON.stringify((scan.skippedSymlinks || []).slice(0, 1000)),
-            scan.startedAt,
-            scan.completedAt,
-            scan.truncated ? 1 : 0,
-            scan.maxFilesLimit ?? null
-          );
-      }
-
-      const grpStmt = this.db.prepare(`
-        INSERT OR REPLACE INTO artifact_groups (
-          id, schema_version, name, category_key, artifact_type, application_id,
-          workspace_id, artifact_ids_json, total_bytes, deduplicated_bytes, risk_summary
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const grp of artifactGroups) {
-        grpStmt.run(
-          grp.id,
-          grp.schemaVersion,
-          grp.name,
-          grp.categoryKey,
-          grp.artifactType,
-          grp.applicationId,
-          grp.workspaceId,
-          JSON.stringify(grp.artifactIds || []),
-          grp.totalBytes,
-          grp.deduplicatedBytes,
-          grp.riskSummary
-        );
-      }
-
-      // No file index: the scan shown is kept in memory (see migration 9)
-      void artifacts;
-      // Evidence, edges and recommendations stay in memory (see migration 8)
-      void evidence;
-      void provenanceEdges;
-      void recommendations;
-
-
-      this.db.exec('COMMIT;');
-    } catch (err) {
-      this.db.exec('ROLLBACK;');
-      throw err;
-    }
+  saveApplication(application) {
+    this.db
+      .prepare(`
+        INSERT OR REPLACE INTO applications (
+          id, schema_version, name, bundle_id, bundle_path, executable_path,
+          version, adapter_id, is_supported_ai_app, recognition_status,
+          developer_metadata_json, known_data_directories_json, discovered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        application.id,
+        application.schemaVersion,
+        application.name,
+        application.bundleId,
+        application.bundlePath,
+        application.executablePath,
+        application.version,
+        application.adapterId,
+        application.isSupportedAIApp ? 1 : 0,
+        application.recognitionStatus,
+        JSON.stringify(application.developerMetadata || {}),
+        JSON.stringify(application.knownDataDirectories || []),
+        application.discoveredAt
+      );
   }
 
   /** Several entries in one transaction (emptying the Quarantine can touch thousands). */
   saveQuarantineEntries(entries) {
-    this.db.exec('BEGIN TRANSACTION;');
-    try {
+    this.inTransaction(() => {
       for (const entry of entries) this.writeQuarantineEntry(entry);
-      this.db.exec('COMMIT;');
-    } catch (err) {
-      this.db.exec('ROLLBACK;');
-      throw err;
-    }
+    });
   }
 
   saveQuarantineEntry(entry) {
-    this.db.exec('BEGIN TRANSACTION;');
-    try {
-      this.writeQuarantineEntry(entry);
-      this.db.exec('COMMIT;');
-    } catch (err) {
-      this.db.exec('ROLLBACK;');
-      throw err;
-    }
+    this.saveQuarantineEntries([entry]);
   }
 
   writeQuarantineEntry(entry) {
-      this.db
-        .prepare(`
-          INSERT OR REPLACE INTO quarantine_entries (
-            id, schema_version, batch_id, artifact_id, artifact_name,
-            original_path, quarantine_path, manifest_path, size_bytes,
-            original_mode, original_mtime_ms, original_inode_key, sha256,
-            risk_category, artifact_type, provenance_confidence, reason,
-            quarantined_at, restored_at, status, session_ids, purged_at,
-            auto_purge_at, scheduled_by, needed_again_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          entry.id,
-          entry.schemaVersion,
-          entry.batchId,
-          entry.artifactId,
-          entry.artifactName,
-          entry.originalPath,
-          entry.quarantinePath,
-          entry.manifestPath,
-          entry.sizeBytes,
-          entry.originalMode,
-          entry.originalMtimeMs,
-          entry.originalInodeKey,
-          entry.sha256,
-          entry.riskCategory,
-          entry.artifactType,
-          entry.provenanceConfidence,
-          entry.reason,
-          entry.quarantinedAt,
-          entry.restoredAt,
-          entry.status,
-          JSON.stringify(Array.isArray(entry.sessionIds) ? entry.sessionIds : []),
-          entry.purgedAt || null,
-          entry.autoPurgeAt || null,
-          entry.scheduledBy || null,
-          entry.neededAgainAt || null
-        );
+    this.db
+      .prepare(`
+        INSERT OR REPLACE INTO quarantine_entries (
+          id, schema_version, batch_id, artifact_id, artifact_name,
+          original_path, quarantine_path, manifest_path, size_bytes,
+          original_mode, original_mtime_ms, original_inode_key, sha256,
+          risk_category, artifact_type, provenance_confidence, reason,
+          quarantined_at, restored_at, status, session_ids, purged_at,
+          auto_purge_at, scheduled_by, needed_again_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        entry.id,
+        entry.schemaVersion,
+        entry.batchId,
+        entry.artifactId,
+        entry.artifactName,
+        entry.originalPath,
+        entry.quarantinePath,
+        entry.manifestPath,
+        entry.sizeBytes,
+        entry.originalMode,
+        entry.originalMtimeMs,
+        entry.originalInodeKey,
+        entry.sha256,
+        entry.riskCategory,
+        entry.artifactType,
+        entry.provenanceConfidence,
+        entry.reason,
+        entry.quarantinedAt,
+        entry.restoredAt,
+        entry.status,
+        JSON.stringify(Array.isArray(entry.sessionIds) ? entry.sessionIds : []),
+        entry.purgedAt || null,
+        entry.autoPurgeAt || null,
+        entry.scheduledBy || null,
+        entry.neededAgainAt || null
+      );
   }
 
   listQuarantineEntries(statusFilter = null) {

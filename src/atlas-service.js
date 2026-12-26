@@ -554,21 +554,7 @@ export class ArtifactAtlasService {
       bulkFolders: scan.bulkFolders || []
     });
 
-    await enterPhase('saving');
-
-    // Persist snapshot in SQLite (the per-file index follows in the background, below)
-    if (!background) this.sqliteStore.saveSnapshot({
-      application,
-      workspaces,
-      sessions: parsedRecords.sessions,
-      operations: parsedRecords.operations,
-      scan,
-      artifacts: classificationResult.artifacts,
-      artifactGroups: classificationResult.artifactGroups,
-      evidence: provenanceResult.evidence,
-      provenanceEdges: provenanceResult.provenanceEdges,
-      recommendations: classificationResult.recommendations
-    });
+    if (application && !background) this.sqliteStore.saveApplication(application);
 
     this.scanDefinitions = definitions;
     const refreshed = refresh && !background ? { growth: this.activeState.growth, scan: this.activeState.scan } : null;
@@ -651,10 +637,6 @@ export class ArtifactAtlasService {
     return !(home === resolved || home.startsWith(resolved + path.sep));
   }
 
-  /**
-   * Quarantine entries with the IDs of the sessions their file belonged to, so the window can
-   * name the prompt each came from. Only IDs are added; no conversation text.
-   */
   /**
    * The Quarantine as the window shows it (see SQLiteStore.quarantineOverview): totals, one row
    * per scheduled cleanup and the newest 300 other entries, each with only what a row shows.

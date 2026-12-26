@@ -443,11 +443,6 @@ test('S7. Scans that hit the file limit are flagged as truncated instead of look
     assert.equal(partial.scan.truncated, true);
     assert.equal(partial.scan.maxFilesLimit, 3);
     assert.equal(partial.artifacts.length, 3);
-    const row = limited.sqliteStore.db
-      .prepare('SELECT truncated, max_files_limit FROM scans WHERE id = ?')
-      .get(partial.scan.id);
-    assert.equal(row.truncated, 1);
-    assert.equal(row.max_files_limit, 3);
     limited.sqliteStore.close();
 
     const full = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin' });

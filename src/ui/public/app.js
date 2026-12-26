@@ -1422,8 +1422,6 @@ async function executeScan({ bundlePath, workspacePath }) {
             title.textContent = 'Judging what is safe to remove…';
           } else if (prog.phase === 'mapping') {
             title.textContent = 'Drawing the map…';
-          } else if (prog.phase === 'saving') {
-            title.textContent = 'Saving the index…';
           } else {
             title.textContent = `Scanning ${bundlePath ? appNameFromPath(bundlePath) : 'folder'}…`;
           }

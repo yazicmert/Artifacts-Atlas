@@ -63,3 +63,31 @@ test('an old database: its file index is dropped and its space given back; the Q
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('What a scan found stays in memory: no session, project folder or list of scans is written to the database', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-store-')));
+  const dbPath = path.join(dir, 'atlas.sqlite');
+  try {
+    const { createDeterministicDemoEnvironment } = await import('../src/fixtures/demo-environment.js');
+    const { ArtifactAtlasService } = await import('../src/atlas-service.js');
+    const demo = createDeterministicDemoEnvironment(dir);
+    const service = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin', dbPath, quarantineRoot: path.join(dir, 'vault') });
+    // As an earlier version left it, with a session of long ago
+    service.sqliteStore.db.exec(`DELETE FROM schema_migrations WHERE version = 11;
+      DROP TABLE IF EXISTS sessions;
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT);
+      INSERT INTO sessions (id, title) VALUES ('old', 'A title of long ago');`);
+    service.sqliteStore.close();
+    const again = new ArtifactAtlasService({ homeDir: demo.homeDir, platform: 'darwin', dbPath, quarantineRoot: path.join(dir, 'vault') });
+    const state = await again.scanAndAnalyze({ bundlePath: demo.appBundles.claude.bundlePath });
+    const { db } = again.sqliteStore;
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((r) => r.name);
+    assert.deepEqual(tables, ['applications', 'quarantine_entries', 'scan_history', 'schema_migrations']);
+    assert.deepEqual(again.sqliteStore.listScannedApplications().map((a) => a.name), [state.application.name]);
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    again.sqliteStore.close();
+    assert.equal(fs.readFileSync(dbPath).includes('A title of long ago'), false, 'nor is it left behind in the file');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
