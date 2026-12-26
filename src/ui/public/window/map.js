@@ -65,7 +65,7 @@ function showMapLevel(level) {
   }
 }
 
-// Ways to split the scan at the top of the map (see GROUPINGS in src/graph/map-levels.js)
+// Ways to split the scan at the top of the map (see GROUPINGS in src/graph/map/groupings.js)
 const MAP_GROUPINGS = [
   ['kind', 'Kind'],
   ['risk', 'Cleanup risk'],

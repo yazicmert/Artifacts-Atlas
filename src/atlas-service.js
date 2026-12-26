@@ -11,7 +11,8 @@ import { Scanner } from './scanner/scanner.js';
 import { ArtifactIndexer } from './indexer/artifact-indexer.js';
 import { ProvenanceEngine } from './provenance/provenance-engine.js';
 import { ClassificationEngine } from './classification/classification-engine.js';
-import { GraphEngine } from './graph/graph-engine.js';
+import { statsOf } from './graph/scan-stats.js';
+import { sizesOf } from './graph/sizes.js';
 import { computePromptCosts } from './graph/prompt-costs.js';
 import { CleanupEngine, normalizeQuarantineWaits } from './cleanup/cleanup-engine.js';
 import { SQLiteStore } from './persistence/sqlite-store.js';
@@ -58,7 +59,6 @@ export class ArtifactAtlasService {
     this.indexer = new ArtifactIndexer();
     this.provenanceEngine = new ProvenanceEngine();
     this.classificationEngine = new ClassificationEngine({ platformServices });
-    this.graphEngine = new GraphEngine();
     this.sqliteStore = new SQLiteStore(dbPath || ':memory:');
     this.cleanupEngine = new CleanupEngine({ platformServices, sqliteStore: this.sqliteStore, quarantineRoot });
     this.setQuarantineWaits(options.quarantineWaits);
@@ -129,13 +129,12 @@ export class ArtifactAtlasService {
     return this.classificationEngine.classifyArtifacts({ artifacts, application, replacedExtensionFolders });
   }
 
-  /** The map of a state. */
-  graphOf({ application, workspaces, sessions, operations, artifacts, artifactGroups, provenanceEdges, unknownOriginNodeId, scan }) {
-    const bulkFolders = scan?.bulkFolders || [];
-    return this.graphEngine.buildKnowledgeGraph({ application, workspaces, sessions, operations, artifacts, artifactGroups, provenanceEdges, unknownOriginNodeId, bulkFolders });
+  /** The totals of a state: its numbers and its Sizes. The map is built level by level (graph/map-levels.js). */
+  graphOf(state) {
+    return { stats: statsOf(state), treemap: sizesOf(state) };
   }
 
-  /** The map again, after files moved to the Quarantine or came back. */
+  /** The totals again, after files moved to the Quarantine or came back. */
   rebuildActiveGraph() {
     const state = this.activeState;
     if (!state.artifacts) return;

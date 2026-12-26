@@ -36,14 +36,14 @@ function scanForClient(scan) {
   };
 }
 
-/** The graph's totals. The map is fetched level by level (/api/map/level), so its marks stay here. */
+/** The totals of the scan without the file ids of each Sizes row; those stay here (see selections.js). */
 function graphForClient(graph) {
   if (!graph) return graph;
   const treemap = { ...graph.treemap };
   for (const key of TREEMAP_GROUPINGS) {
     if (Array.isArray(treemap[key])) treemap[key] = treemap[key].map(({ artifactIds, ...cell }) => cell);
   }
-  return { ...graph, nodes: [], edges: [], treemap };
+  return { ...graph, treemap };
 }
 
 /** What the window is told about the scan, the permissions and what a scan could read besides. */

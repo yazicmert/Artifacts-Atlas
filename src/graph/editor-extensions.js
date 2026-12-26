@@ -6,6 +6,7 @@
 import { toPathKey } from '../platform/path-keys.js';
 import { editorPlace } from '../classification/editor-paths.js';
 import { AI_EXTENSIONS, CHAT_VIEW_OWNER, aiExtensionById } from '../discovery/editor-extensions.js';
+import { inodeOf, listedFiles } from './files.js';
 
 export const OTHER_EXTENSIONS = 'other-extensions';
 export const EDITOR_ITSELF = 'editor';
@@ -90,7 +91,7 @@ function newBucket() {
 }
 function add(bucket, art) {
   bucket.count += 1;
-  const inode = art.physicalInodeKey || art.canonicalPath;
+  const inode = inodeOf(art);
   if (bucket.seen.has(inode)) return;
   bucket.seen.add(inode);
   bucket.bytes += art.sizeBytes || 0;
@@ -127,7 +128,7 @@ export function replacedVersionIds(state, key = '*') {
  * says whether this scan read it.
  */
 export function summarizeEditorExtensions(state, { homes = [] } = {}) {
-  const live = (state?.artifacts || []).filter((a) => !a.quarantined);
+  const live = listedFiles(state);
   const rows = new Map();
   const other = newBucket();
   const otherIds = new Set();

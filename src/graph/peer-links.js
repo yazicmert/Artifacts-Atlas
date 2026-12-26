@@ -19,6 +19,7 @@ import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js
 import { UNKNOWN_ORIGIN_RULE_ID } from '../provenance/provenance-engine.js';
 import { buildShellOutputIndex, BORN_BEFORE_SESSION_MS } from '../provenance/shell-output-index.js';
 import { ACTIVE_SESSION_WINDOW_MS } from './prompt-costs.js';
+import { inodeOf } from './files.js';
 
 const MAX_UNLISTED = 100_000;
 /** What an app without an adapter wrote: recognised from its records, so likely and no more. */
@@ -266,7 +267,7 @@ export function sharedProjects(state) {
     const row = rows.get(a.workspaceId);
     if (!row || a.quarantined) continue;
     const own = (a.provenanceConfidence === ProvenanceConfidence.VERIFIED && (a.operationIds || []).length > 0) || a.provenanceBasis === 'SHELL_OUTPUT';
-    add(row, own, (a.peers || []).map((p) => p.key), a.physicalInodeKey || a.canonicalPath, a.sizeBytes);
+    add(row, own, (a.peers || []).map((p) => p.key), inodeOf(a), a.sizeBytes);
   }
   // One file two other apps recorded is one file
   const unlisted = new Map();

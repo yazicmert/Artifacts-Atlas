@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { replacedVersionIds } from '../../graph/editor-extensions.js';
-import { levelArtifactIds, searchFiles } from '../../graph/map-levels.js';
+import { searchFiles } from '../../graph/file-search.js';
+import { listedFiles, physicalBytes } from '../../graph/files.js';
+import { levelArtifactIds } from '../../graph/map-levels.js';
+import { relatedFileIds } from '../../graph/origin-trace.js';
 import { sessionLeftoverIds } from '../../graph/prompt-costs.js';
 import { copiesToSelect, findIdenticalFiles } from '../../graph/identical-files.js';
 import { projectBuildOutputIds, summarizeProjectLeftovers } from '../../graph/project-leftovers.js';
@@ -13,11 +16,10 @@ import { chooseRevealTarget } from '../../graph/reveal-target.js';
 // the user selects something (see the /api/selection routes).
 export const TREEMAP_GROUPINGS = ['byGroup', 'byWorkspace', 'bySession', 'byFolder'];
 
-const liveFilesOf = (state) => (state.artifacts || []).filter((a) => !a.quarantined);
 const idsOf = (files) => files.map((a) => a.id);
 /** Those of the ids whose file is still listed. */
 const stillListed = (state, ids) => {
-  const listed = new Set(idsOf(liveFilesOf(state)));
+  const listed = new Set(idsOf(listedFiles(state)));
   return (ids || []).filter((id) => listed.has(id));
 };
 
@@ -40,13 +42,15 @@ export function createSelections(atlas) {
       ids: (state, { groupId }) => {
         const group = atlas.findReviewGroup(activeService(), groupId);
         const ids = new Set(group?.artifactIds);
-        return idsOf(liveFilesOf(state).filter((a) => ids.has(a.id) && a.cleanupClassification === 'REVIEW'));
+        return idsOf(listedFiles(state).filter((a) => ids.has(a.id) && a.cleanupClassification === 'REVIEW'));
       }
     },
     // The versions of an AI extension its editor replaced (one extension's, or all with '*')
     'replaced-extensions': { needs: 'extension', ids: (state, { extension }) => replacedVersionIds(state, extension) },
-    safe: { ids: (state) => idsOf(liveFilesOf(state).filter((a) => a.cleanupClassification === 'LOW')) },
+    safe: { ids: (state) => idsOf(listedFiles(state).filter((a) => a.cleanupClassification === 'LOW')) },
     level: { ids: (state, { levelId }) => stillListed(state, levelArtifactIds(state, levelId)) },
+    // The other files of a file's sessions, or of its kind when no session is known
+    related: { needs: 'fileId', ids: (state, { fileId }) => relatedFileIds(state, fileId) },
     // The files a finished session left behind outside your projects (see prompt-costs.js)
     'session-leftovers': { needs: 'sessionId', ids: (state, { sessionId }) => (state.promptCosts ? sessionLeftoverIds(state, sessionId, state.promptCosts) : null) },
     // All copies but one of a group of identical files (never the kept one, never protected)
@@ -127,7 +131,7 @@ export function createSelections(atlas) {
   const folderOfMark = (state, key) => {
     const folder = fromPathKey(key);
     const inside = folder.endsWith(path.sep) ? folder : folder + path.sep;
-    return liveFilesOf(state).some((a) => a.canonicalPath === folder || a.canonicalPath.startsWith(inside)) ? folder : null;
+    return listedFiles(state).some((a) => a.canonicalPath === folder || a.canonicalPath.startsWith(inside)) ? folder : null;
   };
   // Marks named by what they stand for, each with how its place is found
   const PLACES = [
@@ -148,22 +152,16 @@ export function createSelections(atlas) {
       const match = pattern.exec(id);
       if (match) return placeOf(state, match[1]) || null;
     }
-    return liveFilesOf(state).find((a) => a.id === id)?.canonicalPath || leftoverRow(state, id)?.path || null;
+    return listedFiles(state).find((a) => a.id === id)?.canonicalPath || leftoverRow(state, id)?.path || null;
   };
 
   // Count, physical size and first path for a set of file ids.
   const summarizeSelection = (state, artifactIds, { withReveal = false } = {}) => {
     const wanted = new Set(Array.isArray(artifactIds) ? artifactIds : []);
-    const chosen = liveFilesOf(state).filter((a) => wanted.has(a.id));
-    // A file with several names is on the disk once
-    const byInode = new Map();
-    for (const a of chosen) {
-      const key = a.physicalInodeKey || a.canonicalPath;
-      if (!byInode.has(key)) byInode.set(key, a.sizeBytes || 0);
-    }
+    const chosen = listedFiles(state).filter((a) => wanted.has(a.id));
     return {
       count: chosen.length,
-      physicalBytes: [...byInode.values()].reduce((sum, bytes) => sum + bytes, 0),
+      physicalBytes: physicalBytes(chosen),
       firstName: chosen.length ? chosen[0].name : null,
       firstPath: chosen.length ? chosen[0].canonicalPath : null,
       // What Show in Finder / File Explorer opens; worked out only when asked for

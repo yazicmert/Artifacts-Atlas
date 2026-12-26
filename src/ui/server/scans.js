@@ -5,6 +5,7 @@ import { answer, isErrorCode, refuse } from './http.js';
 import { FolderFollow } from '../../monitoring/folder-follow.js';
 import { KNOWN_APP_PREFIX } from '../../discovery/application-discovery.js';
 import { PEER_APPS } from '../../discovery/peer-apps.js';
+import { listedFiles } from '../../graph/files.js';
 
 /** The scan the window started, the one made again while it follows changes, and what a scan is given. */
 export function createScans(atlas) {
@@ -68,7 +69,7 @@ export function createScans(atlas) {
       scanId: state.scan.id,
       follower: new FolderFollow({
         folders,
-        known: new Map((state.artifacts || []).filter((a) => !a.quarantined).map((a) => [a.canonicalPath, a.sizeBytes || 0])),
+        known: new Map(listedFiles(state).map((a) => [a.canonicalPath, a.sizeBytes || 0])),
         isMoved: (filePath) => Boolean(byPath.get(filePath)?.quarantined),
         leaveOut: [service.platformServices.resolveRealPathSafe(dataDir)]
       })

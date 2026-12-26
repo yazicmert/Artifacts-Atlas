@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import { answer, refuse } from '../http.js';
-import { buildMapLevel, describeFiles, fileNode, levelMatches, searchFiles } from '../../../graph/map-levels.js';
+import { describeFiles, searchFiles } from '../../../graph/file-search.js';
+import { buildMapLevel, levelMatches } from '../../../graph/map-levels.js';
+import { fileNode } from '../../../graph/map/marks.js';
 import { reportCsv, reportData, reportHtml } from '../../../graph/report.js';
 import { sharedProjects } from '../../../graph/peer-links.js';
 import { measureSharedCaches } from '../../../graph/shared-caches.js';
@@ -21,7 +23,7 @@ export function mapRoutes(atlas) {
     'POST /api/graph/trace': async ({ readBody }) => {
       const body = await readBody();
       const trace = activeService().inspectNodeProvenance(body.nodeId);
-      if (!trace) return refuse(404, 'Node not found in active graph');
+      if (!trace) return refuse(404, 'File not found in this scan');
       const state = stateNow();
       const decision = activeService().explainFile(body.nodeId, { choices: cleanupChoicesOf(state), now: clock() });
       const artifact = (state.artifacts || []).find((a) => a.id === body.nodeId);

@@ -10,6 +10,7 @@
  */
 import { folderKeyer } from './cleanup-history.js';
 import { containingRoot } from './review-groups.js';
+import { countedOnce } from './files.js';
 
 const DAY_MS = 86400000;
 export const MAX_FOLDERS_KEPT = 80;
@@ -24,7 +25,7 @@ export function summarizeFolders(state) {
   const keyOf = folderKeyer(state);
   const known = new Map();
   const folders = new Map();
-  const seen = new Set();
+  const sizeOf = countedOnce();
   for (const a of state.artifacts || []) {
     if (a.quarantined || a.workspaceId || !a.canonicalPath) continue;
     const dir = a.parentDir || a.canonicalPath.slice(0, a.canonicalPath.length - a.name.length);
@@ -33,9 +34,7 @@ export function summarizeFolders(state) {
     if (!key) continue;
     const f = folders.get(key) || [0, 0, Infinity];
     f[0] += 1;
-    const inode = a.physicalInodeKey || a.canonicalPath;
-    if (!seen.has(inode)) f[1] += a.sizeBytes || 0;
-    seen.add(inode);
+    f[1] += sizeOf(a);
     // One file without a date, and nothing can be said of the oldest
     const at = Date.parse(a.createdAt || '');
     f[2] = f[2] === null || !Number.isFinite(at) || at <= 0 ? null : Math.min(f[2], at);

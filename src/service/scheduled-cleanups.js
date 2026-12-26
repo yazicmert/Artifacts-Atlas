@@ -8,6 +8,7 @@ import { groupSuggestions, suggestionCandidates, summarizeSuggestions, SUGGESTIO
 import { groupLeftOut } from '../graph/cleanup-history.js';
 import { confirmationFor, takeConfirmed } from './confirmations.js';
 import { quarantineView, splitBySessionActivity } from './cleanup-moves.js';
+import { countedOnce } from '../graph/files.js';
 
 /** How long a safe file must have gone unused to be offered by the unused-files cleanup. */
 export const UNUSED_DEFAULT_DAYS = 30;
@@ -23,16 +24,6 @@ function isUnusedSince(file, cutoff) {
   const changed = Date.parse(file.modifiedAt || '');
   const opened = Date.parse(file.accessedAt || '');
   return Number.isFinite(changed) && changed <= cutoff && !(opened > cutoff);
-}
-
-/** The space files take on disk: a hardlinked file is one file there and counts once. */
-function diskSpace() {
-  const seen = new Set();
-  return (key, bytes) => {
-    if (seen.has(key)) return 0;
-    seen.add(key);
-    return bytes || 0;
-  };
 }
 
 /**
@@ -90,11 +81,12 @@ function stage(service, candidates, { scheduledBy, now, preview = false }) {
   const kind = scheduledBy === SCHEDULED_BY_UNUSED_CLEANUP ? 'unused' : 'suggested';
   if (!preview) service.pendingUnusedCleanup = confirmationFor(kind, candidates.map((a) => a.id), { now, bound: { scheduledBy, purgeAt } });
   const kinds = new Map();
-  const onDisk = diskSpace();
+  const sizeOf = countedOnce();
   let bytes = 0;
-  for (const { artifactType, physicalInodeKey, canonicalPath, sizeBytes } of candidates) {
+  for (const file of candidates) {
+    const { artifactType } = file;
     if (!kinds.has(artifactType)) kinds.set(artifactType, { artifactType, count: 0, bytes: 0 });
-    const size = onDisk(physicalInodeKey || canonicalPath, sizeBytes);
+    const size = sizeOf(file);
     kinds.get(artifactType).count += 1;
     kinds.get(artifactType).bytes += size;
     bytes += size;
@@ -126,12 +118,12 @@ export async function executeUnusedCleanup(service, { token, now = Date.now(), o
     : { batchId: null, quarantinedEntries: [] };
   service.rebuildActiveGraph();
   const files = new Map(allowed.map((a) => [a.id, a]));
-  const onDisk = diskSpace();
+  const sizeOf = countedOnce();
   return {
     batchId,
     purgeAt,
     movedCount: quarantinedEntries.length,
-    movedBytes: quarantinedEntries.reduce((sum, e) => sum + onDisk(files.get(e.artifactId)?.physicalInodeKey || e.originalPath, e.sizeBytes), 0),
+    movedBytes: quarantinedEntries.reduce((sum, e) => sum + sizeOf({ physicalInodeKey: files.get(e.artifactId)?.physicalInodeKey, canonicalPath: e.originalPath, sizeBytes: e.sizeBytes }), 0),
     blockedCount: pending.ids.length - quarantinedEntries.length,
     quarantine: quarantineView(service)
   };

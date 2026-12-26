@@ -7,6 +7,7 @@
  */
 
 import { isMadeUpTitle } from '../models/entities.js';
+import { inodeOf } from '../graph/files.js';
 
 const DAY_MS = 86400000;
 /** At most this many file names and conversations are listed. */
@@ -109,7 +110,7 @@ export function recordlessActivity(sessions, artifacts, { from = null, to = null
     if (art.quarantined) continue;
     const sids = (art.sessionIds || []).filter((sid) => ids.has(sid));
     if (!sids.length) continue;
-    const key = art.physicalInodeKey || art.canonicalPath;
+    const key = inodeOf(art);
     const first = !seen.has(key);
     seen.add(key);
     const bytes = first ? Number(art.sizeBytes) || 0 : 0;

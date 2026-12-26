@@ -59,6 +59,23 @@ export async function selectByDescription(description) {
   return res.artifactIds.length;
 }
 
+/** Adds the other files of the sessions the chosen file belongs to, or of its kind without one. */
+async function addRelatedFiles() {
+  if (!uiState.activeTrace) return showToast('No related files found.');
+  const request = ++selectionRequest;
+  try {
+    const { artifactIds } = await apiRequest('/api/selection/resolve', 'POST', { kind: 'related', fileId: uiState.selectedNodeId });
+    // Another choice was made meanwhile: that one stands
+    if (request !== selectionRequest || uiState.selectedArtifactIds.size === 0) return;
+    if (!artifactIds.length) return showToast('No related files found.');
+    artifactIds.forEach((id) => uiState.selectedArtifactIds.add(id));
+    updateContextualToolbar();
+    showToast(`Added ${pluralize(artifactIds.length, 'related file')}.`);
+  } catch (err) {
+    showToast(`Could not find related files: ${err.message}`);
+  }
+}
+
 export function bindContextualToolbarEvents() {
   document.getElementById('ctx-inspect-btn').addEventListener('click', async () => {
     const firstId = Array.from(uiState.selectedArtifactIds)[0];
@@ -98,17 +115,7 @@ export function bindContextualToolbarEvents() {
     }
   });
 
-  document.getElementById('ctx-select-related-btn').addEventListener('click', () => {
-    if (uiState.activeTrace?.relatedArtifactIds?.length > 0) {
-      for (const id of uiState.activeTrace.relatedArtifactIds) {
-        uiState.selectedArtifactIds.add(id);
-      }
-      updateContextualToolbar();
-      showToast(`Added ${pluralize(uiState.activeTrace.relatedArtifactIds.length, 'related file')}.`);
-    } else {
-      showToast('No related files found.');
-    }
-  });
+  document.getElementById('ctx-select-related-btn').addEventListener('click', addRelatedFiles);
 
   document.getElementById('ctx-clear-selection-btn').addEventListener('click', () => {
     clearNodeSelection();

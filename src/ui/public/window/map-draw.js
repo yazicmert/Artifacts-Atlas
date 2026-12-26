@@ -49,7 +49,6 @@ function drawingOf(nodes) {
     scale: uiState.camera.scale,
     // Without a file chosen, nothing is brought forward and nothing steps back
     nodes: trace ? new Set(trace.highlightedNodeIds) : null,
-    edges: trace ? new Set(trace.highlightedEdgeIds) : null,
     shown: new Map(nodes.map((n) => [n.id, n])),
     namesFiles: uiState.camera.scale >= 0.95 || uiState.nodes.filter(isFile).length <= 14
   };
@@ -61,26 +60,18 @@ function drawLink(ctx, edge, drawing) {
   const source = drawing.shown.get(edge.sourceId);
   const target = drawing.shown.get(edge.targetId);
   if (!source || !target) return;
-  const { colors, edges, scale } = drawing;
-  const isForward = Boolean(edges?.has(edge.id));
-  const strength = isForward ? 1 : edges ? 0.1 : 0.4;
+  // With a file chosen, the links step back
+  const strength = drawing.nodes ? 0.1 : 0.4;
 
   ctx.save();
   ctx.globalAlpha = strength * Math.min(source.enter ?? 1, target.enter ?? 1);
-  ctx.strokeStyle = isForward ? colors.ink : colors.ink3;
-  ctx.lineWidth = isForward ? 1.6 : 1;
+  ctx.strokeStyle = drawing.colors.ink3;
+  ctx.lineWidth = 1;
   ctx.setLineDash(LINE_STYLES[edge.confidence] || [1.5, 4]);
   ctx.beginPath();
   ctx.moveTo(source.x, source.y);
   ctx.lineTo(target.x, target.y);
   ctx.stroke();
-  if (isForward) {
-    ctx.setLineDash([]);
-    ctx.font = `${10 / scale}px -apple-system, sans-serif`;
-    ctx.fillStyle = colors.ink2;
-    ctx.textAlign = 'center';
-    ctx.fillText(String(edge.edgeType || '').replace(/_/g, ' ').toLowerCase(), (source.x + target.x) / 2, (source.y + target.y) / 2 - 5);
-  }
   ctx.restore();
 }
 

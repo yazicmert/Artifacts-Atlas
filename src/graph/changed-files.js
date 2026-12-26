@@ -1,4 +1,5 @@
-import { fileNode } from './map-levels.js';
+import { fileNode } from './map/marks.js';
+import { countedOnce } from './files.js';
 
 /**
  * The files that are new or changed since the scan before this one, from the dates the scan already
@@ -21,6 +22,7 @@ export function changedSince(state, { limit = 100 } = {}) {
   let newFiles = 0;
   let newBytes = 0;
   let bytes = 0;
+  const sizeOf = countedOnce();
   for (const a of state.artifacts || []) {
     if (a.quarantined) continue;
     const born = Date.parse(a.createdAt || '') || 0;
@@ -28,11 +30,12 @@ export function changedSince(state, { limit = 100 } = {}) {
     const at = Math.max(born, changed);
     if (at <= from) continue;
     const isNew = born > from;
+    const size = sizeOf(a);
     if (isNew) {
       newFiles += 1;
-      newBytes += a.sizeBytes || 0;
+      newBytes += size;
     }
-    bytes += a.sizeBytes || 0;
+    bytes += size;
     found.push({ artifact: a, at, sizeBytes: a.sizeBytes || 0, isNew });
   }
   return {

@@ -102,10 +102,10 @@ export function finishQuarantine(service, plan, moved) {
   return afterMove(service, result);
 }
 
-/** The map without the files that moved, and with those that came back. */
+/** The totals without the files that moved, and with those that came back. */
 function afterMove(service, result) {
   service.rebuildActiveGraph();
-  return { ...result, updatedGraph: service.activeState.graph, quarantine: quarantineView(service) };
+  return { ...result, quarantine: quarantineView(service) };
 }
 
 /* ---------- putting back ---------- */

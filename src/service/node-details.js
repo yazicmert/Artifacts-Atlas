@@ -4,6 +4,7 @@
  * from inside the folders the scan covered; nothing of it is stored (AGENTS.md rule 6).
  */
 import { recordsOfSession } from '../adapters/record-formats.js';
+import { traceFile } from '../graph/origin-trace.js';
 import { isMadeUpTitle } from '../models/entities.js';
 import { promptExcerpt, readSessionFirstPrompt } from '../provenance/session-prompt.js';
 
@@ -11,29 +12,8 @@ const NOT_RECORDED = { available: false, reason: 'NOT_RECORDED_FOR_THIS_APP' };
 
 const byIdOf = (list) => new Map((list || []).map((x) => [x.id, x]));
 
-/** The map with one file on it, for a file without a mark on the overview map. */
-function graphOfOneFile(service, file) {
-  const state = service.activeState;
-  const calls = new Set(file.operationIds || []);
-  const isOfFile = (id) => id === file.id || calls.has(id);
-  const group = (state.artifactGroups || []).find((g) => g.artifactIds.includes(file.id));
-  return service.graphOf({
-    ...state,
-    scan: null,
-    operations: (state.operations || []).filter((op) => calls.has(op.id)),
-    artifacts: [file],
-    artifactGroups: group ? [{ ...group, artifactIds: [file.id] }] : [],
-    provenanceEdges: (state.provenanceEdges || []).filter((e) => isOfFile(e.sourceId) || isOfFile(e.targetId))
-  });
-}
-
-export function inspectNodeProvenance(service, nodeId) {
-  const { graph, artifacts } = service.activeState;
-  if (!graph) return null;
-  if (graph.nodes.some((n) => n.id === nodeId)) return service.graphEngine.traceProvenancePaths(graph, nodeId);
-  const file = (artifacts || []).find((a) => a.id === nodeId);
-  return file ? service.graphEngine.traceProvenancePaths(graphOfOneFile(service, file), file.id) : null;
-}
+/** Where a file came from (graph/origin-trace.js); null for what is no file of the scan. */
+export const inspectNodeProvenance = (service, fileId) => traceFile(service.activeState, fileId);
 
 /**
  * The sessions a map node belongs to: a session itself, anything inside a session's levels,

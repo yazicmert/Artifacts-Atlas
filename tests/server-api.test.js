@@ -56,7 +56,7 @@ test('HTTP Desktop UI Server & REST API end-to-end integration test', async () =
     });
     const scanData = await scanRes.json();
     assert.equal(scanData.ok, true);
-    assert.equal(scanData.state.graph.nodes.length, 0, 'the map is fetched level by level');
+    assert.ok(scanData.state.graph.treemap.byFolder.every((row) => !row.artifactIds), 'file ids stay on the server');
     const rootRes = await fetch(`${baseUrl}/api/map/level`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Atlas-Token': sessionToken },

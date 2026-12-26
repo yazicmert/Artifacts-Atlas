@@ -230,7 +230,7 @@ async function runVerticalSliceDemo() {
     console.log(`   -> Scanned ${state.scan.scannedLocations.length} directories`);
     console.log(`   -> Indexed ${state.scan.discoveredArtifactCount} artifacts (${state.scan.totalPhysicalBytes} physical bytes, ${state.scan.deduplicatedHardlinkCount} deduplicated hardlink)`);
     console.log(`   -> Skipped ${state.scan.skippedSymlinks.length} out-of-boundary symlink(s)`);
-    console.log(`   -> Graph constructed: ${state.graph.stats.totalNodes} nodes, ${state.graph.stats.totalEdges} provenance edges`);
+    console.log(`   -> Links between files, tool calls, sessions and projects: ${state.provenanceEdges.length}`);
     console.log(`   -> Provenance breakdown: ${state.graph.stats.verifiedArtifactCount} VERIFIED, ${state.graph.stats.inferredArtifactCount} INFERRED, ${state.graph.stats.unknownArtifactCount} UNKNOWN`);
 
     const sharedFile = state.artifacts.find(

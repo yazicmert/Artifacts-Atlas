@@ -2,6 +2,7 @@ import { answer, refuse } from '../http.js';
 import { reviewForClient } from '../client-state.js';
 import { groupLeftOut } from '../../../graph/cleanup-history.js';
 import { RestoreConflictStrategy } from '../../../models/entities.js';
+import { listedFiles } from '../../../graph/files.js';
 
 /** What leaves its place and what comes back: reviews, moves, the Quarantine. */
 export function cleanupRoutes(atlas) {
@@ -57,7 +58,7 @@ export function cleanupRoutes(atlas) {
       const service = activeService();
       const wanted = { artifactIds: artifactIds || [], confirmationToken, allowHighRiskSingleOverride: Boolean(allowHighRiskSingleOverride) };
       const run = runMove('quarantine', Array.isArray(artifactIds) ? artifactIds.length : 0, (how) => service.executeQuarantineAsync(wanted, how)).then(
-        (result) => ({ ok: true, ...result, updatedGraph: undefined, activeState: stateForClient(service.activeState) }),
+        (result) => ({ ok: true, ...result, activeState: stateForClient(service.activeState) }),
         (err) => ({ ok: false, error: err.message })
       );
       // The window asks for the result when the move is done, so a long move never runs into
@@ -101,7 +102,7 @@ export function cleanupRoutes(atlas) {
       const state = service.activeState;
       const choices = cleanupChoicesOf(state);
       const history = service.cleanupHistory(choices);
-      const folder = groupLeftOut((state.artifacts || []).filter((a) => !a.quarantined), history).find((g) => g.id === body.id);
+      const folder = groupLeftOut(listedFiles(state), history).find((g) => g.id === body.id);
       if (!folder) return refuse(404, 'UNKNOWN_FOLDER');
       const app = appKeyOf(state);
       if (choices.kept.has(folder.key)) {
@@ -160,7 +161,7 @@ export function cleanupRoutes(atlas) {
         conflictStrategy: body.conflictStrategy || RestoreConflictStrategy.FAIL_IF_EXISTS
       });
       refreshMenuSummary();
-      return { ...result, updatedGraph: undefined, activeState: stateNow() };
+      return { ...result, activeState: stateNow() };
     },
 
     // For the tests: the hourly check of the scheduled deletions, now
