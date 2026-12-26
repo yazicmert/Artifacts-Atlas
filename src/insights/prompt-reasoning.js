@@ -9,7 +9,8 @@
  * looked at before it; that it follows from it is for the person to judge. Written thinking is
  * what the AI put down, which need not be all that led to its answer, and the view says so. A
  * step without a note says so and is never filled in. Which words of the prompt come up again is
- * found by their letters alone, and is called an estimate.
+ * found by their letters alone, and is called an estimate. Which earlier thought one builds on is
+ * recorded by no app: told is only what came before it, and where the same names stood.
  */
 import path from 'node:path';
 import { fold, isStopword } from './prompt-flow.js';
@@ -111,6 +112,45 @@ function matcherOf(text) {
   return { count, known, marks: (t) => wordsOf(t).map(([from, to, w]) => [from, to, known(w)]).filter(([, , k]) => k) };
 }
 
+const PIECE = /[\p{L}\p{N}_$./-]+/gu;
+/** The names in a text that only a file or a part of code has: tax.js, cartTotal, cart_total. */
+function namesIn(text) {
+  const out = [];
+  for (const [piece] of text.matchAll(PIECE)) {
+    const w = piece.replace(/^[./-]{1,3}/, '').replace(/[./-]{1,3}$/, '').split('/').at(-1);
+    if (w.length < 4 || w.length > 80) continue;
+    const dot = w.lastIndexOf('.');
+    if ((dot > 0 && /^[a-z][a-z0-9]{0,5}$/i.test(w.slice(dot + 1)) && /[a-z_]/i.test(w.slice(0, dot))) || /[a-z][A-Z]/.test(w) || /[a-z]_[a-z]/i.test(w)) out.push(w);
+  }
+  return out;
+}
+const MAX_EARLIER = 2;
+/**
+ * For each row with a text, the earlier ones that name the same file or part of code, letter for
+ * letter: [{ row, names }], those with the rarest names first. That a step names what an earlier
+ * one did is a fact of the record; that it builds on it is not, and is not said. Words in common
+ * are no sign of it: held against a real record of this project, steps shared them as often with
+ * the steps of other prompts (32% against 30%), names three times as often (37% against 12%).
+ * Steps from before a summary are not named: the AI had the summary in their place.
+ */
+export function earlierSteps(rows) {
+  const told = rows.map((r) => new Set((r.notes || []).flatMap((n) => namesIn(n.text))));
+  const held = rows.map((r, k) => new Set([...told[k], ...[...(r.context?.files || []), ...(r.files || [])].map((f) => f.name)]));
+  const often = new Map();
+  for (const names of held) for (const w of names) often.set(w, (often.get(w) || 0) + 1);
+  let from = 0;
+  return rows.map((r, k) => {
+    if (r.context?.summaries) from = k;
+    if (!told[k].size) return [];
+    const out = [];
+    for (let j = from; j < k; j += 1) {
+      const names = [...told[k]].filter((w) => held[j].has(w)).sort((a, b) => often.get(a) - often.get(b));
+      if (names.length) out.push({ row: j, names: names.slice(0, 3), weight: names.reduce((sum, w) => sum + 1 / often.get(w), 0) });
+    }
+    return out.sort((a, b) => b.weight - a.weight || b.row - a.row).slice(0, MAX_EARLIER).map(({ row, names }) => ({ row, names }));
+  });
+}
+
 const cutTo = (text, max) => (text.length <= max ? { text } : { text: text.slice(0, max).replace(/\s+\S*$/, ''), more: text.length - max });
 
 /**
@@ -121,9 +161,11 @@ const cutTo = (text, max) => (text.length <= max ? { text } : { text: text.slice
  * A row is `{ kind: 'drew', context, notes, answer? }`, what it had in front of it since the row
  * before and what it wrote then, or `{ kind: 'did', context, files, agent? }`, the files it (or a
  * subagent) changed. `named` are the prompt's words that come up in the names of its files, and
- * `hidden` how many thoughts are recorded there without their text.
+ * `hidden` how many thoughts are recorded there without their text. `earlier` are steps before
+ * it that name the same files or parts of code (earlierSteps). `skills` are the uses of
+ * this prompt ({ name, order }): their names only, where they were started.
  */
-export function promptReasoning({ text = '', time = null, notes = [], calls = [], changed = [], interrupted = false }, nameOf = (p) => ({ name: path.basename(p), key: null })) {
+export function promptReasoning({ text = '', time = null, notes = [], calls = [], skills = [], changed = [], interrupted = false }, nameOf = (p) => ({ name: path.basename(p), key: null })) {
   const prompt = cutTo(withoutKeys(text), MAX_PROMPT_CHARS);
   const asked = matcherOf(prompt.text);
   const rows = [];
@@ -160,17 +202,22 @@ export function promptReasoning({ text = '', time = null, notes = [], calls = []
     for (const p of files) addFile(row.files, p);
   };
 
-  const items = [...notes.map((n) => ({ note: n, order: n.order })), ...calls.map((c) => ({ call: c, order: c.order ?? 0 }))].sort((a, b) => a.order - b.order);
+  const items = [...notes.map((n) => ({ note: n, order: n.order })), ...skills.map((s) => ({ skill: s, order: s.order ?? 0 })), ...calls.map((c) => ({ call: c, order: c.order ?? 0 }))].sort((a, b) => a.order - b.order);
   // What a subagent changed stands where it was done by the clock: it can work while the AI goes on
   for (const c of calls) {
     const own = (c.agent || []).filter((x) => x.changed?.length && !(x.failed && x.kind === 'change'));
     if (!own.length) continue;
     const at = Math.max(...own.map((x) => x.time ?? -Infinity));
     let k = items.findIndex((x) => x.call === c);
-    if (Number.isFinite(at)) while (k + 1 < items.length && ((items[k + 1].note || items[k + 1].call)?.time ?? Infinity) <= at) k += 1;
+    if (Number.isFinite(at)) while (k + 1 < items.length && ((items[k + 1].note || items[k + 1].call || items[k + 1].skill)?.time ?? Infinity) <= at) k += 1;
     items.splice(k + 1, 0, { agent: own.flatMap((x) => x.changed), time: Number.isFinite(at) ? at : null });
   }
-  for (const { note, call, agent, time: at } of items) {
+  for (const { note, call, agent, skill, time: at } of items) {
+    if (skill) {
+      context ||= empty();
+      context.skills = [...new Set([...(context.skills || []), skill.name])];
+      continue;
+    }
     if (agent) {
       did(agent, at, true);
       continue;
@@ -218,7 +265,7 @@ export function promptReasoning({ text = '', time = null, notes = [], calls = []
       });
     } else if (call.kind === 'look' && call.failed) count('failedLooks');
     else if (call.kind === 'command' && call.failed) count('failedCommands');
-    else if (call.read?.length) continue;
+    else if (call.read?.length || (call.skill && !call.failed)) continue;
     else count({ look: 'searches', web: 'web', agent: 'agents', command: 'commands' }[call.kind] || 'other');
     // What a subagent looked at the AI did not see itself: only how many files it was
     if (call.agent) context.agentFiles = [...new Set([...(context.agentFiles || []), ...call.agent.filter((x) => !x.failed).flatMap((x) => x.read || [])])];
@@ -239,6 +286,9 @@ export function promptReasoning({ text = '', time = null, notes = [], calls = []
   }
   // Of very many, those in between are left out, but not the files they changed
   const kept = rows.length > MAX_ROWS ? [...rows.slice(0, MAX_ROWS - 1), { ...rows.at(-1), passed: rows.slice(MAX_ROWS - 1, -1).flatMap((r) => r.files || []) }] : rows;
+  earlierSteps(kept).forEach((earlier, k) => {
+    if (earlier.length) kept[k] = { ...kept[k], earlier };
+  });
   const found = new Set(kept.flatMap((r) => [...(r.notes || []).flatMap((n) => n.marks.map(([, , w]) => w)), ...(r.named || [])]));
   const placed = rows.flatMap((r) => r.files || []);
   const also = [];

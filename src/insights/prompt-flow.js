@@ -509,6 +509,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       ...(endTold ? {} : { endUntold: true }),
       read: kind === 'read' ? [...tool.targets] : [],
       changed: kind === 'write' || kind === 'edit' ? [...tool.targets] : [],
+      ...(tool.helper === 'skill' ? { skill: true } : {}),
       id: id || null,
       time
     };

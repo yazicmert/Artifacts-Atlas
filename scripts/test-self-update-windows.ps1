@@ -63,11 +63,17 @@ await launchWindowsSwap({ installDir: install, stagedDir: staged, appPid: Number
     return $null
   }
   $LogText = $null
-  for ($i = 0; $i -lt 900; $i++) {
+  # By the clock and not by rounds, whose length differs from run to run. The helper waits half a
+  # minute for the app, which here never quits by itself: about 35 seconds in all
+  $Clock = [System.Diagnostics.Stopwatch]::StartNew()
+  $InstalledAfter = $null
+  while ($Clock.Elapsed.TotalSeconds -lt 180) {
     $LogText = Read-UpdateLog
+    if ($LogText -and -not $InstalledAfter -and $LogText.Contains('installed')) { $InstalledAfter = [int]$Clock.Elapsed.TotalSeconds }
     if ($LogText -and $LogText.Contains('update finished')) { break }
     Start-Sleep -Milliseconds 100
   }
+  Write-Host "  installed after $InstalledAfter s, helper done or given up after $([int]$Clock.Elapsed.TotalSeconds) s"
   # Read once more so the last lines the helper wrote are shown too
   Start-Sleep -Milliseconds 300
   $Final = Read-UpdateLog
@@ -75,6 +81,12 @@ await launchWindowsSwap({ installDir: install, stagedDir: staged, appPid: Number
   if ($LogText) { Write-Host $LogText } else { Write-Host 'no update.log was written' }
   $Output = Join-Path $Staging 'helper-output.txt'
   if (Test-Path $Output) { Write-Host '--- helper output ---'; Get-Content $Output }
+  if (-not $LogText -or -not $LogText.Contains('update finished')) {
+    # Which of its steps it stopped at, and whether it is still there
+    Write-Host '--- staging folder ---'
+    Get-ChildItem -LiteralPath $Staging -Force | ForEach-Object { Write-Host "  $($_.Name)" }
+    Write-Host "--- helper still running: $([bool](Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('swap.ps1') }))"
+  }
   if (-not $LogText -or -not $LogText.Contains('update finished with status 0')) { throw 'the helper did not finish with status 0' }
   if (Get-Process -Id $Fake.Id -ErrorAction SilentlyContinue) { throw 'the running app was not stopped' }
   if (Test-Path (Join-Path $Install 'app\OLD_COPY_MARKER')) { throw 'the old copy is still installed' }
