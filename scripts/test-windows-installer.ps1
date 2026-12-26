@@ -118,7 +118,7 @@ await launchWindowsSwap({ installDir: target.targetPath, stagedDir: staged, appP
   & $Node $Runner (Join-Path $Staging 'ArtifactAtlas-Windows.zip') $Staging $Install $Fake.Id $Version
   if ($LASTEXITCODE -ne 0) { throw "staging failed ($LASTEXITCODE)" }
   $Log = Join-Path $Staging 'update.log'
-  $Done = Wait-Until { (Read-LogText $Log).Contains('update finished') } 300
+  $Done = Wait-Until { (Read-LogText $Log).Contains('update finished') } 180
   Start-Sleep -Milliseconds 300
   $LogText = Read-LogText $Log
   if ($LogText) { Write-Host $LogText }

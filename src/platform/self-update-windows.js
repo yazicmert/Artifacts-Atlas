@@ -187,7 +187,8 @@ try {
 }
 if ($Relaunch -eq '1') {
   $Exe = if ($Status -eq 0) { Join-Path $InstallDir 'ArtifactAtlas.exe' } else { Join-Path $RunningDir 'ArtifactAtlas.exe' }
-  if (Test-Path -LiteralPath $Exe) { Start-Process -FilePath $Exe }
+  # Nothing after the swap may end the helper before it has said how it went
+  try { if (Test-Path -LiteralPath $Exe) { Start-Process -FilePath $Exe } } catch { Write-Log ('could not open the app again: ' + $_.Exception.Message) }
 }
 if ($Status -eq 0) {
   # A copy the installer put here: its entry in Windows' list of installed apps shows the new version
@@ -207,9 +208,15 @@ if ($Status -eq 0) {
   } catch {
     Write-Log ('could not update the listed version: ' + $_.Exception.Message)
   }
-  Remove-Item -LiteralPath $Previous -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $Staging 'unpacked') -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $Staging '${WINDOWS_ZIP_ASSET_NAME}') -Force -ErrorAction SilentlyContinue
+  # A virus scanner may still be at one of these files, and Remove-Item can then end a script even
+  # with SilentlyContinue: tried again, and said when it stays
+  foreach ($Old in @($Previous, (Join-Path $Staging 'unpacked'), (Join-Path $Staging '${WINDOWS_ZIP_ASSET_NAME}'))) {
+    $Why = ''
+    for ($try = 0; $try -lt 10 -and (Test-Path -LiteralPath $Old); $try++) {
+      try { Remove-Item -LiteralPath $Old -Recurse -Force -ErrorAction Stop } catch { $Why = $_.Exception.Message; Start-Sleep -Milliseconds 300 }
+    }
+    if (Test-Path -LiteralPath $Old) { Write-Log ('could not remove ' + (Split-Path -Leaf $Old) + ': ' + $Why) }
+  }
 }
 Write-Log ("update finished with status " + $Status)
 exit $Status
