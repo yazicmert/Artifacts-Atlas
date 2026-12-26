@@ -16,7 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ProvenanceConfidence, WRITE_OPERATION_TYPES, SHELL_OUTPUT_OPERATION_TYPES } from '../models/entities.js';
 import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
-import { buildShellOutputIndex, BORN_BEFORE_SESSION_MS, UNKNOWN_ORIGIN_RULE_ID } from '../provenance/provenance-engine.js';
+import { UNKNOWN_ORIGIN_RULE_ID } from '../provenance/provenance-engine.js';
+import { buildShellOutputIndex, BORN_BEFORE_SESSION_MS } from '../provenance/shell-output-index.js';
 import { ACTIVE_SESSION_WINDOW_MS } from './prompt-costs.js';
 
 const MAX_UNLISTED = 100_000;

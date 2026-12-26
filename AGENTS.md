@@ -175,7 +175,7 @@ Section 1 holds the rules a change must keep, section 2 what each file is for, s
   - `src/adapters/app-definitions.js` and `src/adapters/definitions/*.json` — Declarative, code-free definitions of where an application without an adapter keeps its session records and which fields hold the session ID, times, the user's text and tool calls. One file per application, tied to it by a known profile id, its name or its bundle ID. The user's own are read from Atlas's data folder (`/api/definitions`, `/api/definitions/reveal`, which makes the folder and copies `definitions/README.md`, the format's description, into it). A definition can only narrow what is read.
   - `src/scanner/` — Cancellable, permission-aware filesystem `Scanner`.
   - `src/indexer/` — `ArtifactIndexer` with physical inode deduplication.
-  - `src/provenance/` — `ProvenanceEngine` (`VERIFIED` / `INFERRED` / `UNKNOWN` evidence builder).
+  - `src/provenance/` — `ProvenanceEngine` (`VERIFIED` / `INFERRED` / `UNKNOWN` evidence builder): `origin-rules.js` holds the rules in their order, one function each, the first that applies gives a file its origin; `shell-output-index.js` finds the commands that name a file or a folder holding it.
   - `src/classification/` — Deterministic `ClassificationEngine` (10 artifact types, 4 risk levels).
   - `src/graph/` — `GraphEngine` (Knowledge Graph builder, multi-hop provenance tracer, Treemap aggregator).
   - `src/cleanup/` — `CleanupEngine` (10-step pre-flight validator, Quarantine Vault, conflict-safe restore).
