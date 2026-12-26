@@ -80,7 +80,7 @@
   };
 
   // Dependency and version-control folders measured as a whole (PROJECT_BULK_DIRECTORIES in
-  // src/scanner/scanner.js), by exact folder name. Left out: Pods (the CocoaPods mark is
+  // src/scanner/folder-walk.js), by exact folder name. Left out: Pods (the CocoaPods mark is
   // licensed for non-commercial use only), .hg (the Mercurial mark is GPL) and .git (the Git
   // mark is under CC BY).
   var FOLDERS = {

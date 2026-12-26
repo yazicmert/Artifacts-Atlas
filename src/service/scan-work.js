@@ -16,7 +16,8 @@ import { writeHistory } from '../insights/prompt-flow.js';
 import { promptHistorySessions, recordProjectKey } from '../insights/prompt-history.js';
 import { withoutWorktree } from '../insights/prompt-network.js';
 import { isMadeUpTitle, WRITE_OPERATION_TYPES } from '../models/entities.js';
-import { isInside, isRegularFile, worktreesOf } from './project-files.js';
+import { isInside } from '../platform/is-inside.js';
+import { isRegularFile, worktreesOf } from './project-files.js';
 
 export class ScanWork {
   constructor(service) {

@@ -6,12 +6,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isBroadUserFolder } from '../platform/broad-folders.js';
+import { isInside } from '../platform/is-inside.js';
 import { withoutWorktree } from '../insights/prompt-network.js';
 import { appWorktrees, outOfWorktrees } from '../discovery/app-worktrees.js';
 import { lstatOrNull } from '../platform/lstat-or-null.js';
-
-/** Whether a path is a folder or in it. */
-export const isInside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 
 /** Whether a regular file is there. One in a folder that cannot be read is taken as not there: it must not end a scan. */
 export function isRegularFile(p) {

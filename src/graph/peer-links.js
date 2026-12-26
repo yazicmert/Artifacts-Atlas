@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ProvenanceConfidence, WRITE_OPERATION_TYPES, SHELL_OUTPUT_OPERATION_TYPES } from '../models/entities.js';
+import { isInside } from '../platform/is-inside.js';
 import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
 import { UNKNOWN_ORIGIN_RULE_ID } from '../provenance/provenance-engine.js';
 import { buildShellOutputIndex, BORN_BEFORE_SESSION_MS } from '../provenance/shell-output-index.js';
@@ -26,7 +27,6 @@ const MAX_UNLISTED = 100_000;
 const LIKELY_WRITE_TYPES = new Set(['LIKELY_WRITE', 'LIKELY_EDIT']);
 /** A session's writes this far apart are two stretches of work, as in Wrapped. */
 const STRETCH_GAP_MS = 30 * 60 * 1000;
-const inside = (p, dir) => p === dir || p.startsWith(dir + path.sep);
 
 /** Another app's records cut down to what is kept, for the projects of this scan. */
 export function peerFromRecords({ key, name, records }) {
@@ -69,7 +69,7 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
   const listed = new Set(artifacts.map((a) => same(a.canonicalPath)));
   // Deepest first, so a file in a project inside another belongs to the inner one
   const byDepth = [...projects].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length).map((w) => ({ ...w, key: same(w.canonicalPath) }));
-  const projectOf = (p) => byDepth.find((w) => inside(same(p), w.key)) || null;
+  const projectOf = (p) => byDepth.find((w) => isInside(same(p), w.key)) || null;
   const places = [...projects.map((w) => w.canonicalPath), ...workFolders].map(keyOf);
   const bulk = scan.bulkFolders || [];
   for (const folder of bulk) delete folder.peers;
@@ -116,7 +116,7 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
       if (unlisted.length >= MAX_UNLISTED) break;
       if (listed.has(same(target)) || platformServices.isProtectedSystemPath(target)) continue;
       const project = projectOf(target);
-      if (!project || bulk.some((f) => inside(target, f.path))) continue;
+      if (!project || bulk.some((f) => isInside(target, f.path))) continue;
       try {
         const st = fs.lstatSync(target, { throwIfNoEntry: false });
         if (st?.isFile()) unlisted.push({ projectId: project.id, path: target, inode: physicalInodeKey(st, target), bytes: isOnlineOnly(st, target) ? 0 : st.size });
@@ -132,7 +132,7 @@ export function linkPeers({ peers, artifacts, projects, scan, appDataRoots = [],
       const times = ops.map((o) => Date.parse(o.timestamp || '')).filter(Number.isFinite);
       if (times.length) writeTimes.set(target, times);
     }
-    const inWork = (p) => ownWrites.has(keyOf(p)) || places.some((dir) => inside(keyOf(p), dir));
+    const inWork = (p) => ownWrites.has(keyOf(p)) || places.some((dir) => isInside(keyOf(p), dir));
     return { key: peer.key, name: peer.name, sessions: peer.sessions, unlisted, writeTimes, stretches: stretchesOf(peer.operations, inWork) };
   });
 
@@ -241,7 +241,7 @@ export function sharedProjects(state) {
   const rows = new Map();
   // A project inside another has its own sessions: they are not the outer one's
   const places = [...(state.workspaces || [])].sort((a, b) => b.canonicalPath.length - a.canonicalPath.length);
-  const placeOf = (dir) => (dir ? places.find((w) => inside(dir, w.canonicalPath))?.id : null);
+  const placeOf = (dir) => (dir ? places.find((w) => isInside(dir, w.canonicalPath))?.id : null);
   for (const w of state.workspaces || []) {
     rows.set(w.id, {
       id: w.id,
@@ -275,7 +275,7 @@ export function sharedProjects(state) {
   for (const f of unlisted.values()) if (rows.has(f.projectId)) add(rows.get(f.projectId), false, f.keys, f.inode, f.bytes);
   const byDepth = [...rows.values()].sort((a, b) => b.path.length - a.path.length);
   for (const folder of state.scan?.bulkFolders || []) {
-    const row = byDepth.find((r) => inside(folder.path, r.path));
+    const row = byDepth.find((r) => isInside(folder.path, r.path));
     if (row) add(row, (folder.sessionIds || []).length > 0, (folder.peers || []).map((p) => p.key), null, folder.physicalBytes, folder.fileCount || 0);
   }
 

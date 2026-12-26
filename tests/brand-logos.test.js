@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SHARED_CACHES } from '../src/graph/shared-caches.js';
-import { PROJECT_BULK_DIRECTORIES } from '../src/scanner/scanner.js';
+import { PROJECT_BULK_DIRECTORIES } from '../src/scanner/folder-walk.js';
 import { languageOf } from '../src/insights/written-content.js';
 import '../src/ui/public/icons.js';
 import { AI_EXTENSIONS } from '../src/discovery/editor-extensions.js';
