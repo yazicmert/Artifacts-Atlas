@@ -49,8 +49,11 @@ const MANY_FILES = 4;
 /* ---------- rows ---------- */
 
 function namesFile(text) {
-  for (const m of String(text || '').matchAll(/[\w.\-/\\~]*[\w-]\.[a-z][a-z0-9]{0,9}\b/gi)) {
-    if (languageOf(m[0]) !== 'Other') return true;
+  for (const [run] of String(text || '').matchAll(/[\w.\-/\\~]+/g)) {
+    // Its last ending, looked for by itself: see contentWords in prompt-flow.js
+    let end = 0;
+    for (const m of run.matchAll(/(?<=[\w-])\.[a-z][a-z0-9]{0,9}(?!\w)/gi)) end = m.index + m[0].length;
+    if (end && languageOf(run.slice(0, end)) !== 'Other') return true;
   }
   return false;
 }
@@ -58,7 +61,7 @@ function namesFile(text) {
 /** Output, an error or code put into the prompt: a fenced block, or many lines. */
 function isPasted(text) {
   const t = String(text || '');
-  return /^\s*```/m.test(t) || t.split('\n').filter((l) => l.trim()).length >= 10;
+  return /^[^\S\r\n]*```/m.test(t) || t.split('\n').filter((l) => l.trim()).length >= 10;
 }
 
 const wordCount = (text) => (String(text || '').match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
