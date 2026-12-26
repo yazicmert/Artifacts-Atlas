@@ -1,6 +1,8 @@
+import { notesIn } from '../adapters/ai-notes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as zlib from 'node:zlib';
+import { IMAGE_ONLY_PROMPT } from './picture-prompt.js';
 
 /**
  * What Codex's session files (rollouts) hold beyond plain lines: Codex in the terminal, and the
@@ -72,7 +74,6 @@ const AGENTS_START = /^\s*# AGENTS\.md instructions\b[\s\S]*?<\/INSTRUCTIONS>\s*
 const REQUEST_HEADING = /^## My request for Codex:[ \t]*$/m;
 /** Where an attached picture was, with its number and the path of its copy. */
 const IMAGE_MARK = /<image\b[^>]*>|<\/image>|\[Image #\d+\]/g;
-export const IMAGE_ONLY_PROMPT = '[image]';
 
 /** A part without the blocks Codex put before the person's words. */
 function withoutAdded(text) {
@@ -176,6 +177,73 @@ export function codexCompletedItem(payload) {
     return changes.length ? { kind: 'files', id, failed, changes } : null;
   }
   return null;
+}
+
+/**
+ * What Codex wrote in a line of its rollout, as notes (ai-notes.js): for the one prompt the user
+ * opens in the Network view only. It writes most of them more than once (as an item, an event
+ * and a finished item); the caller keeps each text once. Of a thought it mostly keeps a summary,
+ * in parts, and says so; the thought itself only for some models. One it keeps encrypted, without
+ * a summary, is told by an empty text.
+ */
+export function codexNotes(payload) {
+  const thoughtNotes = (content, summary) => notesIn([{ type: 'reasoning', content, summary }]).filter((n) => n.text);
+  if (!payload || typeof payload !== 'object') return [];
+  if (payload.type === 'message' && payload.role === 'assistant') return notesIn(payload.content);
+  if (payload.type === 'reasoning') return notesIn([payload]);
+  if (payload.type === 'agent_message') return notesIn(payload.message);
+  if (payload.type === 'agent_reasoning') return thoughtNotes([], payload.text);
+  if (payload.type === 'agent_reasoning_raw_content') return thoughtNotes(payload.text, []);
+  const item = payload.type === 'item_completed' && payload.item && typeof payload.item === 'object' ? payload.item : null;
+  if (item?.type === 'AgentMessage') return notesIn(item.content);
+  if (item?.type === 'Reasoning') return thoughtNotes(item.raw_content, item.summary_text);
+  return [];
+}
+
+/** What Codex itself writes in place of a result when a call did not go through (as in 0.179). */
+const NOT_DONE = /^(?:apply_patch verification failed|patch rejected|exec_command failed|failed to parse (?:function arguments|exec_command)|exec command rejected|aborted by user|writing (?:is blocked|outside of the project)|command timed out)/i;
+/** The lines Codex writes above a command's output; what stands below them is not looked at. */
+const OUTPUT_HEAD = /^(?:Exit code: -?\d+|Chunk ID: .*|Wall time: .*|Process .*|Total output lines: .*|Original token count: .*|\s*)$/;
+
+/**
+ * How a call ended, from what Codex wrote above its output: `failed`, `ok`, `running` (a command that
+ * was still at work when it was answered) or null when that is not said. The output itself is not looked at, so a
+ * file that is shown and names an exit code says nothing.
+ */
+export function codexCallEnd(output) {
+  let out = output;
+  if (typeof out === 'string' && out.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(out);
+      if (parsed && typeof parsed === 'object' && ('metadata' in parsed || 'success' in parsed || 'exit_code' in parsed)) out = parsed;
+    } catch {
+      // A text that begins like it
+    }
+  }
+  if (Array.isArray(out)) out = out.find((x) => typeof x?.text === 'string')?.text ?? '';
+  if (out && typeof out === 'object') {
+    if (out.success === false) return 'failed';
+    const code = out.metadata?.exit_code ?? out.exit_code;
+    if (Number.isInteger(code)) return code === 0 ? 'ok' : 'failed';
+    out = typeof out.content === 'string' ? out.content : typeof out.output === 'string' ? out.output : '';
+  }
+  if (typeof out !== 'string') return null;
+  const text = out.slice(0, 2000);
+  if (NOT_DONE.test(text)) return 'failed';
+  for (const line of text.split('\n')) {
+    if (!OUTPUT_HEAD.test(line)) break;
+    const code = /^(?:Exit code:|Process exited with code) (-?\d+)/.exec(line);
+    if (code) return Number(code[1]) === 0 ? 'ok' : 'failed';
+    if (/^Process running with session ID/.test(line)) return 'running';
+  }
+  return null;
+}
+
+/** The number a command still at work can be asked by later (`write_stdin`), or null. */
+export function codexRunningSession(output) {
+  const text = Array.isArray(output) ? output.find((x) => typeof x?.text === 'string')?.text : output?.content ?? output;
+  if (typeof text !== 'string' || codexCallEnd(text) !== 'running') return null;
+  return /^Process running with session ID (\d+)/m.exec(text)?.[1] ?? null;
 }
 
 /** A completed change written as the patch it was, so its lines are counted like any other's. */

@@ -90,7 +90,7 @@ Give at least one of these:
 | `folder` | A folder inside your home folder, written with `/`. No `..`, no leading `/`, no drive letter. |
 | `folders` | Instead of `folder`: one to six folders, for an app that keeps its records in a different place on each system or version. Those that are not there are skipped. |
 | `base` | Where `folder` starts. `home` (the default) is your home folder. `appData` is each of the app's own data folders, the ones Atlas lists for it, such as `~/Library/Application Support/Code` on a Mac, `%APPDATA%\Code` on Windows or `~/.config/Code` on Linux. Use it for an extension, whose records sit inside the editor it runs in: `"base": "appData", "folder": "User/globalStorage/publisher.extension/tasks"`, with `apps` naming the editors. |
-| `fileName` | A pattern for the file names to read, at most 200 characters. |
+| `fileName` | A pattern for the file names to read, at most 200 characters. A group that repeats something or has alternatives cannot itself be repeated (`(a+)+`), since such a pattern can take very long. |
 | `dirName` | A pattern for the name of the folder directly around the file, when the app keeps other files beside its conversations. Optional. |
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
 | `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). `reader`: a format Atlas reads in its own code, named by `reader` (see below). |
@@ -196,6 +196,7 @@ read from those details.
 | `usage` | Token counts of an AI message: `input`, `output` and `cacheRead`, each a list of fields that are added up. Set `inputHoldsCacheRead` to `true` when the input count already includes the cached tokens. |
 | `toolCalls` | The field holding a message's list of tool calls. |
 | `toolName`, `toolArgs` | The fields of a tool call that hold its name and its arguments. |
+| `reply`, `thinking` | Fields of an AI message that hold what the AI wrote and its thinking: a text, or a list of parts. Read only for the one prompt you open in the Network view, shown there and kept nowhere. |
 | `toolFailed` | A field of a tool call, and the values that mean it failed. |
 | `toolId` | The field of a tool call that holds its ID. |
 | `toolResult` | For an app that writes a result apart from its call: `{ "in": …, "id": …, "field": …, "values": [...] }`. `in` is the message's list with the results (left out when the message itself is the result), `id` the field with the call's ID, `field` and `values` what means the call failed (`true` and `false` are written as text). Nothing else of a result is read. |

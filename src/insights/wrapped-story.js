@@ -39,6 +39,18 @@ const quoteList = (items) => {
   return q.length <= 1 ? q.join('') : `${q.slice(0, -1).join(', ')} and ${q[q.length - 1]}`;
 };
 
+/** How many prompts requests took, by the typical one: a few long ones would pull an average up. */
+function promptsPerRequest(sizes, n) {
+  const total = (sizes || []).reduce((s, b) => s + b.requests, 0);
+  if (!total) return `Requests took ${(n.promptsPerStep || 0).toFixed(1)} prompts on average.`;
+  const single = sizes[0].requests;
+  if (single === total) return total === 1 ? 'The one request took a single prompt.' : 'Every request took a single prompt.';
+  if (single * 2 > total) return `Most requests took a single prompt (${pct(single / total)}).`;
+  let seen = 0;
+  const typical = sizes.find((b) => (seen += b.requests) * 2 >= total);
+  return typical.label === '1' ? 'Half of the requests took a single prompt, the others more.' : `A request typically took ${typical.label === '6+' ? 'six prompts or more' : `${typical.label} prompts`}.`;
+}
+
 /**
  * The sentences, most telling first. Each: { id, title, text }. Empty when there is nothing
  * to say (no session with prompts).
@@ -49,6 +61,8 @@ export function wrappedStory(w) {
   if (!n || !n.sessionCount) return [];
   const app = (w.application && w.application.name) || 'the app';
   const out = [];
+  // Changes made by commands alone, which the figures of files and lines leave out
+  const byCommand = w.results?.totals?.byCommand || 0;
 
   // How much work it was
   out.push({
@@ -75,13 +89,7 @@ export function wrappedStory(w) {
 
   // How requests went: a step is a request and the prompts that carried on with it
   if (n.stepCount > 0) {
-    const per = n.promptsPerStep || 0;
-    const how =
-      per <= 1.3
-        ? 'Most requests went through on the first prompt.'
-        : per <= 2.2
-          ? 'A request usually took one follow-up prompt.'
-          : `A request usually took about ${Math.round(per)} prompts: several rounds of back and forth.`;
+    const how = promptsPerRequest(w.requestSizes, n);
     const corrected = n.stepsWithCorrections || 0;
     const fix = corrected
       ? ` In ${corrected.toLocaleString('en-US')} of ${plural(n.stepCount, 'request')} (${pct(corrected / n.stepCount)}) you seem to have had to correct it, going by your wording.`
@@ -104,21 +112,22 @@ export function wrappedStory(w) {
     if (outside) parts.push(`${count(outside, 'was', 'were')} changed by you or another program while no session ran`);
     if (otherChange) parts.push(`${count(otherChange, 'was', 'were')} changed later`);
     if (n.filesGone) parts.push(`${count(n.filesGone, 'is', 'are')} gone`);
+    if (n.filesUnknown) parts.push(`what became of ${count(n.filesUnknown, 'is', 'is')} not known`);
     if (n.filesFolderGone) parts.push(`${count(n.filesFolderGone, 'was', 'were')} in project folders that are no longer where they were (moved, renamed or deleted), so what became of ${n.filesFolderGone === 1 ? 'it' : 'them'} is not known`);
     const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
     const many = n.filesInManySessions ? ` ${plural(n.filesInManySessions, 'file')} ${n.filesInManySessions === 1 ? 'was' : 'were'} worked on in more than one session.` : '';
-    out.push({ id: 'files', title: 'What stayed', text: `${n.filesWritten === 1 ? 'Of the one file' : `Of the ${plural(n.filesWritten, 'file')}`} it wrote, ${list}.${many}` });
+    out.push({ id: 'files', title: 'What stayed', text: `${n.filesWritten === 1 ? 'Of the one file' : `Of the ${plural(n.filesWritten, 'file')}`} it wrote, ${list}.${many}${byCommand ? ' Files only its commands changed are not among them.' : ''}` });
   }
 
   // The request that took the most going back and forth
   const hardest = (w.hardestSteps || [])[0];
-  if (hardest && hardest.numbers && hardest.numbers.prompts > 1) {
+  if (hardest && hardest.numbers && (hardest.numbers.prompts > 1 || hardest.numbers.corrections || hardest.numbers.interrupts)) {
     const h = hardest.numbers;
     const what = [plural(h.prompts, 'prompt'), h.corrections ? plural(h.corrections, 'correction') : '', h.interrupts ? plural(h.interrupts, 'stop') : '', h.toolErrors ? plural(h.toolErrors, 'failed tool call') : '']
       .filter(Boolean)
       .join(', ');
     const asked = hardest.firstPrompt ? `“${excerpt(hardest.firstPrompt).replace(/[.!?;:,]+$/, '')}”` : 'one request';
-    out.push({ id: 'stuck', title: 'Where it got stuck', text: `The request that took the most rounds was ${asked}: ${what}. “Where it got stuck” below shows how it went.` });
+    out.push({ id: 'stuck', title: 'Where it got stuck', text: `The request with the most going back and forth was ${asked}: ${what}. “Where it got stuck” below shows how it went.` });
   }
 
   // Words that came only after the first prompt, in more than one request
@@ -127,7 +136,7 @@ export function wrappedStory(w) {
     out.push({
       id: 'words',
       title: 'Say it up front',
-      text: `You often added ${quoteList(words)} only after your first prompt. Saying ${words.length === 1 ? 'it' : 'them'} at the start may save a round.`
+      text: `In more than one request you added ${quoteList(words)} only after your first prompt. Saying ${words.length === 1 ? 'it' : 'them'} at the start may save a round.`
     });
   }
 
@@ -146,13 +155,14 @@ export function wrappedStory(w) {
   if (lines > 0) {
     const top = langs[0];
     const share = top.lines / lines;
+    const commands = ' Lines its commands wrote are not counted.';
     out.push({
       id: 'languages',
       title: 'What it wrote',
       text:
         share >= 0.5
-          ? `Most of what it wrote was ${top.language}: ${pct(share)} of ${plural(lines, 'line')}.`
-          : `It wrote ${plural(lines, 'line')} in ${plural(langs.length, 'language')}, ${top.language} the most (${pct(share)}).`
+          ? `Most of what it wrote was ${top.language}: ${pct(share)} of ${plural(lines, 'line')}.${byCommand ? commands : ''}`
+          : `It wrote ${plural(lines, 'line')} in ${plural(langs.length, 'language')}, ${top.language} the most (${pct(share)}).${byCommand ? commands : ''}`
     });
   }
 
@@ -218,7 +228,7 @@ export function findingText(f) {
 
 /** What the words in Wrapped mean, for the window. */
 export const WRAPPED_GLOSSARY = Object.freeze([
-  { term: 'Change', text: 'A reply that wrote files, with the prompts before it that led to it. Only writes the app recorded count: a file changed by a command it ran is not seen.' },
+  { term: 'Change', text: 'A reply that wrote files, with the prompts before it that led to it. Files a command changed count only where the app lists them, as newer versions of Claude Code do; elsewhere they are not seen.' },
   { term: 'Written again', text: 'A later prompt wrote the file again within seven days, in any session. It can mean something was not right, or that the work went on. A change younger than seven days is not counted yet.' },
   { term: 'Request', text: 'A prompt and the prompts after it that carry on with the same work: a correction, a prompt after you stopped a reply, or, within half an hour, a "go on" or work on the files the last reply worked on. A file nearly every request touches does not join requests. Called a step in the details.' },
   { term: 'Correction', text: 'An estimate from wording: a later prompt that says the reply was not right ("doesn\'t work", "wrong", "olmadı"), or uses "still", "again" or "yine" next to a failure ("still crashes", "yine hata veriyor").' },

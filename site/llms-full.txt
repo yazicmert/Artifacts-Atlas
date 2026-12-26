@@ -5,6 +5,7 @@
 Facts that are often asked for:
 
 - Systems: macOS 14 or later on Apple silicon, Windows 10 or 11 (64-bit). MIT license. No price.
+- The AI tools keep a record of each conversation on the computer. The app reads those records there; that is how it knows which prompt made a file. Claude Code deletes its records after 30 days unless another time is set.
 - A link between a file and a session is Recorded (a tool call wrote that exact path), Likely (indirect evidence) or Unknown. A matching time alone never makes a link.
 - Each file has a label: Safe to remove, Review first, High risk or Protected. It is decided by where the file is and how it is used, never by its extension alone.
 - Nothing is deleted directly. Files move to the Quarantine and can be put back; permanent deletion needs a list the user confirmed and a wait of at least 7 days.
@@ -19,42 +20,29 @@ This file holds the text of every page of the site, made from the pages themselv
 
 Source: https://artifactatlas.muzaffermertyazici.engineer/
 
-## Know which AI session made a file before you delete it.
+## See what AI coding tools leave on your disk, and which prompt made it.
 
-See the files Claude Code, Cursor, Codex and other AI apps leave on your Mac or PC, which prompt made them when a record shows it, and remove the leftovers safely.
+Artifact Atlas is a free desktop app. It shows the caches, logs, screenshots and chat records they leave beside your code, and what is safe to remove. You can undo a cleanup.
 
 [Download for macOS](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-macOS.dmg) [Download for Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe)
 
-Free and open source. macOS 14 or later on Apple silicon, Windows 10 and 11. Your files stay on your computer.
+Free and open source. macOS 14 or later on Apple silicon, Windows 10 and 11.
 
-### How to read the map
+- Stays on your computerNo account, nothing uploaded.
+- Asks before it readsNothing is read until you allow it.
+- Can be put backFor at least 7 days after you remove it.
 
-Two keys for what you see in the window above: the style of a line and the color of a mark.
-
-#### How a link is known
-
-Every line on the map says how a file is tied to a session.
-
-- Recorded: A tool call of the session wrote this exact file.
-- Likely: Indirect evidence, such as the session’s ID in the file’s path, or a command of the session that names the file as its output.
-
-- Unknown: Nothing ties it to a session. A matching time is never enough.
-
-#### Cleanup risk
-
-Decided by where a file lives and how it is used, never by its extension alone.
-
-- Safe to remove: Caches, logs and temporary files in a tool’s own folders.
-- Review first: Build outputs, a background job’s temp files, and files shared by several sessions.
-
-- High risk: Session records, chats and prompt history, an editor’s local history, model weights and checkpoints.
-- Protected: Source code, Git data, credentials, your own project files, an editor’s settings and the files it has not saved yet.
-
-What a folder holds, one by one: [~/.claude](https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/) and [~/.codex](https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/).
+Works with
+- Claude Code
+- Codex
+- Cursor
+- Antigravity
+- VS Code
+- [and more](https://artifactatlas.muzaffermertyazici.engineer/#supported)
 
 ### One prompt. Everything behind it.
 
-While you talk to a coding assistant, it writes your code and quietly leaves more on disk.
+You ask for a checkout page. The assistant writes your code, and quietly leaves more on disk.
 
 Conversation
 
@@ -62,49 +50,68 @@ On your disk
 
 1 prompt
 
-An illustration with example numbers. A scan shows the real ones for your computer.
+An illustration with example numbers. npm’s packages are not counted, and the app never cleans them up.
 
-### What grew, and what can go
+### The tools keep a record. The app reads it.
 
-After a scan, the Insights tab says where the space went and what you can do about it. [How to read a scan](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/)
+Claude Code, Codex and Cursor save every conversation on your disk: what you asked, and which files the AI then wrote or changed. Artifact Atlas reads those records on your own computer. That is how it knows which prompt made a file, and why it says so when it does not.
+
+#### What it says about each file
+
+- Recorded: The record says the AI wrote exactly this file.
+- Likely: A command names the file as its output, or the file’s path holds the conversation’s ID.
+
+- Unknown: No record ties it to a conversation. A matching time is never enough.
+
+#### The records do not stay
+
+30 days
+
+is how long Claude Code keeps them unless you [set another time](https://code.claude.com/docs/en/settings-reference). The files it left elsewhere stay on your disk, without the record of which prompt made them.
+
+What each folder holds: [~/.claude](https://artifactatlas.muzaffermertyazici.engineer/guides/claude-folder/) and [~/.codex](https://artifactatlas.muzaffermertyazici.engineer/guides/codex-folder/).
+
+### Clean up, and change your mind
+
+Every file gets a label that says how safe it is to remove. What you remove waits in the Quarantine, a folder of its own, and can be put back from there.
+
+- Safe to remove: Caches, logs and temporary files in a tool’s own folders.
+- Review first: Build outputs, working files, and files several conversations share.
+
+- High risk: Your chats and their records, AI models and checkpoints.
+- Protected: Your code, Git data, settings and passwords.
+
+Decided by where a file is and how it is used, never by its extension alone. The app suggests neither High risk nor Protected files for cleanup.
 
 #### Space you get back
 
-The app suggests the folders it left untouched and lists the safe files that went unused for 30 days or more, and shows by how much your free space would grow.
+The app suggests what an AI tool left untouched in its own folders, and shows how much your free space would grow.
 
 Used Back after the wait, 9 GB Free now, 62 GB
 
-Example numbers. What you confirm goes to the Quarantine in one step and is deleted after 7 days, or a longer wait you choose, unless the app makes it again. A folder you put files back from is not suggested again unless you ask.
+Example numbers. You confirm the list once. It waits 7 days, or longer if you choose, and is then deleted.
 
-#### Review first, by folder
+#### Review by folder
 
-Thousands of files to check become a few folders, each with one decision: move it or keep it.
+Thousands of files become a few folders, each with one decision: move it or keep it.
 
 - `jobs/*/tmp` 1,204 files
 - `web-app/dist` 386 files
 - `shell-snapshots` 97 files
 
-#### What changed since last time
+What else a scan shows
 
-How much each app grew, and in which sessions.
+#### What grew
 
-- Claude Code +1.8 GB
-- Codex +420 MB
-- Cursor −160 MB
+How much each app grew since the last scan, in which conversations, and which files are new.
 
-#### What is new since your last scan
+#### Copies of your projects
 
-Turn it on, and Atlas notices the files an app adds while you work and scans again once things are quiet. With the window closed it can look every few hours, as often as you choose. It removes nothing by itself.
+Worktrees AI tools made, and build outputs that can be made again.
 
 #### Projects two apps share
 
-Claude Code, Codex, Cursor and Antigravity in one project: add the other app after a scan, and each file is counted once, by who wrote it. Files its open sessions worked on stay where they are.
-
-Six more things it shows
-
-#### Worktrees and build outputs
-
-Second copies of your projects, and what a build can make again.
+Each file is counted once, by which app wrote it.
 
 #### Identical files
 
@@ -116,59 +123,19 @@ What npx, uv, browser tools and model downloads take up, and the command that cl
 
 #### A summary at hand
 
-What can be removed, what takes each app's space and how its leftovers changed over about a week and up to a month, in the Mac's menu bar or beside the Windows clock. Refresh looks again without opening the window, and it can show which app is at work now. Off until you turn it on.
+In the Mac’s menu bar or beside the Windows clock. Off until you turn it on.
 
-#### From the app's icon
+[How to read a scan](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/)
 
-The Dock icon's menu, or the taskbar's on Windows, scans an app again and opens Wrapped, the Quarantine or Settings. A mark on the icon says when a new version is out.
+### Which prompt changed what
 
-#### Take it with you
+Did a later prompt undo what an earlier one built? Network shows every prompt that changed a file, in order, with the lines before and after.
 
-A page and a spreadsheet of the scan, without your prompts. A spread selection lists its folders, and you open the one you want.
-
-### How the work went
-
-Wrapped tells your sessions back to you: what you worked on, where it got stuck and what became of the files, in a few plain sentences.
-
-[See what Wrapped shows](https://artifactatlas.muzaffermertyazici.engineer/wrapped/)
-
-Sessions per week web-app api
-
-Example numbers. In the app, a week or a project opens that period, and the story is told again for it.
-
-#### Where it got stuck
-
-The requests that took the most rounds, with the corrections, stops and failed tool calls. A correction is read from your wording, so it is an estimate.
-
-#### What became of the files
-
-Still as it was left, rewritten in a later session or by another app, changed while no session ran, or gone.
-
-#### Skills and notes
-
-Which skills and Markdown files your sessions used, where the skills came from, and which installed ones no session called.
-
-#### Results that hold up
-
-How a change was asked for, set against files written again and failed tool calls. A difference is shown only when it is unlikely to be chance, and never as a cause.
-
-Your prompts are read in memory when you open the view and shown only in the window. None of their text is stored.
-
-### What each prompt changed
-
-Network lists your newest prompts with the files each changed, the lines as they were before and after, and where one app took over from another. Several apps that worked on one project are told as one story.
+When several AI tools work on one project, it tells their work as one story.
 
 [See what Network shows](https://artifactatlas.muzaffermertyazici.engineer/network/)
 
-#### One prompt, step by step
-
-What the app looked at, what it changed, when it ran tests or a build, and what ended with an error.
-
-#### One file, from first to last
-
-Every prompt that changed it, in order, with the app that did it and the tries that failed.
-
-Another app joins the story only when you add it, and its prompts show only if you allow that too. The steps are what the records say; what the AI wrote or thought is not read.
+It tells what the records say, and when they say nothing. Another app joins only when you add it.
 
 
 #### Claude Code 7 Dec
@@ -207,72 +174,34 @@ Make the cart look right on a phone.
 
 Each app has a lane. A band shows files passing from one to another; the more files, the wider. Example with an invented project.
 
-### In your editor, and in your chat
+### How the work went
 
-#### AI inside VS Code
+Wrapped looks back over your weeks: what you worked on, where it got stuck, and what became of the files the AI wrote.
 
-One editor, many assistants. A scan of VS Code, VS Code Insiders or VSCodium tells its AI extensions apart by the folder each file is in: GitHub Copilot, Claude Code, Codex, Cline, Roo Code, Kilo Code, Gemini Code Assist and others.
+[See what Wrapped shows](https://artifactatlas.muzaffermertyazici.engineer/wrapped/)
 
-#### What each one left
+Your prompts are shown only in the window. None of their text is stored.
 
-The map opens by extension, and the Insights tab shows its size, its chats and where its files are.
+Conversations per week web-app api
 
-#### Versions left behind
-
-Earlier versions the editor no longer uses, by its own list, move to the Quarantine after your review. Data of an extension that is no longer installed is marked.
-
-#### Its own Wrapped
-
-Compare the extensions side by side, or open one with its own timeline, projects and story.
-
-#### Sessions kept elsewhere
-
-Some extensions, such as Claude Code and Codex, keep their sessions outside the editor. After the scan the app offers to add those folders, for one map and one Wrapped.
-
-Wrapped shows prompts for Copilot Chat, Cline, Roo Code and Kilo Code in the editor’s folders. The checkpoints Cline, Roo Code and Kilo Code keep are Git repositories: they are shown, and never moved one file at a time.
-
-#### From inside your AI app
-
-Clone the repository and open it in your coding AI. The artifact-atlas skill loads on its own: ask what it left on your disk, and it answers in the chat.
-
-```
-# once
-git clone https://github.com/yazicmert/Artifacts-Atlas
-cd Artifacts-Atlas
-# then, in Claude Code, Codex or Cursor
-What have you left on my disk?
-```
-
-#### It asks first
-
-Nothing is read until you say yes in the chat.
-
-#### Numbers, not prompts
-
-Totals, cleanup risk, kinds and the sessions that left the most, drawn as bars in the chat. Paths only when you ask; conversation text never.
-
-#### It only looks
-
-Nothing is written, moved or deleted. Cleanup stays in the app, through the Quarantine.
-
-Needs Node.js 22.13 or newer. Its answer becomes part of your chat, and so goes to the AI provider you are talking to.
+Example numbers. In the app, a week or a project opens its own story.
 
 ### Supported apps
 
-And any other app, found by its identifier and name.
+How much it can tell depends on what each app records.
 
-#### Traced to the tool call
+#### File by file
 
-Each file a session’s tool call wrote is linked to that session and the tool call, and sessions are listed with the prompt that started them.
+Their records name the files the AI wrote, so a file leads back to its prompt.
 
 - Claude Code
 - Claude Code view
 - Codex CLI and ChatGPT
 - Cursor agent chats
 
-#### Sessions and prompts
+#### Conversations and prompts
 
-Recognised from each app’s own records, as its source or documentation describes them, and listed with their prompts. Not yet checked against every version. They count as likely and never link a file to a session.
+Listed from each app’s own records. They count as likely and never tie a file to a conversation. Not yet checked against every version.
 
 - Antigravity
 - Gemini CLI
@@ -304,18 +233,18 @@ Recognised from each app’s own records, as its source or documentation describ
 - Continue
 - Jan
 
-#### Sessions counted, never opened
+#### Conversations counted
 
-Their conversation files are encoded, or in a format the app says not to rely on, so they are never opened: each file counts as one session, with its dates.
+Their chat files are encoded or not made to be read by others. They are counted by date, never opened.
 
 - ChatGPT Classic
 - Windsurf Cascade now Devin Desktop
 - LM Studio
 - GPT4All
 
-#### Found by their data
+#### Files and sizes
 
-Located through their known data folders. Any other app is found by its identifier and name.
+What their data folders hold, as for any other app you choose.
 
 - VS Code Insiders and VSCodium too
 - Trae
@@ -330,58 +259,47 @@ Located through their known data folders. Any other app is found by its identifi
 - Msty
 - and any other app
 
-Another app that keeps its chats in JSON files can be added in Settings → Session records of other apps: a small definition file says where its records are and which fields hold what. A definition only reads inside the app’s own folders, and what it finds counts as likely, never as recorded. On Windows, Claude Code and Codex inside WSL are read from the Linux homes you add in Settings.
+#### AI inside VS Code
+
+One editor, many assistants. A scan of VS Code shows what each AI extension left: GitHub Copilot, Claude Code, Codex, Cline, Roo Code, Kilo Code, Gemini Code Assist and others, each with its own size, chats and old versions.
+
+Some, such as Claude Code and Codex, keep their conversations outside the editor. The app offers to add those folders after the scan.
+
+Another app, or Windows with WSL
+
+An app that keeps its chats in JSON files can be added in Settings → Session records of other apps: a small definition file says where its records are and which fields hold what. It only reads inside the app’s own folders, and what it finds counts as likely. On Windows, Claude Code and Codex inside WSL are read from the Linux homes you add in Settings.
 
 Logos are trademarks of their owners, shown only to name the apps. Artifact Atlas is not affiliated with these companies.
 
 ### What it guarantees
 
-#### Reads, never runs
-
-Apps are identified from their metadata. Nothing you scan is ever started.
-
-#### Stays on your computer
-
-No account, no upload. The network is used only to check for updates and to download one when you click. Files that iCloud Drive or OneDrive keeps online only are not downloaded.
-
-#### Keeps conversations private
-
-Prompts are read when you open a session, Wrapped or Network, shown in the window, and never stored.
-
-#### Asks before it scans
+#### Asks before it reads
 
 Nothing on your disk is read until you [allow it](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/), and you choose what is counted.
 
-#### Never guesses a link
+#### Stays on your computer
 
-A file is tied to a session only by the session’s own record, its ID in the file’s path or a command that names the file, never by a matching time.
+No account, no upload. The network is used only to check for updates and to download one when you click.
 
-#### Quarantine before deletion
+#### Keeps conversations private
 
-Everything can be put back first. Nothing is deleted without a list you confirmed and a wait.
+Prompts are read to show them in the window, and never stored.
 
-### AI use in numbers
+#### Leaves your chats and code alone
 
-From published surveys. Each grid is 100 people; the filled dots are the share the survey found.
+Chats are High risk; code, settings and passwords are Protected. It suggests neither for cleanup.
 
-- 84%: of developers use or plan to use AI tools in their work, up from 76% a year earlier. [Stack Overflow Developer Survey 2025](https://survey.stackoverflow.co/2025/ai)
-- 51%: of professional developers use AI tools every day. [Stack Overflow Developer Survey 2025](https://survey.stackoverflow.co/2025/ai)
+#### Reads, never runs
 
-- 85%: of developers regularly use AI tools for coding, in a survey of 24,534 developers. [JetBrains State of Developer Ecosystem 2025](https://blog.jetbrains.com/research/2025/10/state-of-developer-ecosystem-2025/)
-- 90%: of technology professionals use AI at work, among nearly 5,000 surveyed. [DORA State of AI-assisted Software Development 2025](https://cloud.google.com/resources/content/2025-dora-ai-assisted-software-development-report)
+The apps you scan are never started.
 
-- 1.1M: public GitHub repositories import an LLM SDK, up 178% in one year. [GitHub Octoverse 2025](https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/)
-- 66%: of developers use an AI coding assistant or agent, and 73% of those use it daily. [Stack Overflow Developer Survey 2026](https://stackoverflow.co/company/press/archive/stack-overflow-annual-developer-survey-ai-trust-conditional)
+#### Undo before deletion
 
-Each figure is quoted as its source published it. The surveys ask different questions of different people, so the figures are not comparable with each other. Retrieved November 2026.
-
-#### And what it leaves on disk, as the tools document it
-
-30 days is how long Claude Code keeps session records by default ([settings reference](https://code.claude.com/docs/en/settings-reference)). One local model, Llama 3.1, takes 4.9 to 243 GB, from its smallest build to its largest ([Ollama library](https://ollama.com/library/llama3.1)).
+Nothing is deleted before 7 days, and never without a list you confirmed.
 
 ### See what your AI apps left behind.
 
-One scan shows the files, and the prompt that made them when a record says so.
+One scan is enough to find out.
 
 #### macOS
 
@@ -404,6 +322,20 @@ Signed with a Developer ID and notarized by Apple, so that question also says Ap
 Not yet signed with a certificate, hence the warning. No administrator rights needed. Uninstall it from Settings → Apps; your data and Quarantine stay. Prefer nothing installed? Extract the [ZIP](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows.zip) and start ArtifactAtlas.exe.
 
 [Download for Windows](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/ArtifactAtlas-Windows-Setup.exe)
+
+#### Rather ask your AI first?
+
+Open the repository in Claude Code, Codex or Cursor and ask. It reads nothing until you say yes, answers in numbers, never with your prompts, and changes nothing.
+
+Needs Node.js 22.13 or newer. File names only when you ask for them. The answer is part of your chat, so it goes to your AI provider.
+
+```
+# once
+git clone https://github.com/yazicmert/Artifacts-Atlas
+cd Artifacts-Atlas
+# then, in your AI tool
+What have you left on my disk?
+```
 
 [The steps with pictures](https://artifactatlas.muzaffermertyazici.engineer/install/), also for the ZIPs. The app updates itself in place when you click its update button, installed or not. The SHA-256 of every download is on the [release page](https://github.com/yazicmert/Artifacts-Atlas/releases/latest) and in [SHA256SUMS.txt](https://github.com/yazicmert/Artifacts-Atlas/releases/latest/download/SHA256SUMS.txt). Prefer to build it yourself? [Run from source](https://github.com/yazicmert/Artifacts-Atlas#run-from-source).
 
@@ -474,13 +406,13 @@ Pick a week or a project, and the story is told again for it. The arrow keys mov
 You worked with Claude Code in 102 sessions: 409 prompts over about 41.5 hours of active time.
 
 - Where it went: Your prompts went to 3 projects; web-app had the most (48%).
-- How requests went: A request usually took one follow-up prompt. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.
+- How requests went: A request typically took 2 prompts. In 62 of 236 requests (26%) you seem to have had to correct it, going by your wording.
 
 - What stayed: Of the 164 files it wrote, 138 are still as they were last left, 3 were rewritten later by another app you added to the scan, 16 were changed by you or another program while no session ran and 7 are gone. 108 files were worked on in more than one session.
-- Where it got stuck: The request that took the most rounds was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.
+- Where it got stuck: The request with the most going back and forth was “Show delivery dates at checkout”: 5 prompts, 3 corrections, 1 stop, 2 failed tool calls.
 
-- Say it up front: You often added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.
-- What it wrote: It wrote 35,197 lines in 8 languages, TypeScript the most (35%).
+- Say it up front: In more than one request you added “mobile”, “keyboard” and “spacing” only after your first prompt. Saying them at the start may save a round.
+- What it wrote: It wrote 35,158 lines in 8 languages, TypeScript the most (35%).
 
 Show the weeks as a table
 
@@ -503,7 +435,7 @@ An example: the projects and prompts are invented. The numbers and the sentences
 
 ### Where it got stuck
 
-Prompts that carry on with the same work count as one request. Wrapped shows the requests that took the most rounds, and how each round went.
+Prompts that carry on with the same work count as one request. Wrapped shows the requests with the most going back and forth, and how each round went.
 
 - Show delivery dates at checkout
 
@@ -554,7 +486,7 @@ Show as a table
 
 A correction is read from clear wording in English or Turkish. It can be wrong both ways: “Add an undo button” counts as one, because of “undo”, and “I do not like the colour” does not.
 
-The words you often added late are listed too. Saying them at the start may save a round.
+The words you added late in more than one request are listed too. Saying them at the start may save a round.
 
 ### 29 comparisons. One held up.
 
@@ -622,13 +554,13 @@ Lines by language, the skills your sessions used and in which projects, and the 
 
 #### Languages
 
-- TypeScript 12,235 lines
-- Python 6,992 lines
-- CSS 5,635 lines
+- TypeScript 12,227 lines
+- Python 6,981 lines
+- CSS 5,627 lines
 - Swift 4,151 lines
-- HTML 3,417 lines
+- HTML 3,409 lines
 
-35,197 lines in all, 3 more languages: Markdown, SQL, JSON.
+35,158 lines in all, 3 more languages: Markdown, SQL, JSON.
 
 #### Skills
 
@@ -876,7 +808,7 @@ A dashed ring changed nothing: the app tried, and its record says the change end
 
 Open a file to read every prompt that changed it, in order: which app, how many lines, whether tests ran afterwards, and the tries that failed.
 
-Where Claude Code's or Codex's records say it, a strip above the story shows the file from its first line to its last, and which prompt changed each part last. Lines the records do not tell are shown as not known.
+Where the records of Claude Code, Codex or Copilot Chat in VS Code say it, a strip above the story shows the file from its first line to its last, and which prompt changed each part last. What Copilot Chat wrote with a patch, or as a whole file again, is not told line by line. Lines the records do not tell are shown as not known. When two chats worked on a file at the same time, of one app or of two, the story says so: one may have written over the other, and then whose line is whose may be wrong.
 
 Rest the pointer on a file, and the Preview opens at the side with the lines a prompt changed in it, before and after, even if the file is different today. It goes when the pointer leaves; a click keeps it open. This works as long as the app still has the session's record, and as far as the record holds the text. The words that changed stand out, made wider it can show before and after side by side, and either side can be copied. It is read at that moment, shown in the window and not kept. Files that by their name can hold keys or passwords stay closed.
 
@@ -1061,7 +993,19 @@ The share link should copy with one click
 
 Changed Looked at Likely looked at, from a command Came back to its file
 
-These are the steps the app recorded, not its thoughts: what it wrote or reasoned is not read.
+These are the steps the app recorded. An opened prompt also shows what the AI wrote and thought between them, where the record has it.
+
+#### How it got there
+
+Above its steps, an opened prompt shows how the AI got from your words to its changes: the files it had in front of it, what it wrote or thought then, and what it changed next. It is drawn as a vortex you go down through, one step at a time. In the middle stands what it wrote or thought, at one side the files and skills it used and the thought before it, and at the other what it changed then. Your prompt stays above, with the words that came up again. Play it, step through it, or read the steps as a list. Which thought built on which is recorded by no app, so it is not told. Read when you open the prompt, not kept. Each text is shown whole and as it stands in the record, with only what looks like a key hidden. Some apps record that the AI thought, but not what, or only a summary of it, and it says so.
+
+#### What it knew of the project
+
+What It Knew goes through your prompts and shows how many files each chat had opened by then, which ones it opened for the first time, and which it opened again because a new chat or a summary had lost them. A model keeps nothing of a chat by itself; what is written down for it, such as instructions and skills, goes on.
+
+#### What one chat handed on to the next
+
+Handed On lists the notes, plans and instructions one chat wrote and a later one opened, also from one app to another, with the prompt at both ends. It goes by names and times: it says what came after, not whether the note helped, and it does not read what a note says.
 
 #### Prompts that belong together
 
@@ -1140,16 +1084,17 @@ Tests fail, still broken. Fix the import.7 Dec · 1 changed
 Records are read when you open Network, in memory, on your computer. No prompt text is stored, and none of it is sent anywhere.
 
 - In the record | What Network does with it
-- What you typed | Read and shown in the window, as an excerpt.
+- What you typed | Read and shown in the window, as an excerpt. Also what you wrote while the AI was still at work.
 - Files its tools opened and changed | Named and drawn, with the number of lines where the record has it.
 - Commands it ran | Checked for the files they name and for tests, builds and checks. The command and its output are not shown.
-- What the AI answered or thought | Not used and not shown.
+- What the AI answered or thought | Read only for the one prompt you open, and shown there. Kept nowhere.
 
 #### What it cannot know
 
 - What you changed by hand, or another program did in between, is not in the records.
 - Why a change failed, or why you went on in another app, is not recorded either, so Network does not guess.
 - Who had a file first is told only where both apps recorded the time. A prompt without one is listed apart.
+- When you write a prompt while the AI is still at work on another, which of the two a later change was for is not recorded. Network says so.
 - Whether two files belong together is not claimed, even if they often change in the same prompt.
 
 #### When it says “likely”
@@ -1380,7 +1325,7 @@ What it does not say. That it is still broken. You may have fixed it by hand, an
 
 ### What no scan can tell
 
-- Why. Records say what was done and when. What the AI wrote or thought is not read.
+- Why. Records say what was done and when. Open a prompt in Network and you can read what the AI wrote and thought on the way, where the app recorded it. That is what it said of its reasons, not proof of them.
 - What is no longer there. Claude Code deletes session records after 30 days by default. Files whose record is gone have an unknown origin.
 - Whether it was good. No number here measures the quality of code, or yours.
 
@@ -1696,7 +1641,7 @@ To show the leftovers of an application you drop, Artifact Atlas has to list the
 - The prompts of such an added app, only if you allow it in Network, and only while Network is open: they are shown there, never kept, and you can take it back. For Cursor that includes its chat database (`state.vscdb`), opened read-only.
 - In the project folders those sessions worked in: the files their tool calls named. The rest of a project folder is counted only if you [include whole project folders](https://artifactatlas.muzaffermertyazici.engineer/permissions/project-folders/).
 - When you open the sessions on the map or select an item: the first prompt of each session shown, read from the session's own record and used to label it on the map and in the details panel. It is not stored.
-- When you open Network: the prompts, and the names of the files each looked at and changed, from the same records. Of a command only the names of its files and whether it runs tests, a build or a code check are taken; its text and output are never kept or shown.
+- When you open Network: the prompts, and the names of the files each looked at and changed, from the same records. Of a command only the names of its files and whether it runs tests, a build or a code check are taken; its text and output are never kept or shown. When you open one prompt there, also what the AI wrote and thought for it, shown beside the steps and not stored.
 - When you open Wrapped: the prompts and tool calls of the sessions it covers, read in memory to work out its numbers, with excerpts shown only in the window. For Claude Code sessions whose record is gone, its prompt history (`history.jsonl`): the prompt as typed, its time, project and session ID; pasted content is never read. Nothing of their text is stored.
 - If you turn it on in Settings: the names, sizes and dates in the folders of the app you scanned last, watched while the window is open, and the same scan again once things are quiet. With the window closed, a scan of the apps in the summary, when you press Refresh there or as often as you chose.
 - When you search for identical files: the contents of files of the same size, to compare them.
@@ -1978,7 +1923,7 @@ Artifact Atlas collects nothing about you. The app works on your computer and ke
 - No account, no telemetry, no analytics. The app does not send information about you, your computer or your files anywhere.
 - It reads only after you allow it. Until you grant the [Scan my home folder](https://artifactatlas.muzaffermertyazici.engineer/permissions/home-folder-scan/) consent, it shows built-in sample data. You choose what a scan counts, and you can withdraw the consent at any time.
 - What it keeps, it keeps on your computer. A local index of the files it found (paths, sizes, dates, session IDs, tool names), your settings and the Quarantine are stored in the app's data folder: `~/Library/Application Support/ArtifactAtlas` on macOS, `%LOCALAPPDATA%\ArtifactAtlas` on Windows.
-- Conversations stay private. The prompt that started a session is read from that session's own record when you open it, shown in the window, and never stored or written to a file. When you open Wrapped, the prompts and tool calls of the sessions it covers are read in memory to work out its numbers; excerpts appear only in the window, and no prompt text is stored or written to a file. For Claude Code sessions whose record it has already deleted, Wrapped reads its prompt history (`history.jsonl`) the same way: the prompt as typed, its time, project and session ID, never pasted content. When you open Network, the same records are read in memory for each prompt and the names of the files it looked at and changed, including those a command changed, by the list the app itself keeps. To show which prompt changed which lines last, it takes a change's line numbers and whether each line was added, removed or left as it was, and the file itself is not opened. What the lines said is read only for the one change you look at there, by clicking a file or resting the pointer on it: from that session's record, for that file, shown in the window and never stored. Files that by their name can hold keys or passwords are left out. A command a session ran is read only for the file paths it names and, in Network, for whether it runs tests, a build or a code check; the command is never kept or shown. If you add another coding app to a scan, to tell apart who wrote what in projects they share, only the project folders and times of its sessions and the paths and times of what they wrote are kept in memory, never a prompt. Network can show that app's prompts too, only if you allow it there: they are read when you open Network, shown only in the window and never kept, and you can take it back. The AI's replies are never read out or stored.
+- Conversations stay private. The prompt that started a session is read from that session's own record when you open it, shown in the window, and never stored or written to a file. When you open Wrapped, the prompts and tool calls of the sessions it covers are read in memory to work out its numbers; excerpts appear only in the window, and no prompt text is stored or written to a file. For Claude Code sessions whose record it has already deleted, Wrapped reads its prompt history (`history.jsonl`) the same way: the prompt as typed, its time, project and session ID, never pasted content. When you open Network, the same records are read in memory for each prompt and the names of the files it looked at and changed, including those a command changed, by the list the app itself keeps. That includes what you wrote while Claude Code was still at work on an earlier prompt. To show which prompt changed which lines last, it takes a change's line numbers and whether each line was added, removed or left as it was, and the file itself is not opened. Copilot Chat in VS Code records only where a change was, so there Atlas compares the old and new text of that one change in memory to see which lines stayed, and keeps none of it. What the lines said is read only for the one change you look at there, by clicking a file or resting the pointer on it: from that session's record, for that file, shown in the window and never stored. Files that by their name can hold keys or passwords are left out. A command a session ran is read only for the file paths it names and, in Network, for whether it runs tests, a build or a code check; the command is never kept or shown. If you add another coding app to a scan, to tell apart who wrote what in projects they share, only the project folders and times of its sessions and the paths and times of what they wrote are kept in memory, never a prompt. Network can show that app's prompts too, only if you allow it there: they are read when you open Network, shown only in the window and never kept, and you can take it back. What the AI itself wrote or thought is read only for the one prompt you open in Network, from that session's record: shown in the window beside the steps, never stored or written to a file, and never sent. What looks like a key in it is left out.
 - It looks again by itself only if you turn that on. Three choices in Settings, all off at first. While the window is open, the app can notice new and changed files in the folders of the app you scanned last, by name, size and date, and make that scan again. While the window is closed and the summary is in the menu bar or beside the clock, it can scan the apps in that summary again every few hours, or when you press Refresh there. The summary can also show which app is at work now: for that the app watches the own folders of the apps in the summary all the time, by name, size and date, without opening a file and without watching your projects, and keeps their names, times and counts in its own data folder. All three use the permissions you already gave, delete nothing and send nothing.
 - Reports and diagnostics stay with you. Export Report writes files to the app's data folder. Save Picture in Wrapped writes a picture there with the scanned app's name, the date of the scan and numbers: how much the app keeps and, unless you leave them out, how many files and sessions. Collect Diagnostics only shows text for you to copy; it holds the scanned app's name, the names and sizes of the largest folders the app could not classify (which can name a project), field names and types, and the names an app gives its kinds of records and tools, never your prompts or file contents. Nothing is sent.
 - A problem report is yours to send. Settings → Help makes a text from what you write and, unless you leave them out, the app's version, your system's version and processor type, and whether the sample or real files are shown. It adds no path, name, prompt or scanned app by itself. You see and can change the whole text first. Open on GitHub opens GitHub's new-issue page in your own browser with the text in the page's address, so GitHub receives it then and your browser may keep it in its history; it becomes public only when you submit it there. The app itself sends nothing and does not store the text.

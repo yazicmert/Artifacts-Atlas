@@ -17,10 +17,16 @@ export function lastRun(parts, kind) {
   return runs.length ? Boolean(runs.at(-1).failed) : null;
 }
 
+/** When a prompt last ran a kind: chats at work at once do not end in the order they were asked in. */
+function runAt(p, kind) {
+  const times = (calls) => (calls || []).flatMap((c) => [...(c.labels?.includes(kind) && typeof c.time === 'number' ? [c.time] : []), ...times(c.agent)]);
+  return Math.max(p.time, ...times(p.calls));
+}
+
 /**
- * @param {Array<object>} prompts oldest first, each with `parts`, `files` (Map of path → link),
+ * @param {Array<object>} prompts oldest first, each with `parts`, `calls`, `files` (Map of path → link),
  *   `work`, `sessionId`, `order` (its place in the session), `place` (its project), `time`, `timed`,
- *   `unread`, `interrupted`
+ *   `unread`, `interrupted`, `wentOn` (its chat was continued as another one, which went on)
  * @returns {Array<{prompt: number, runs: string[], stopped: boolean}>} oldest first
  */
 export function unfinishedWork(prompts) {
@@ -37,7 +43,10 @@ export function unfinishedWork(prompts) {
   for (const i of known) {
     for (const kind of RUN_KINDS) {
       const failed = lastRun(prompts[i].parts, kind);
-      if (failed !== null) last.set(`${kind}|${prompts[i].place ?? prompts[i].sessionId}`, { i, kind, failed });
+      if (failed === null) continue;
+      const key = `${kind}|${prompts[i].place ?? prompts[i].sessionId}`;
+      const at = runAt(prompts[i], kind);
+      if (!last.has(key) || at >= last.get(key).at) last.set(key, { i, kind, failed, at });
     }
   }
   for (const { i, kind, failed } of last.values()) {
@@ -59,7 +68,7 @@ export function unfinishedWork(prompts) {
   });
   for (const i of known) {
     const p = prompts[i];
-    if (!p.interrupted || lastOf.get(p.sessionId) !== i || untimedAfter(i).length) continue;
+    if (!p.interrupted || p.wentOn || lastOf.get(p.sessionId) !== i || untimedAfter(i).length) continue;
     const mine = known.filter((k) => prompts[k].work === p.work);
     const files = new Set(mine.flatMap(changedBy));
     if (!files.size) continue;

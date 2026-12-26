@@ -27,6 +27,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pruneMenuIcons } from '../discovery/menu-icons.js';
+import { replaceFile } from '../platform/write-file.js';
 import { parseVersion } from '../platform/update-check.js';
 import { normalizeCheckEvery } from '../monitoring/background-check.js';
 
@@ -189,17 +190,14 @@ function thinned(scans) {
 /** A version as "1.2.3", or null for anything else. */
 const versionOf = (value) => parseVersion(value)?.join('.') || null;
 
-/** Written beside and then renamed, so the menu never reads half a file. */
-function replaceFile(dir, summary) {
-  const file = path.join(dir, MENU_SUMMARY_FILE);
-  const temporary = `${file}.${process.pid}.tmp`;
+/** Replaced whole, so the menu never reads half a file. */
+function saveSummary(dir, summary) {
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(temporary, JSON.stringify(summary), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(temporary, file);
+  replaceFile(path.join(dir, MENU_SUMMARY_FILE), JSON.stringify(summary), { mode: 0o600 });
 }
 
 export function writeMenuSummary(dir, summary) {
-  replaceFile(dir, summary);
+  saveSummary(dir, summary);
   pruneMenuIcons(dir, summary.apps.map((a) => a.icon));
 }
 
@@ -222,7 +220,7 @@ export const readMenuCheck = (dir) => readMenuSummary(dir)?.check || null;
 export function keepMenuUpdate(dir, update) {
   const summary = readMenuSummary(dir);
   if (!summary || versionOf(summary.update) === versionOf(update)) return;
-  replaceFile(dir, { ...summary, update: versionOf(update) });
+  saveSummary(dir, { ...summary, update: versionOf(update) });
 }
 
 export function removeMenuSummary(dir) {

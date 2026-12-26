@@ -5,7 +5,7 @@ import { mountShareCard, shareCardHtml } from '/share-card.js';
 import { createFollow } from '/follow.js';
 import { foldText, wordsOf } from '/network-search.js';
 import { sizeRows } from '/sizes-list.js';
-import { finishWall, startWall } from '/update-wall.js';
+import { finishUpdateView, startUpdateView } from '/update-animation.js';
 
 const uiState = {
   bootstrap: null,
@@ -457,7 +457,16 @@ function renderPermissions(payload) {
     { title: 'What a scan counts', kinds: ['SCAN_SCOPE'] },
     { title: 'macOS privacy settings', kinds: ['MACOS_PRIVACY'] }
   ];
+  // Before the long Mac part, so it is seen before the scan is started
+  const addFollow = () => {
+    if (!payload.follow || !(pending || isLive)) return;
+    const heading = document.createElement('div');
+    heading.className = 'permissions-section-title';
+    heading.textContent = 'After a scan';
+    list.append(heading, renderFollowCard(payload.follow));
+  };
   for (const section of sections) {
+    if (section.kinds.includes('MACOS_PRIVACY')) addFollow();
     // Permissions that do not exist on this system are left out
     const perms = payload.permissions.filter(
       (p) => section.kinds.includes(p.kind) && p.status !== 'NOT_APPLICABLE'
@@ -652,6 +661,34 @@ function renderPermissionCard(perm, payload) {
         await setScanScope(perm.id, action === 'scope-on');
       }
     });
+  });
+  return card;
+}
+
+/** Whether to follow what changes after a scan: asked once with the permissions, off until chosen. */
+function renderFollowCard({ on }) {
+  const card = document.createElement('div');
+  card.className = 'permission-card';
+  card.dataset.permissionId = 'follow-changes';
+  card.innerHTML = `
+    <div class="permission-card-head">
+      <span class="permission-card-title">Follow Changes<span class="permission-tag">Optional</span></span>
+      <span class="permission-status ${on ? 'is-granted' : ''}">${on ? 'On' : 'Off'}</span>
+    </div>
+    <p class="permission-card-summary">While the window is open, Atlas notices new and changed files in the scanned app's own folders and brings the scan up to date once things are quiet. It looks at names and sizes only, reads no prompt for it and removes nothing.</p>
+    <p class="permission-card-note">${on ? 'You can turn this off' : 'Leave it off if you like; you can turn it on'} at any time under Settings → General.</p>
+    <div class="permission-card-actions"><button class="secondary-btn" type="button">${on ? 'Turn Off' : 'Turn On'}</button></div>`;
+  card.querySelector('button').addEventListener('click', async () => {
+    try {
+      const now = await followChanges().set(!on);
+      const next = renderFollowCard({ on: now });
+      card.replaceWith(next);
+      next.querySelector('button').focus();
+      const box = document.getElementById('settings-follow');
+      if (box) box.checked = now;
+    } catch (err) {
+      showToast(`Could not change that: ${err.message}`);
+    }
   });
   return card;
 }
@@ -1385,8 +1422,6 @@ async function executeScan({ bundlePath, workspacePath }) {
             title.textContent = 'Judging what is safe to remove…';
           } else if (prog.phase === 'mapping') {
             title.textContent = 'Drawing the map…';
-          } else if (prog.phase === 'saving') {
-            title.textContent = 'Saving the index…';
           } else {
             title.textContent = `Scanning ${bundlePath ? appNameFromPath(bundlePath) : 'folder'}…`;
           }
@@ -1449,7 +1484,11 @@ async function executeScan({ bundlePath, workspacePath }) {
   } catch (err) {
     if (run !== scanRun) return;
     leaveScanningView();
-    if (!/SCAN_CANCELLED/.test(err.message || '')) showToast(`Scan failed: ${err.message}`);
+    if (!/SCAN_CANCELLED/.test(err.message || '')) {
+      // A folder that could not be scanned is not taken along with the next app
+      uiState.pendingWorkspacePath = '';
+      showToast(`Scan failed: ${err.message}`);
+    }
   } finally {
     if (run === scanRun) endScanRun();
   }
@@ -3462,9 +3501,6 @@ const GROWTH_REASONS = {
   OTHER_APPLICATION: 'The last scan was of another app.'
 };
 
-// A title made up from the session's ID says nothing; the map names those by their prompt
-const MADE_UP_TITLE = /^(Claude|Cursor|Codex) Session [\w-]{1,12}$/;
-
 function signedBytes(bytes) {
   if (!bytes) return 'No change';
   return `${bytes > 0 ? '+' : '−'}${formatBytes(Math.abs(bytes))}`;
@@ -3549,9 +3585,9 @@ function worktreesCardHtml(data) {
   const sessionsLine = (sessions) => {
     const list = sessions || [];
     if (list.length === 0) return '';
-    const titles = list.map((s) => s.title).filter((t) => t && !MADE_UP_TITLE.test(t));
+    const titles = list.map((s) => s.title).filter(Boolean).slice(0, 2);
     if (titles.length === 0) return `${pluralize(list.length, 'session')} worked here.`;
-    return `Sessions: ${titles.slice(0, 2).map((t) => `“${t}”`).join(', ')}${list.length > 2 ? ` and ${list.length - 2} more` : ''}.`;
+    return `Sessions: ${titles.map((t) => `“${t}”`).join(', ')}${list.length > titles.length ? ` and ${list.length - titles.length} more` : ''}.`;
   };
   const gitLine = (w) => {
     if (!w.isGitWorktree) return 'No longer a Git worktree.';
@@ -3808,8 +3844,8 @@ function wrappedFilterBarHtml(w) {
   const parts = [];
   if (uiState.wrappedRange && w.range) parts.push(escapeHtml(uiState.wrappedRange.label));
   else if (w.days) parts.push(`last ${w.days} days`);
-  const project = w.projectId ? (uiState.wrappedProjects || []).find((p) => p.id === w.projectId) : null;
-  if (project) parts.push(escapeHtml(project.name));
+  const project = w.projectId ? wrappedProjectChoices(w).find((p) => p.id === w.projectId) : null;
+  if (w.projectId) parts.push(escapeHtml(project?.name || 'one project'));
   if (w.extensions?.picked) parts.unshift(escapeHtml(w.extensions.picked.name));
   if (!parts.length) return '';
   return `<div class="wrapped-filterbar"><span>Showing ${parts.join(' · ')}</span><button type="button" class="link-btn" data-wrapped-clear>Show everything</button></div>`;
@@ -3832,10 +3868,12 @@ function wrappedTimelineHtml(w) {
         .map(([slot, n]) => `<span class="viz-col-seg viz-s-${slot}${pickedProject && pickedProject.slot !== slot ? ' viz-dim' : ''}" style="flex-grow:${n}"></span>`)
         .join('');
       const breakdown = slots.map(([slot, n]) => `${nameOfSlot(slot)} ${n}`).join(', ');
-      const tip = b.total ? `${b.long}: ${pluralize(b.total, 'session')} · ${breakdown}. Click to see this ${unitWord}.` : `${b.long}: no sessions`;
+      const goingOn = b.goingOn ? `${pluralize(b.goingOn, 'session')} begun earlier still in use` : '';
+      const open = b.total || b.goingOn;
+      const tip = open ? `${b.long}: ${[b.total ? `${pluralize(b.total, 'session')} · ${breakdown}` : 'no session began', goingOn].filter(Boolean).join('; ')}. Click to see this ${unitWord}.` : `${b.long}: no sessions`;
       const on = picked && picked.from === b.from;
-      return `<button type="button" class="viz-col${on ? ' is-picked' : ''}${picked && !on ? ' is-faded' : ''}" style="--i:${i}" ${b.total ? `data-wrapped-range="${b.from}:${b.to}" data-range-label="${escapeHtml(b.long)}"` : 'disabled'} data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" aria-pressed="${on ? 'true' : 'false'}">
-        <span class="viz-col-track"><span class="viz-col-stack" style="height:${b.total ? Math.max(4, Math.round((b.total / max) * 100)) : 0}%">${segs}</span></span>
+      return `<button type="button" class="viz-col${on ? ' is-picked' : ''}${picked && !on ? ' is-faded' : ''}" style="--i:${i}" ${open ? `data-wrapped-range="${b.from}:${b.to}" data-range-label="${escapeHtml(b.long)}"` : 'disabled'} data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" aria-pressed="${on ? 'true' : 'false'}">
+        <span class="viz-col-track"><span class="viz-col-stack" style="height:${b.total ? Math.max(4, Math.round((b.total / max) * 100)) : open ? 4 : 0}%">${segs || (open ? '<span class="viz-col-seg viz-s-other viz-dim" style="flex-grow:1"></span>' : '')}</span></span>
         <span class="viz-col-label">${i % every === 0 || i === t.buckets.length - 1 ? escapeHtml(b.label) : ''}</span>
       </button>`;
     })
@@ -4305,7 +4343,7 @@ function wrappedAllNumbersHtml(w) {
     .map(([m, c]) => `${brandLogo(logoFor('forModel', m))}${escapeHtml(m)} (${c})`)
     .join(', ');
   return `<div class="wrapped-stats">${stats}</div>
-     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files changed by commands count in Results only.</p>`;
+     <p class="insight-quiet">${pluralize(n.corrections, 'correction')}, ${pluralize(n.interrupts, 'interruption')} and ${pluralize(n.toolErrors, 'failed tool call')}. Of the ${pluralize(n.filesWritten, 'file')} written, ${n.filesRewrittenLater || 0} were rewritten in a later session,${n.filesRewrittenByOtherApp ? ` ${n.filesRewrittenByOtherApp} by another app,` : ''} ${n.filesChangedLater} were changed afterwards and ${n.filesGone} are gone${n.filesFolderGone ? ` and ${n.filesFolderGone} were in project folders that moved or were deleted` : ''}${n.filesUnknown ? `; what became of ${n.filesUnknown} is not known` : ''}; ${n.filesInManySessions || 0} were written in more than one session.${models ? ` Replies by ${models}.` : ''} Files changed by commands count in Results only.</p>`;
 }
 
 function wrappedStepHtml(step) {
@@ -4321,7 +4359,7 @@ function wrappedStepHtml(step) {
     <div class="wrapped-ask-did">
       <div><div class="insight-subtitle">You asked</div><p class="wrapped-prompt">${escapeHtml(step.firstPrompt || '')}</p></div>
       <div><div class="insight-subtitle">What happened</div>
-        <p class="insight-quiet">${pluralize(n.filesWritten, 'file')} written${n.repeatEdits ? `, ${pluralize(n.repeatEdits, 'rewrite')} of the same files` : ''}${n.shellCalls ? `, ${pluralize(n.shellCalls, 'command')} run` : ''}.</p>
+        <p class="insight-quiet">${pluralize(n.filesWritten, 'file')} written${n.repeatEdits ? `, with ${pluralize(n.repeatEdits, 'more edit')} to the same ${n.filesWritten === 1 ? 'file' : 'files'}` : ''}${n.shellCalls ? `, ${pluralize(n.shellCalls, 'command')} run` : ''}.</p>
         <div class="wrapped-files">${files}${step.moreFiles ? `<span class="insight-quiet">and ${step.moreFiles} more</span>` : ''}</div>
       </div>
     </div>
@@ -4706,6 +4744,12 @@ function ensureVizTooltip() {
   return tip;
 }
 
+/** The projects to pick from: those of the period first, then every other one of the scan. */
+function wrappedProjectChoices(w) {
+  const list = uiState.wrappedProjects || [];
+  return list.concat((w.timeline?.projects || []).filter((p) => p.id && !list.some((x) => x.id === p.id)));
+}
+
 function fillWrappedFilters(w) {
   const days = document.getElementById('wrapped-days');
   const project = document.getElementById('wrapped-project');
@@ -4724,7 +4768,7 @@ function fillWrappedFilters(w) {
   // The project list comes from the whole period, so a chosen project can be changed back
   if (!w.projectId) uiState.wrappedProjects = w.projects.filter((p) => p.id);
   project.innerHTML = ['<option value="">All projects</option>']
-    .concat((uiState.wrappedProjects || []).map((p) => `<option value="${escapeHtml(p.id)}"${w.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
+    .concat(wrappedProjectChoices(w).map((p) => `<option value="${escapeHtml(p.id)}"${w.projectId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`))
     .join('');
 }
 
@@ -4831,7 +4875,7 @@ function renderNetworkPeers(net) {
   const line = (text, buttons) => `<p class="insight-quiet">${text}</p><div class="net-peer-actions">${buttons}</div>`;
   const button = (p, act, label, cls = 'secondary-btn') => `<button type="button" class="${cls}" data-peer="${escapeHtml(p.key)}" data-act="${act}">${escapeHtml(label)}</button>`;
   const parts = [];
-  if (silent.length) parts.push(line(`What you asked ${escapeHtml(list(silent))} is not shown. ${silent.length === 1 ? 'Its' : 'Their'} prompts can be: they are read when this view opens, shown only here and never kept.`, silent.map((p) => button(p, 'prompts', `Show ${p.name}'s Prompts`)).join('')));
+  if (silent.length) parts.push(line(`What you asked ${escapeHtml(list(silent))} is not shown. ${silent.length === 1 ? 'Its' : 'Their'} prompts can be: they are read when this view opens, shown only here and never kept.${silent.some((p) => p.key === 'cursor') ? ' Cursor keeps the files it changed in its chats too, so some are missing here until then.' : ''}`, silent.map((p) => button(p, 'prompts', `Show ${p.name}'s Prompts`)).join('')));
   if (missing.length) parts.push(line(`${escapeHtml(list(missing))} ${missing.length === 1 ? 'keeps' : 'keep'} session records here too. Add ${missing.length === 1 ? 'it' : 'one'} to see the files several apps changed. Atlas scans again and keeps only file paths and times from ${missing.length === 1 ? 'it' : 'them'}.`, missing.map((p) => button(p, 'add', `Add ${p.name}`)).join('')));
   const read = net.peers.filter((p) => p.included);
   if (read.length) parts.push(line(`${escapeHtml(list(read))} ${read.length === 1 ? 'is' : 'are'} here because you added ${read.length === 1 ? 'it' : 'them'}. Every scan${uiState.activeState?.isEditor ? ' of an editor' : ''} reads ${read.length === 1 ? 'it' : 'them'} until you leave ${read.length === 1 ? 'it' : 'one'} out; Atlas then scans again.`, [...shown.map((p) => button(p, 'hide', `Hide ${p.name}'s Prompts`, 'link-btn')), ...read.map((p) => button(p, 'leave', `Leave Out ${p.name}`, 'link-btn'))].join('')));
@@ -4908,7 +4952,8 @@ async function renderNetworkView() {
       root: body, preview: document.getElementById('network-preview'), escapeHtml, pluralize, appMark, onAllProjects,
       onPreview: showPreviewInNetwork,
       onWider: (wide) => document.getElementById('explorer-view').classList.toggle('preview-wide', wide),
-      loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change
+      loadChange: async (asked) => (await apiRequest('/api/prompt-network/change', 'POST', asked)).change,
+      loadReasoning: async (asked) => (await apiRequest('/api/prompt-network/reasoning', 'POST', asked)).reasoning
     });
     // A mark's own icon replaces the logo once it has loaded, and goes when there is none
     body.addEventListener('load', (e) => {
@@ -5542,26 +5587,23 @@ function bindInsightsActions(box) {
   box.querySelectorAll('[data-peer-app]').forEach((btn) =>
     btn.addEventListener('click', () => changePeerApps(btn.dataset.add ? { include: [btn.dataset.peerApp] } : { leaveOut: [btn.dataset.peerApp] }))
   );
-  const setKept = async (groupId, keep) => {
-    try {
-      await apiRequest('/api/review-groups/keep', 'POST', { groupId, keep });
-      renderInsightsView();
-    } catch (err) {
-      showToast(`Could not save that: ${err.message}`);
-    }
-  };
-  box.querySelectorAll('[data-review-keep]').forEach((btn) => btn.addEventListener('click', () => setKept(btn.dataset.reviewKeep, true)));
-  box.querySelectorAll('[data-review-unkeep]').forEach((btn) => btn.addEventListener('click', () => setKept(btn.dataset.reviewUnkeep, false)));
-  box.querySelectorAll('[data-suggest-again]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        await apiRequest('/api/cleanup/suggest-again', 'POST', { id: btn.dataset.suggestAgain });
-        renderInsightsView();
-      } catch (err) {
-        showToast(`Could not save that: ${err.message}`);
-      }
-    })
-  );
+  // One choice about what to suggest, then the view anew; until then the button takes no second click
+  const choose = (selector, route, body) =>
+    box.querySelectorAll(selector).forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await apiRequest(route, 'POST', body(btn.dataset));
+          renderInsightsView();
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`Could not save that: ${err.message}`);
+        }
+      })
+    );
+  choose('[data-review-keep]', '/api/review-groups/keep', (d) => ({ groupId: d.reviewKeep, keep: true }));
+  choose('[data-review-unkeep]', '/api/review-groups/keep', (d) => ({ groupId: d.reviewUnkeep, keep: false }));
+  choose('[data-suggest-again]', '/api/cleanup/suggest-again', (d) => ({ id: d.suggestAgain }));
   box.querySelector('#shared-measure-btn')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     e.target.textContent = 'Measuring…';
@@ -7464,15 +7506,15 @@ async function installOrOpenUpdate() {
   uiState.update = { ...update, install: { ...update.install, phase: 'downloading', received: 0, total: 0 } };
   renderUpdatePill();
   // Drawn while the update runs, never waited for
-  const wall = startWall(update.latestVersion);
-  wall?.update(uiState.update.install);
+  const view = startUpdateView(update.latestVersion, update.currentVersion);
+  view?.update(uiState.update.install);
   const poll = setInterval(async () => {
     try {
       const res = await apiRequest('/api/update');
       if (uiState.updateInstalling && res.update.install?.phase && res.update.install.phase !== 'idle') {
         uiState.update = res.update;
         renderUpdatePill();
-        wall?.update(res.update.install);
+        view?.update(res.update.install);
       }
     } catch {
       // The backend stops while the app restarts
@@ -7483,14 +7525,14 @@ async function installOrOpenUpdate() {
     clearInterval(poll);
     uiState.update = { ...uiState.update, install: { ...update.install, phase: 'restarting' } };
     renderUpdatePill();
-    wall?.update({ phase: 'restarting' });
-    if (!wall?.isOpen()) showToast(`Installing ${update.latestVersion}. Artifact Atlas will reopen in a moment.`);
+    view?.update({ phase: 'restarting' });
+    if (!view?.isOpen()) showToast(`Installing ${update.latestVersion}. Artifact Atlas will reopen in a moment.`);
     // On Windows the window is a browser app window: closing it lets the launcher quit, so
     // the helper can replace the app and open it again
     if (isWindows()) setTimeout(() => window.close(), 1500);
   } catch (err) {
     clearInterval(poll);
-    wall?.close();
+    view?.close();
     uiState.updateInstalling = false;
     uiState.update = { ...update, install: { ...update.install, phase: 'failed', error: err.message } };
     renderUpdatePill();
@@ -7601,7 +7643,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initApp();
   // The first start of a new version (the backend marks the page once)
   const { updatedTo, updatedFrom } = document.documentElement.dataset;
-  if (updatedTo) finishWall(updatedTo, updatedFrom).finally(() => document.documentElement.classList.remove('is-opening'));
+  if (updatedTo) finishUpdateView(updatedTo, updatedFrom).finally(() => document.documentElement.classList.remove('is-opening'));
   document.getElementById('update-available-btn').addEventListener('click', installOrOpenUpdate);
   checkForAppUpdate();
   // A window that stays open keeps looking, so a new version shows up without a restart.

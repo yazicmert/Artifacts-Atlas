@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { replaceFile } from '../platform/write-file.js';
 import { KNOWN_APP_PROFILES, findKnownAppProfile } from './app-footprint.js';
 import { AI_EXTENSIONS } from './editor-extensions.js';
 import { readExtensionIconPng } from './extension-icon.js';
@@ -35,9 +36,7 @@ export function keepMenuIcon(dir, png) {
   try {
     if (!fs.existsSync(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      const temporary = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(temporary, png, { mode: 0o600 });
-      fs.renameSync(temporary, file);
+      replaceFile(file, png, { mode: 0o600 });
     }
     return name;
   } catch {

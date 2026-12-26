@@ -208,6 +208,7 @@ export function createDeterministicDemoEnvironment(rootDir) {
       attachment: { type: 'instructions', files: [{ path: path.join(workspaceDir, 'CLAUDE.md'), type: 'Project', content: 'Demo instructions.' }] }
     }),
     JSON.stringify({
+      type: 'assistant',
       sessionId: 'sess_alpha_01',
       summary: 'Session Alpha: Core Vector Index Architecture',
       cwd: workspaceDir,
@@ -215,11 +216,13 @@ export function createDeterministicDemoEnvironment(rootDir) {
       message: {
         role: 'assistant',
         content: [
+          { type: 'text', text: 'I’ll build the index first, so the router has something to ask.' },
           {
             type: 'tool_use',
             name: 'Write',
             input: { file_path: sharedSourceFile, content: demoLines('export class VectorIndex {', 64) }
           },
+          { type: 'thinking', thinking: 'The router only needs one search call. It can stay small and leave the vectors to the index.', signature: 'demo' },
           {
             type: 'tool_use',
             name: 'Write',
@@ -266,6 +269,7 @@ export function createDeterministicDemoEnvironment(rootDir) {
       attachment: { type: 'instructions', files: [{ path: path.join(workspaceDir, 'CLAUDE.md'), type: 'Project', content: 'Demo instructions.' }] }
     }),
     JSON.stringify({
+      type: 'assistant',
       sessionId: 'sess_beta_02',
       summary: 'Session Beta: SIMD Search & Bundle Optimization',
       cwd: workspaceDir,
@@ -275,6 +279,8 @@ export function createDeterministicDemoEnvironment(rootDir) {
         content: [
           { type: 'tool_use', name: 'Read', input: { file_path: path.join(workspaceDir, 'docs', 'search-notes.md') } },
           { type: 'tool_use', name: 'Bash', input: { command: 'head -40 README.md' } },
+          { type: 'thinking', thinking: 'The notes say large indexes are the slow ones. The search compares one number at a time; SIMD can compare several at once.', signature: 'demo' },
+          { type: 'text', text: 'The slow part is the comparison in the vector index. I’ll add a SIMD search there and leave the old one in place.' },
           {
             type: 'tool_use',
             name: 'Edit',
@@ -317,6 +323,7 @@ export function createDeterministicDemoEnvironment(rootDir) {
         model: 'demo-model',
         usage: { input_tokens: 5200, output_tokens: 900 },
         content: [
+          { type: 'text', text: 'Older CPUs have no SIMD, so the index needs a scalar search to fall back to.' },
           {
             type: 'tool_use',
             id: 'tu_beta_2',
@@ -683,18 +690,18 @@ function writeCursorChats(dbPath, composerId, workspaceDir) {
       text: 'Refactor the VectorIndex and the router, and keep the search notes in mind.',
       context: { fileSelections: [{ uri: { fsPath: path.join(workspaceDir, 'docs', 'search-notes.md') } }] }
     },
-    { type: 2, createdAt: at(1), text: 'Demo reply.', tokenCount: { inputTokens: 4100, outputTokens: 300 }, toolFormerData: tool('read_file', { target_file: '.cursor/skills/refactor-check/SKILL.md' }) },
+    { type: 2, createdAt: at(1), text: 'Demo reply: the refactor check asks for one class at a time, so the index comes before the router.', tokenCount: { inputTokens: 4100, outputTokens: 300 }, toolFormerData: tool('read_file', { target_file: '.cursor/skills/refactor-check/SKILL.md' }) },
     { type: 2, createdAt: at(2), toolFormerData: tool('run_terminal_cmd', { command: 'cat AGENTS.md', is_background: false }) },
     { type: 2, createdAt: at(4), tokenCount: { inputTokens: 5200, outputTokens: 700 }, toolFormerData: tool('edit_file', { target_file: 'src/vector-index.ts', code_edit: demoLines('export class VectorIndex {', 30) }) },
     { type: 2, createdAt: at(6), toolFormerData: tool('edit_file', { target_file: 'src/query-router.ts', code_edit: demoLines('export function routeQuery(q: string) {', 8) }, { status: 'error' }) },
     { type: 1, createdAt: at(15), text: 'Still failing on the router, try again with smaller steps.' },
-    { type: 2, createdAt: at(17), tokenCount: { inputTokens: 6000, outputTokens: 900 }, toolFormerData: tool('search_replace', { file_path: 'src/query-router.ts', old_string: 'route(', new_string: demoLines('export function routeQuery(q: string) {', 14) }) },
+    { type: 2, createdAt: at(17), text: 'Demo reply: the router edit was too large to apply. I will move one function first.', tokenCount: { inputTokens: 6000, outputTokens: 900 }, toolFormerData: tool('search_replace', { file_path: 'src/query-router.ts', old_string: 'route(', new_string: demoLines('export function routeQuery(q: string) {', 14) }) },
     {
       type: 2,
       createdAt: at(20),
       toolFormerData: tool('write', { file_path: 'docs/refactor-notes.md', contents: '# Refactor notes\n\n## Router\n- Smaller steps\n- [x] Tests pass\n\n## Index\nUnchanged API.\n' })
     },
-    { type: 2, createdAt: at(21), text: 'Demo summary.' }
+    { type: 2, createdAt: at(21), text: 'Demo summary: the router is split into smaller steps, and the notes say why.' }
   ].map((b, i) => ({ _v: 3, bubbleId: `b${i + 1}`, ...b }));
   const db = new DatabaseSync(dbPath);
   try {
@@ -729,19 +736,19 @@ function writeCursorAgentTranscript(homeDir, workspaceDir) {
   const dir = path.join(homeDir, '.cursor', 'projects', slug, 'agent-transcripts', id);
   fs.mkdirSync(path.join(dir, 'subagents'), { recursive: true });
   const user = (text) => ({ role: 'user', message: { content: [{ type: 'text', text: `<user_info>Demo context.</user_info>\n<user_query>\n${text}\n</user_query>` }] } });
-  const assistant = (...tools) => ({ role: 'assistant', message: { content: [{ type: 'text', text: 'Demo agent reply.' }, ...tools.map(([name, input]) => ({ type: 'tool_use', name, input }))] } });
+  const assistant = (say, ...tools) => ({ role: 'assistant', message: { content: [{ type: 'text', text: `Demo agent reply: ${say}` }, ...tools.map(([name, input]) => ({ type: 'tool_use', name, input }))] } });
   const lines = [
     user('Add a --batch-size flag to the benchmark and document it.'),
-    assistant(['Shell', { command: 'cat AGENTS.md', working_directory: workspaceDir }], ['Read', { path: path.join(workspaceDir, 'docs', 'search-notes.md') }]),
-    assistant(['StrReplace', { path: path.join(workspaceDir, 'bench', 'batch_search.py'), old_string: 'def batch_search', new_string: demoLines('def batch_search(index, queries, batch_size=64):', 9) }]),
-    assistant(['Write', { path: path.join(workspaceDir, 'docs', 'benchmark-flags.md'), contents: '# Benchmark flags\n\n## --batch-size\nQueries per batch.\n' }]),
+    assistant('I check the rules and the notes on the benchmark first.', ['Shell', { command: 'cat AGENTS.md', working_directory: workspaceDir }], ['Read', { path: path.join(workspaceDir, 'docs', 'search-notes.md') }]),
+    assistant('The benchmark has a fixed batch, so the flag needs a parameter.', ['StrReplace', { path: path.join(workspaceDir, 'bench', 'batch_search.py'), old_string: 'def batch_search', new_string: demoLines('def batch_search(index, queries, batch_size=64):', 9) }]),
+    assistant('Now I document it.', ['Write', { path: path.join(workspaceDir, 'docs', 'benchmark-flags.md'), contents: '# Benchmark flags\n\n## --batch-size\nQueries per batch.\n' }]),
     user('That did not work, the flag is still ignored.'),
-    assistant(['StrReplace', { path: path.join(workspaceDir, 'bench', 'batch_search.py'), old_string: 'batch_size=64', new_string: demoLines('batch_size = args.batch_size', 3) }])
+    assistant('The flag was read but never passed on, so it was ignored.', ['StrReplace', { path: path.join(workspaceDir, 'bench', 'batch_search.py'), old_string: 'batch_size=64', new_string: demoLines('batch_size = args.batch_size', 3) }])
   ];
   fs.writeFileSync(path.join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n', 'utf8');
   fs.writeFileSync(
     path.join(dir, 'subagents', 'b7c8d9e0-1111-4222-8333-444455556666.jsonl'),
-    [user('Check the refactor rules.'), assistant(['Read', { path: path.join(workspaceDir, '.cursor', 'skills', 'refactor-check', 'SKILL.md') }])].map((l) => JSON.stringify(l)).join('\n') + '\n',
+    [user('Check the refactor rules.'), assistant('I read the skill.', ['Read', { path: path.join(workspaceDir, '.cursor', 'skills', 'refactor-check', 'SKILL.md') }])].map((l) => JSON.stringify(l)).join('\n') + '\n',
     'utf8'
   );
 }

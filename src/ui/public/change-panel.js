@@ -23,6 +23,7 @@ export function sideFor(text, pane, width) {
 export function placeText(place, range) {
   const of = place.length === null ? '' : ` of ${place.length.toLocaleString('en-US')}`;
   const end = place.length === null ? ' How long the file was is not recorded.' : '';
+  if (place.near) return `It was made in ${range(place.near)}${of}. Which of them it changed is not recorded.${end}`;
   if (!place.spans.length) return `It only took lines out, at ${range(place.cuts.map((c) => [c, c]))}${of}.${end}`;
   const said = range(place.spans);
   return `${said[0].toUpperCase()}${said.slice(1)}${of} ${said.startsWith('line ') ? 'was' : 'were'} this prompt's after this step.${end}`;
@@ -60,7 +61,7 @@ export function createChangePanel({ root, loadChange, changeView, escapeHtml, wo
     const m = placeOfStep(net, file, step);
     if (!m) return '';
     const at = (line) => `${((line - 1) / m.total) * 100}%`;
-    return `<div class="net-where"><div class="net-where-track" aria-hidden="true"><div class="net-where-file${m.length === null ? ' is-open' : ''}" style="width:${(m.total / m.longest) * 100}%">${m.spans.map(([a, b]) => `<i style="left:${at(a)};width:${((b - a + 1) / m.total) * 100}%"></i>`).join('')}${m.cuts.map((c) => `<i class="is-cut" style="left:${at(c)}"></i>`).join('')}</div></div><p class="net-meta">${escapeHtml(placeText(m, words.range))}</p></div>`;
+    return `<div class="net-where"><div class="net-where-track" aria-hidden="true"><div class="net-where-file${m.length === null ? ' is-open' : ''}" style="width:${(m.total / m.longest) * 100}%">${m.spans.map(([a, b]) => `<i style="left:${at(a)};width:${((b - a + 1) / m.total) * 100}%"></i>`).join('')}${(m.near || []).map(([a, b]) => `<i class="is-near" style="left:${at(a)};width:${((b - a + 1) / m.total) * 100}%"></i>`).join('')}${m.cuts.map((c) => `<i class="is-cut" style="left:${at(c)}"></i>`).join('')}</div></div><p class="net-meta">${escapeHtml(placeText(m, words.range))}</p></div>`;
   }
 
   function draw() {
@@ -113,7 +114,7 @@ export function createChangePanel({ root, loadChange, changeView, escapeHtml, wo
         return;
       }
       // One prompt told in parts: only the changes of this part
-      changeView.show(box, { ...got, changes: changesWithin(got.changes, step.until === undefined ? null : step.at, step.until) }, words.name(file), words.clock);
+      changeView.show(box, { ...got, placed: Boolean(placeOfStep(net, file, step)), changes: changesWithin(got.changes, step.until === undefined ? null : step.at, step.until) }, words.name(file), words.clock);
       const said = root.querySelector('[role="status"].sr-only');
       if (said) said.textContent = `Preview shows the change of ${words.name(file)}.`;
     }, wait);

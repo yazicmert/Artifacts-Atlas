@@ -26,7 +26,7 @@
 <link rel="icon" href="../favicon-96.png" sizes="96x96" type="image/png" />
 <link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
-<link rel="stylesheet" href="../style.css?v=37" />
+<link rel="stylesheet" href="../style.css?v=38" />
 <link rel="stylesheet" href="../wrapped/wrapped.css?v=5" />
 <link rel="stylesheet" href="river.css?v=2" />
 <link rel="stylesheet" href="network.css?v=2" />
@@ -142,7 +142,7 @@
     <div class="part-head">
       <h2>The whole story of one file</h2>
       <p>Open a file to read every prompt that changed it, in order: which app, how many lines, whether tests ran afterwards, and the tries that failed.</p>
-      <p>Where Claude Code's or Codex's records say it, a strip above the story shows the file from its first line to its last, and which prompt changed each part last. Lines the records do not tell are shown as not known.</p>
+      <p>Where the records of Claude Code, Codex or Copilot Chat in VS Code say it, a strip above the story shows the file from its first line to its last, and which prompt changed each part last. What Copilot Chat wrote with a patch, or as a whole file again, is not told line by line. Lines the records do not tell are shown as not known. When two chats worked on a file at the same time, of one app or of two, the story says so: one may have written over the other, and then whose line is whose may be wrong.</p>
       <p>Rest the pointer on a file, and the Preview opens at the side with the lines a prompt changed in it, before and after, even if the file is different today. It goes when the pointer leaves; a click keeps it open. This works as long as the app still has the session's record, and as far as the record holds the text. The words that changed stand out, made wider it can show before and after side by side, and either side can be copied. It is read at that moment, shown in the window and not kept. Files that by their name can hold keys or passwords stay closed.</p>
       <p>File History goes through a file's recorded changes one at a time, from the first to the last, and shows where in the file each one was, where the record says so. To find the file, type part of its name, a word from the start of a prompt or the name of a skill, or choose it on the map.</p>
     </div>
@@ -277,8 +277,14 @@
         </div>
       </div>
       <div class="net-legend"><span><i class="c"></i>Changed</span><span><i class="r"></i>Looked at</span><span><i class="k"></i>Likely looked at, from a command</span><span><i class="b"></i>Came back to its file</span></div>
-      <p class="band-note">These are the steps the app recorded, not its thoughts: what it wrote or reasoned is not read.</p>
+      <p class="band-note">These are the steps the app recorded. An opened prompt also shows what the AI wrote and thought between them, where the record has it.</p>
       <div class="principles more-steps">
+        <div><h3>How it got there</h3>
+          <p>Above its steps, an opened prompt shows how the AI got from your words to its changes: the files it had in front of it, what it wrote or thought then, and what it changed next. It is drawn as a vortex you go down through, one step at a time. In the middle stands what it wrote or thought, at one side the files and skills it used and the thought before it, and at the other what it changed then. Your prompt stays above, with the words that came up again. Play it, step through it, or read the steps as a list. Which thought built on which is recorded by no app, so it is not told. Read when you open the prompt, not kept. Each text is shown whole and as it stands in the record, with only what looks like a key hidden. Some apps record that the AI thought, but not what, or only a summary of it, and it says so.</p></div>
+        <div><h3>What it knew of the project</h3>
+          <p>What It Knew goes through your prompts and shows how many files each chat had opened by then, which ones it opened for the first time, and which it opened again because a new chat or a summary had lost them. A model keeps nothing of a chat by itself; what is written down for it, such as instructions and skills, goes on.</p></div>
+        <div><h3>What one chat handed on to the next</h3>
+          <p>Handed On lists the notes, plans and instructions one chat wrote and a later one opened, also from one app to another, with the prompt at both ends. It goes by names and times: it says what came after, not whether the note helped, and it does not read what a note says.</p></div>
         <div><h3>Prompts that belong together</h3>
           <p>An opened prompt also lists the piece of work around it: what started it and what seems to be a correction. That is an estimate, from the wording, the time and the files they share.</p></div>
         <div><h3>Whether it was tested, and what was left</h3>
@@ -339,10 +345,10 @@
       <table class="ledger ledger-words">
         <thead><tr><th scope="col">In the record</th><th scope="col">What Network does with it</th></tr></thead>
         <tbody>
-          <tr><th scope="row">What you typed</th><td>Read and shown in the window, as an excerpt.</td></tr>
+          <tr><th scope="row">What you typed</th><td>Read and shown in the window, as an excerpt. Also what you wrote while the AI was still at work.</td></tr>
           <tr><th scope="row">Files its tools opened and changed</th><td>Named and drawn, with the number of lines where the record has it.</td></tr>
           <tr><th scope="row">Commands it ran</th><td>Checked for the files they name and for tests, builds and checks. The command and its output are not shown.</td></tr>
-          <tr><th scope="row">What the AI answered or thought</th><td>Not used and not shown.</td></tr>
+          <tr><th scope="row">What the AI answered or thought</th><td>Read only for the one prompt you open, and shown there. Kept nowhere.</td></tr>
         </tbody>
       </table>
     </div>
@@ -353,6 +359,7 @@
           <li>What you changed by hand, or another program did in between, is not in the records.</li>
           <li>Why a change failed, or why you went on in another app, is not recorded either, so Network does not guess.</li>
           <li>Who had a file first is told only where both apps recorded the time. A prompt without one is listed apart.</li>
+          <li>When you write a prompt while the AI is still at work on another, which of the two a later change was for is not recorded. Network says so.</li>
           <li>Whether two files belong together is not claimed, even if they often change in the same prompt.</li>
         </ul>
       </div>
@@ -392,7 +399,7 @@
   <div class="footer-inner footer-rich">
     <div class="footer-brand">
       <span class="footer-mark"><svg viewBox="8.5 7.5 48 48" aria-hidden="true" fill="currentColor" stroke="currentColor"><path d="M33.5 19 20.5 42.5 41.6 39.25" fill="none" stroke-width="5" /><circle cx="33.5" cy="19" r="7.25" stroke="none" /><circle cx="46.5" cy="38.5" r="5" fill="none" stroke-width="4" /><circle cx="20.5" cy="42.5" r="8.75" stroke="none" /></svg>Artifact Atlas</span>
-      <p>Know which AI session made a file before you delete it.</p>
+      <p>See what AI coding tools leave on your disk, and which prompt made it.</p>
     </div>
     <nav aria-label="Product"><h3>Product</h3><a href="../#install">Download</a><a href="../install/">How to install</a><a href="../#insights">Insights</a><a href="../wrapped/">Wrapped</a><a href="./" aria-current="page">Network</a><a href="../#editor-ai">AI in VS Code</a><a href="../#supported">Supported apps</a><a href="../permissions/">Permissions</a><a href="../guides/">Guides</a><a href="../teams/">For teams</a></nav>
     <nav aria-label="Project"><h3>Project</h3><a href="https://github.com/yazicmert/Artifacts-Atlas">Source on GitHub</a><a href="https://github.com/yazicmert/Artifacts-Atlas/releases">Releases</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ARCHITECTURE.md">Architecture</a><a href="https://github.com/yazicmert/Artifacts-Atlas/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/yazicmert/Artifacts-Atlas/issues/new/choose">Report a problem</a><a href="../feedback/">Feedback</a></nav>
@@ -401,7 +408,7 @@
   <div class="footer-inner footer-base"><span>MIT licensed · Not affiliated with the makers of the apps it scans. Logos are trademarks of their owners.</span></div>
 </footer>
 <script src="river.js?v=1" defer></script>
-<script src="../motion.js?v=27" defer></script>
+<script src="../motion.js?v=28" defer></script>
 <script src="../header.js?v=27" defer></script>
 </body>
 </html>

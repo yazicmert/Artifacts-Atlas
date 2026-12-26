@@ -29,7 +29,7 @@ import {
 export const UNUSED_DEFAULT_DAYS = 30;
 export const UNUSED_DAY_CHOICES = [30, 90, 180];
 import { SQLiteStore } from './persistence/sqlite-store.js';
-import { WRITE_OPERATION_TYPES } from './models/entities.js';
+import { isMadeUpTitle, WRITE_OPERATION_TYPES } from './models/entities.js';
 import { normalizeScanScope } from './platform/permissions.js';
 import { readSessionFirstPrompt, promptExcerpt } from './provenance/session-prompt.js';
 import { computePromptCosts } from './graph/prompt-costs.js';
@@ -44,12 +44,13 @@ import { buildCleanupHistory, groupLeftOut } from './graph/cleanup-history.js';
 import { explainDecision } from './graph/decision-factors.js';
 import { buildMenuSummary } from './graph/menu-summary.js';
 import { reclaimableNow, spaceOutlook } from './graph/reclaimable-space.js';
-import { buildWrapped, fileStatus, writeHistory } from './insights/prompt-flow.js';
+import { buildWrapped, fileStatus, filesOver, writeHistory } from './insights/prompt-flow.js';
 import { buildPromptNetwork, withoutWorktree } from './insights/prompt-network.js';
 import { appWorktrees, outOfWorktrees } from './discovery/app-worktrees.js';
 import { UNDO } from './insights/undo-reach.js';
 import { resumeCommand, toolOfSession } from './provenance/resume-command.js';
 import { previewOfText } from './insights/change-text.js';
+import { promptReasoning } from './insights/prompt-reasoning.js';
 import { sessionTimeline } from './insights/wrapped-timeline.js';
 import { workResults } from './insights/work-results.js';
 import { recordlessActivity } from './insights/wrapped-activity.js';
@@ -97,9 +98,6 @@ function projectsByLastSession(sessions, workspaces, withFiles = new Set()) {
 }
 
 const withoutProject = (shown, name) => (name && shown.startsWith(`${name}/`) ? shown.slice(name.length + 1) : shown);
-
-/** Titles the adapters make up from a session ID when the record names none. */
-const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|Cursor Agent|Session) \S+$/;
 
 export class ArtifactAtlasService {
   constructor(options = {}) {
@@ -422,12 +420,7 @@ export class ArtifactAtlasService {
       if (!manualWsPath || !fs.existsSync(manualWsPath)) {
         continue;
       }
-      const wsModel = this.applicationDiscovery.identifyWorkspaceTarget
-        ? this.applicationDiscovery.identifyWorkspaceTarget(manualWsPath)
-        : this.applicationDiscovery.identifyWorkspaceDirectory(
-            manualWsPath,
-            application ? [application.id] : []
-          );
+      const wsModel = this.applicationDiscovery.identifyWorkspaceDirectory(manualWsPath, application ? [application.id] : []);
       if (!workspacesByPath.has(wsModel.canonicalPath)) {
         workspacesByPath.set(wsModel.canonicalPath, wsModel);
       }
@@ -553,21 +546,7 @@ export class ArtifactAtlasService {
       bulkFolders: scan.bulkFolders || []
     });
 
-    await enterPhase('saving');
-
-    // Persist snapshot in SQLite (the per-file index follows in the background, below)
-    if (!background) this.sqliteStore.saveSnapshot({
-      application,
-      workspaces,
-      sessions: parsedRecords.sessions,
-      operations: parsedRecords.operations,
-      scan,
-      artifacts: classificationResult.artifacts,
-      artifactGroups: classificationResult.artifactGroups,
-      evidence: provenanceResult.evidence,
-      provenanceEdges: provenanceResult.provenanceEdges,
-      recommendations: classificationResult.recommendations
-    });
+    if (application && !background) this.sqliteStore.saveApplication(application);
 
     this.scanDefinitions = definitions;
     const refreshed = refresh && !background ? { growth: this.activeState.growth, scan: this.activeState.scan } : null;
@@ -650,10 +629,6 @@ export class ArtifactAtlasService {
     return !(home === resolved || home.startsWith(resolved + path.sep));
   }
 
-  /**
-   * Quarantine entries with the IDs of the sessions their file belonged to, so the window can
-   * name the prompt each came from. Only IDs are added; no conversation text.
-   */
   /**
    * The Quarantine as the window shows it (see SQLiteStore.quarantineOverview): totals, one row
    * per scheduled cleanup and the newest 300 other entries, each with only what a row shows.
@@ -791,7 +766,7 @@ export class ArtifactAtlasService {
         continue;
       }
       node.metadata = { ...node.metadata, firstPrompt: promptExcerpt(prompt.text, 200) };
-      if (GENERATED_SESSION_TITLE.test(node.label || '')) {
+      if (isMadeUpTitle({ title: node.label, externalSessionId: session.externalSessionId })) {
         // About as long as the made-up title it replaces, so a full ring of sessions stays readable
         node.label = promptExcerpt(prompt.text, 24);
         labels.set(session.id, node.label);
@@ -818,7 +793,7 @@ export class ArtifactAtlasService {
       return {
         sessionId: session.id,
         // A title made up from the session ID says nothing; the window shows "Session" instead
-        title: GENERATED_SESSION_TITLE.test(session.title || '') ? null : session.title,
+        title: isMadeUpTitle(session) ? null : session.title,
         startedAt: session.startedAt,
         ...prompt
       };
@@ -1054,13 +1029,13 @@ export class ArtifactAtlasService {
 
   /**
    * Review-first files grouped by folder, so they are decided a group at a time. Worked out once
-   * per scan, move or restore (the cache is keyed by what can change them).
+   * per scan, move or restore (each makes a new graph) and choice of kept groups.
    */
   reviewGroups({ kept = new Set(), now = Date.now() } = {}) {
     const state = this.activeState;
-    const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}:${[...kept].sort().join('|')}`;
-    if (!this.reviewGroupsCache || this.reviewGroupsCache.stamp !== stamp || this.reviewGroupsCache.artifacts !== state.artifacts) {
-      this.reviewGroupsCache = { stamp, artifacts: state.artifacts, result: buildReviewGroups(state, { kept, now, belongs: this.belongs() }) };
+    const choice = [...kept].sort().join('|');
+    if (!this.reviewGroupsCache || this.reviewGroupsCache.graph !== state.graph || this.reviewGroupsCache.choice !== choice) {
+      this.reviewGroupsCache = { graph: state.graph, choice, result: buildReviewGroups(state, { kept, now, belongs: this.belongs() }) };
     }
     return this.reviewGroupsCache.result;
   }
@@ -1068,10 +1043,7 @@ export class ArtifactAtlasService {
   /** What the files of the scan still belong to (graph/belongs-to.js), worked out once per scan, move or restore. */
   belongs() {
     const state = this.activeState;
-    const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}`;
-    if (this.belongsCache?.stamp !== stamp || this.belongsCache.artifacts !== state.artifacts) {
-      this.belongsCache = { stamp, artifacts: state.artifacts, result: belongings(state) };
-    }
+    if (!this.belongsCache || this.belongsCache.graph !== state.graph) this.belongsCache = { graph: state.graph, result: belongings(state) };
     return this.belongsCache.result;
   }
 
@@ -1439,9 +1411,9 @@ export class ArtifactAtlasService {
       ...s,
       cursor: cursorOf(s),
       // An application without an adapter: its records, read as the scan recognised them
-      readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? () => recordsOfSession(s, { definitions: this.scanDefinitions || undefined }) : null,
+      readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? (options = {}) => recordsOfSession(s, { ...options, definitions: this.scanDefinitions || undefined }) : null,
       // A title made up from the session ID says nothing; the window names it by its prompt
-      title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
+      title: isMadeUpTitle(s) ? null : s.title
     });
     const wrapped = await buildWrapped(
       sessions.map(sourceOf),
@@ -1461,6 +1433,7 @@ export class ArtifactAtlasService {
     // Projects: the sessions' folders, with their totals. AI extensions: the same, by extension
     const byProject = new Map();
     const byExtension = new Map();
+    const flowsOf = new Map();
     const extensionBySession = new Map(extensions.length ? sessions.map((s) => [s.id, extensionOfSession(s)]) : []);
     for (const flow of wrapped.sessions) {
       const ext = extensionBySession.get(flow.sessionId);
@@ -1471,10 +1444,9 @@ export class ArtifactAtlasService {
         e.prompts += flow.numbers.promptCount;
         e.steps += flow.numbers.stepCount;
         e.corrections += flow.numbers.corrections;
-        e.filesWritten += flow.numbers.filesWritten;
-        e.filesKept += flow.numbers.filesKept;
         e.activeMs += flow.numbers.activeMs;
         byExtension.set(ext.key, e);
+        flowsOf.set(e, [...(flowsOf.get(e) || []), flow]);
       }
       const ws = workspaces.get(flow.workspaceId);
       flow.project = ws ? { name: ws.name, path: ws.canonicalPath } : null;
@@ -1484,11 +1456,14 @@ export class ArtifactAtlasService {
       p.prompts += flow.numbers.promptCount;
       p.steps += flow.numbers.stepCount;
       p.corrections += flow.numbers.corrections;
-      p.filesWritten += flow.numbers.filesWritten;
-      p.filesKept += flow.numbers.filesKept;
-      p.filesFolderGone += flow.numbers.filesFolderGone || 0;
       p.activeMs += flow.numbers.activeMs;
       byProject.set(key, p);
+      flowsOf.set(p, [...(flowsOf.get(p) || []), flow]);
+    }
+    // A file several of its sessions wrote is one file, as in the totals
+    for (const [row, flows] of flowsOf) {
+      const { filesWritten, filesKept, filesFolderGone } = filesOver(flows).outcomes;
+      Object.assign(row, { filesWritten, filesKept, filesFolderGone });
     }
     wrapped.projects = [...byProject.values()].sort((a, b) => b.prompts - a.prompts);
     // How the work was asked and done, set against what became of it (work-results.js)
@@ -1665,6 +1640,28 @@ export class ArtifactAtlasService {
   }
 
   /**
+   * How the AI worked its way from one prompt to what it did: what it looked at, wrote, thought
+   * and did, in order (prompt-reasoning.js). The only place where what an AI wrote is read
+   * (AGENTS.md rule 6): now, of the one prompt the user opened, and kept nowhere. The window names
+   * the prompt as the network it shows does; another app's only while the user allows its prompts.
+   */
+  async promptReasoning({ sessionId, turn, peerPrompts = [] } = {}) {
+    const opened = this.openedNetwork;
+    if (!opened || opened.state !== this.activeState) throw new Error('NETWORK_NOT_OPEN');
+    const session = opened.sessions.get(sessionId);
+    if (!session || !Number.isSafeInteger(turn) || turn < 0) throw new Error('UNKNOWN_PROMPT');
+    if (session.peer && !(peerPrompts.includes(session.peer) && (this.activeState.peers || []).some((p) => p.key === session.peer))) throw new Error('UNKNOWN_PROMPT');
+    const { sessions } = await buildWrapped([session.source], { platformServices: this.platformServices, withLinks: true, notesOf: turn });
+    const flow = sessions[0];
+    const prompt = flow?.prompts?.[turn];
+    if (!prompt) throw new Error('UNKNOWN_PROMPT');
+    // A file is named by its name only, and by its key where the window has it already
+    const known = new Map([...opened.files].map(([key, p]) => [opened.keyOf(p), key]));
+    const nameOf = (p) => ({ name: path.basename(p), key: known.get(opened.keyOf(p)) || null });
+    return promptReasoning({ text: prompt.text, time: prompt.time, interrupted: prompt.interrupted, notes: flow.notes, calls: flow.calls.filter((c) => c.turn === turn), skills: flow.skillUses.filter((s) => s.turn === turn && !s.subagent && !s.looked), changed: flow.links.filter((l) => l.turn === turn && l.kind === 'changed').map((l) => l.path) }, nameOf);
+  }
+
+  /**
    * Which of the projects shown (`folders`) a file or a session's folder belongs to.
    *
    * A project can hold others (a session started in the home folder makes one of it). Work in an
@@ -1710,6 +1707,7 @@ export class ArtifactAtlasService {
       ...flow,
       // A change in a worktree says nothing about the lines of the project's own copy
       links: (flow.links || []).map((l) => ({ ...l, path: spell(l.path), ...(l.change && keyOf.copy(l.path) ? { change: null } : {}) })),
+      gitPlaced: (flow.gitPlaced || []).filter((g) => !keyOf.copy(g.path)).map((g) => ({ ...g, path: spell(g.path) })),
       calls: (flow.calls || []).map(spellCall)
     });
     // Of a session started in one of these projects: its work outside them. Who else changed such
@@ -1803,7 +1801,7 @@ export class ArtifactAtlasService {
               const transcript = [r.sourcePath, r.transcriptPath].find((p) => p && isCursorAgentTranscript(p) && allowed(p)) || null;
               session.cursor = { dbPath: db && allowed(db) ? db : null, transcriptPath: transcript, cwd: s.folder };
             }
-            session.readRecords = r.recordSource ? () => recordsOfSession(session, { definitions: this.scanDefinitions || undefined }) : null;
+            session.readRecords = r.recordSource ? (options = {}) => recordsOfSession(session, { ...options, definitions: this.scanDefinitions || undefined }) : null;
             return session;
           });
         const wrapped = await buildWrapped(sources, { platformServices: this.platformServices, signal, from, to, withLinks: true });

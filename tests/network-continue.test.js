@@ -93,6 +93,11 @@ test('unfinished: the last run of a kind in a project ended with an error', () =
   assert.equal(unfinishedWork([...one, prompt(3, { place: '/q', parts: [run('test', false)] })]).length, 2);
   // Failed again: only the last one is told
   assert.deepEqual(unfinishedWork([one[0], prompt(5, { parts: [run('test', true)] })]).map((u) => u.prompt), [1]);
+  // Two chats at work at once: the run that ended last counts, not the prompt that was asked last
+  const ran = (time) => [{ labels: ['test'], time }];
+  const long = prompt(1, { sessionId: 'long', calls: ran(9), parts: [run('test', true)] });
+  assert.deepEqual(unfinishedWork([long, prompt(2, { sessionId: 'short', calls: ran(3), parts: [run('test', false)] })]).map((u) => u.prompt), [0]);
+  assert.deepEqual(unfinishedWork([{ ...long, calls: [{ labels: [], time: 2, agent: ran(9) }], parts: [run('test', false)] }, prompt(2, { sessionId: 'short', calls: ran(3), parts: [run('test', true)] })]), []);
   // What has no time of its own, or is shown without its prompts, says nothing
   assert.deepEqual(unfinishedWork([prompt(1, { timed: false, parts: [run('test', true)] }), prompt(2, { unread: true, parts: [run('test', true)] })]), []);
 });

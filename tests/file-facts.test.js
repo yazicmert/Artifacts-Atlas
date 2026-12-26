@@ -190,6 +190,17 @@ test('FF9. After a scan the pane and the groups say what a folder is and whose s
     const uploads = groups.find((g) => g.place === 'claude-uploads');
     assert.deepEqual([uploads.kind, uploads.sessionsGone, uploads.count], ['known', 1, 2]);
     assert.equal(groups.find((g) => g.key.endsWith('/odd')).kind, 'unrecognised');
+    // One file moved and another put back between two looks: as many are held as before, not the same
+    const move = (p) => {
+      const artifactIds = [byPath(p).id];
+      return service.executeQuarantine({ artifactIds, confirmationToken: service.prepareCleanupReview(artifactIds).confirmationToken }).quarantinedEntries[0];
+    };
+    const held = move(orphan);
+    const listed = () => service.reviewGroups().groups.map((g) => g.key.split('/').pop()).sort();
+    assert.ok(listed().includes('odd'));
+    service.restoreQuarantineEntry({ entryId: held.id });
+    move(odd);
+    assert.ok(!listed().includes('odd'), 'a moved file is not offered again');
   } finally {
     service.sqliteStore.close();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

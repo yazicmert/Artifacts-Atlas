@@ -44,7 +44,7 @@ export function placeOfStep(net, file, step) {
   if (step.why === 'tried' || !moments.length) return null;
   const m = moments.findLast((x) => x.prompt === step.prompt && (step.until === undefined || (x.at >= step.at && x.at <= step.until)));
   if (!m) return null;
-  const reach = (x) => x.length ?? Math.max(1, ...x.spans.map((s) => s[1]), ...x.cuts) * 1.08;
+  const reach = (x) => x.length ?? Math.max(1, ...x.spans.map((s) => s[1]), ...(x.near || []).map((s) => s[1]), ...x.cuts) * 1.08;
   return { ...m, total: reach(m), longest: Math.max(...moments.map(reach)) };
 }
 

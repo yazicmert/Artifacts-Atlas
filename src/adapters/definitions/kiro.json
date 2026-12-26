@@ -46,6 +46,7 @@
         "assistant": [
           "assistant"
         ],
+        "reply": ["message.content"],
         "text": [
           "message.content"
         ]

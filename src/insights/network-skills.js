@@ -10,9 +10,6 @@
  */
 import { withoutWorktree } from './line-origins.js';
 
-/** Ways a use can start, as in Wrapped. */
-export const SKILL_WAYS = ['typed', 'tool', 'read', 'shell'];
-
 /** Whether a change came after a use of the same prompt: by both times, else by their order in the record. */
 function isAfter(change, use) {
   // A subagent's skill was its own: what the main work did beside it does not count
@@ -41,7 +38,8 @@ export function skillsOfPrompt(uses, links) {
     s.ways[u.via] = (s.ways[u.via] || 0) + 1;
     if (u.subagent) s.subagent += 1;
     for (const l of links) {
-      if (l.kind !== 'changed' || !isAfter(l, u)) continue;
+      // Nor what Git may have brought in with work done elsewhere
+      if (l.kind !== 'changed' || l.whose || !isAfter(l, u)) continue;
       const file = withoutWorktree(l.path);
       if (!s.files.includes(file)) s.files.push(file);
     }

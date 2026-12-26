@@ -8,6 +8,7 @@ import {
   resolveWindowsInstallTarget,
   checkStagedWindowsPackage,
   windowsSwapScript,
+  WINDOWS_ZIP_ASSET_NAME,
   WINDOWS_INSTALL_ENTRIES,
   WINDOWS_UNINSTALL_KEY
 } from '../src/platform/self-update-windows.js';
@@ -58,13 +59,17 @@ test('WU2. Windows swap helper: only the app\'s own entries, the previous ones k
   assert.match(script, /refusing: the install folder does not hold Artifact Atlas/);
   // The old entries are moved aside before the copy, and moved back on failure
   assert.ok(script.indexOf('Move-Item -LiteralPath $Current') < script.indexOf('Copy-Item -LiteralPath $New'));
-  assert.match(script, /catch \{[\s\S]*Move-Item -LiteralPath \(Join-Path \$Previous \$Entry\)/);
+  assert.match(script, /catch \{[\s\S]*Move-Item -LiteralPath \$Old -Destination \$Target -ErrorAction Stop/);
   // Removals stay inside the staging folder or replace one of the app's own entries
   const removals = script.match(/Remove-Item -LiteralPath [^\n]+/g) || [];
   for (const line of removals) {
-    assert.ok(/^Remove-Item -LiteralPath (\$Previous|\$Target|\(Join-Path \$Staging '[^']+'\)) /.test(line), line);
+    assert.ok(/^Remove-Item -LiteralPath (\$Previous|\$Target|\$Old|\(Join-Path \$Staging '[^']+'\)) /.test(line), line);
   }
+  assert.ok(script.includes(`foreach ($Old in @($Previous, (Join-Path $Staging 'unpacked'), (Join-Path $Staging '${WINDOWS_ZIP_ASSET_NAME}')))`));
   assert.match(script, /update finished with status/);
+  // What comes after the swap (opening the app again, removing the old copy) cannot end it unsaid
+  const after = script.slice(script.indexOf("if ($Relaunch -eq '1')"), script.indexOf('update finished with status'));
+  for (const line of after.split('\n').filter((l) => /Start-Process|Remove-Item/.test(l) && !l.trim().startsWith('#'))) assert.match(line, /^\s*try \{.*\} catch \{/, line);
   // A log another program holds for a moment never stops the helper halfway
   assert.match(script, /function Write-Log[\s\S]*?for \(\$try = 0;[\s\S]*?try \{ Add-Content [^\n]*-ErrorAction Stop; return \} catch \{ Start-Sleep/);
 });

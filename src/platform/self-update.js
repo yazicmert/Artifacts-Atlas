@@ -51,6 +51,15 @@ export function findRunningAppBundle(modulePath) {
   return at < 0 ? null : modulePath.slice(0, at + 4);
 }
 
+function canWrite(p) {
+  try {
+    fs.accessSync(p, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether the running copy can be replaced in place. Returns { ok, reason }.
  * A copy run from the disk image, from a quarantine translocation, or from a folder the user
@@ -60,14 +69,7 @@ export function canInstallInPlace({
   appBundlePath,
   platform = process.platform,
   stagingBase = os.tmpdir(),
-  writable = (p) => {
-    try {
-      fs.accessSync(p, fs.constants.W_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  writable = canWrite
 }) {
   if (platform !== 'darwin') return { ok: false, reason: 'NOT_MACOS' };
   if (!appBundlePath) return { ok: false, reason: 'NOT_PACKAGED' };
@@ -118,14 +120,6 @@ export function resolveInstallTarget({
   if (inPlace.reason === 'NOT_MACOS' || inPlace.reason === 'NOT_PACKAGED') {
     return { ok: false, reason: inPlace.reason, targetPath: null, relocates: false };
   }
-  const writable = (target) => {
-    try {
-      fs.accessSync(target, fs.constants.W_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
   for (const dir of [systemApplicationsDir, path.join(homeDir, 'Applications')]) {
     const targetPath = path.join(dir, 'ArtifactAtlas.app');
     if (targetPath === appBundlePath) {
@@ -133,9 +127,9 @@ export function resolveInstallTarget({
     }
     const dirExists = fs.existsSync(dir);
     // The user's own Applications folder may not exist yet; it is created on install
-    const dirUsable = dirExists ? writable(dir) : dir.startsWith(homeDir + path.sep) && writable(homeDir);
+    const dirUsable = dirExists ? canWrite(dir) : dir.startsWith(homeDir + path.sep) && canWrite(homeDir);
     const existing = fs.lstatSync(targetPath, { throwIfNoEntry: false });
-    if (dirUsable && (!existing || (existing.isDirectory() && writable(targetPath)))) {
+    if (dirUsable && (!existing || (existing.isDirectory() && canWrite(targetPath)))) {
       return { ok: true, reason: inPlace.reason, targetPath, relocates: true };
     }
   }
@@ -152,16 +146,22 @@ export function translocatedOriginal(candidate) {
   const value = typeof candidate === 'string' ? candidate : '';
   if (!value || !path.isAbsolute(value) || path.normalize(value) !== value.replace(/\/+$/, '')) return null;
   if (!/\.app$/.test(value) || value.includes('/AppTranslocation/') || value.startsWith('/Volumes/')) return null;
-  const stat = fs.lstatSync(value, { throwIfNoEntry: false });
-  if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return null;
+  return readOwnBundle(value) && canInstallInPlace({ appBundlePath: value, platform: 'darwin' }).ok ? value : null;
+}
+
+/**
+ * { path, version } when this is a copy of this app: a real .app folder (not a link) whose
+ * Info.plist names its bundle identifier. Only that file is read; otherwise null.
+ */
+function readOwnBundle(bundlePath) {
   try {
-    const plist = fs.readFileSync(path.join(value, 'Contents', 'Info.plist'), 'utf8');
-    const id = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]*)<\/string>/.exec(plist);
-    if (!id || id[1] !== APP_BUNDLE_ID) return null;
+    if (!fs.lstatSync(bundlePath).isDirectory()) return null;
+    const xml = fs.readFileSync(path.join(bundlePath, 'Contents', 'Info.plist'), 'utf8');
+    if (plistString(xml, 'CFBundleIdentifier') !== APP_BUNDLE_ID) return null;
+    return { path: bundlePath, version: plistString(xml, 'CFBundleShortVersionString') };
   } catch {
     return null;
   }
-  return canInstallInPlace({ appBundlePath: value, platform: 'darwin' }).ok ? value : null;
 }
 
 /**
@@ -173,16 +173,8 @@ export function translocatedOriginal(candidate) {
 export function installedCopy({ appBundlePath, homeDir = os.homedir(), systemApplicationsDir = '/Applications' }) {
   for (const dir of [systemApplicationsDir, path.join(homeDir, 'Applications')]) {
     const candidate = path.join(dir, 'ArtifactAtlas.app');
-    if (candidate === appBundlePath) continue;
-    const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
-    if (!stat || !stat.isDirectory()) continue;
-    try {
-      const xml = fs.readFileSync(path.join(candidate, 'Contents', 'Info.plist'), 'utf8');
-      if (plistString(xml, 'CFBundleIdentifier') !== APP_BUNDLE_ID) continue;
-      return { path: candidate, version: plistString(xml, 'CFBundleShortVersionString') };
-    } catch {
-      // Not readable: not offered
-    }
+    const copy = candidate === appBundlePath ? null : readOwnBundle(candidate);
+    if (copy) return copy;
   }
   return null;
 }
@@ -207,16 +199,8 @@ export function mountedDiskImageCopies({ volumesDir = '/Volumes', limit = 8 } = 
     const mount = path.join(volumesDir, volume);
     const mountStat = fs.lstatSync(mount, { throwIfNoEntry: false });
     if (!mountStat || !mountStat.isDirectory()) continue;
-    const bundle = path.join(mount, 'ArtifactAtlas.app');
-    const stat = fs.lstatSync(bundle, { throwIfNoEntry: false });
-    if (!stat || !stat.isDirectory()) continue;
-    try {
-      const xml = fs.readFileSync(path.join(bundle, 'Contents', 'Info.plist'), 'utf8');
-      if (plistString(xml, 'CFBundleIdentifier') !== APP_BUNDLE_ID) continue;
-      copies.push({ volume, path: bundle, version: plistString(xml, 'CFBundleShortVersionString') });
-    } catch {
-      // Not readable: not reported
-    }
+    const copy = readOwnBundle(path.join(mount, 'ArtifactAtlas.app'));
+    if (copy) copies.push({ volume, ...copy });
   }
   return copies;
 }
@@ -435,7 +419,6 @@ exit $STATUS
 `;
 }
 
-/** Starts the swap helper detached from this process, which is about to be stopped. */
 /**
  * Quits this app and opens it again, so macOS applies a privacy permission (Full Disk Access)
  * the user has just turned on. Only this app's own bundle is opened, after it has quit; nothing
@@ -445,17 +428,20 @@ export function launchReopen({ appBundlePath, appPid, spawnImpl = spawn }) {
   if (typeof appBundlePath !== 'string' || !/^\/.+\.app$/.test(appBundlePath)) throw new Error('NOT_PACKAGED');
   const pid = Number(appPid);
   if (!Number.isInteger(pid) || pid <= 1) throw new Error('NO_APP_PROCESS');
+  // The path is handed over in the environment, never as part of a command
   const script =
-    'kill -TERM "$1" 2>/dev/null; ' +
+    'APP="$ATLAS_REOPEN_APP"; unset ATLAS_REOPEN_APP; kill -TERM "$1" 2>/dev/null; ' +
     'for _ in $(seq 1 150); do kill -0 "$1" 2>/dev/null || break; sleep 0.1; done; ' +
-    'kill -0 "$1" 2>/dev/null && exit 1; sleep 0.3; /usr/bin/open "$2"';
-  const child = spawnImpl('/bin/bash', ['-c', script, 'atlas-reopen', String(pid), appBundlePath], {
+    'kill -0 "$1" 2>/dev/null && exit 1; sleep 0.3; /usr/bin/open "$APP"';
+  const child = spawnImpl('/bin/bash', ['-c', script, 'atlas-reopen', String(pid)], {
     detached: true,
-    stdio: 'ignore'
+    stdio: 'ignore',
+    env: { ...process.env, ATLAS_REOPEN_APP: appBundlePath }
   });
   child.unref();
 }
 
+/** Starts the swap helper detached from this process, which is about to be stopped. */
 export function launchSwap({ appBundlePath, stagedBundle, appPid, stagingDir, relaunch = true, runningBundlePath = null }) {
   const scriptPath = path.join(stagingDir, 'swap.sh');
   fs.writeFileSync(scriptPath, swapScript(), { mode: 0o700 });

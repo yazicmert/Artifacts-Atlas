@@ -380,6 +380,26 @@ test('the piece of work: the prompts that belong together, also one that named n
   assert.equal(networkPage(net).onlyHubs, 0);
 });
 
+test('files changed are counted for the prompts that are counted, not for work shown without them', () => {
+  const link = (turn, p) => ({ turn, path: p, kind: 'changed', how: 'tool', time: null, lines: 1, subagent: false });
+  const flow = (sessionId, more, ...files) => ({ sessionId, project: null, prompts: [{ time: 1, text: sessionId, work: 0 }], links: files.map((f) => link(0, f)), calls: [], ...more });
+  const { numbers } = buildPromptNetwork([flow('a', { app: { key: 'a', name: 'A' } }, '/p/a.js'), flow('b', { app: { key: 'b', name: 'B' }, unread: true }, '/p/b.js', '/p/c.js')]);
+  assert.deepEqual([numbers.prompts, numbers.changing, numbers.filesChanged], [1, 1, 1]);
+});
+
+test('the first prompt of a chat has nothing to correct, whatever its words', async () => {
+  const { root, file, project } = madeHome();
+  try {
+    const at = (m) => new Date(Date.UTC(2026, 11, 1, 9, m)).toISOString();
+    const ask = (m, content) => ({ type: 'user', sessionId: SID, cwd: project, promptId: `q${m}`, timestamp: at(m), message: { role: 'user', content } });
+    fs.writeFileSync(file, [ask(1, 'No, that is wrong'), ask(2, 'No, that is wrong')].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    const wrapped = await buildWrapped([{ id: 's', externalSessionId: SID, sourcePath: file }], { withLinks: true });
+    assert.deepEqual(wrapped.sessions[0].prompts.map((p) => p.correction), [false, true]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('the path in a Codex record: a completed command and change, with an error the app recorded', () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-path-codex-')));
   try {

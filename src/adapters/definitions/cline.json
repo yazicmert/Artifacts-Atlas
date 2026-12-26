@@ -46,6 +46,7 @@
         "assistant": [
           "assistant"
         ],
+        "reply": ["content"],
         "text": [
           "content"
         ],
@@ -152,6 +153,7 @@
         "assistant": [
           "assistant"
         ],
+        "reply": ["content"],
         "text": [
           "content"
         ],
@@ -257,6 +259,7 @@
         "assistant": [
           "assistant"
         ],
+        "reply": ["content"],
         "text": [
           "content"
         ],

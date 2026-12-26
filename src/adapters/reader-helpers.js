@@ -6,17 +6,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { withNoteBlocks } from './ai-notes.js';
 
 export const MAX_LOG_BYTES = 64 * 1024 * 1024;
 
-export function isoTime(v) {
-  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return new Date(v < 1e12 ? v * 1000 : v).toISOString();
-  if (typeof v === 'string') {
-    if (/^\d+$/.test(v)) return isoTime(Number(v));
-    // SQLite's CURRENT_TIMESTAMP: UTC without a zone
-    const s = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(v) ? `${v.replace(' ', 'T')}Z` : v;
-    const t = Date.parse(s);
-    if (Number.isFinite(t)) return new Date(t).toISOString();
+/** The end of the year 9999: a larger number is no time in milliseconds. */
+const LAST_TIME = 253402300799999;
+
+/**
+ * The first of some recorded values that is a time, as ISO text: a number or its digits (seconds
+ * or milliseconds) or a date. Null when none is; an odd value never costs the record it is in.
+ */
+export function isoTime(...values) {
+  for (const v of values) {
+    let ms = NaN;
+    if (typeof v === 'number' || (typeof v === 'string' && /^\d{9,}$/.test(v))) ms = v < 1e12 ? v * 1000 : Number(v);
+    // SQLite's CURRENT_TIMESTAMP is UTC without a zone
+    else if (typeof v === 'string') ms = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(v) ? `${v.replace(' ', 'T')}Z` : v);
+    if (ms > 0 && ms <= LAST_TIME) return new Date(ms).toISOString();
   }
   return null;
 }
@@ -67,7 +74,7 @@ export function userRecord(sessionId, timestamp, cwd, text) {
   return { sessionId, timestamp, ...(cwd ? { cwd } : {}), type: 'user', message: { role: 'user', content: t } };
 }
 
-export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage = null, model = null, toolCall, tools, failed = new Set(), exits = null }) {
+export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage = null, model = null, toolCall, tools, failed = new Set(), exits = null, notes = null }) {
   const content = [];
   const failedToolIds = [];
   calls.forEach((c, i) => {
@@ -75,19 +82,20 @@ export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage =
     const id = `${sessionId}:${timestamp || ''}:${content.length}:${i}`;
     // How a command ended, where the app records it (`exit`): a call that worked can have run one that failed
     const exit = c.exit ?? exits?.get(c.callId);
-    content.push({ type: 'tool_use', id, ...toolCall(c.name, c.args, tools), ...(Number.isInteger(exit) ? { ended: true } : {}) });
+    // When this call was made, where the record's own time is not that (`until`: only by when it was)
+    content.push({ type: 'tool_use', id, ...toolCall(c.name, c.args, tools), ...(Number.isInteger(exit) ? { ended: true } : {}), ...(c.time ? { time: c.time } : c.until ? { until: c.until } : {}), ...(c.places?.length ? { places: c.places } : {}) });
     if (c.failed || (Number.isInteger(exit) && exit !== 0) || (c.callId && failed.has(c.callId))) failedToolIds.push(id);
   });
   const u = usage && (usage.input > 0 || usage.output > 0 || usage.cacheRead > 0)
     ? { input_tokens: Math.max(0, usage.input || 0), output_tokens: Math.max(0, usage.output || 0), ...(usage.cacheRead > 0 ? { cache_read_input_tokens: usage.cacheRead } : {}) }
     : null;
-  if (!content.length && !u) return null;
+  if (!content.length && !u && !notes?.length) return null;
   return {
     sessionId,
     timestamp,
     ...(cwd ? { cwd } : {}),
     type: 'assistant',
-    message: { role: 'assistant', ...(typeof model === 'string' && model.length <= 120 ? { model } : {}), ...(u ? { usage: u } : {}), content },
+    message: { role: 'assistant', ...(typeof model === 'string' && model.length <= 120 ? { model } : {}), ...(u ? { usage: u } : {}), content: withNoteBlocks(content, notes) },
     failedToolIds
   };
 }

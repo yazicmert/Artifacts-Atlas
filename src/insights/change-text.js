@@ -42,9 +42,15 @@ function replaced(before, after) {
 function textOfPatch(patch, isFile) {
   const hunks = [];
   let kind = null;
+  let of = null;
   for (const line of patch.split(/\r?\n/)) {
     const header = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(line);
-    if (header) kind = isFile(header[2].trim()) ? header[1] : null;
+    // A file moved while it was changed is known by its new name
+    const moved = of && /^\*\*\* Move to: (.+)$/.exec(line);
+    if (header) {
+      of = header[1];
+      kind = isFile(header[2].trim()) ? of : null;
+    } else if (moved) kind = isFile(moved[1].trim()) ? of : null;
     else if (!kind || line.startsWith('*** ')) continue;
     else if (line.startsWith('@@')) hunks.push(placed([]));
     else if (/^[ +-]/.test(line)) (hunks.at(-1) || hunks[hunks.push(placed([])) - 1]).lines.push(line);

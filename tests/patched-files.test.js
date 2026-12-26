@@ -74,7 +74,7 @@ test('OpenCode with a GPT model: the files its patch names are in the scan, Wrap
     assert.ok(!JSON.stringify(state).includes('OWN_LINE'), 'the text of a patch is not kept');
     const { sessions } = await service.wrappedView({});
     assert.equal(sessions[0].numbers.toolCalls, 1);
-    assert.equal(sessions[0].numbers.filesWritten, 3);
+    assert.equal(sessions[0].numbers.filesWritten, 2, 'the file the patch deletes is not one it wrote');
     const network = await service.promptNetwork({});
     assert.ok(!JSON.stringify(network).includes('OWN_LINE'));
     assert.deepEqual(network.files.map((f) => f.name.split('/').pop()).sort(), ['gone.js', 'new.js', 'old.js']);

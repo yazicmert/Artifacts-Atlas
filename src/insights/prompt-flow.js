@@ -23,15 +23,16 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
-import { codexShellCommand, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, shellMovesVersions } from '../provenance/shell-outputs.js';
+import { queuedTextOfRecord, userTextOfRecord, promptExcerpt, textOfContent } from '../provenance/session-prompt.js';
+import { codexShellCommand, codexShellPatch, CODEX_SHELL_TOOLS, isPowerShellTool, shellCommandRuns, shellFileReads, shellMarkdownReads, gitPlaces, shellMovesVersions } from '../provenance/shell-outputs.js';
 import { openCursorStore, cursorTranscriptRecord, isCursorAgentTranscript } from './cursor-records.js';
 import { writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath, markdownKindOf } from './written-content.js';
 import { changesOf, promptsWithCommandsOnly } from './work-results.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexChosenSkill, codexCompletedItem, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCallEnd, codexRunningSession, codexChosenSkill, codexCompletedItem, codexNotes, isCodexInterruption, isCodexSubagentMeta, patchOfChanges, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import { hunksOfDiff, placeOfDiff, placeOfHunks, withoutWorktree } from './line-origins.js';
+import { notesIn } from '../adapters/ai-notes.js';
 import { textOfCall, textOfHunks, textOfNewFile, textOfRemovedFile } from './change-text.js';
 
 /** A line longer than this is a tool's output or pasted data: only its error flag is read. */
@@ -132,6 +133,9 @@ for (const phrase of [...CORRECTION_PHRASES, ...WEAK_CORRECTION_MARKERS]) {
   if (!phrase.includes(' ')) STOPWORDS.add(fold(phrase));
 }
 
+/** Whether a folded word says little about what was wanted. */
+export const isStopword = (folded) => STOPWORDS.has(folded);
+
 /** The phrase as whole words (folded text). */
 function hasPhrase(foldedText, phrase) {
   for (let i = foldedText.indexOf(phrase); i >= 0; i = foldedText.indexOf(phrase, i + 1)) {
@@ -161,7 +165,7 @@ function isContinuePrompt(text) {
 
 /** Web addresses, and the paths of pictures dropped into a prompt (they may hold spaces). */
 const PASTED_ADDRESS = /\b(?:https?|file):\/\/\S+/gi;
-const PASTED_PICTURE = /(?:~|\/)[^\n"'`<>]*?\.(?:png|jpe?g|heic|gif|webp|tiff?|mov|mp4)\b/gi;
+const PASTED_PICTURE = /(?:~|\/)[^\n"'`<>]{0,1024}?\.(?:png|jpe?g|heic|gif|webp|tiff?|mov|mp4)\b/gi;
 
 /**
  * The words of a prompt that may say what was wanted: no stopwords, no correction markers,
@@ -171,10 +175,16 @@ export function contentWords(text) {
   const out = new Map();
   let raw = String(text || '').replace(PASTED_ADDRESS, ' ').replace(PASTED_PICTURE, ' ');
   // File names and paths first, whole: a folder's name on the way to a file is not a word
-  raw = raw.replace(/[\w.\-/~]*[\w-]+\.[a-z0-9]{1,6}\b/gi, (m) => {
-    const name = path.basename(m);
+  raw = raw.replace(/[\w.\-/~]+/g, (run) => {
+    // Up to its last ending. Looked for by itself: one pattern for the whole name takes minutes
+    // on a long text without spaces (a pasted key or picture)
+    let end = 0;
+    for (const m of run.matchAll(/(?<=[\w-])\.[a-z0-9]{1,6}(?!\w)/gi)) end = m.index + m[0].length;
+    if (!end) return run;
+    const file = run.slice(0, end);
+    const name = path.basename(file);
     if (/[a-z]/i.test(name) && name.length >= 3) out.set(fold(name), name);
-    return m.includes('/') ? ' ' : m;
+    return (file.includes('/') ? ' ' : file) + run.slice(end);
   });
   raw = raw.replace(/(^|[\s"'`(])~?(?:\/[^\s/"'`)]+){2,}\/?/g, '$1 ');
   for (const m of raw.matchAll(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu)) {
@@ -251,12 +261,24 @@ function targetsOf(input, cwd, local = (p) => p) {
   // apply_patch: only the header lines that name a file
   const patch = typeof input.input === 'string' ? input.input : typeof input.patch === 'string' ? input.patch : null;
   if (patch) {
-    for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
-      const t = resolveTarget(local(m[1].trim()), cwd);
+    // Run through the shell, in a folder of its own
+    const base = typeof input.workdir === 'string' ? resolveTarget(local(input.workdir), cwd) || cwd : cwd;
+    // A file that is moved is known by its new name from then on
+    for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)(?:\r?\n\*\*\* Move to: (.+))?$/gm)) {
+      const t = resolveTarget(local((m[2] || m[1]).trim()), base);
       if (t) out.push(t);
     }
   }
   return [...new Set(out)];
+}
+
+/** Files a patch only takes away: it wrote nothing in them. */
+function removedBy(input, cwd, local = (p) => p) {
+  const patch = typeof input?.input === 'string' ? input.input : typeof input?.patch === 'string' ? input.patch : null;
+  if (!patch) return null;
+  const base = typeof input.workdir === 'string' ? resolveTarget(local(input.workdir), cwd) || cwd : cwd;
+  const out = [...patch.matchAll(/^\*\*\* Delete File: (.+)$/gm)].map((m) => resolveTarget(local(m[1].trim()), base)).filter(Boolean);
+  return out.length ? new Set(out) : null;
 }
 
 function parseArgs(raw) {
@@ -333,8 +355,15 @@ function subagentFiles(transcriptPath) {
  *
  * `textOf` (with `withLinks`) says for which file the changes carry their text too (change-text.js):
  * only for the one change the user opened, for display. Without it no text of a file leaves here.
+ *
+ * `seenRecords` holds the names of the records other chats already gave: a chat continued as another
+ * begins with a copy of them, and what was counted once is not counted again.
+ *
+ * `notesOf` (with `withLinks`) is the one prompt, by its place in the session, whose notes and
+ * thinking are given too (prompt-reasoning.js): only the prompt the user opened, for display.
+ * Without it nothing the AI wrote leaves here.
  */
-export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null } = {}) {
+export function readTurns(transcriptPath, { sessionId = null, homeDir = null, subagents = true, records = null, transform = null, cwd: startCwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
   const turns = [];
   const toolById = new Map();
   const seenUsage = new Set();
@@ -342,6 +371,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // The agents a session started work beside it: their tokens are counted, and apart
   const subagentTokens = noTokens();
   const models = {};
+  // The same by the time each was recorded, for a part of the session (inPeriodOf)
+  const uses = [];
   const times = [];
   // A transcript written inside WSL names Linux paths: read as the Windows paths that reach the
   // same files (wsl.js). Its commands are not read for Markdown files (the parser reads Windows paths).
@@ -373,8 +404,13 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     compactedSinceReply = true;
     compactedSincePrompt = true;
     compactions.push({ time, trigger, before: before > 0 ? before : lastContext });
+    // That it happened stands among the steps of the prompt that is read; what the summary says is not read
+    if (notesOf !== null && current && turns[notesOf] === current) notes.push({ kind: 'summary', text: '', time, order: ++order });
     if (current && trigger === 'auto') current.compactions = (current.compactions || 0) + 1;
   };
+  // Codex names when it begins and ends to work: what the person writes in between is one more
+  // prompt of the same turn. `null` while it is not at work
+  let codexPrompts = null;
   const startTurn = (turn) => {
     current = { ...turn, afterCompaction: compactedSincePrompt };
     compactedSincePrompt = false;
@@ -386,43 +422,39 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
   // Since when the app lists the files its commands changed: earlier ones are not known
   let listsChangesFrom = null;
-  const writes = [];
-  const events = [];
+  const allWrites = [];
+  const allEvents = [];
   const skillPaths = {};
   const listedSkills = new Set();
   const loadedDocs = new Set();
-  const seenSkillReads = new Set();
   let pendingCommand = null;
 
   // Claude Code starts a skill with its Skill tool; the other apps have the model read its file
   let hasSkillTool = false;
-  const addSkill = (name, via, time, subagent, where = null) => {
+  const addSkill = (name, via, time, subagent, where = null, call = null) => {
     if (!name) return;
-    if (via === 'read' || via === 'shell') {
-      // A SKILL.md read in pages, or by several commands for one prompt, is one use
-      const key = `${name}|${turns.length}|${subagent ? 1 : 0}`;
-      if (seenSkillReads.has(key)) return;
-      seenSkillReads.add(key);
-    }
     const e = { kind: 'skill', name, via, time, subagent };
+    // A SKILL.md read in pages, or by several commands for one prompt, is one use
+    if (via === 'read' || via === 'shell') e.once = `${name}|${turns.length}|${subagent ? 1 : 0}`;
+    if (call) e.call = call;
     if (where) e.where = where;
     if (hasSkillTool && (via === 'read' || via === 'shell')) e.looked = true;
     // For the network: the prompt it belongs to, and what came before it
     if (withLinks) Object.assign(e, { turn: via === 'typed' ? current : at, order: ++order });
-    events.push(e);
+    allEvents.push(e);
   };
-  const addDoc = (p, via, time, subagent) => {
+  const addDoc = (p, via, time, subagent, call = null) => {
     if (!p) return;
     if (via === 'loaded') {
       if (loadedDocs.has(p)) return;
       loadedDocs.add(p);
     }
-    events.push({ kind: 'doc', path: p, via, time, subagent });
+    allEvents.push({ kind: 'doc', path: p, via, time, subagent, ...(call ? { call } : {}) });
   };
-  const addReadPath = (p, via, time, subagent) => {
+  const addReadPath = (p, via, time, subagent, call = null) => {
     const skill = skillOfSkillFile(p);
-    if (skill) addSkill(skill, via, time, subagent, p);
-    else if (isMarkdownPath(p)) addDoc(p, via, time, subagent);
+    if (skill) addSkill(skill, via, time, subagent, p, call);
+    else if (isMarkdownPath(p)) addDoc(p, via, time, subagent, call);
   };
   const shellReads = (shell, time, subagent) => {
     // The command is read here, in memory, for the Markdown files it reads; only paths leave
@@ -436,6 +468,23 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // the app writes its id on what a prompt led to, also on a subagent's records; without one
   // it is the prompt before it
   const linked = [];
+  // Files Git put in place for a command (`git merge`): changed on the disk, and by no prompt
+  const gitPlaced = [];
+  const gitOf = new Map();
+  // What the AI wrote for the one prompt that was asked for, each text once
+  const notes = [];
+  const seenNotes = new Map();
+  const addNote = ({ kind, text, summary }, time, again = false) => {
+    const key = text ? `${kind}|${text}` : null;
+    // Recorded twice is written once: at the same moment, or with nothing in between. The same
+    // words again after another step were written again
+    const before = key ? seenNotes.get(key) : null;
+    if (before && (before.order === order || before.time === time)) return;
+    // Codex writes a thought's parts, then all of them again: only notes stand in between
+    if (before && again && order - before.order === notes.length - before.count) return;
+    notes.push({ kind, text, time, order: ++order, ...(summary ? { summary } : {}) });
+    if (key) seenNotes.set(key, { order, time, count: notes.length });
+  };
   // The order things stand in the record, for those of the same moment
   let order = 0;
   const failedCalls = new Set();
@@ -457,6 +506,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     const n = String(name || '').toLowerCase();
     const c = {
       turn: at,
+      order: ++order,
       kind: kind === 'write' || kind === 'edit' ? 'change' : kind === 'read' || SEARCH_TOOLS.has(n) ? 'look' : kind === 'shell' ? 'command' : tool.helper === 'agent' ? 'agent' : WEB_TOOLS.has(n) ? 'web' : 'other',
       labels: kinds,
       // One left running in the background is answered before it ends
@@ -465,6 +515,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       ...(endTold ? {} : { endUntold: true }),
       read: kind === 'read' ? [...tool.targets] : [],
       changed: kind === 'write' || kind === 'edit' ? [...tool.targets] : [],
+      ...(tool.helper === 'skill' ? { skill: true } : {}),
       id: id || null,
       time
     };
@@ -474,6 +525,14 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     if (id) callById.set(id, c);
   };
   const turnOfPrompt = new Map();
+  // The prompt a subagent was started for: the app writes the id of the prompt it had begun with,
+  // also when the person typed another one before the subagent was started
+  const startOfAgent = new Map();
+  const roundOf = (turn) => {
+    let i = turns.indexOf(turn);
+    while (i > 0 && turns[i].during) i -= 1;
+    return i;
+  };
   const callTurn = new Map();
   let at = null;
   let subagentTurn = null;
@@ -491,7 +550,11 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (id && at && !pendingCommand && !turnOfPrompt.has(id)) turnOfPrompt.set(id, at);
       return;
     }
-    if (id && turnOfPrompt.has(id)) subagentTurn = turnOfPrompt.get(id);
+    if (id && turnOfPrompt.has(id)) {
+      const asked = turnOfPrompt.get(id);
+      const start = startOfAgent.get(record.agentId);
+      subagentTurn = start && start !== asked && roundOf(start) === roundOf(asked) ? start : asked;
+    }
     at = record.isSidechain && !inSubagentFile ? current : subagentTurn || turnBefore(time);
   };
   // `change` says where a change was in the file (line-origins.js) and when it was done; a change
@@ -532,7 +595,18 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       const lines = n && Number.isFinite(n.added) && Number.isFinite(n.removed) ? n.added + n.removed : null;
       const target = resolveTarget(local(p), cwd);
       const place = lines === null ? null : made.has(p) ? { whole: n.added } : placeOfHunks(hunksOf.get(p), { context: DIFF_CONTEXT, counts: n });
-      const link = addLink(target, 'changed', 'command', id, time, subagent, lines, callTurn.get(id) || at, place);
+      const turn = callTurn.get(id) || at;
+      const git = gitOf.get(id);
+      if (git === 'only') {
+        if (target && turn) gitPlaced.push({ turn, path: target, time, change: { place, at: time, call: id || null } });
+        return;
+      }
+      // Something else in the command may have written it, or Git; or another command that was
+      // at work at the same time (`shared`), also a subagent's: which one is not recorded, nor how
+      // many of the lines
+      const whose = git ? 'git' : diff.shared === true ? 'other' : null;
+      const link = addLink(target, 'changed', 'command', id, time, subagent, whose ? null : lines, turn, place);
+      if (link && whose) Object.assign(link, { likely: true, whose });
       setText(link, () => {
         const text = textOfHunks(hunksOf.get(p));
         return text && made.has(p) ? { ...text, before: 'new' } : text;
@@ -553,16 +627,25 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const commandOf = (name, input) => (input && typeof input.command === 'string'
     ? { script: input.command, workdir: typeof input.workdir === 'string' ? input.workdir : null, powershell: isPowerShellTool(keepsParts ? name : name === 'PowerShell' ? name : 'shell') }
     : null);
-  const linkTool = (kind, name, tool, input, id, time, subagent, shell) => {
+  const linkTool = (kind, name, tool, input, id, time, subagent, shell, until, places) => {
     if (id) callTurn.set(id, at);
     if (kind === 'write' || kind === 'edit') {
       const lines = new Map(writtenContentOf(name, input, tool.targets).map((w) => [w.path, w.lines]));
-      for (const t of tool.targets) setText(addLink(t, 'changed', 'tool', id, time, subagent, lines.get(t) ?? null), () => textOfCall(input, (named) => t === named || t.endsWith(path.sep + path.normalize(named))));
+      // `until`: the change was made between `time` and then; the app does not say when
+      for (const t of tool.targets) {
+        const link = addLink(t, 'changed', 'tool', id, time, subagent, lines.get(t) ?? null);
+        if (link && until !== null) link.until = until;
+        // Where in the file, when the record says so with the call: numbers only
+        const where = link?.change && places?.find((x) => resolveTarget(local(x.path), cwd) === t);
+        if (where) link.change = { ...link.change, place: where.place, ...(where.after ? { after: timeOf({ timestamp: where.after }) } : {}) };
+        setText(link, () => textOfCall(input, (named) => t === named || t.endsWith(path.sep + path.normalize(named))));
+      }
     } else if (kind === 'read') {
       for (const t of tool.targets) addLink(t, 'read', 'tool', id, time, subagent);
     } else if (kind === 'shell' && !fromLinux) {
       const sh = shell || commandOf(name, input);
       if (!sh || typeof sh.script !== 'string') return;
+      if (id && keepsParts && !shell) gitOf.set(id, gitPlaces(sh.script, { powershell: sh.powershell }));
       const base = typeof sh.workdir === 'string' && path.isAbsolute(sh.workdir) ? sh.workdir : sh.workdir && cwd ? path.resolve(cwd, sh.workdir) : cwd;
       // Any file a command reads in Claude Code's own records; Markdown only in other apps'
       const reads = shell || !keepsParts ? shellMarkdownReads : shellFileReads;
@@ -573,26 +656,28 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   };
 
-  const addTool = (name, input, id, time, subagent, shell = null) => {
+  const addTool = (name, input, id, time, subagent, shell = null, until = null, places = null) => {
     const kind = toolKind(name);
     const tool = { kind, targets: kind === 'shell' ? [] : targetsOf(input, cwd, local), isError: false, time };
     const helper = helperOf(name);
     if (helper) tool.helper = helper;
     if (kind === 'write' || kind === 'edit') {
+      const removed = removedBy(input, cwd, local);
+      if (removed) tool.removed = removed;
       // Counted from the text the call carries, in memory; only numbers and headings leave here
-      for (const w of writtenContentOf(name, input, tool.targets)) writes.push({ ...w, time, subagent });
+      for (const w of writtenContentOf(name, input, tool.targets)) allWrites.push({ ...w, time, subagent, ...(id ? { call: id } : {}) });
     }
-    if (kind === 'read') for (const t of tool.targets) addReadPath(t, 'read', time, subagent);
+    if (kind === 'read') for (const t of tool.targets) addReadPath(t, 'read', time, subagent, id);
     if (kind === 'shell') shellReads(shell || commandOf(name, input), time, subagent);
     const skill = skillOfToolCall(name, input);
     if (skill) {
-      addSkill(skill, 'tool', time, subagent);
+      addSkill(skill, 'tool', time, subagent, null, id);
       tool.helper = 'skill';
     }
     if (withLinks) {
       const list = !subagent ? calls : subagentId ? agentCalls.get(subagentId) || agentCalls.set(subagentId, []).get(subagentId) : null;
       if (list) addCall(kind, name, tool, id, time, kind === 'shell' ? shell || commandOf(name, input) : null, input?.run_in_background === true, list);
-      linkTool(kind, name, tool, input, id, time, subagent, shell);
+      linkTool(kind, name, tool, input, id, time, subagent, shell, until, places);
     }
     if (subagent) return;
     if (kind === 'shell' && keepsParts) {
@@ -607,6 +692,18 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   // Codex: a script that calls tools (`exec`), until what it did is recorded beside it. A script
   // whose version recorded nothing counts by the patch written in it, else as one call
   const scripts = new Map();
+  // Commands that were still at work when they were answered, by the number Codex gave them, and
+  // the later calls that ask how they went
+  const running = new Map();
+  const polls = new Map();
+  const endOfRun = (id, failed) => {
+    if (failed && toolById.has(id)) toolById.get(id).isError = true;
+    const call = callById.get(id);
+    if (call && 'untoldAtFirst' in call) {
+      call.untold = call.untoldAtFirst;
+      delete call.untoldAtFirst;
+    }
+  };
   let codexChild = null;
   let codexModel = null;
   const closeScripts = (callId = null) => {
@@ -631,7 +728,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     // A call of its own already counted: only whether it failed
     const known = item.id ? toolById.get(item.id) : null;
     if (known) {
-      if (item.failed) known.isError = true;
+      if (item.kind === 'command') endOfRun(item.id, item.failed);
+      else if (item.failed) known.isError = true;
       else if (item.kind === 'files') addItemPlaces(item, time);
       return;
     }
@@ -653,8 +751,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
   const confirmCommand = () => {
     const c = pendingCommand;
     pendingCommand = null;
-    current = { text: `/${c.name}${c.args ? ` ${c.args}` : ''}`, time: c.time, tools: [], interrupted: false };
-    turns.push(current);
+    startTurn({ text: `/${c.name}${c.args ? ` ${c.args}` : ''}`, time: c.time, tools: [], interrupted: false, picture: false, outputTokens: 0, model: null });
     if (c.promptId) turnOfPrompt.set(c.promptId, current);
     addSkill(c.name, 'typed', c.time, false);
   };
@@ -678,7 +775,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
 
   const handle = (record, subagent) => {
     if (typeof record.cwd === 'string') cwd = local(record.cwd);
-    if (record.payload && typeof record.payload.cwd === 'string') cwd = local(record.payload.cwd);
+    // A finished command names its own folder too, which is not where the session is
+    if ((record.type === 'session_meta' || record.type === 'turn_context') && typeof record.payload?.cwd === 'string') cwd = local(record.payload.cwd);
     const time = timeOf(record);
     const message = record.message;
     const payload = record.payload;
@@ -704,6 +802,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (record.type === 'session_meta' && codexChild === null) codexChild = isCodexSubagentMeta(payload);
       const text = codexChild ? '' : userTextOfRecord(record);
       if (payload && isCodexInterruption(payload) && current) current.interrupted = true;
+      if (payload?.type === 'task_started' || payload?.type === 'turn_started') codexPrompts = 0;
+      else if (payload?.type === 'task_complete' || payload?.type === 'turn_complete' || payload?.type === 'turn_aborted') codexPrompts = null;
       if (text && payload) closeScripts();
       if (text) {
         if (INTERRUPT_TEXT.test(text)) {
@@ -712,30 +812,48 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
           // Codex writes one prompt twice, as a message and as an event: counted once
           if (keepsParts && hasPicture(payload)) current.picture = true;
         } else if (payload) {
-          startTurn({ text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel });
+          startTurn({ text, time, tools: [], interrupted: false, codexKind: payload.type, picture: keepsParts ? hasPicture(payload) : null, outputTokens: 0, model: codexModel, ...(codexPrompts ? { during: true } : {}) });
+          if (codexPrompts !== null) codexPrompts += 1;
         } else {
           startTurn({ text, time, tools: [], interrupted: false, picture: keepsParts ? hasPicture(record.message || record) : null, outputTokens: 0, model: null });
         }
       }
+      // Typed while the AI was at work: its own prompt from where the AI got it. What the AI does
+      // from there on can still be for the earlier one, which the record does not tell
+      const queued = withLinks && keepsParts ? queuedTextOfRecord(record) : '';
+      if (queued) startTurn({ text: queued, time, tools: [], interrupted: false, picture: hasPicture({ content: record.attachment.prompt }), outputTokens: 0, model: null, ...(current ? { during: true } : {}) });
     }
 
     if (withLinks) placeRecord(record, time, subagent);
     subagentId = subagent && typeof record.agentId === 'string' ? record.agentId : null;
+    // A reply the app made up itself (an error, an empty one) is not the AI's
+    const asked = notesOf !== null && withLinks && !subagent && !codexChild && at !== null && turns[notesOf] === at && record.isApiErrorMessage !== true && message?.model !== '<synthetic>';
+    const askedReply = asked && message && record.type === 'assistant';
+    if (askedReply && typeof message.content === 'string') for (const n of notesIn(message.content)) addNote(n, time);
+    if (asked && payload) for (const n of codexNotes(payload)) addNote(n, time, true);
 
     // Claude Code: tool calls and token use on assistant records, results on user records
     if (message && Array.isArray(message.content)) {
       for (const block of message.content) {
         if (!block || typeof block !== 'object') continue;
+        if (askedReply && block.type !== 'tool_use') for (const n of notesIn([block])) addNote(n, time);
         if (block.type === 'tool_use') {
           endTold = keepsParts || block.ended === true;
-          addTool(block.name, block.input, block.id, time, subagent);
+          // Some apps date the whole reply by its request; the call's own time is told apart then
+          const own = timeOf({ timestamp: block.time });
+          if (own !== null) times.push(own);
+          addTool(block.name, block.input, block.id, own ?? time, subagent, null, timeOf({ timestamp: block.until }), Array.isArray(block.places) ? block.places : null);
           endTold = true;
         }
+        if (block.type === 'tool_result' && block.tool_use_id && block.is_error === true) failedCalls.add(block.tool_use_id);
         if (withLinks && block.type === 'tool_result' && block.tool_use_id) {
-          if (block.is_error === true) failedCalls.add(block.tool_use_id);
           addChangedFiles(record.toolUseResult, block.tool_use_id, time, subagent);
           addEditPlace(record.toolUseResult, block.tool_use_id, time);
-          if (typeof record.toolUseResult?.agentId === 'string') agentOf.set(block.tool_use_id, record.toolUseResult.agentId);
+          const agent = record.toolUseResult?.agentId;
+          if (typeof agent === 'string') {
+            agentOf.set(block.tool_use_id, agent);
+            if (!startOfAgent.has(agent) && callTurn.get(block.tool_use_id)) startOfAgent.set(agent, callTurn.get(block.tool_use_id));
+          }
         }
         if (!subagent && block.type === 'tool_result' && block.tool_use_id) {
           const tool = toolById.get(block.tool_use_id);
@@ -752,6 +870,8 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         const used = tokensOfUsage(message.usage);
         const sum = subagent ? subagentTokens : tokens;
         for (const k of Object.keys(sum)) sum[k] += used[k];
+        const use = { time, subagent, tokens: used, model: null };
+        uses.push(use);
         if (subagent) return;
         if (current) current.outputTokens += used.output;
         // What the model was given for this reply. Of a reply in several rounds, the last one
@@ -762,6 +882,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         }
         if (typeof message.model === 'string' && !message.model.startsWith('<')) {
           models[message.model] = (models[message.model] || 0) + 1;
+          use.model = message.model;
           if (current && !current.model) current.model = message.model;
         }
       }
@@ -782,6 +903,7 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (chosen && !codexChild) addSkill(chosen.name, 'typed', time, false, resolveTarget(local(chosen.path), cwd));
       if (record.type === 'turn_context' && typeof payload.model === 'string' && payload.model) {
         models[payload.model] = (models[payload.model] || 0) + 1;
+        uses.push({ time, subagent: false, tokens: noTokens(), model: payload.model });
         codexModel = payload.model;
         // Written before the prompt in one version, after it in another
         if (current && !current.model) current.model = codexModel;
@@ -792,18 +914,34 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         scripts.set(String(payload.call_id), { script: payload.input, time, recorded: false });
       } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         const args = parseArgs(payload.arguments ?? payload.input);
-        const shell = CODEX_SHELL_TOOLS.has(String(payload.name || '')) ? codexShellCommand(payload, args) : null;
-        addTool(payload.name, args, payload.call_id, time, false, shell);
+        const isShell = CODEX_SHELL_TOOLS.has(String(payload.name || ''));
+        if (payload.name === 'write_stdin' && running.has(String(args.session_id))) polls.set(payload.call_id, running.get(String(args.session_id)));
+        const patch = isShell ? codexShellPatch(payload, args) : null;
+        if (patch) addTool('apply_patch', { input: patch.patch, workdir: patch.workdir }, payload.call_id, time, false);
+        else addTool(payload.name, args, payload.call_id, time, false, isShell ? codexShellCommand(payload, args) : null);
       } else if (payload.type === 'local_shell_call') {
-        addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
+        const patch = codexShellPatch(payload, null);
+        if (patch) addTool('apply_patch', { input: patch.patch, workdir: patch.workdir }, payload.call_id, time, false);
+        else addTool('local_shell', {}, payload.call_id, time, false, codexShellCommand(payload, null));
       } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
         closeScripts(String(payload.call_id));
         const tool = toolById.get(payload.call_id);
-        const out = typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output || '');
-        if (tool && /"exit_code"\s*:\s*[1-9]|Process exited with code [1-9]|"success"\s*:\s*false/.test(out.slice(0, 2000))) tool.isError = true;
+        const end = codexCallEnd(payload.output);
+        // The answer of a call that only waits for an earlier command tells how that one ended
+        const waited = polls.get(payload.call_id);
+        if (waited && (end === 'ok' || end === 'failed')) endOfRun(waited, end === 'failed');
+        else if (tool && end === 'failed') tool.isError = true;
+        else if (end === 'running' && !waited) {
+          // Answered before it ended: how it ended may come with a later call, or not at all
+          const run = codexRunningSession(payload.output);
+          if (run) running.set(run, payload.call_id);
+          const call = callById.get(payload.call_id);
+          if (call) Object.assign(call, { untoldAtFirst: call.untold, untold: call.labels });
+        }
       } else if (payload.type === 'token_count' && payload.info && payload.info.total_token_usage) {
         // Codex keeps a running total: the last one is the session's
         const u = payload.info.total_token_usage;
+        const before = { ...tokens };
         // Its input count holds what came from the cache and what went into it
         const cached = Number(u.cached_input_tokens) || 0;
         const stored = Number(u.cache_write_input_tokens) || 0;
@@ -819,10 +957,12 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
         const written = Number(u.output_tokens) || tokens.output;
         if (current && written > tokens.output) current.outputTokens += written - tokens.output;
         tokens.output = written;
+        uses.push({ time, subagent: false, tokens: Object.fromEntries(Object.keys(tokens).map((k) => [k, Math.max(0, tokens[k] - before[k])])), model: null });
       }
     }
   };
 
+  const ownRecords = new Set();
   const readFile = (filePath, subagentFile) => {
     for (const buf of recordLines(filePath, { maxLine: MAX_PARSED_LINE })) {
       if (buf.length === 0) continue;
@@ -845,6 +985,13 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
       if (!record || typeof record !== 'object') continue;
       const recordSession = record.sessionId || record.session_id;
       if (sessionId && recordSession && String(recordSession) !== String(sessionId)) continue;
+      if (seenRecords && typeof record.uuid === 'string') {
+        if (seenRecords.has(record.uuid)) {
+          if (!subagentFile && typeof record.cwd === 'string') cwd = local(record.cwd);
+          continue;
+        }
+        ownRecords.add(record.uuid);
+      }
       // A subagent's records (in its own file, or in the main one in older transcripts) add
       // skills, Markdown files and writes, never prompts
       if (!subagentFile && record.isSidechain) {
@@ -873,31 +1020,39 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     }
   }
 
+  for (const id of ownRecords) seenRecords.add(id);
+
+  // A call that failed, or that the user refused, wrote, read and started nothing. What a failed
+  // command names it may still have read
+  const failed = (id) => Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError));
+  const done = ({ call }) => !failed(call);
+  const writes = allWrites.filter(done).map(({ call: _call, ...w }) => w);
+  const seenOnce = new Set();
+  const events = allEvents.filter(done).filter((e) => !e.once || (!seenOnce.has(e.once) && seenOnce.add(e.once))).map(({ call: _call, once: _once, ...e }) => e);
+
   // A skill the session wrote or changed is read to work on it
   const written = new Set(writes.map((w) => w.path));
   for (const e of events) if (e.kind === 'skill' && (e.via === 'read' || e.via === 'shell') && written.has(e.where)) e.looked = true;
 
   times.sort((a, b) => a - b);
-  let activeMs = 0;
-  for (let i = 1; i < times.length; i++) {
-    const gap = times[i] - times[i - 1];
-    if (gap > 0 && gap <= ACTIVE_GAP_MS) activeMs += gap;
-  }
   const indexOfTurn = withLinks ? new Map(turns.map((t, i) => [t, i])) : null;
   const toldCall = ({ turn, id, ...c }, depth = 0) => {
     // What the agent a call started did for the same prompt; one can be given more work later.
     // The agents it started itself are not told apart
     const its = c.kind === 'agent' && depth === 0 ? (agentCalls.get(agentOf.get(id)) || []).filter((x) => x.turn === turn) : [];
-    return { ...c, turn: indexOfTurn.get(turn), failed: Boolean(id && (failedCalls.has(id) || toolById.get(id)?.isError)), ...(its.length ? { agent: its.map((x) => toldCall(x, 1)) } : {}) };
+    return { ...c, turn: indexOfTurn.get(turn), failed: failed(id), ...(its.length ? { agent: its.map((x) => toldCall(x, 1)) } : {}) };
   };
   return {
     turns,
     // What a call that failed named was not read or written; a change a failed command still
     // made is in the app's own list
     links: linked
-      .filter((l) => !l.id || !(failedCalls.has(l.id) || toolById.get(l.id)?.isError))
+      .filter((l) => !failed(l.id))
       .map(({ turn, id: _id, ...l }) => ({ ...l, turn: indexOfTurn.get(turn) })),
+    // A change in a worktree is one to another copy of the file
+    gitPlaced: gitPlaced.filter((g) => withoutWorktree(g.path) === g.path).map((g) => ({ ...g, turn: indexOfTurn.get(g.turn) })),
     calls: calls.map((c) => toldCall(c)),
+    notes,
     // Each skill used, with the prompt it was used for
     skillUses: withLinks ? events.filter((e) => e.kind === 'skill' && e.turn).map(({ kind: _kind, where: _where, turn, ...e }) => ({ ...e, turn: indexOfTurn.get(turn) })) : [],
     toolCalls,
@@ -913,7 +1068,54 @@ export function readTurns(transcriptPath, { sessionId = null, homeDir = null, su
     models,
     startedAt: times.length ? times[0] : null,
     endedAt: times.length ? times[times.length - 1] : null,
-    activeMs
+    activeMs: activeTimeOf(times),
+    times,
+    uses
+  };
+}
+
+/** Time between records, without the gaps longer than ACTIVE_GAP_MS. `times` in order. */
+function activeTimeOf(times) {
+  let ms = 0;
+  for (let i = 1; i < times.length; i++) {
+    const gap = times[i] - times[i - 1];
+    if (gap > 0 && gap <= ACTIVE_GAP_MS) ms += gap;
+  }
+  return ms;
+}
+
+/**
+ * The part of a session inside a period. A session can go on for weeks: only the prompts given in
+ * the period count, with all they led to, and the time, tokens and replies recorded in it. A
+ * prompt without a time stands with the one before it (else the next one); a record without any
+ * times is left whole, since its dates are the session's.
+ */
+function inPeriodOf(read, isIn) {
+  const kept = new Set();
+  let time = read.turns.find((t) => t.time !== null)?.time ?? null;
+  for (const t of read.turns) {
+    time = t.time ?? time;
+    if (isIn(time)) kept.add(t);
+  }
+  const turns = read.turns.filter((t) => kept.has(t));
+  const tokens = noTokens();
+  const subagentTokens = noTokens();
+  const models = {};
+  for (const u of read.uses) {
+    if (!isIn(u.time)) continue;
+    const sum = u.subagent ? subagentTokens : tokens;
+    for (const k of Object.keys(sum)) sum[k] += u.tokens[k];
+    if (u.model) models[u.model] = (models[u.model] || 0) + 1;
+  }
+  return {
+    kept,
+    turns,
+    tokens,
+    subagentTokens,
+    models,
+    toolCalls: turns.reduce((n, t) => n + t.tools.length, 0),
+    compactions: read.compactions.filter((c) => isIn(c.time)),
+    activeMs: activeTimeOf(read.times.filter(isIn))
   };
 }
 
@@ -1069,34 +1271,57 @@ function countOutcomes(files) {
     filesChangedInOtherSession: is('changed-in-other-session'),
     filesChangedOutside: is('changed-outside'),
     filesGone: is('gone'),
-    filesFolderGone: is('folder-gone')
+    filesFolderGone: is('folder-gone'),
+    filesUnknown: is('unknown')
   };
 }
 
-function summarizeStep(step, index) {
+/**
+ * Files over several sessions: each once, as the last session that wrote it left it, and how many
+ * sessions wrote each.
+ */
+export function filesOver(flows) {
+  const last = new Map();
+  const writers = new Map();
+  for (const f of flows) {
+    for (const file of f.files || []) {
+      const prev = last.get(file.path);
+      if (!prev || (file.lastWrite ?? -Infinity) > (prev.lastWrite ?? -Infinity)) last.set(file.path, file);
+      writers.set(file.path, (writers.get(file.path) || new Set()).add(f.sessionId));
+    }
+  }
+  return { outcomes: countOutcomes([...last.values()]), writers };
+}
+
+/** A request in numbers; with `kept`, only its prompts among those (a part of the session). */
+function summarizeStep(step, index, kept = null) {
   const first = step.turns[0];
-  const tools = step.turns.flatMap((t) => t.tools);
-  const writes = tools.filter((t) => t.kind === 'write' || t.kind === 'edit');
+  const turns = kept ? step.turns.filter((t) => kept.has(t)) : step.turns;
+  const later = turns.filter((t) => t !== first);
+  const tools = turns.flatMap((t) => t.tools);
+  // A write that failed wrote nothing
+  const writes = tools.filter((t) => (t.kind === 'write' || t.kind === 'edit') && !t.isError);
   const editsByFile = new Map();
   const lastWrite = new Map();
   for (const tool of writes) {
     for (const target of tool.targets) {
+      if (tool.removed?.has(target)) continue;
       editsByFile.set(target, (editsByFile.get(target) || 0) + 1);
       if (tool.time !== null) lastWrite.set(target, Math.max(lastWrite.get(target) || 0, tool.time));
     }
   }
   const repeatEdits = [...editsByFile.values()].reduce((n, c) => n + Math.max(0, c - 1), 0);
-  const corrections = step.turns.slice(1).filter((t) => t.isCorrection).length;
-  const interrupts = step.turns.filter((t) => t.interrupted).length;
+  const corrections = later.filter((t) => t.isCorrection).length;
+  const interrupts = turns.filter((t) => t.interrupted).length;
   const toolErrors = tools.filter((t) => t.isError).length;
   // What became of each file is worked out for the whole session (analyzeSessionFlow)
   const files = [...editsByFile.keys()].map((p) => ({ path: p, edits: editsByFile.get(p), lastWrite: lastWrite.has(p) ? lastWrite.get(p) : null, status: 'unknown' }));
-  const times = step.turns.map((t) => t.time).concat(tools.map((t) => t.time)).filter((t) => t !== null);
+  const times = turns.map((t) => t.time).concat(tools.map((t) => t.time)).filter((t) => t !== null);
 
   // Words that came only after the step's first prompt: what had to be said again or added
   const firstWords = contentWords(first.text);
   const added = new Map();
-  for (const turn of step.turns.slice(1)) {
+  for (const turn of later) {
     for (const [key, shown] of contentWords(turn.text)) {
       if (!firstWords.has(key) && !added.has(key)) added.set(key, shown);
     }
@@ -1105,7 +1330,7 @@ function summarizeStep(step, index) {
   return {
     index,
     numbers: {
-      prompts: step.turns.length,
+      prompts: turns.length,
       corrections,
       interrupts,
       toolCalls: tools.length,
@@ -1115,14 +1340,14 @@ function summarizeStep(step, index) {
       repeatEdits,
       startedAt: times.length ? Math.min(...times) : null,
       endedAt: times.length ? Math.max(...times) : null,
-      // Where it was hard going: prompts beyond the first, corrections and interruptions
-      // weigh most, then failed tool calls and files written over and over
-      stuckScore: (step.turns.length - 1) + corrections * 2 + interrupts * 2 + toolErrors + repeatEdits
+      // Where it was hard going: prompts beyond the first, corrections and interruptions come
+      // first; failed tool calls and files written over and over only among those alike in that
+      stuckScore: later.length + corrections * 2 + interrupts * 2 + Math.min(0.999, (toolErrors + repeatEdits) / 1000)
     },
     files,
     display: {
       firstPrompt: promptExcerpt(first.text, EXCERPT_CHARS),
-      correctionPrompts: step.turns.slice(1).filter((t) => t.isCorrection).map((t) => promptExcerpt(t.text, 160)).slice(0, 5),
+      correctionPrompts: later.filter((t) => t.isCorrection).map((t) => promptExcerpt(t.text, 160)).slice(0, 5),
       addedWords: [...added.values()].slice(0, 20),
       addedWordKeys: [...added.keys()].slice(0, 20)
     }
@@ -1133,8 +1358,8 @@ function summarizeStep(step, index) {
  * The flow of one session. `fileOutcome` can be replaced in tests; it reads only the files the
  * session's write tool calls named (lstat), like the scan does.
  */
-export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null } = {}) {
-  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf });
+export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKey = null, history = null, missingFolders = [], platformServices = null, fileOutcome = fileStatus, from = null, to = null, sessionEnd = null, records = null, transform = null, cwd = null, withLinks = false, textOf = null, notesOf = null, seenRecords = null } = {}) {
+  const read = readTurns(transcriptPath, { sessionId, homeDir: platformServices ? platformServices.homeDir : null, records, transform, cwd, withLinks, textOf, notesOf, seenRecords });
   const grouped = groupSteps(read.turns);
   // For the network also by the files commands changed, which the app lists itself
   const workOf = new Map();
@@ -1143,49 +1368,64 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     for (const l of read.links) if (l.kind === 'changed' && l.how === 'command') byCommand.set(read.turns[l.turn], (byCommand.get(read.turns[l.turn]) || new Set()).add(l.path));
     groupSteps(read.turns, byCommand).forEach((s, i) => s.turns.forEach((t) => workOf.set(t, i)));
   }
-  const steps = grouped.map((s, i) => summarizeStep(s, i));
+  const inPeriod = (e) => e.time === null || e.time === undefined || ((from === null || e.time >= from) && (to === null || e.time <= to));
+  const whole = grouped.map((s, i) => summarizeStep(s, i));
+  // The network cuts by itself: a prompt is asked for there by its place in the whole session
+  const part = !withLinks && (from !== null || to !== null) ? inPeriodOf(read, (time) => inPeriod({ time })) : null;
+  const shown = part || read;
+  const steps = part ? grouped.map((s, i) => (s.turns.some((t) => part.kept.has(t)) ? summarizeStep(s, i, part.kept) : null)).filter(Boolean) : whole;
   const changes = changesOf(read.turns);
-  // Each file once for the session: what became of it after the session's last write
+  // Each file once for the session: what became of it after the session's last write, also when
+  // that came after the period. Without a time the session's end stands in; without either it
+  // is not known whether the file is as it was left
   const lastWrites = new Map();
-  for (const st of steps) for (const f of st.files) if (!lastWrites.has(f.path) || (f.lastWrite ?? -Infinity) > (lastWrites.get(f.path) ?? -Infinity)) lastWrites.set(f.path, f.lastWrite);
-  const files = [...lastWrites].map(([p, lastWrite]) => ({ path: p, lastWrite, status: fileOutcome(p, lastWrite, platformServices, { history, sessionKey, missingFolders }) }));
+  for (const st of whole) for (const f of st.files) if (!lastWrites.has(f.path) || (f.lastWrite ?? -Infinity) > (lastWrites.get(f.path) ?? -Infinity)) lastWrites.set(f.path, f.lastWrite);
+  const inSteps = new Set(steps.flatMap((st) => st.files.map((f) => f.path)));
+  const files = [...lastWrites].filter(([p]) => inSteps.has(p)).map(([p, lastWrite]) => {
+    const when = lastWrite ?? sessionEnd;
+    const status = fileOutcome(p, when, platformServices, { history, sessionKey, missingFolders });
+    return { path: p, lastWrite, status: when === null && status === 'kept' ? 'unknown' : status };
+  });
   const statusOf = new Map(files.map((f) => [f.path, f.status]));
   // In a request, a file a later request of the same session wrote again was reworked
-  steps.forEach((st, i) => {
+  const lastStep = new Map();
+  for (const st of whole) for (const f of st.files) lastStep.set(f.path, st.index);
+  steps.forEach((st) => {
     for (const f of st.files) {
-      f.status = steps.slice(i + 1).some((later) => later.files.some((g) => g.path === f.path)) ? 'reworked' : statusOf.get(f.path);
+      f.status = lastStep.get(f.path) > st.index ? 'reworked' : statusOf.get(f.path);
     }
     const outcome = countOutcomes(st.files);
     st.numbers.filesKept = outcome.filesKept;
   });
   const sum = (key) => steps.reduce((n, s) => n + s.numbers[key], 0);
   // Writes and skill and document events count in the period they happened in
-  const inPeriod = (e) => e.time === null || e.time === undefined || ((from === null || e.time >= from) && (to === null || e.time <= to));
   const writes = read.writes.filter(inPeriod);
   const events = read.events.filter(inPeriod);
   const written = summarizeWrites(writes);
   let stuck = null;
-  for (const s of steps) if (s.numbers.stuckScore > 0 && (!stuck || s.numbers.stuckScore > stuck.numbers.stuckScore)) stuck = s;
+  steps.forEach((s, i) => {
+    if (s.numbers.stuckScore > 0 && (stuck === null || s.numbers.stuckScore > steps[stuck].numbers.stuckScore)) stuck = i;
+  });
   return {
     numbers: {
-      promptCount: read.turns.length,
+      promptCount: shown.turns.length,
       stepCount: steps.length,
       corrections: sum('corrections'),
       interrupts: sum('interrupts'),
-      toolCalls: read.toolCalls,
+      toolCalls: shown.toolCalls,
       toolErrors: sum('toolErrors'),
       ...countOutcomes(files),
       repeatEdits: sum('repeatEdits'),
       startedAt: read.startedAt,
       endedAt: read.endedAt,
-      activeMs: read.activeMs,
-      tokens: read.tokens,
-      subagentTokens: read.subagentTokens,
+      activeMs: shown.activeMs,
+      tokens: shown.tokens,
+      subagentTokens: shown.subagentTokens,
       agentSession: read.agentSession,
-      context: contextNumbers(read),
-      models: read.models,
-      stuckStepIndex: stuck ? stuck.index : null,
-      commandsOnly: promptsWithCommandsOnly(read.turns),
+      context: contextNumbers(shown),
+      models: shown.models,
+      stuckStepIndex: stuck,
+      commandsOnly: promptsWithCommandsOnly(shown.turns),
       skills: summarizeSkills(events, read.skillPaths),
       docs: summarizeDocs(events, writes)
     },
@@ -1199,7 +1439,9 @@ export function analyzeSessionFlow(transcriptPath, { sessionId = null, sessionKe
     listsChangesFrom: read.listsChangesFrom,
     // For the network of prompts and files (prompt-network.js), only when asked for; the text
     // is for display only and numbersOnly() leaves it out
-    ...(withLinks ? { prompts: read.turns.map((t) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction) })), links: read.links, calls: read.calls, skillUses: read.skillUses } : {})
+    // The first prompt of a chat has nothing before it to correct, whatever its words
+    ...(withLinks ? { prompts: read.turns.map((t, i) => ({ time: t.time, text: t.text, work: workOf.get(t), correction: i > 0 && Boolean(t.isCorrection), interrupted: Boolean(t.interrupted), context: t.context || null, compactions: t.compactions || 0, afterCompaction: Boolean(t.afterCompaction), ...(t.during ? { during: true } : {}) })), links: read.links, gitPlaced: read.gitPlaced, calls: read.calls, skillUses: read.skillUses } : {}),
+    ...(notesOf !== null ? { notes: read.notes } : {})
   };
 }
 
@@ -1363,9 +1605,13 @@ function withSessionDates(flow, session) {
   if (flow.numbers.endedAt === null && Number.isFinite(ended)) flow.numbers.endedAt = ended;
 }
 
-export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false, textOf = null } = {}) {
+export async function buildWrapped(sessions, { platformServices = null, signal = null, from = null, to = null, fileOutcome, history = null, missingFolders = [], withLinks = false, textOf = null, notesOf = null } = {}) {
+  const withNotes = notesOf !== null;
   const flows = [];
   let agentSessions = 0;
+  // The network counts a copied prompt once by itself (copied-prompts.js): a prompt is asked for
+  // there by its place in its chat, which has to stay
+  const seenRecords = withLinks ? null : new Set();
   // Cursor's chats share one database: opened read-only once, closed at the end
   const cursorStores = new Map();
   const cursorStore = (dbPath) => {
@@ -1377,14 +1623,15 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       if (signal?.aborted) throw new Error('WRAPPED_CANCELLED');
       if (!session) continue;
       const sessionId = session.externalSessionId || null;
-      const common = { sessionId, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, ...(fileOutcome ? { fileOutcome } : {}) };
+      const ended = Date.parse(session.endedAt || '');
+      const common = { sessionId, sessionEnd: Number.isFinite(ended) ? ended : null, sessionKey: session.id, history, missingFolders, platformServices, from, to, withLinks, textOf, notesOf, seenRecords, ...(fileOutcome ? { fileOutcome } : {}) };
       let flow = null;
       if (session.cursor && session.cursor.dbPath && sessionId) {
         // A Cursor chat: from its database, else from its agent transcript
         const store = cursorStore(session.cursor.dbPath);
         if (store) {
           try {
-            flow = analyzeSessionFlow(session.sourcePath, { ...common, records: store.records(String(sessionId), { cwd: session.cursor.cwd || null }) });
+            flow = analyzeSessionFlow(session.sourcePath, { ...common, records: store.records(String(sessionId), { cwd: session.cursor.cwd || null, withNotes }) });
           } catch {
             // A chat the database could not give (locked or changed) is left to the transcript
             flow = null;
@@ -1394,7 +1641,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
       }
       if (!flow && typeof session.readRecords === 'function') {
         // A session of an application without an adapter (record-formats.js)
-        const records = session.readRecords();
+        const records = session.readRecords({ withNotes });
         if (records) {
           flow = analyzeSessionFlow(session.sourcePath, { ...common, records });
           withSessionDates(flow, session);
@@ -1406,7 +1653,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
         flow = analyzeSessionFlow(transcript, {
           ...common,
           ...(cursorTranscript
-            ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || rolloutStem(transcript) }), cwd: session.cursor ? session.cursor.cwd || null : null }
+            ? { transform: (r) => cursorTranscriptRecord(r, { sessionId: sessionId || rolloutStem(transcript), withNotes }), cwd: session.cursor ? session.cursor.cwd || null : null }
             : {})
         });
         // Cursor's transcripts have no times: the session's own dates stand in, for the period
@@ -1439,18 +1686,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   const stepCount = total('stepCount');
   // Files across sessions: each once, as the last session that wrote it left it; and those
   // more than one session wrote (the scan's recorded writes, else these sessions')
-  const lastFile = new Map();
-  const writers = new Map();
-  for (const f of flows) {
-    for (const file of f.files || []) {
-      const prev = lastFile.get(file.path);
-      if (!prev || (file.lastWrite ?? -Infinity) > (prev.lastWrite ?? -Infinity)) lastFile.set(file.path, file);
-      const set = writers.get(file.path) || new Set();
-      set.add(f.sessionId);
-      writers.set(file.path, set);
-    }
-  }
-  const fileOutcomes = countOutcomes([...lastFile.values()]);
+  const { outcomes: fileOutcomes, writers } = filesOver(flows);
   const filesInManySessions = [...writers].filter(([p, set]) => {
     const all = history ? new Set([...set, ...history.sessionsWriting(p)]) : set;
     return all.size > 1;
@@ -1539,8 +1775,7 @@ export async function buildWrapped(sessions, { platformServices = null, signal =
   const hardestSteps = flows
     .flatMap((f) => f.steps.map((s) => ({ sessionId: f.sessionId, title: f.title, step: s })))
     .filter((x) => x.step.numbers.stuckScore > 0)
-    .sort((a, b) => b.step.numbers.stuckScore - a.step.numbers.stuckScore)
-    .slice(0, 40);
+    .sort((a, b) => b.step.numbers.stuckScore - a.step.numbers.stuckScore);
 
   return {
     numbers: {

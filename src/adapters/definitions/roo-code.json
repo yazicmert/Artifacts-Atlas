@@ -42,6 +42,7 @@
         "assistant": [
           "assistant"
         ],
+        "reply": ["content"],
         "text": [
           "content"
         ],

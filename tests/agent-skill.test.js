@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDeterministicDemoEnvironment } from '../src/fixtures/demo-environment.js';
 import { bar, BAR_WIDTH } from '../src/agent/leftovers.js';
+import { formatBytes } from '../src/graph/report.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Codex and Cursor read .agents/skills, Claude Code reads .claude/skills; the copies must match
@@ -93,6 +94,7 @@ test('SK3: the summary has numbers by default, paths only with --details, and ne
     assert.equal(json.scope, 'app');
     assert.equal(json.folders, null);
     assert.ok(json.total.count > 0);
+    assert.ok(plain.out.includes(`${formatBytes(json.total.bytes)} (each file counted once)`), 'a size reads as in the window and the report');
     assert.equal(json.byRisk.map((r) => r.risk).join(','), 'LOW,REVIEW,HIGH,PROTECTED');
     assert.equal(json.scan.projectFoldersRead, false);
     assert.ok(json.sessions.length >= 2);

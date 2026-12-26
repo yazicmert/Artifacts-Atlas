@@ -175,12 +175,16 @@ test('S3. Scan scope is a stored permission, asked once and changeable', async (
     assert.equal((await api(atlas, '/api/permissions/scan-scope', { id: 'nope', granted: true })).status, 400);
     await api(atlas, '/api/permissions/home-folder-scan', { granted: true });
     const smaller = await api(atlas, '/api/scan/start', { bundlePath: env.bundle });
+    // Not answered with the permissions yet: asked once after a scan
+    assert.deepEqual([first.data.follow, (await api(atlas, '/api/follow')).data.follow.offer], [{ on: false }, true]);
     const changed = await api(atlas, '/api/permissions/scan-scope', { id: 'project-folders', granted: true });
     assert.equal(changed.data.scanScope.projectFolders, true);
     await api(atlas, '/api/permissions/reviewed', {});
     const larger = await api(atlas, '/api/scan/start', { bundlePath: env.bundle });
     assert.ok(larger.data.state.scan.totalPhysicalBytes > smaller.data.state.scan.totalPhysicalBytes);
     assert.equal(larger.data.state.scan.scope.projectFolders, true);
+    // Following was asked with them: left off is an answer, and it is not asked again
+    assert.deepEqual((({ on, offer }) => ({ on, offer }))((await api(atlas, '/api/follow')).data.follow), { on: false, offer: false });
 
     // The answers survive a restart
     await atlas.shutdown();
@@ -189,6 +193,10 @@ test('S3. Scan scope is a stored permission, asked once and changeable', async (
     const again = await api(atlas, '/api/permissions');
     assert.equal(again.data.scanPermissionsReviewed, true);
     assert.equal(again.data.scanScope.projectFolders, true);
+    assert.deepEqual([again.data.follow, JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')).follow], [{ on: false }, { on: false, asked: true }]);
+    // Turned on where the permissions are, and kept when they are answered again
+    await api(atlas, '/api/follow', { on: true });
+    assert.deepEqual((await api(atlas, '/api/permissions/reviewed', {})).data.follow, { on: true });
     assert.equal(again.data.scanScope.dependencyFolders, false);
   } finally {
     await atlas.shutdown();

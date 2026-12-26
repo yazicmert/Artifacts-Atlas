@@ -9,7 +9,7 @@
  */
 import path from 'node:path';
 import { computePromptCosts } from '../graph/prompt-costs.js';
-import { sessionLabel } from '../graph/report.js';
+import { formatBytes, sessionLabel } from '../graph/report.js';
 import { madeWithTotals } from '../graph/graph-engine.js';
 
 export const LEFTOVER_APPS = ['claude', 'codex', 'cursor'];
@@ -171,17 +171,6 @@ export function summarizeLeftovers(state, { sessionId = null, projectDir = null,
       ? rows(byFolder, 'folder').slice(0, MAX_ROWS).map((f) => ({ ...f, folder: shortPath(f.folder, homeDir) }))
       : null
   };
-}
-
-export function formatBytes(bytes) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let v = Number(bytes) || 0;
-  let i = 0;
-  while (v >= 1000 && i < units.length - 1) {
-    v /= 1000;
-    i += 1;
-  }
-  return `${i === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
 }
 
 const kindName = (k) => k.charAt(0) + k.slice(1).toLowerCase().replace(/_/g, ' ');
