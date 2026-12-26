@@ -13,6 +13,7 @@ import {
 } from '../src/platform/update-check.js';
 import { resolveOpenTarget } from '../src/platform/permissions.js';
 import { createAtlasServer } from '../src/ui/server.js';
+import { windowCode } from './window-code.js';
 
 const releaseResponse = (release, status = 200) => ({
   ok: status >= 200 && status < 300,
@@ -770,7 +771,7 @@ test('A Mac update is installed only when the developer of every release signed 
 });
 
 test('An update that was refused never leads to the download page', () => {
-  const app = fs.readFileSync(new URL('../src/ui/public/app.js', import.meta.url), 'utf8');
+  const app = windowCode();
   const listed = /const UPDATE_REFUSED_REASONS = \{([\s\S]*?)\};/.exec(app)[1];
   for (const code of ['UPDATE_SIGNED_BY_SOMEONE_ELSE', 'UPDATE_SIGNATURE_BROKEN', 'UPDATE_DIGEST_MISMATCH', 'UPDATE_BUNDLE_ID_MISMATCH', 'UPDATE_VERSION_MISMATCH']) {
     assert.ok(listed.includes(`${code}:`), code);

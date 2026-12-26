@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { sizeRows } from '../src/ui/public/sizes-list.js';
+import { windowCode } from './window-code.js';
 
 const html = fs.readFileSync(new URL('../src/ui/public/index.html', import.meta.url), 'utf8');
-const app = fs.readFileSync(new URL('../src/ui/public/app.js', import.meta.url), 'utf8');
+const app = windowCode();
 
 /** The tools of each view: the ids of the controls in its part of the toolbar. */
 function tools() {

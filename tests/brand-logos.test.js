@@ -7,6 +7,7 @@ import { PROJECT_BULK_DIRECTORIES } from '../src/scanner/scanner.js';
 import { languageOf } from '../src/insights/written-content.js';
 import '../src/ui/public/icons.js';
 import { AI_EXTENSIONS } from '../src/discovery/editor-extensions.js';
+import { windowCode } from './window-code.js';
 import '../src/ui/public/brand-logos.js';
 
 const PUBLIC_DIR = path.resolve('src', 'ui', 'public');
@@ -99,7 +100,7 @@ test('logos are drawn in one ink through a mask, hidden from screen readers, and
   assert.match(rule[1], /mask: center \/ contain no-repeat/);
   assert.match(rule[1], /width: 14px/);
 
-  const app = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
+  const app = windowCode();
   assert.doesNotMatch(app, /<img[^>]*logos/i, 'no logo is put in the page as an image');
   // The map draws logos on its canvas: each one is tinted to a single color before use (an
   // installed extension's own icon is not one of them: it comes from the user's copy as it is)
