@@ -9,7 +9,7 @@ import { sniffRecordShape, readRecordFile } from './record-formats.js';
 import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexCallEnd, codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCallEnd, codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import {
   ProvenanceConfidence,
@@ -1615,10 +1615,6 @@ export class AdapterRegistry {
       this.specializedAdapters.find((a) => a.id === adapterId) ||
       this.fallbackAdapter
     );
-  }
-
-  listAdapters() {
-    return [...this.specializedAdapters, this.fallbackAdapter];
   }
 }
 

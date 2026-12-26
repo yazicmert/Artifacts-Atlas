@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { scheduleCheck } from './schedule-check.js';
-import { databaseChecker, databaseReason, keepDatabasesWhole, whyNotPutBack } from './database-files.js';
+import { databaseChecker, databaseOf, databaseReason, keepDatabasesWhole, whyNotPutBack } from './database-files.js';
 import { physicalInodeKey, isOnlineOnly } from '../platform/platform-services.js';
 import {
   RiskCategory,
@@ -236,62 +236,31 @@ export class CleanupEngine {
     const isBulk = (selectionSize ?? artifacts.length) > 1;
     let eligibleItems = [];
     const blockedItems = [];
+    const block = (artifact, code, reasons) => blockedItems.push(blockedItem(artifact, code, reasons));
     let totalReclaimableBytes = 0;
     const seenInodes = new Set();
 
     for (const art of artifacts) {
       // Enforce bulk cleanup safety rule (Section 9):
       // "Do not enable bulk cleanup for high-risk or unknown artifacts by default."
-      if (
-        isBulk &&
-        (art.cleanupClassification === RiskCategory.HIGH ||
-          art.provenanceConfidence === ProvenanceConfidence.UNKNOWN)
-      ) {
-        blockedItems.push({
-          artifactId: art.id,
-          name: art.name,
-          canonicalPath: art.canonicalPath,
-          riskCategory: art.cleanupClassification,
-          provenanceConfidence: art.provenanceConfidence,
-          code: 'BULK_HIGH_RISK_OR_UNKNOWN_BLOCKED',
-          reasons: [
-            'Bulk cleanup is disabled for HIGH-risk or UNKNOWN-provenance artifacts. Select and review this item individually if you still wish to quarantine it.'
-          ]
-        });
+      const highRiskOrUnknown =
+        art.cleanupClassification === RiskCategory.HIGH || art.provenanceConfidence === ProvenanceConfidence.UNKNOWN;
+      if (highRiskOrUnknown && isBulk) {
+        block(art, 'BULK_HIGH_RISK_OR_UNKNOWN_BLOCKED', [
+          'Bulk cleanup is disabled for HIGH-risk or UNKNOWN-provenance artifacts. Select and review this item individually if you still wish to quarantine it.'
+        ]);
         continue;
       }
-
-      if (
-        !isBulk &&
-        (art.cleanupClassification === RiskCategory.HIGH ||
-          art.provenanceConfidence === ProvenanceConfidence.UNKNOWN) &&
-        !allowHighRiskSingleOverride
-      ) {
-        blockedItems.push({
-          artifactId: art.id,
-          name: art.name,
-          canonicalPath: art.canonicalPath,
-          riskCategory: art.cleanupClassification,
-          provenanceConfidence: art.provenanceConfidence,
-          code: 'HIGH_RISK_CONFIRMATION_REQUIRED',
-          reasons: [
-            'This artifact is HIGH risk or has UNKNOWN provenance. Explicit high-risk acknowledgment is required.'
-          ]
-        });
+      if (highRiskOrUnknown && !allowHighRiskSingleOverride) {
+        block(art, 'HIGH_RISK_CONFIRMATION_REQUIRED', [
+          'This artifact is HIGH risk or has UNKNOWN provenance. Explicit high-risk acknowledgment is required.'
+        ]);
         continue;
       }
 
       const preflight = this.verifyArtifactPreFlight(art, authorizedRoots);
       if (!preflight.valid) {
-        blockedItems.push({
-          artifactId: art.id,
-          name: art.name,
-          canonicalPath: art.canonicalPath,
-          riskCategory: art.cleanupClassification,
-          provenanceConfidence: art.provenanceConfidence,
-          code: preflight.code,
-          reasons: preflight.issues
-        });
+        block(art, preflight.code, preflight.issues);
         continue;
       }
 
@@ -312,20 +281,12 @@ export class CleanupEngine {
     // A database moves with the files beside it or not at all
     const databases = keepDatabasesWhole(eligibleItems, (i) => i.canonicalPath);
     eligibleItems = databases.whole;
+    const artifactById = new Map(artifacts.map((a) => [a.id, a]));
     for (const { file: item, left } of databases.torn) {
-      blockedItems.push({
-        artifactId: item.artifactId,
-        name: item.name,
-        canonicalPath: item.canonicalPath,
-        riskCategory: item.riskCategory,
-        provenanceConfidence: item.provenanceConfidence,
-        code: 'DATABASE_IN_PARTS',
-        reasons: [databaseReason(item.name, left)]
-      });
+      block(artifactById.get(item.artifactId), 'DATABASE_IN_PARTS', [databaseReason(item.name, left)]);
     }
-    const inodeKeys = new Map(artifacts.map((a) => [a.id, a.physicalInodeKey]));
     for (const item of eligibleItems) {
-      const inodeKey = inodeKeys.get(item.artifactId) || item.canonicalPath;
+      const inodeKey = artifactById.get(item.artifactId).physicalInodeKey || item.canonicalPath;
       if (!seenInodes.has(inodeKey)) {
         seenInodes.add(inodeKey);
         totalReclaimableBytes += item.sizeBytes;
@@ -371,18 +332,15 @@ export class CleanupEngine {
    * The same as executeQuarantine, in batches with a pause between them so the app stays
    * responsive while tens of thousands of files move. onProgress gets { done, total }.
    */
-  async executeQuarantineAsync(args, { onProgress = () => {}, batchSize = 200, signal = null } = {}) {
+  async executeQuarantineAsync(args, { onProgress = () => {}, signal = null } = {}) {
     const begun = this.beginQuarantine(args);
     if (begun.result) return begun.result;
     // Stopped (the app is quitting): the move ends after the file in hand, saving every record
     begun.shouldStop = () => Boolean(signal?.aborted);
     const steps = this.quarantineSteps(begun);
     let step = steps.next();
-    let n = 0;
     // Each step is a group of files (VAULT_GROUP_SIZE): report and let the app answer after each
-    void batchSize;
     while (!step.done) {
-      n += 1;
       onProgress(step.value);
       await new Promise((resolve) => setImmediate(resolve));
       step = steps.next();
@@ -424,7 +382,7 @@ export class CleanupEngine {
     return { review, artifacts, authorizedRoots, schedule };
   }
 
-  /** Moves the reviewed files one by one, yielding after each. Records are saved in groups. */
+  /** Moves the reviewed files in groups, yielding after each. */
   *quarantineSteps({ review, artifacts, authorizedRoots, schedule, shouldStop = null }) {
     const batchId = `qbatch_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const batchDir = path.join(this.quarantineRoot, 'batches', batchId);
@@ -433,6 +391,9 @@ export class CleanupEngine {
     const artifactById = new Map(artifacts.map((a) => [a.id, a]));
     const quarantinedEntries = [];
     const runtimeBlocked = [...review.blockedItems];
+    const block = (artifact, code, reasons) => runtimeBlocked.push(blockedItem(artifact, code, reasons));
+    const leftInPlace = (artifact, err) =>
+      block(artifact, err.vaultCode || 'QUARANTINE_MOVE_FAILED', [`File was left in place; ${err.vaultCode ? err.message : `move into quarantine failed (${err.code || err.message})`}.`]);
     const batchManifestPath = path.join(batchDir, 'batch-manifest.json');
     let unsaved = [];
     const save = () => {
@@ -450,10 +411,15 @@ export class CleanupEngine {
       // every moved file with its record on disk (reconcileManifests reads the journal), at one
       // forced write per group instead of one per file.
       // A database before the files beside it: one that must stay keeps those too
-      const items = [...review.eligibleItems].sort((a, b) => (a.canonicalPath < b.canonicalPath ? -1 : a.canonicalPath > b.canonicalPath ? 1 : 0));
+      const items = [...review.eligibleItems].sort(
+        (a, b) => compare(wholeOf(a.canonicalPath), wholeOf(b.canonicalPath)) || compare(a.canonicalPath, b.canonicalPath)
+      );
       const moving = new Set(items.map((i) => i.canonicalPath));
       const byPath = new Map(artifacts.map((a) => [a.canonicalPath, a]));
-      for (let start = 0; start < items.length; start += VAULT_GROUP_SIZE) {
+      for (let start = 0, end; start < items.length; start = end) {
+        // and in the same group as those files, so all of it can be left when a part cannot move
+        end = Math.min(start + VAULT_GROUP_SIZE, items.length);
+        while (end < items.length && wholeOf(items[end].canonicalPath) === wholeOf(items[end - 1].canonicalPath)) end += 1;
         if (shouldStop?.()) {
           stopped = true;
           break;
@@ -461,18 +427,12 @@ export class CleanupEngine {
         const planned = [];
         // Looked at again for this group: the app may have opened a database since the review
         const databases = databaseChecker();
-        for (const item of items.slice(start, start + VAULT_GROUP_SIZE)) {
+        for (const item of items.slice(start, end)) {
           done += 1;
           const artifact = artifactById.get(item.artifactId);
           // Only the risks this kind of cleanup allows may be scheduled for deletion
           if (schedule && !scheduleAllows(scheduledBy, artifact.cleanupClassification)) {
-            runtimeBlocked.push({
-              artifactId: artifact.id,
-              name: artifact.name,
-              canonicalPath: artifact.canonicalPath,
-              code: 'NOT_SAFE_FOR_SCHEDULED_DELETION',
-              reasons: ['This file is not one that can be deleted on a schedule.']
-            });
+            block(artifact, 'NOT_SAFE_FOR_SCHEDULED_DELETION', ['This file is not one that can be deleted on a schedule.']);
             continue;
           }
           // Re-run preflight right before the move (TOCTOU guard)
@@ -489,13 +449,7 @@ export class CleanupEngine {
           }
           if (!finalCheck.valid) {
             moving.delete(artifact.canonicalPath);
-            runtimeBlocked.push({
-              artifactId: artifact.id,
-              name: artifact.name,
-              canonicalPath: artifact.canonicalPath,
-              code: finalCheck.code,
-              reasons: finalCheck.issues
-            });
+            block(artifact, finalCheck.code, finalCheck.issues);
             continue;
           }
           try {
@@ -521,13 +475,7 @@ export class CleanupEngine {
             });
             planned.push({ artifact, entryModel });
           } catch (err) {
-            runtimeBlocked.push({
-              artifactId: artifact.id,
-              name: artifact.name,
-              canonicalPath: artifact.canonicalPath,
-              code: 'QUARANTINE_MOVE_FAILED',
-              reasons: [`File was left in place; move into quarantine failed (${err.code || err.message}).`]
-            });
+            leftInPlace(artifact, err);
           }
         }
         if (planned.length > 0) {
@@ -536,42 +484,49 @@ export class CleanupEngine {
             JSON.stringify(planned.map((p) => p.entryModel))
           );
         }
+        let movedNow = [];
+        const torn = new Set();
         for (const { artifact, entryModel } of planned) {
+          const whole = wholeOf(artifact.canonicalPath);
           try {
+            if (torn.has(whole)) {
+              this.dropVaultEntry(entryModel);
+              throw Object.assign(new Error(`another part of the database ${path.basename(whole)} could not be moved`), { vaultCode: 'DATABASE_IN_PARTS' });
+            }
             this.commitVaultEntry(entryModel);
-            artifact.quarantined = true;
-            quarantinedEntries.push(entryModel);
-            unsaved.push(entryModel);
-            if (unsaved.length >= 500) save();
+            movedNow.push({ artifact, entryModel });
           } catch (err) {
-            // A file another program holds open (Windows) or that changed is left where it is
-            runtimeBlocked.push({
-              artifactId: artifact.id,
-              name: artifact.name,
-              canonicalPath: artifact.canonicalPath,
-              code: 'QUARANTINE_MOVE_FAILED',
-              reasons: [`File was left in place; move into quarantine failed (${err.code || err.message}).`]
+            // A file another program holds open (Windows) or that changed is left where it is,
+            // and what already moved of the same database goes back to it
+            leftInPlace(artifact, err);
+            if (torn.has(whole)) continue;
+            torn.add(whole);
+            movedNow = movedNow.filter((m) => {
+              if (wholeOf(m.artifact.canonicalPath) !== whole || !this.undoVaultEntry(m.entryModel)) return true;
+              block(m.artifact, 'DATABASE_IN_PARTS', [`File was left in place; another part of the database ${path.basename(whole)} could not be moved.`]);
+              return false;
             });
           }
         }
+        for (const { artifact, entryModel } of movedNow) {
+          artifact.quarantined = true;
+          quarantinedEntries.push(entryModel);
+          unsaved.push(entryModel);
+        }
+        if (unsaved.length >= 500) save();
         yield { done, total };
       }
     } finally {
       save();
       // Always write the batch summary, even when an item failed mid-batch
-      fs.writeFileSync(
-        batchManifestPath,
-        JSON.stringify(
-          {
-            batchId,
-            createdAt: new Date().toISOString(),
-            ...(schedule ? { autoPurgeAt: schedule.purgeAt, scheduledBy } : {}),
-            entries: quarantinedEntries
-          },
-          null,
-          2
-        ),
-        'utf8'
+      this.writeManifest(
+        {
+          batchId,
+          createdAt: new Date().toISOString(),
+          ...(schedule ? { autoPurgeAt: schedule.purgeAt, scheduledBy } : {}),
+          entries: quarantinedEntries
+        },
+        batchManifestPath
       );
     }
 
@@ -585,13 +540,12 @@ export class CleanupEngine {
   }
 
   /**
-   * Moves one regular file into the vault with a crash-safe ordering:
-   *   1. hash the source, 2. write manifest.json (status PENDING) durably,
-   *   3. move the payload (never clobbering), 4. mark manifest QUARANTINED, 5. commit SQLite.
+   * How one regular file gets into the vault, in an order a crash cannot break:
+   *   1. hash the source and write manifest.json (status PENDING), 2. force the record to disk,
+   *   3. move the payload (never clobbering), 4. mark the manifest QUARANTINED, 5. commit SQLite.
    * A payload therefore never exists in the vault without its recovery descriptor. If the move
    * fails the source is untouched and the empty entry directory is removed.
-   */
-  /**
+   *
    * Gets one file ready to move: its entry folder, digest and PENDING manifest (not yet forced
    * to disk; the caller writes a durable journal for a group of them before any moves).
    */
@@ -621,59 +575,55 @@ export class CleanupEngine {
     }
   }
 
-  /** Moves a prepared file into its entry folder and marks its manifest QUARANTINED. */
+  /**
+   * Moves a prepared file into its entry folder and marks its manifest QUARANTINED. A file that is
+   * not as it was when its digest was taken stays: with another content it could not be put back.
+   */
   commitVaultEntry(entryModel) {
+    const { originalPath, quarantinePath, sizeBytes, originalMtimeMs } = entryModel;
     try {
-      this.platformServices.moveFileNoClobber(entryModel.originalPath, entryModel.quarantinePath, entryModel.sha256);
-    } catch (err) {
-      if (!this.platformServices.entryExists(entryModel.quarantinePath)) {
-        fs.rmSync(path.dirname(entryModel.quarantinePath), { recursive: true, force: true });
+      const now = fs.lstatSync(originalPath);
+      if (now.size !== sizeBytes || (originalMtimeMs && Math.abs(now.mtimeMs - originalMtimeMs) > 5)) {
+        throw Object.assign(new Error('it changed while the files were being moved'), { vaultCode: 'FILE_CHANGED_SINCE_SCAN' });
       }
+      this.platformServices.moveFileNoClobber(originalPath, quarantinePath, entryModel.sha256);
+    } catch (err) {
+      this.dropVaultEntry(entryModel);
       throw err;
     }
     entryModel.status = 'QUARANTINED';
-    fs.writeFileSync(entryModel.manifestPath, JSON.stringify(entryModel, null, 2));
+    this.writeManifest(entryModel);
     return entryModel;
   }
 
-  moveIntoVault({ batchId, batchDir, sourcePath, fields, deferSave = false }) {
-    const entryId = stableId('qent', `${batchId}:${sourcePath}`);
-    const entryDir = path.join(batchDir, entryId);
-    fs.mkdirSync(entryDir, { recursive: true });
+  /** Removes the folder of an entry whose file never came. */
+  dropVaultEntry({ quarantinePath }) {
+    if (!this.platformServices.entryExists(quarantinePath)) {
+      fs.rmSync(path.dirname(quarantinePath), { recursive: true, force: true });
+    }
+  }
 
-    const payloadPath = path.join(entryDir, 'payload');
-    const manifestPath = path.join(entryDir, 'manifest.json');
-
-    let entryModel;
+  /** Takes back a move of a moment ago, before its record is saved. False when it cannot be. */
+  undoVaultEntry(entryModel) {
     try {
-      const sha256 = this.platformServices.computeFileSha256(sourcePath);
-      entryModel = createQuarantineEntryModel({
-        ...fields,
-        id: entryId,
-        batchId,
-        originalPath: sourcePath,
-        quarantinePath: payloadPath,
-        manifestPath,
-        sha256,
-        status: 'PENDING'
-      });
-      writeFileDurable(manifestPath, JSON.stringify(entryModel, null, 2));
-      this.platformServices.moveFileNoClobber(sourcePath, payloadPath, sha256);
-    } catch (err) {
-      // The move did not happen: the source is still in place, so drop the empty entry dir
-      if (!this.platformServices.entryExists(payloadPath)) {
-        fs.rmSync(entryDir, { recursive: true, force: true });
-      }
-      throw err;
+      this.platformServices.moveFileNoClobber(entryModel.quarantinePath, entryModel.originalPath, entryModel.sha256);
+    } catch {
+      return false;
     }
+    this.dropVaultEntry(entryModel);
+    return true;
+  }
 
-    entryModel.status = 'QUARANTINED';
-    // The durable PENDING manifest above already protects the move; this only updates it
-    fs.writeFileSync(manifestPath, JSON.stringify(entryModel, null, 2));
-    if (this.sqliteStore && !deferSave) {
-      this.sqliteStore.saveQuarantineEntry(entryModel);
+  /**
+   * Says in the manifest what already happened to the payload. On a full disk this can fail: the
+   * file is where it is all the same, and its row in SQLite (or the journal) says so.
+   */
+  writeManifest(entry, manifestPath = entry.manifestPath) {
+    try {
+      fs.writeFileSync(manifestPath, JSON.stringify(entry, null, 2));
+    } catch {
+      // The row records it
     }
-    return entryModel;
   }
 
   /**
@@ -905,7 +855,7 @@ export class CleanupEngine {
         const batchId = `qbatch_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         const batchDir = path.join(this.quarantineRoot, 'batches', batchId);
         fs.mkdirSync(batchDir, { recursive: true });
-        displacedEntry = this.moveIntoVault({
+        displacedEntry = this.prepareVaultEntry({
           batchId,
           batchDir,
           sourcePath: destinationPath,
@@ -922,14 +872,12 @@ export class CleanupEngine {
             reason: `Displaced by explicit-overwrite restore of quarantine entry ${entry.id}; recoverable from the Quarantine Vault.`
           }
         });
-        fs.writeFileSync(
-          path.join(batchDir, 'batch-manifest.json'),
-          JSON.stringify(
-            { batchId, createdAt: new Date().toISOString(), entries: [displacedEntry] },
-            null,
-            2
-          ),
-          'utf8'
+        writeFileDurable(displacedEntry.manifestPath, JSON.stringify(displacedEntry, null, 2));
+        this.commitVaultEntry(displacedEntry);
+        if (this.sqliteStore) this.sqliteStore.saveQuarantineEntry(displacedEntry);
+        this.writeManifest(
+          { batchId, createdAt: new Date().toISOString(), entries: [displacedEntry] },
+          path.join(batchDir, 'batch-manifest.json')
         );
       }
     }
@@ -949,9 +897,7 @@ export class CleanupEngine {
     entry.status = 'RESTORED';
     entry.restoredAt = new Date().toISOString();
     entry.autoPurgeAt = null;
-    if (fs.existsSync(entry.manifestPath)) {
-      fs.writeFileSync(entry.manifestPath, JSON.stringify(entry, null, 2), 'utf8');
-    }
+    if (fs.existsSync(entry.manifestPath)) this.writeManifest(entry);
     if (this.sqliteStore) {
       this.sqliteStore.saveQuarantineEntry(entry);
     }
@@ -966,11 +912,6 @@ export class CleanupEngine {
     };
   }
 
-  /**
-   * Entries that may be emptied from the Quarantine: held there at least minAgeDays,
-   * with the same date in SQLite and in the manifest, and a payload that is a regular file
-   * inside the vault at the place the vault layout gives it. Stored paths are never used.
-   */
   /**
    * The vault's own place for an entry's payload, if it is a regular file inside the vault and
    * its manifest agrees with the row; else null. Stored paths are never used.
@@ -1035,15 +976,22 @@ export class CleanupEngine {
       const cancel = (change) => {
         try {
           const manifestPath = path.join(this.quarantineRoot, 'batches', entry.batchId, entry.id, 'manifest.json');
-          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-          fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, ...change }, null, 2));
+          this.writeManifest({ ...JSON.parse(fs.readFileSync(manifestPath, 'utf8')), ...change }, manifestPath);
         } catch {
           // The row below records it
         }
         changed.push({ ...entry, ...change });
       };
-      // Made again by its app: keep it, and stop the schedule
-      if (entry.originalPath && fs.lstatSync(entry.originalPath, { throwIfNoEntry: false })) {
+      // Made again by its app: keep it, and stop the schedule. A place that cannot be looked at
+      // may hold it again, so the file waits
+      let madeAgain = false;
+      try {
+        madeAgain = Boolean(entry.originalPath && fs.lstatSync(entry.originalPath, { throwIfNoEntry: false }));
+      } catch {
+        summary.skipped += 1;
+        continue;
+      }
+      if (madeAgain) {
         cancel({ neededAgainAt: nowIso, autoPurgeAt: null });
         summary.neededAgain += 1;
         continue;
@@ -1063,16 +1011,11 @@ export class CleanupEngine {
         checked.manifest.autoPurgeAt !== entry.autoPurgeAt ||
         checked.manifest.scheduledBy !== entry.scheduledBy ||
         checked.manifest.riskCategory !== entry.riskCategory ||
-        !scheduleAllows(entry.scheduledBy, entry.riskCategory)
+        !scheduleAllows(entry.scheduledBy, entry.riskCategory) ||
+        !this.deletePayload(checked, nowIso)
       ) {
         summary.skipped += 1;
         continue;
-      }
-      fs.unlinkSync(checked.payloadPath);
-      try {
-        fs.writeFileSync(checked.manifestPath, JSON.stringify({ ...checked.manifest, status: 'PURGED', purgedAt: nowIso }, null, 2));
-      } catch {
-        // The row below records it
       }
       changed.push({ ...entry, status: 'PURGED', purgedAt: nowIso });
       summary.deleted += 1;
@@ -1082,6 +1025,26 @@ export class CleanupEngine {
     return summary;
   }
 
+  /**
+   * Deletes a payload checkVaultEntry just checked, looking once more, and says so in its
+   * manifest. This is the only place in the app that deletes a user's file permanently. False
+   * when it cannot be deleted now (held open, for example): it stays, and the others go on.
+   */
+  deletePayload({ payloadPath, manifestPath, manifest }, purgedAt) {
+    try {
+      if (!fs.lstatSync(payloadPath).isFile()) return false;
+      fs.unlinkSync(payloadPath);
+    } catch {
+      return false;
+    }
+    this.writeManifest({ ...manifest, status: 'PURGED', purgedAt }, manifestPath);
+    return true;
+  }
+
+  /**
+   * Entries that may be emptied from the Quarantine: held there at least minAgeDays, and passing
+   * the vault checks (see checkVaultEntry).
+   */
   listPurgeableEntries({ now = Date.now(), minAgeDays = PURGE_MIN_AGE_DAYS } = {}) {
     if (!this.sqliteStore) return [];
     const minAge = waitDaysOf(minAgeDays, PURGE_WAIT_CHOICES, PURGE_MIN_AGE_DAYS) * 24 * 60 * 60 * 1000;
@@ -1093,28 +1056,10 @@ export class CleanupEngine {
     }
     const eligible = [];
     for (const entry of this.sqliteStore.listQuarantineEntries('QUARANTINED')) {
-      if (!/^[A-Za-z0-9_-]+$/.test(String(entry.id)) || !/^[A-Za-z0-9_-]+$/.test(String(entry.batchId))) continue;
       const at = Date.parse(entry.quarantinedAt || '');
       if (!Number.isFinite(at) || now - at < minAge) continue;
-      const entryDir = path.join(this.quarantineRoot, 'batches', entry.batchId, entry.id);
-      let manifest;
-      try {
-        manifest = JSON.parse(fs.readFileSync(path.join(entryDir, 'manifest.json'), 'utf8'));
-      } catch {
-        continue;
-      }
-      if (manifest.id !== entry.id || manifest.status !== 'QUARANTINED' || manifest.quarantinedAt !== entry.quarantinedAt) continue;
-      const payload = path.join(entryDir, 'payload');
-      const st = fs.lstatSync(payload, { throwIfNoEntry: false });
-      if (!st || !st.isFile()) continue;
-      let payloadReal;
-      try {
-        payloadReal = fs.realpathSync(payload);
-      } catch {
-        continue;
-      }
-      if (!payloadReal.startsWith(vaultReal + path.sep)) continue;
-      eligible.push({ ...entry, payloadPath: payload, manifestPath: path.join(entryDir, 'manifest.json'), payloadBytes: st.size });
+      const checked = this.checkVaultEntry(entry, vaultReal);
+      if (checked) eligible.push({ ...entry, ...checked });
     }
     return eligible;
   }
@@ -1122,7 +1067,7 @@ export class CleanupEngine {
   /**
    * Deletes the payloads of exactly these entries, each checked again just before. The
    * manifest and the SQLite row stay, marked PURGED, so the Quarantine still shows what was
-   * there. This is the only place in the app that deletes a file permanently.
+   * there.
    */
   async purgeEntries(entryIds, { now = Date.now(), minAgeDays = PURGE_MIN_AGE_DAYS } = {}) {
     const wanted = new Set(entryIds);
@@ -1133,20 +1078,10 @@ export class CleanupEngine {
     for (let i = 0; i < eligible.length; i += 500) {
       const batch = [];
       for (const entry of eligible.slice(i, i + 500)) {
-        // Checked again right before: still a regular file at the vault's own place
-        const st = fs.lstatSync(entry.payloadPath, { throwIfNoEntry: false });
-        if (!st || !st.isFile()) continue;
-        fs.unlinkSync(entry.payloadPath);
-        const { payloadPath, payloadBytes, ...stored } = entry;
+        if (!this.deletePayload(entry, purgedAt)) continue;
+        const { payloadPath, payloadBytes, manifest, ...stored } = entry;
         batch.push({ ...stored, status: 'PURGED', purgedAt });
         purged.push({ id: entry.id, sizeBytes: payloadBytes });
-        try {
-          // The row is the record; the manifest says the same for anyone reading the vault
-          const manifest = JSON.parse(fs.readFileSync(entry.manifestPath, 'utf8'));
-          fs.writeFileSync(entry.manifestPath, JSON.stringify({ ...manifest, status: 'PURGED', purgedAt }, null, 2));
-        } catch {
-          // The row below still records it
-        }
       }
       this.sqliteStore.saveQuarantineEntries(batch);
       await new Promise((resolve) => setImmediate(resolve));
@@ -1193,13 +1128,27 @@ export const SCHEDULE_RISKS = Object.freeze({
   [SCHEDULED_BY_SUGGESTED_CLEANUP]: Object.freeze(['LOW', 'REVIEW'])
 });
 
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/** What a file is moved together with: the database it stands beside, or itself. */
+const wholeOf = (file) => databaseOf(file) || file;
+
+/** A file that stays where it is, and why. */
+function blockedItem(artifact, code, reasons) {
+  return {
+    artifactId: artifact.id,
+    name: artifact.name,
+    canonicalPath: artifact.canonicalPath,
+    riskCategory: artifact.cleanupClassification,
+    provenanceConfidence: artifact.provenanceConfidence,
+    code,
+    reasons
+  };
+}
+
 function scheduleAllows(scheduledBy, risk) {
   return Boolean(SCHEDULE_RISKS[scheduledBy]?.includes(risk));
 }
 
-/**
- * Writes a file and fsyncs it so the recovery descriptor survives a crash right after the move.
- */
 const journalCache = new Map();
 /** One entry of a batch's journals (see quarantineSteps), or null. */
 function journalEntry(batchDir, entryId) {
@@ -1225,6 +1174,7 @@ function journalEntry(batchDir, entryId) {
   return entries.get(entryId) || null;
 }
 
+/** Writes a file and fsyncs it so the recovery descriptor survives a crash right after the move. */
 function writeFileDurable(filePath, contents) {
   const fd = fs.openSync(filePath, 'w');
   try {

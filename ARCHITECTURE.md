@@ -147,14 +147,9 @@ flowchart TD
 
 ---
 
-## 4. Future Live Monitoring Interface (`LiveMonitorProvider`)
+## 4. Live activity
 
-Section 7.2 defines interfaces (`src/monitoring/live-monitor-interface.js` and `Sources/ArtifactAtlasCore/PlatformServices/LiveMonitor.swift`) for future opt-in live event correlation:
-- `FilesystemEventSignal` (`FSEvents` / `inotify`)
-- `ProcessLifecycleSignal`
-- `SessionAppendSignal` (tailing active `.jsonl` transcripts)
-- `GitWorktreeSignal`
-- Explicitly accounts for the limitation that raw OS filesystem notifications (`FSEvents`) often coalesce paths without attributing the responsible PID or AI conversation ID unless paired with verified tool-invocation ledgers.
+`src/monitoring/live-activity.js` says which app of the summary is at work now, only when the user turned it on. It uses the system's notices, a path and `lstat` on the apps' own data folders, and opens no file. Such notices name a path after the fact, never the process or the conversation behind it, so they say that an app wrote, not what, for whom or why, and they give no provenance. `src/monitoring/folder-follow.js` and `background-check.js` use the same means to notice that a scan is out of date.
 
 ## Windows
 

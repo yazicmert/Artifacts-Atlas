@@ -45,7 +45,7 @@
 - [x] Cursor and Codex file-level provenance from their real on-disk formats.
 
 ### Milestone 6 — Opt-In Live Provenance Monitor
-- Implement `LiveMonitorProvider` using macOS `FSEvents` + active session JSONL tailing so file mutations occurring during an active Claude Code or Cursor tool invocation are correlated in real time.
+- Use macOS `FSEvents` + active session JSONL tailing so file mutations occurring during an active Claude Code or Cursor tool invocation are correlated in real time.
 - Maintain strict opt-in consent and zero privileged kernel hooks.
 
 ### Milestone 7 — Expanded AI Ecosystem Adapters

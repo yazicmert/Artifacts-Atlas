@@ -10,9 +10,6 @@
  */
 import { withoutWorktree } from './line-origins.js';
 
-/** Ways a use can start, as in Wrapped. */
-export const SKILL_WAYS = ['typed', 'tool', 'read', 'shell'];
-
 /** Whether a change came after a use of the same prompt: by both times, else by their order in the record. */
 function isAfter(change, use) {
   // A subagent's skill was its own: what the main work did beside it does not count
