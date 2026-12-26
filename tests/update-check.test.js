@@ -370,6 +370,43 @@ test('updater: a copy that cannot replace itself reports why, and the install ro
   }
 });
 
+test('updater: asked twice at once, one update is made', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-twice-')));
+  const bundle = path.join(root, 'ArtifactAtlas.app');
+  fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
+  const asked = [];
+  const atlas = createAtlasServer({
+    sandboxRoot: path.join(root, 'sandbox'),
+    dataDir: root,
+    appVersion: '0.4.2',
+    platform: 'darwin',
+    appBundlePath: bundle,
+    updateFetch: async (url) => {
+      asked.push(url.split('/').pop());
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      if (url.includes('api.github.com')) return releaseResponse({ tag_name: 'v0.6.0' });
+      return { ok: false, status: 503, url };
+    }
+  });
+  await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+  const install = async () => {
+    const res = await fetch(`http://127.0.0.1:${atlas.server.address().port}/api/update/install`, {
+      method: 'POST',
+      headers: { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    return (await res.json()).error;
+  };
+  try {
+    assert.deepEqual((await Promise.all([install(), install()])).sort(), ['UPDATE_ALREADY_RUNNING', 'UPDATE_DOWNLOAD_HTTP_503']);
+    assert.equal(asked.filter((name) => name === 'SHA256SUMS.txt').length, 1);
+    assert.equal(await install(), 'UPDATE_DOWNLOAD_HTTP_503', 'a failed one can be tried again');
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('updater: the swap helper refuses unexpected paths and keeps the previous version until done', () => {
   const script = selfUpdate.swapScript();
   assert.match(script, /case "\$APP" in \/\*\.app\) ;; \*\) echo "refusing/);

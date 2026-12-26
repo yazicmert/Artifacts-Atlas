@@ -450,12 +450,13 @@ export function createAtlasServer(options = {}) {
     const possible = installTarget();
     if (!possible.ok) throw new Error(possible.reason);
     if (installState.phase !== 'idle' && installState.phase !== 'failed') throw new Error('UPDATE_ALREADY_RUNNING');
-    const status = await updateStatus({ force: true });
-    if (!status.updateAvailable) throw new Error('NO_UPDATE_AVAILABLE');
-
-    const stagingDir = createStagingDir();
+    // From here on, before anything is waited for: a second click must not start a second update
+    Object.assign(installState, { phase: 'downloading', error: null, received: 0, total: 0 });
+    let stagingDir = null;
     try {
-      Object.assign(installState, { phase: 'downloading', error: null, received: 0, total: 0 });
+      const status = await updateStatus({ force: true });
+      if (!status.updateAvailable) throw new Error('NO_UPDATE_AVAILABLE');
+      stagingDir = createStagingDir();
       const zipPath = await downloadVerifiedRelease({
         version: status.latestVersion,
         stagingDir,
@@ -498,12 +499,16 @@ export function createAtlasServer(options = {}) {
       return { version: status.latestVersion };
     } catch (err) {
       Object.assign(installState, { phase: 'failed', error: err.message });
+      if (stagingDir) fs.rmSync(stagingDir, { recursive: true, force: true });
       // Already reported here; nothing is left for the next launch to report
-      if (settings.pendingUpdate && settings.pendingUpdate.stagingDir === stagingDir) {
+      if (settings.pendingUpdate) {
         settings.pendingUpdate = null;
-        saveSettings();
+        try {
+          saveSettings();
+        } catch {
+          // On a full disk the reason the update failed is what the user needs to see
+        }
       }
-      fs.rmSync(stagingDir, { recursive: true, force: true });
       throw err;
     }
   };

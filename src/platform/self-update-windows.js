@@ -161,12 +161,11 @@ $Previous = Join-Path $Staging 'previous'
 if (Test-Path -LiteralPath $Previous) { Remove-Item -LiteralPath $Previous -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Previous | Out-Null
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$Moved = @()
 $Status = 0
 try {
   foreach ($Entry in $Entries) {
     $Current = Join-Path $InstallDir $Entry
-    if (Test-Path -LiteralPath $Current) { Move-Item -LiteralPath $Current -Destination (Join-Path $Previous $Entry); $Moved += $Entry }
+    if (Test-Path -LiteralPath $Current) { Move-Item -LiteralPath $Current -Destination (Join-Path $Previous $Entry) }
   }
   foreach ($Entry in $Entries) {
     $New = Join-Path $StagedDir $Entry
@@ -176,12 +175,17 @@ try {
   Write-Log 'installed'
 } catch {
   Write-Log ('failed: ' + $_.Exception.Message + ' Restoring the previous version.')
+  # One entry that is held for a moment must not keep the others from coming back
   foreach ($Entry in $Entries) {
     $Target = Join-Path $InstallDir $Entry
-    if (Test-Path -LiteralPath (Join-Path $Previous $Entry)) {
-      if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Recurse -Force -ErrorAction SilentlyContinue }
-      Move-Item -LiteralPath (Join-Path $Previous $Entry) -Destination $Target -ErrorAction SilentlyContinue
+    $Old = Join-Path $Previous $Entry
+    for ($try = 0; $try -lt 20 -and (Test-Path -LiteralPath $Old); $try++) {
+      try {
+        if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Recurse -Force -ErrorAction Stop }
+        Move-Item -LiteralPath $Old -Destination $Target -ErrorAction Stop
+      } catch { Start-Sleep -Milliseconds 300 }
     }
+    if (Test-Path -LiteralPath $Old) { Write-Log ('failed: could not put back ' + $Entry + '. The previous version is in ' + $Previous) }
   }
   $Status = 1
 }
