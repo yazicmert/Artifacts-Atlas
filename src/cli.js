@@ -269,29 +269,39 @@ async function runVerticalSliceDemo() {
 }
 
 async function runCliScan() {
-  const target = args[1];
+  const target = positionalArgs()[0];
   if (!target) {
     console.error('Usage: artifact-atlas scan <path-to-.app-or-directory>');
-    process.exit(1);
+    return 1;
   }
   const resolved = path.resolve(target);
-  const service = new ArtifactAtlasService();
-  const isAppBundle = resolved.endsWith('.app');
-
-  const state = await service.scanAndAnalyze({
-    bundlePath: isAppBundle ? resolved : null,
-    additionalWorkspacePaths: isAppBundle ? [] : [resolved]
-  });
-
-  console.log(`Scan Status: ${state.scan.status}${state.scan.truncated ? ` (PARTIAL: stopped at the ${state.scan.maxFilesLimit}-file limit)` : ''}`);
-  console.log(`Discovered Artifacts: ${state.scan.discoveredArtifactCount}`);
-  console.log(`Physical Bytes: ${state.scan.totalPhysicalBytes}`);
-  for (const art of state.artifacts.slice(0, 30)) {
-    console.log(
-      ` - [${art.cleanupClassification}] [${art.provenanceConfidence}] (${art.artifactType}) ${art.canonicalPath} (${art.sizeBytes} B)`
-    );
+  if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`Not a folder or an app: ${resolved}`);
+    return 1;
   }
-  service.sqliteStore.close();
+  const isAppBundle = resolved.endsWith('.app');
+  const service = new ArtifactAtlasService();
+  try {
+    const state = await service.scanAndAnalyze({
+      bundlePath: isAppBundle ? resolved : null,
+      additionalWorkspacePaths: isAppBundle ? [] : [resolved]
+    });
+
+    console.log(`Scan Status: ${state.scan.status}${state.scan.truncated ? ` (PARTIAL: stopped at the ${state.scan.maxFilesLimit}-file limit)` : ''}`);
+    console.log(`Discovered Artifacts: ${state.scan.discoveredArtifactCount}`);
+    console.log(`Physical Bytes: ${state.scan.totalPhysicalBytes}`);
+    for (const art of state.artifacts.slice(0, 30)) {
+      console.log(
+        ` - [${art.cleanupClassification}] [${art.provenanceConfidence}] (${art.artifactType}) ${art.canonicalPath} (${art.sizeBytes} B)`
+      );
+    }
+    return 0;
+  } catch (err) {
+    console.error(`Scan failed: ${err.message}`);
+    return 1;
+  } finally {
+    service.sqliteStore.close();
+  }
 }
 
 /**
@@ -475,7 +485,8 @@ async function runCliLeftovers() {
   // next flag taken as the value) is no session
   const rawSession = parseFlagValue('--session', null);
   const sessionId = rawSession && !rawSession.includes('$') && !rawSession.startsWith('--') ? rawSession.trim() || null : null;
-  const unusedDays = [30, 90, 180].includes(Number(parseFlagValue('--unused-days', 30))) ? Number(parseFlagValue('--unused-days', 30)) : 30;
+  const asked = Number(parseFlagValue('--unused-days', 30));
+  const unusedDays = [30, 90, 180].includes(asked) ? asked : 30;
 
   // In memory: nothing is written to the app's index, its scan history or its Quarantine
   const service = new ArtifactAtlasService({
@@ -501,30 +512,27 @@ async function runCliLeftovers() {
   }
 }
 
+// Commands that end by themselves; what they return is the exit code
+const COMMANDS = {
+  demo: runVerticalSliceDemo,
+  scan: runCliScan,
+  leftovers: runCliLeftovers,
+  quarantine: runCliQuarantine,
+  restore: runCliRestore
+};
+
 if (command === 'serve') {
   runServe();
-} else if (command === 'demo') {
-  runVerticalSliceDemo();
-} else if (command === 'scan') {
-  runCliScan();
-} else if (command === 'quarantine') {
-  runCliQuarantine().then((code) => {
-    process.exitCode = code;
-  });
+} else if (command === 'live') {
+  runLive();
 } else if (command === 'check') {
   runCheck().catch((err) => {
     console.error(`The check did not finish: ${err.message}`);
     process.exit(1);
   });
-} else if (command === 'live') {
-  runLive();
-} else if (command === 'leftovers') {
-  runCliLeftovers().then((code) => {
-    process.exitCode = code;
-  });
-} else if (command === 'restore') {
-  process.exitCode = runCliRestore();
+} else if (Object.hasOwn(COMMANDS, command)) {
+  process.exitCode = await COMMANDS[command]();
 } else {
-  console.error(`Unknown command '${command}'. Supported: serve, demo, scan, leftovers, quarantine, restore`);
+  console.error(`Unknown command '${command}'. Supported: serve, ${Object.keys(COMMANDS).join(', ')}`);
   process.exit(1);
 }

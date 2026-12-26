@@ -128,9 +128,7 @@ flowchart TD
 
 ### 3.10 `Persistence` (`src/persistence/` & `Sources/ArtifactAtlasCore/Persistence/`)
 - Backed by SQLite (`node:sqlite` / `libsqlite3`) in WAL mode with foreign keys enabled.
-- Includes numbered forward migrations in `schema_migrations`:
-  - `001_initial_schema`: `applications`, `workspaces`, `sessions`, `operations`, `scans`, `artifacts`, `artifact_groups`, `provenance_edges`, `evidence`.
-  - `002_quarantine_and_audit`: `cleanup_recommendations`, `quarantine_entries`, `audit_events`.
+- Numbered forward migrations in `schema_migrations`. What is kept is what is read back: `applications` (the apps scanned before), `scan_history` (the numbers of their scans, see `src/graph/scan-history.js`) and `quarantine_entries`. What a scan found lives in memory and is made anew by the next one.
 - Stores zero raw conversation prompt/response text. The first prompt of a session is read on demand for display, when an item is selected and when a map level with session marks is served (`src/provenance/session-prompt.js`), and is never written here. What an AI wrote or thought is read for the one prompt the user opens in the Network view (`src/insights/prompt-reasoning.js`), sent with that answer and kept nowhere.
 
 ### 3.11 `DesktopUI` (`src/ui/` & `Sources/ArtifactAtlasApp/`)
@@ -147,14 +145,9 @@ flowchart TD
 
 ---
 
-## 4. Future Live Monitoring Interface (`LiveMonitorProvider`)
+## 4. Live activity
 
-Section 7.2 defines interfaces (`src/monitoring/live-monitor-interface.js` and `Sources/ArtifactAtlasCore/PlatformServices/LiveMonitor.swift`) for future opt-in live event correlation:
-- `FilesystemEventSignal` (`FSEvents` / `inotify`)
-- `ProcessLifecycleSignal`
-- `SessionAppendSignal` (tailing active `.jsonl` transcripts)
-- `GitWorktreeSignal`
-- Explicitly accounts for the limitation that raw OS filesystem notifications (`FSEvents`) often coalesce paths without attributing the responsible PID or AI conversation ID unless paired with verified tool-invocation ledgers.
+`src/monitoring/live-activity.js` says which app of the summary is at work now, only when the user turned it on. It uses the system's notices, a path and `lstat` on the apps' own data folders, and opens no file. Such notices name a path after the fact, never the process or the conversation behind it, so they say that an app wrote, not what, for whom or why, and they give no provenance. `src/monitoring/folder-follow.js` and `background-check.js` use the same means to notice that a scan is out of date.
 
 ## Windows
 

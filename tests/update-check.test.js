@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   checkForUpdate,
   compareVersions,
@@ -370,6 +370,43 @@ test('updater: a copy that cannot replace itself reports why, and the install ro
   }
 });
 
+test('updater: asked twice at once, one update is made', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-twice-')));
+  const bundle = path.join(root, 'ArtifactAtlas.app');
+  fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
+  const asked = [];
+  const atlas = createAtlasServer({
+    sandboxRoot: path.join(root, 'sandbox'),
+    dataDir: root,
+    appVersion: '0.4.2',
+    platform: 'darwin',
+    appBundlePath: bundle,
+    updateFetch: async (url) => {
+      asked.push(url.split('/').pop());
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      if (url === RELEASES_API_URL) return releaseResponse({ tag_name: 'v0.6.0' });
+      return { ok: false, status: 503, url };
+    }
+  });
+  await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+  const install = async () => {
+    const res = await fetch(`http://127.0.0.1:${atlas.server.address().port}/api/update/install`, {
+      method: 'POST',
+      headers: { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    return (await res.json()).error;
+  };
+  try {
+    assert.deepEqual((await Promise.all([install(), install()])).sort(), ['UPDATE_ALREADY_RUNNING', 'UPDATE_DOWNLOAD_HTTP_503']);
+    assert.equal(asked.filter((name) => name === 'SHA256SUMS.txt').length, 1);
+    assert.equal(await install(), 'UPDATE_DOWNLOAD_HTTP_503', 'a failed one can be tried again');
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('updater: the swap helper refuses unexpected paths and keeps the previous version until done', () => {
   const script = selfUpdate.swapScript();
   assert.match(script, /case "\$APP" in \/\*\.app\) ;; \*\) echo "refusing/);
@@ -593,6 +630,34 @@ test('updater: the window is told when this copy runs from the disk image, and w
   }
 });
 
+test('reopen: the helper waits for the app to end, then opens the bundle by its exact path', { skip: process.platform === 'win32' }, async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-reopen-')));
+  const opened = path.join(root, 'opened');
+  const appBundlePath = `/Applications/My "$(touch ${root}/ran)" & Apps/ArtifactAtlas.app`;
+  const app = spawn('sleep', ['30'], { stdio: 'ignore' });
+  try {
+    await new Promise((resolve) => {
+      selfUpdate.launchReopen({
+        appBundlePath,
+        appPid: app.pid,
+        // The same helper, with a stand-in for macOS's `open` that notes what it was given
+        spawnImpl: (cmd, args, opts) => {
+          const note = 'printf "%s|%s" "$ATLAS_REOPEN_APP" >' + opened;
+          spawn(cmd, [args[0], args[1].replace('/usr/bin/open', note), ...args.slice(2)], opts).on('exit', resolve);
+          // The test waits for it
+          return { unref() {} };
+        }
+      });
+    });
+    assert.equal(app.signalCode, 'SIGTERM');
+    assert.equal(fs.readFileSync(opened, 'utf8'), `|${appBundlePath}`);
+    assert.deepEqual(fs.readdirSync(root), ['opened'], 'nothing in the path was run');
+  } finally {
+    app.kill();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('reopen: only this app\'s own bundle is opened, after it quits, and only from the Mac app', async () => {
   const calls = [];
   const spawnImpl = (cmd, args, opts) => {
@@ -604,8 +669,9 @@ test('reopen: only this app\'s own bundle is opened, after it quits, and only fr
   assert.equal(calls[0].cmd, '/bin/bash');
   assert.equal(calls[0].args[0], '-c');
   assert.match(calls[0].args[1], /kill -TERM "\$1"/);
-  assert.match(calls[0].args[1], /\/usr\/bin\/open "\$2"$/);
-  assert.deepEqual(calls[0].args.slice(2), ['atlas-reopen', '4321', '/Applications/ArtifactAtlas.app']);
+  assert.match(calls[0].args[1], /\/usr\/bin\/open "\$APP"$/);
+  assert.deepEqual(calls[0].args.slice(2), ['atlas-reopen', '4321']);
+  assert.equal(calls[0].opts.env.ATLAS_REOPEN_APP, '/Applications/ArtifactAtlas.app');
   assert.equal(calls[0].opts.detached, true);
   assert.throws(() => selfUpdate.launchReopen({ appBundlePath: 'relative/ArtifactAtlas.app', appPid: 4321, spawnImpl }), /NOT_PACKAGED/);
   assert.throws(() => selfUpdate.launchReopen({ appBundlePath: '/Applications/Other', appPid: 4321, spawnImpl }), /NOT_PACKAGED/);

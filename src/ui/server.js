@@ -16,6 +16,7 @@ import {
   normalizeScanScope,
   SCAN_SCOPE_PERMISSIONS
 } from '../platform/permissions.js';
+import { replaceFile } from '../platform/write-file.js';
 import { openInBrowser } from '../platform/open-url.js';
 import { newIssueUrl, reportFacts, ReportError } from '../platform/problem-report.js';
 import { findKnownAppProfile, findStorePackageProfile, listKnownApplicationsWithData, profileDisplayName, profileLocations } from '../discovery/app-footprint.js';
@@ -233,79 +234,61 @@ export function createAtlasServer(options = {}) {
     // `prompts`: those whose prompts the Network view may show too, asked apart
     return { included, declined: keys(raw?.declined).filter((key) => !included.includes(key)), prompts: keys(raw?.prompts).filter((key) => included.includes(key)) };
   };
+  /** Field by field: what is missing or not understood means the default. */
   const loadSettings = () => {
+    let raw = null;
     try {
-      const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-      return {
-        homeScanConsentAt: typeof raw.homeScanConsentAt === 'string' ? raw.homeScanConsentAt : null,
-        mode: raw.mode === 'live' ? 'live' : 'demo',
-        updateCheckEnabled: raw.updateCheckEnabled !== false,
-        scanScope: normalizeScanScope(raw.scanScope),
-        pendingUpdate:
-          raw.pendingUpdate && typeof raw.pendingUpdate.version === 'string' && typeof raw.pendingUpdate.stagingDir === 'string'
-            ? {
-                version: raw.pendingUpdate.version,
-                stagingDir: raw.pendingUpdate.stagingDir,
-                ...(typeof raw.pendingUpdate.relocatedFrom === 'string' ? { relocatedFrom: raw.pendingUpdate.relocatedFrom } : {}),
-                ...(typeof raw.pendingUpdate.from === 'string' ? { from: raw.pendingUpdate.from } : {})
-              }
-            : null,
-        scanPermissionsReviewedAt:
-          typeof raw.scanPermissionsReviewedAt === 'string' ? raw.scanPermissionsReviewedAt : null,
-        // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
-        keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
-        suggestAgain: raw.suggestAgain && typeof raw.suggestAgain === 'object' ? raw.suggestAgain : {},
-        // How long files wait in the Quarantine, chosen in Settings
-        quarantineWaits: normalizeQuarantineWaits(raw.quarantineWaits),
-        // The Mac app's menu bar summary is on: its numbers are written (see menu-summary.js)
-        menuBar: raw.menuBar === true,
-        // Follow changes in the scanned app's folders while the app is open (off until the user
-        // turns it on), and whether the window has asked about it
-        follow: { on: raw.follow?.on === true, asked: raw.follow?.asked === true },
-        // How often the scanned apps are looked at while no window is open, in minutes; 0: never
-        checkEveryMinutes: normalizeCheckEvery(raw.checkEveryMinutes),
-        // Whether the summary shows which app is at work now (off until the user turns it on)
-        live: raw.live === true,
-        // The app name each of those keys belongs to, for Settings
-        keptReviewGroupNames:
-          raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
-        // What the last scheduled deletion did, told once on the next start
-        lastScheduledDeletion:
-          raw.lastScheduledDeletion && typeof raw.lastScheduledDeletion.at === 'string' ? raw.lastScheduledDeletion : null,
-        // Everything scheduled deletions did so far, kept for Settings (numbers only)
-        scheduledDeletionTotals:
-          raw.scheduledDeletionTotals && typeof raw.scheduledDeletionTotals.lastAt === 'string' ? raw.scheduledDeletionTotals : null,
-        // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
-        wslHomes: normalizeWslHomes(raw.wslHomes),
-        extensionHomes: normalizeExtensionHomes(raw.extensionHomes),
-        peerApps: normalizePeerApps(raw.peerApps),
-        // The same for scans of an editor: a yes given for a coding app's scans is not one for these
-        editorPeerApps: normalizePeerApps(raw.editorPeerApps)
-      };
+      raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     } catch {
-      return {
-        homeScanConsentAt: null,
-        mode: 'demo',
-        updateCheckEnabled: true,
-        scanScope: normalizeScanScope(null),
-        pendingUpdate: null,
-        scanPermissionsReviewedAt: null,
-        extensionHomes: normalizeExtensionHomes(null),
-        peerApps: normalizePeerApps(null),
-        editorPeerApps: normalizePeerApps(null),
-        keptReviewGroups: {},
-        suggestAgain: {},
-        quarantineWaits: normalizeQuarantineWaits(null),
-        menuBar: false,
-        follow: { on: false, asked: false },
-        checkEveryMinutes: 0,
-        live: false,
-        keptReviewGroupNames: {},
-        lastScheduledDeletion: null,
-        scheduledDeletionTotals: null,
-        wslHomes: []
-      };
+      // The first start, or a file that cannot be read: every default
     }
+    raw = raw && typeof raw === 'object' ? raw : {};
+    return {
+      homeScanConsentAt: typeof raw.homeScanConsentAt === 'string' ? raw.homeScanConsentAt : null,
+      mode: raw.mode === 'live' ? 'live' : 'demo',
+      updateCheckEnabled: raw.updateCheckEnabled !== false,
+      scanScope: normalizeScanScope(raw.scanScope),
+      pendingUpdate:
+        raw.pendingUpdate && typeof raw.pendingUpdate.version === 'string' && typeof raw.pendingUpdate.stagingDir === 'string'
+          ? {
+              version: raw.pendingUpdate.version,
+              stagingDir: raw.pendingUpdate.stagingDir,
+              ...(typeof raw.pendingUpdate.relocatedFrom === 'string' ? { relocatedFrom: raw.pendingUpdate.relocatedFrom } : {}),
+              ...(typeof raw.pendingUpdate.from === 'string' ? { from: raw.pendingUpdate.from } : {})
+            }
+          : null,
+      scanPermissionsReviewedAt:
+        typeof raw.scanPermissionsReviewedAt === 'string' ? raw.scanPermissionsReviewedAt : null,
+      // Review-first groups the user chose to keep, by app: { appKey: [group keys] }
+      keptReviewGroups: raw.keptReviewGroups && typeof raw.keptReviewGroups === 'object' ? raw.keptReviewGroups : {},
+      suggestAgain: raw.suggestAgain && typeof raw.suggestAgain === 'object' ? raw.suggestAgain : {},
+      // How long files wait in the Quarantine, chosen in Settings
+      quarantineWaits: normalizeQuarantineWaits(raw.quarantineWaits),
+      // The Mac app's menu bar summary is on: its numbers are written (see menu-summary.js)
+      menuBar: raw.menuBar === true,
+      // Follow changes in the scanned app's folders while the app is open (off until the user
+      // turns it on), and whether the window has asked about it
+      follow: { on: raw.follow?.on === true, asked: raw.follow?.asked === true },
+      // How often the scanned apps are looked at while no window is open, in minutes; 0: never
+      checkEveryMinutes: normalizeCheckEvery(raw.checkEveryMinutes),
+      // Whether the summary shows which app is at work now (off until the user turns it on)
+      live: raw.live === true,
+      // The app name each of those keys belongs to, for Settings
+      keptReviewGroupNames:
+        raw.keptReviewGroupNames && typeof raw.keptReviewGroupNames === 'object' ? raw.keptReviewGroupNames : {},
+      // What the last scheduled deletion did, told once on the next start
+      lastScheduledDeletion:
+        raw.lastScheduledDeletion && typeof raw.lastScheduledDeletion.at === 'string' ? raw.lastScheduledDeletion : null,
+      // Everything scheduled deletions did so far, kept for Settings (numbers only)
+      scheduledDeletionTotals:
+        raw.scheduledDeletionTotals && typeof raw.scheduledDeletionTotals.lastAt === 'string' ? raw.scheduledDeletionTotals : null,
+      // Linux homes inside WSL the user added, read for Claude Code and Codex (wsl.js)
+      wslHomes: normalizeWslHomes(raw.wslHomes),
+      extensionHomes: normalizeExtensionHomes(raw.extensionHomes),
+      peerApps: normalizePeerApps(raw.peerApps),
+      // The same for scans of an editor: a yes given for a coding app's scans is not one for these
+      editorPeerApps: normalizePeerApps(raw.editorPeerApps)
+    };
   };
   const settings = loadSettings();
   // The Dock menu, or the jump list and notification area on Windows (shell-bridge.js). `write`
@@ -319,7 +302,7 @@ export function createAtlasServer(options = {}) {
   const saveSettings = () => {
     if (isBackgroundCheck) return;
     fs.mkdirSync(defaultBaseDir, { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
+    replaceFile(settingsPath, JSON.stringify(settings, null, 2), { sync: true });
   };
 
   // New-version check. This is the app's only network request; it can be turned off, and its
@@ -467,12 +450,13 @@ export function createAtlasServer(options = {}) {
     const possible = installTarget();
     if (!possible.ok) throw new Error(possible.reason);
     if (installState.phase !== 'idle' && installState.phase !== 'failed') throw new Error('UPDATE_ALREADY_RUNNING');
-    const status = await updateStatus({ force: true });
-    if (!status.updateAvailable) throw new Error('NO_UPDATE_AVAILABLE');
-
-    const stagingDir = createStagingDir();
+    // From here on, before anything is waited for: a second click must not start a second update
+    Object.assign(installState, { phase: 'downloading', error: null, received: 0, total: 0 });
+    let stagingDir = null;
     try {
-      Object.assign(installState, { phase: 'downloading', error: null, received: 0, total: 0 });
+      const status = await updateStatus({ force: true });
+      if (!status.updateAvailable) throw new Error('NO_UPDATE_AVAILABLE');
+      stagingDir = createStagingDir();
       const zipPath = await downloadVerifiedRelease({
         version: status.latestVersion,
         stagingDir,
@@ -515,12 +499,16 @@ export function createAtlasServer(options = {}) {
       return { version: status.latestVersion };
     } catch (err) {
       Object.assign(installState, { phase: 'failed', error: err.message });
+      if (stagingDir) fs.rmSync(stagingDir, { recursive: true, force: true });
       // Already reported here; nothing is left for the next launch to report
-      if (settings.pendingUpdate && settings.pendingUpdate.stagingDir === stagingDir) {
+      if (settings.pendingUpdate) {
         settings.pendingUpdate = null;
-        saveSettings();
+        try {
+          saveSettings();
+        } catch {
+          // On a full disk the reason the update failed is what the user needs to see
+        }
       }
-      fs.rmSync(stagingDir, { recursive: true, force: true });
       throw err;
     }
   };
@@ -1049,6 +1037,23 @@ export function createAtlasServer(options = {}) {
       ready: follower.hasChanges && now - (follower.lastChangeAt || follower.startedAt) >= FOLLOW_QUIET_MS && now - since >= Math.max(FOLLOW_GAP_MS, took * 20)
     };
   };
+  /** A path from the window's fields, where people type `~` for their home folder. */
+  const typedPath = (value) => {
+    const text = String(value || '').trim();
+    return /^~(?=[\\/]|$)/.test(text) ? path.join(activeService().platformServices.homeDir, text.slice(1)) : text;
+  };
+  const isFolder = (p) => {
+    try {
+      return fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  /** What an app's path names. Part of a path would be looked for where the backend happens to run. */
+  const identifyTyped = (reference) => {
+    if (!path.isAbsolute(reference) && !reference.startsWith(KNOWN_APP_PREFIX)) throw new Error(`Not a full path: ${reference}`);
+    return activeService().applicationDiscovery.identifyApplication(reference);
+  };
   const scanArgsFor = ({ bundlePath, workspacePaths, artificialDelayMs = 0 }) => ({
     bundlePath,
     // A folder scanned by itself does not take the app of the scan before along
@@ -1220,21 +1225,19 @@ export function createAtlasServer(options = {}) {
     return copiesStatus();
   };
 
-  // Worktrees and build outputs of this scan (see project-leftovers.js), worked out once per scan
-  let leftoversCache = { scanId: null, value: null };
+  // Worktrees and build outputs of this scan (see project-leftovers.js), worked out once per scan,
+  // move or restore: each makes a new graph
+  let leftoversCache = null;
   const projectLeftovers = (state) => {
-    const scanId = state?.scan?.id || null;
-    if (!state || !state.scan) return null;
-    if (leftoversCache.scanId !== scanId || leftoversCache.quarantinedCount !== quarantinedCountOf(state)) {
+    if (!state?.scan) return null;
+    if (!leftoversCache || leftoversCache.graph !== state.graph) {
       leftoversCache = {
-        scanId,
-        quarantinedCount: quarantinedCountOf(state),
+        graph: state.graph,
         value: summarizeProjectLeftovers(state, { readGitMetadata: Boolean(state.scan.scope?.dependencyFolders) })
       };
     }
     return leftoversCache.value;
   };
-  const quarantinedCountOf = (state) => (state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0);
 
   // The folder or file behind a mark of the map, a worktree or a project. Only places the scan
   // listed can be shown; the client never names a path here.
@@ -1424,7 +1427,8 @@ export function createAtlasServer(options = {}) {
           return;
         }
         try {
-          resolve(JSON.parse(data));
+          const body = JSON.parse(data);
+          resolve(body && typeof body === 'object' ? body : {});
         } catch (err) {
           reject(err);
         }
@@ -1587,7 +1591,7 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 400, { ok: false, error: 'bundlePath is required' });
         }
         // Only looked at: the scan that is shown keeps its own application
-        const application = activeService().applicationDiscovery.identifyApplication(body.bundlePath);
+        const application = identifyTyped(typedPath(body.bundlePath));
         // How its sessions are read: traced by an adapter, recognised or only counted by a
         // definition, or looked for by the shape of its records
         const records = application.isSupportedAIApp ? [] : definitionsForApplication(application, activeService().appDefinitions().definitions).flatMap((d) => d.records);
@@ -1597,18 +1601,22 @@ export function createAtlasServer(options = {}) {
 
       if (url.pathname === '/api/scan/start' && req.method === 'POST') {
         const body = await readJsonBody(req);
+        const asked = {
+          bundlePath: typedPath(body.bundlePath) || null,
+          workspacePaths: (Array.isArray(body.workspacePaths) ? body.workspacePaths : [body.workspacePath]).map(typedPath).filter(Boolean)
+        };
         // Sample mode scans the built-in sample apps only. A real application is scanned
         // after the user has allowed the home folder scan.
         // Compared by real path: one bundle can be named by several paths (on macOS the
         // temp folder is a link, /var -> /private/var), and a link must not stand in for it
-        if (currentMode() === 'demo' && body.bundlePath && !isSampleBundle(body.bundlePath)) {
+        if (currentMode() === 'demo' && asked.bundlePath && !isSampleBundle(asked.bundlePath)) {
           return sendJson(res, 409, { ok: false, error: 'HOME_FOLDER_SCAN_NOT_ALLOWED' });
         }
         const service = activeService();
-        const asked = {
-          bundlePath: body.bundlePath || null,
-          workspacePaths: Array.isArray(body.workspacePaths) ? body.workspacePaths : body.workspacePath ? [body.workspacePath] : []
-        };
+        // A slip in a typed path is said at once, before anything is scanned
+        if (asked.bundlePath) identifyTyped(asked.bundlePath);
+        const wrong = asked.workspacePaths.find((p) => !path.isAbsolute(p) || !isFolder(p));
+        if (wrong) return sendJson(res, 400, { ok: false, error: path.isAbsolute(wrong) ? `There is no folder at ${wrong}` : `Not a full path: ${wrong}` });
         const scanArgs = scanArgsFor({ ...asked, artificialDelayMs: Number(body.artificialDelayMs || 0) });
         const scanShown = (state) => {
           shownScan = { scanId: state.scan.id, args: asked };

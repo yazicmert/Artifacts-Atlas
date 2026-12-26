@@ -9,7 +9,7 @@ import { sniffRecordShape, readRecordFile } from './record-formats.js';
 import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
-import { codexCallEnd, codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
+import { codexCallEnd, codexCompletedItem, isCodexSubagentMeta, isCompressedRollout, ROLLOUT_FILE, rolloutStem } from '../provenance/codex-rollout.js';
 import { recordLines } from '../provenance/record-lines.js';
 import {
   ProvenanceConfidence,
@@ -72,11 +72,143 @@ function rolloutFiles(root) {
   return files.filter((f) => !isCompressedRollout(f) || !plain.has(f.replace(/\.zst$/i, '')));
 }
 
+/** What the readers below share: `parseProvenanceSteps` reads one record at a time. */
+class RecordAdapter {
+  parseProvenanceRecords(args) {
+    const steps = this.parseProvenanceSteps(args);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+
+  /**
+   * The same, a transcript at a time with a pause between them, so a scan of gigabytes of
+   * session records shows its progress and can be cancelled. onProgress gets
+   * { recordsDone, recordBytes }.
+   */
+  async parseProvenanceRecordsAsync(args, { signal = null, onProgress = () => {} } = {}) {
+    const steps = this.parseProvenanceSteps(args);
+    let step = steps.next();
+    while (!step.done) {
+      onProgress(step.value);
+      await new Promise((resolve) => setImmediate(resolve));
+      if (signal?.aborted) {
+        steps.return();
+        throw new Error('SCAN_CANCELLED');
+      }
+      step = steps.next();
+    }
+    return step.value;
+  }
+}
+
+/** What is gathered from an app's records, and the models made of it, for one read. */
+class RecordCollector {
+  constructor({ application, platformServices }) {
+    this.application = application;
+    this.platformServices = platformServices;
+    this.workspacesByPath = new Map();
+    this.sessionsById = new Map();
+    this.operations = [];
+    this.malformedRecords = [];
+    this.unreadableRecords = [];
+    this.recordsDone = 0;
+    this.recordBytes = 0;
+    this.realMemo = new Map();
+  }
+
+  /** realpath once per path, not once per line. */
+  real(p) {
+    let r = this.realMemo.get(p);
+    if (r === undefined) {
+      r = this.platformServices.resolveRealPathSafe(p);
+      this.realMemo.set(p, r);
+    }
+    return r;
+  }
+
+  /** Counts a record read by `readStructure`; one that cannot be read is named, and null. */
+  read(filePath, readStructure) {
+    const read = readStructure(filePath, { homeDir: this.platformServices.homeDir });
+    if (!read) {
+      this.unreadableRecords.push(filePath);
+      return null;
+    }
+    this.recordsDone += 1;
+    this.recordBytes += read.bytes;
+    this.malformedRecords.push(...read.malformed);
+    return read;
+  }
+
+  progress() {
+    return { recordsDone: this.recordsDone, recordBytes: this.recordBytes };
+  }
+
+  /** The project folder a record names, or null without one. */
+  workspace(cwd) {
+    if (!cwd) return null;
+    let workspace = this.workspacesByPath.get(cwd);
+    if (!workspace) {
+      workspace = createWorkspaceModel({
+        name: path.basename(cwd),
+        canonicalPath: cwd,
+        applicationIds: [this.application.id],
+        hasGitRepository: fs.existsSync(path.join(cwd, '.git'))
+      });
+      this.workspacesByPath.set(cwd, workspace);
+    }
+    return workspace;
+  }
+
+  operation(session, fields) {
+    this.operations.push(
+      createOperationModel({ sessionId: session.id, applicationId: this.application.id, workspaceId: session.workspaceId, ...fields })
+    );
+  }
+
+  /**
+   * Paths a command names as its output (derived when the record was read; the command itself is
+   * not kept). INFERRED only, and not a write tool call.
+   */
+  shellOutputs(session, outputs, { sequence, toolName, timestamp, sourceRecordRef }) {
+    for (const out of outputs) {
+      if (!isUsableShellOutput(out, this.platformServices)) continue;
+      this.operation(session, {
+        sequence,
+        toolName,
+        operationType: out.tree ? 'SHELL_OUTPUT_DIR' : 'SHELL_OUTPUT',
+        targetPath: this.real(out.path),
+        timestamp,
+        sourceRecordRef,
+        confidence: ProvenanceConfidence.INFERRED
+      });
+    }
+  }
+
+  result() {
+    return {
+      workspaces: Array.from(this.workspacesByPath.values()),
+      sessions: Array.from(this.sessionsById.values()),
+      operations: this.operations,
+      malformedRecords: this.malformedRecords,
+      unreadableRecords: this.unreadableRecords
+    };
+  }
+}
+
+/** Widens a session's dates to hold a recorded time. */
+function widenDates(session, timestamp) {
+  if (!timestamp) return;
+  if (!session.startedAt || timestamp < session.startedAt) session.startedAt = timestamp;
+  if (!session.endedAt || timestamp > session.endedAt) session.endedAt = timestamp;
+}
+
 /**
  * 1. Claude Code adapter: the Claude Code CLI and the Code view of the Claude desktop app
  */
-export class ClaudeCodeAdapter {
+export class ClaudeCodeAdapter extends RecordAdapter {
   constructor() {
+    super();
     this.id = 'claude-code';
     this.displayName = 'Claude Code (CLI and the Claude app)';
     this.isSpecializedAIAdapter = true;
@@ -121,51 +253,10 @@ export class ClaudeCodeAdapter {
     return dirs;
   }
 
-  parseProvenanceRecords(args) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
-    return step.value;
-  }
-
-  /**
-   * The same, a transcript at a time with a pause between them, so a scan of gigabytes of
-   * session records shows its progress and can be cancelled. onProgress gets
-   * { recordsDone, recordBytes }.
-   */
-  async parseProvenanceRecordsAsync(args, { signal = null, onProgress = () => {} } = {}) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) {
-      onProgress(step.value);
-      await new Promise((resolve) => setImmediate(resolve));
-      if (signal?.aborted) {
-        steps.return();
-        throw new Error('SCAN_CANCELLED');
-      }
-      step = steps.next();
-    }
-    return step.value;
-  }
-
   *parseProvenanceSteps({ application, authorizedRoots, platformServices }) {
-    // realpath once per path, not once per line
-    const realMemo = new Map();
-    const real = (p) => {
-      let r = realMemo.get(p);
-      if (r === undefined) {
-        r = platformServices.resolveRealPathSafe(p);
-        realMemo.set(p, r);
-      }
-      return r;
-    };
-    let recordsDone = 0;
-    let recordBytes = 0;
-    const workspacesByPath = new Map();
-    const sessionsById = new Map();
-    const operations = [];
-    const malformedRecords = [];
-    const unreadableRecords = [];
+    const all = new RecordCollector({ application, platformServices });
+    const { sessionsById } = all;
+    const real = (p) => all.real(p);
 
     // Every Claude Code config folder's records: its own first, then other accounts' folders
     const candidateDirs = platformServices.claudeConfigHomes().map((dir) => path.join(dir, 'projects'));
@@ -188,14 +279,8 @@ export class ClaudeCodeAdapter {
         (a, b) => Number(isSubagentTranscript(a)) - Number(isSubagentTranscript(b)) || a.localeCompare(b)
       );
       for (const jsonlPath of jsonlFiles) {
-        const read = readTranscriptStructure(jsonlPath, { homeDir: platformServices.homeDir });
-        if (!read) {
-          unreadableRecords.push(jsonlPath);
-          continue;
-        }
-        recordsDone += 1;
-        recordBytes += read.bytes;
-        malformedRecords.push(...read.malformed);
+        const read = all.read(jsonlPath, readTranscriptStructure);
+        if (!read) continue;
         const defaultSessionId = path.basename(jsonlPath, '.jsonl');
         let opSeq = 0;
         // A transcript written inside WSL names Linux paths: read as the Windows paths that reach
@@ -209,21 +294,7 @@ export class ClaudeCodeAdapter {
           const cwd = record.cwd ? real(local(record.cwd)) : null;
           const timestamp = record.timestamp || record.createdAt || null;
 
-          let workspace = null;
-          if (cwd) {
-            if (!workspacesByPath.has(cwd)) {
-              workspacesByPath.set(
-                cwd,
-                createWorkspaceModel({
-                  name: path.basename(cwd),
-                  canonicalPath: cwd,
-                  applicationIds: [application.id],
-                  hasGitRepository: fs.existsSync(path.join(cwd, '.git'))
-                })
-              );
-            }
-            workspace = workspacesByPath.get(cwd);
-          }
+          const workspace = all.workspace(cwd);
 
           if (!sessionsById.has(externalSessionId)) {
             sessionsById.set(
@@ -250,14 +321,7 @@ export class ClaudeCodeAdapter {
           if (workspace && !session.workspaceId) {
             session.workspaceId = workspace.id;
           }
-          if (timestamp) {
-            if (!session.startedAt || timestamp < session.startedAt) {
-              session.startedAt = timestamp;
-            }
-            if (!session.endedAt || timestamp > session.endedAt) {
-              session.endedAt = timestamp;
-            }
-          }
+          widenDates(session, timestamp);
 
           // Extract tool_use blocks without storing any conversation text
           const contentBlocks = Array.isArray(record?.message?.content)
@@ -301,49 +365,23 @@ export class ClaudeCodeAdapter {
             }
             if (block.failed && WRITE_OPERATION_TYPES.has(operationType)) operationType = 'TOOL_CALL';
 
+            const sourceRecordRef = `${real(jsonlPath)}#L${lineIdx + 1}`;
             if (normalizedTarget || operationType === 'SHELL') {
               opSeq += 1;
               session.operationCount += 1;
-              operations.push(
-                createOperationModel({
-                  sessionId: session.id,
-                  applicationId: application.id,
-                  workspaceId: session.workspaceId,
-                  sequence: opSeq,
-                  toolName,
-                  operationType,
-                  targetPath: normalizedTarget
-                    ? real(normalizedTarget)
-                    : null,
-                  timestamp,
-                  sourceRecordRef: `${real(jsonlPath)}#L${lineIdx + 1}`,
-                  confidence: normalizedTarget
-                    ? ProvenanceConfidence.VERIFIED
-                    : ProvenanceConfidence.INFERRED
-                })
-              );
+              all.operation(session, {
+                sequence: opSeq,
+                toolName,
+                operationType,
+                targetPath: normalizedTarget ? real(normalizedTarget) : null,
+                timestamp,
+                sourceRecordRef,
+                confidence: normalizedTarget ? ProvenanceConfidence.VERIFIED : ProvenanceConfidence.INFERRED
+              });
             }
 
-            // Paths the command names as its output (derived when the transcript was read;
-            // the command itself is not kept). INFERRED only, and not a write tool call.
             if (operationType === 'SHELL' && !fromLinux && Array.isArray(input.shellOutputs)) {
-              for (const out of input.shellOutputs) {
-                if (!isUsableShellOutput(out, platformServices)) continue;
-                operations.push(
-                  createOperationModel({
-                    sessionId: session.id,
-                    applicationId: application.id,
-                    workspaceId: session.workspaceId,
-                    sequence: opSeq,
-                    toolName,
-                    operationType: out.tree ? 'SHELL_OUTPUT_DIR' : 'SHELL_OUTPUT',
-                    targetPath: real(out.path),
-                    timestamp,
-                    sourceRecordRef: `${real(jsonlPath)}#L${lineIdx + 1}`,
-                    confidence: ProvenanceConfidence.INFERRED
-                  })
-                );
-              }
+              all.shellOutputs(session, input.shellOutputs, { sequence: opSeq, toolName, timestamp, sourceRecordRef });
             }
 
             // Support multi-file edit arrays if present
@@ -354,37 +392,25 @@ export class ClaudeCodeAdapter {
                 if (namedSub) {
                   opSeq += 1;
                   session.operationCount += 1;
-                  const resolvedSub = real(namedSub);
-                  operations.push(
-                    createOperationModel({
-                      sessionId: session.id,
-                      applicationId: application.id,
-                      workspaceId: session.workspaceId,
-                      sequence: opSeq,
-                      toolName,
-                      operationType: block.failed ? 'TOOL_CALL' : 'EDIT',
-                      targetPath: resolvedSub,
-                      timestamp,
-                      sourceRecordRef: `${real(jsonlPath)}#L${lineIdx + 1}`,
-                      confidence: ProvenanceConfidence.VERIFIED
-                    })
-                  );
+                  all.operation(session, {
+                    sequence: opSeq,
+                    toolName,
+                    operationType: block.failed ? 'TOOL_CALL' : 'EDIT',
+                    targetPath: real(namedSub),
+                    timestamp,
+                    sourceRecordRef,
+                    confidence: ProvenanceConfidence.VERIFIED
+                  });
                 }
               }
             }
           }
         }
-        yield { recordsDone, recordBytes };
+        yield all.progress();
       }
     }
 
-    return {
-      workspaces: Array.from(workspacesByPath.values()),
-      sessions: Array.from(sessionsById.values()),
-      operations,
-      malformedRecords,
-      unreadableRecords
-    };
+    return all.result();
   }
 }
 
@@ -502,8 +528,9 @@ export function readTranscriptStructure(jsonlPath, { homeDir = null } = {}) {
 /**
  * 2. Cursor AI IDE Adapter
  */
-export class CursorAdapter {
+export class CursorAdapter extends RecordAdapter {
   constructor() {
+    super();
     this.id = 'cursor-ide';
     this.displayName = 'Cursor';
     this.isSpecializedAIAdapter = true;
@@ -540,36 +567,9 @@ export class CursorAdapter {
     ];
   }
 
-  parseProvenanceRecords(args) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
-    return step.value;
-  }
-
-  /** A workspace's records at a time, with progress and Cancel, like the Claude Code reader. */
-  async parseProvenanceRecordsAsync(args, { signal = null, onProgress = () => {} } = {}) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) {
-      onProgress(step.value);
-      await new Promise((resolve) => setImmediate(resolve));
-      if (signal?.aborted) {
-        steps.return();
-        throw new Error('SCAN_CANCELLED');
-      }
-      step = steps.next();
-    }
-    return step.value;
-  }
-
   *parseProvenanceSteps({ application, authorizedRoots, platformServices }) {
-    let recordsDone = 0;
-    const workspacesByPath = new Map();
-    const sessionsById = new Map();
-    const operations = [];
-    const malformedRecords = [];
-    const unreadableRecords = [];
+    const all = new RecordCollector({ application, platformServices });
+    const { workspacesByPath, sessionsById, malformedRecords } = all;
 
     const storageRoots = [
       platformServices.isWindowsLayout
@@ -612,18 +612,7 @@ export class CursorAdapter {
             const wsFolder = normalizeFileUriOrPath(wsRaw.folder);
             if (wsFolder) {
               workspaceFolder = platformServices.resolveRealPathSafe(wsFolder);
-              if (!workspacesByPath.has(workspaceFolder)) {
-                workspacesByPath.set(
-                  workspaceFolder,
-                  createWorkspaceModel({
-                    name: path.basename(workspaceFolder),
-                    canonicalPath: workspaceFolder,
-                    applicationIds: [application.id],
-                    hasGitRepository: fs.existsSync(path.join(workspaceFolder, '.git'))
-                  })
-                );
-              }
-              workspaceModel = workspacesByPath.get(workspaceFolder);
+              workspaceModel = all.workspace(workspaceFolder);
             }
           } catch (err) {
             malformedRecords.push({
@@ -694,21 +683,15 @@ export class CursorAdapter {
                 }
                 seq += 1;
                 session.operationCount += 1;
-                const resolvedTarget = platformServices.resolveRealPathSafe(namedTarget);
-                operations.push(
-                  createOperationModel({
-                    sessionId: session.id,
-                    applicationId: application.id,
-                    workspaceId: session.workspaceId,
-                    sequence: seq,
-                    toolName: fop.tool || 'CursorComposerApply',
-                    operationType: fop.action === 'create' ? 'WRITE' : 'EDIT',
-                    targetPath: resolvedTarget,
-                    timestamp: fop.timestamp || comp.updatedAt || null,
-                    sourceRecordRef: `${platformServices.resolveRealPathSafe(composerPath)}#${composerId}:${seq}`,
-                    confidence: ProvenanceConfidence.VERIFIED
-                  })
-                );
+                all.operation(session, {
+                  sequence: seq,
+                  toolName: fop.tool || 'CursorComposerApply',
+                  operationType: fop.action === 'create' ? 'WRITE' : 'EDIT',
+                  targetPath: all.real(namedTarget),
+                  timestamp: fop.timestamp || comp.updatedAt || null,
+                  sourceRecordRef: `${all.real(composerPath)}#${composerId}:${seq}`,
+                  confidence: ProvenanceConfidence.VERIFIED
+                });
               }
             }
           } catch (err) {
@@ -719,23 +702,17 @@ export class CursorAdapter {
             });
           }
         }
-        recordsDone += 1;
-        yield { recordsDone, recordBytes: 0 };
+        all.recordsDone += 1;
+        yield all.progress();
       }
     }
 
     // Cursor's agent transcripts (~/.cursor/projects/<project>/agent-transcripts): a chat's
     // tool calls, without times. Structure only, like Claude Code's transcripts.
-    let recordBytes = 0;
     for (const file of cursorAgentTranscripts(platformServices, authorizedRoots)) {
-      const read = readTranscriptStructure(file.path, { homeDir: platformServices.homeDir });
-      if (!read) {
-        unreadableRecords.push(file.path);
-        continue;
-      }
-      recordBytes += read.bytes;
-      malformedRecords.push(...read.malformed);
-      const real = platformServices.resolveRealPathSafe(file.path);
+      const read = all.read(file.path, readTranscriptStructure);
+      if (!read) continue;
+      const real = all.real(file.path);
       let cwd = null;
       for (const { record } of read.records) {
         const shell = record.message.content.find((b) => String(b.name || '').toLowerCase() === 'shell' && typeof b.input.working_directory === 'string' && path.isAbsolute(b.input.working_directory));
@@ -749,13 +726,7 @@ export class CursorAdapter {
         const matches = [...workspacesByPath.keys()].filter((p) => cursorProjectSlug(p) === cursorProjectSlug(file.project));
         if (matches.length === 1) cwd = matches[0];
       }
-      let workspace = null;
-      if (cwd) {
-        if (!workspacesByPath.has(cwd)) {
-          workspacesByPath.set(cwd, createWorkspaceModel({ name: path.basename(cwd), canonicalPath: cwd, applicationIds: [application.id], hasGitRepository: fs.existsSync(path.join(cwd, '.git')) }));
-        }
-        workspace = workspacesByPath.get(cwd);
-      }
+      const workspace = all.workspace(cwd);
       let session = sessionsById.get(file.sessionId);
       if (!session) {
         // The file's dates stand in for the chat's: the transcript has none
@@ -792,53 +763,25 @@ export class CursorAdapter {
           if (target || operationType === 'SHELL') {
             seq += 1;
             session.operationCount += 1;
-            operations.push(
-              createOperationModel({
-                sessionId: session.id,
-                applicationId: application.id,
-                workspaceId: session.workspaceId,
-                sequence: seq,
-                toolName,
-                operationType,
-                targetPath: target ? platformServices.resolveRealPathSafe(target) : null,
-                timestamp: null,
-                sourceRecordRef: ref,
-                confidence: target ? ProvenanceConfidence.VERIFIED : ProvenanceConfidence.INFERRED
-              })
-            );
+            all.operation(session, {
+              sequence: seq,
+              toolName,
+              operationType,
+              targetPath: target ? all.real(target) : null,
+              timestamp: null,
+              sourceRecordRef: ref,
+              confidence: target ? ProvenanceConfidence.VERIFIED : ProvenanceConfidence.INFERRED
+            });
           }
           if (operationType === 'SHELL' && Array.isArray(block.input.shellOutputs)) {
-            for (const out of block.input.shellOutputs) {
-              if (!isUsableShellOutput(out, platformServices)) continue;
-              operations.push(
-                createOperationModel({
-                  sessionId: session.id,
-                  applicationId: application.id,
-                  workspaceId: session.workspaceId,
-                  sequence: seq,
-                  toolName,
-                  operationType: out.tree ? 'SHELL_OUTPUT_DIR' : 'SHELL_OUTPUT',
-                  targetPath: platformServices.resolveRealPathSafe(out.path),
-                  timestamp: null,
-                  sourceRecordRef: ref,
-                  confidence: ProvenanceConfidence.INFERRED
-                })
-              );
-            }
+            all.shellOutputs(session, block.input.shellOutputs, { sequence: seq, toolName, timestamp: null, sourceRecordRef: ref });
           }
         }
       }
-      recordsDone += 1;
-      yield { recordsDone, recordBytes };
+      yield all.progress();
     }
 
-    return {
-      workspaces: Array.from(workspacesByPath.values()),
-      sessions: Array.from(sessionsById.values()),
-      operations,
-      malformedRecords,
-      unreadableRecords
-    };
+    return all.result();
   }
 }
 
@@ -905,8 +848,9 @@ function cursorAgentTranscripts(platformServices, authorizedRoots) {
  * 3. Codex adapter: the Codex CLI and the Codex view of the ChatGPT desktop app, which
  * replaced the separate Codex app in July 2026. Both keep their records in ~/.codex.
  */
-export class CodexAdapter {
+export class CodexAdapter extends RecordAdapter {
   constructor() {
+    super();
     this.id = 'codex-cli';
     this.displayName = 'Codex (CLI and the ChatGPT app)';
     this.isSpecializedAIAdapter = true;
@@ -934,46 +878,10 @@ export class CodexAdapter {
     ];
   }
 
-  parseProvenanceRecords(args) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
-    return step.value;
-  }
-
-  /** A rollout at a time, with progress and Cancel, like the Claude Code reader. */
-  async parseProvenanceRecordsAsync(args, { signal = null, onProgress = () => {} } = {}) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) {
-      onProgress(step.value);
-      await new Promise((resolve) => setImmediate(resolve));
-      if (signal?.aborted) {
-        steps.return();
-        throw new Error('SCAN_CANCELLED');
-      }
-      step = steps.next();
-    }
-    return step.value;
-  }
-
   *parseProvenanceSteps({ application, authorizedRoots, platformServices }) {
-    const workspacesByPath = new Map();
-    const sessionsById = new Map();
-    const operations = [];
-    const malformedRecords = [];
-    const unreadableRecords = [];
-    const realMemo = new Map();
-    const real = (p) => {
-      let r = realMemo.get(p);
-      if (r === undefined) {
-        r = platformServices.resolveRealPathSafe(p);
-        realMemo.set(p, r);
-      }
-      return r;
-    };
-    let recordsDone = 0;
-    let recordBytes = 0;
+    const all = new RecordCollector({ application, platformServices });
+    const { sessionsById } = all;
+    const real = (p) => all.real(p);
 
     // Live sessions, and the ones Codex archived (same rollout files, in archived_sessions)
     // Codex's own folder, then its folder in each WSL home the user added
@@ -992,14 +900,8 @@ export class CodexAdapter {
         continue;
       }
       for (const rolloutPath of rolloutFiles(root)) {
-        const read = readRolloutStructure(rolloutPath, { homeDir: platformServices.homeDir });
-        if (!read) {
-          unreadableRecords.push(rolloutPath);
-          continue;
-        }
-        recordsDone += 1;
-        recordBytes += read.bytes;
-        malformedRecords.push(...read.malformed);
+        const read = all.read(rolloutPath, readRolloutStructure);
+        if (!read) continue;
         const sourcePath = real(rolloutPath);
         let seq = 0;
         // A rollout written inside WSL names Linux paths (see the Claude Code reader)
@@ -1011,21 +913,7 @@ export class CodexAdapter {
           const sessionId = String(rec.sessionId || read.fileSessionId);
           const cwd = rec.cwd ? real(local(rec.cwd)) : null;
           if (cwd) folders.set(sessionId, cwd);
-          let workspace = null;
-          if (cwd) {
-            if (!workspacesByPath.has(cwd)) {
-              workspacesByPath.set(
-                cwd,
-                createWorkspaceModel({
-                  name: path.basename(cwd),
-                  canonicalPath: cwd,
-                  applicationIds: [application.id],
-                  hasGitRepository: fs.existsSync(path.join(cwd, '.git'))
-                })
-              );
-            }
-            workspace = workspacesByPath.get(cwd);
-          }
+          const workspace = all.workspace(cwd);
           if (!sessionsById.has(sessionId)) {
             sessionsById.set(
               sessionId,
@@ -1045,63 +933,33 @@ export class CodexAdapter {
           const session = sessionsById.get(sessionId);
           if (rec.startedByAgent) session.startedByAgent = true;
           if (workspace && !session.workspaceId) session.workspaceId = workspace.id;
-          if (rec.timestamp) {
-            if (!session.startedAt || rec.timestamp < session.startedAt) session.startedAt = rec.timestamp;
-            if (!session.endedAt || rec.timestamp > session.endedAt) session.endedAt = rec.timestamp;
-          }
+          widenDates(session, rec.timestamp);
+          const at = { timestamp: rec.timestamp || null, sourceRecordRef: `${sourcePath}#L${lineIdx + 1}` };
           for (const op of rec.ops) {
             const named = normalizeFileUriOrPath(local(op.target), folders.get(sessionId) || null);
             if (!named) continue;
             seq += 1;
             session.operationCount += 1;
-            operations.push(
-              createOperationModel({
-                sessionId: session.id,
-                applicationId: application.id,
-                workspaceId: session.workspaceId,
-                sequence: seq,
-                toolName: op.toolName,
-                operationType: op.operationType,
-                targetPath: real(named),
-                timestamp: rec.timestamp || null,
-                sourceRecordRef: `${sourcePath}#L${lineIdx + 1}`,
-                confidence: ProvenanceConfidence.VERIFIED
-              })
-            );
+            all.operation(session, {
+              ...at,
+              sequence: seq,
+              toolName: op.toolName,
+              operationType: op.operationType,
+              targetPath: real(named),
+              confidence: ProvenanceConfidence.VERIFIED
+            });
           }
           // Paths a shell command names as its output; the command itself is not kept
           if (!fromLinux && rec.shellOutputs.length > 0) {
             seq += 1;
-            for (const out of rec.shellOutputs) {
-              if (!isUsableShellOutput(out, platformServices)) continue;
-              operations.push(
-                createOperationModel({
-                  sessionId: session.id,
-                  applicationId: application.id,
-                  workspaceId: session.workspaceId,
-                  sequence: seq,
-                  toolName: rec.shellTool || 'shell',
-                  operationType: out.tree ? 'SHELL_OUTPUT_DIR' : 'SHELL_OUTPUT',
-                  targetPath: real(out.path),
-                  timestamp: rec.timestamp || null,
-                  sourceRecordRef: `${sourcePath}#L${lineIdx + 1}`,
-                  confidence: ProvenanceConfidence.INFERRED
-                })
-              );
-            }
+            all.shellOutputs(session, rec.shellOutputs, { ...at, sequence: seq, toolName: rec.shellTool || 'shell' });
           }
         }
-        yield { recordsDone, recordBytes };
+        yield all.progress();
       }
     }
 
-    return {
-      workspaces: Array.from(workspacesByPath.values()),
-      sessions: Array.from(sessionsById.values()),
-      operations,
-      malformedRecords,
-      unreadableRecords
-    };
+    return all.result();
   }
 }
 
@@ -1292,8 +1150,9 @@ export function readRolloutStructure(rolloutPath, { homeDir = null } = {}) {
 /**
  * 4. Generic macOS Application Adapter (Fallback for any .app bundle)
  */
-export class GenericMacOSAppAdapter {
+export class GenericMacOSAppAdapter extends RecordAdapter {
   constructor() {
+    super();
     this.id = 'generic-macos-app';
     this.displayName = 'Generic macOS Application';
     this.isSpecializedAIAdapter = false;
@@ -1313,35 +1172,6 @@ export class GenericMacOSAppAdapter {
     });
   }
 
-  parseProvenanceRecords(args) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
-    return step.value;
-  }
-
-  async parseProvenanceRecordsAsync(args, { signal = null, onProgress = () => {} } = {}) {
-    const steps = this.parseProvenanceSteps(args);
-    let step = steps.next();
-    while (!step.done) {
-      onProgress(step.value);
-      await new Promise((resolve) => setImmediate(resolve));
-      if (signal?.aborted) {
-        steps.return();
-        throw new Error('SCAN_CANCELLED');
-      }
-      step = steps.next();
-    }
-    return step.value;
-  }
-
-  /**
-   * An application without an adapter of its own: its session records, when a definition in
-   * definitions/ says where they are or their shape is one Atlas knows (record-formats.js).
-   * Only files inside the application's own data folders are read. They give sessions and
-   * INFERRED tool calls, never project folders or write operations, so they never widen what
-   * the scan reads and never make a file look safer to remove (AGENTS.md rule 3).
-   */
   *parseProvenanceSteps({ application, authorizedRoots = [], platformServices, definitions = null, shapes = true }) {
     const empty = { workspaces: [], sessions: [], operations: [], malformedRecords: [], definitionHealth: [] };
     if (!application || !platformServices) return empty;
@@ -1615,10 +1445,6 @@ export class AdapterRegistry {
       this.specializedAdapters.find((a) => a.id === adapterId) ||
       this.fallbackAdapter
     );
-  }
-
-  listAdapters() {
-    return [...this.specializedAdapters, this.fallbackAdapter];
   }
 }
 

@@ -423,12 +423,7 @@ export class ArtifactAtlasService {
       if (!manualWsPath || !fs.existsSync(manualWsPath)) {
         continue;
       }
-      const wsModel = this.applicationDiscovery.identifyWorkspaceTarget
-        ? this.applicationDiscovery.identifyWorkspaceTarget(manualWsPath)
-        : this.applicationDiscovery.identifyWorkspaceDirectory(
-            manualWsPath,
-            application ? [application.id] : []
-          );
+      const wsModel = this.applicationDiscovery.identifyWorkspaceDirectory(manualWsPath, application ? [application.id] : []);
       if (!workspacesByPath.has(wsModel.canonicalPath)) {
         workspacesByPath.set(wsModel.canonicalPath, wsModel);
       }
@@ -554,21 +549,7 @@ export class ArtifactAtlasService {
       bulkFolders: scan.bulkFolders || []
     });
 
-    await enterPhase('saving');
-
-    // Persist snapshot in SQLite (the per-file index follows in the background, below)
-    if (!background) this.sqliteStore.saveSnapshot({
-      application,
-      workspaces,
-      sessions: parsedRecords.sessions,
-      operations: parsedRecords.operations,
-      scan,
-      artifacts: classificationResult.artifacts,
-      artifactGroups: classificationResult.artifactGroups,
-      evidence: provenanceResult.evidence,
-      provenanceEdges: provenanceResult.provenanceEdges,
-      recommendations: classificationResult.recommendations
-    });
+    if (application && !background) this.sqliteStore.saveApplication(application);
 
     this.scanDefinitions = definitions;
     const refreshed = refresh && !background ? { growth: this.activeState.growth, scan: this.activeState.scan } : null;
@@ -651,10 +632,6 @@ export class ArtifactAtlasService {
     return !(home === resolved || home.startsWith(resolved + path.sep));
   }
 
-  /**
-   * Quarantine entries with the IDs of the sessions their file belonged to, so the window can
-   * name the prompt each came from. Only IDs are added; no conversation text.
-   */
   /**
    * The Quarantine as the window shows it (see SQLiteStore.quarantineOverview): totals, one row
    * per scheduled cleanup and the newest 300 other entries, each with only what a row shows.
@@ -1055,13 +1032,13 @@ export class ArtifactAtlasService {
 
   /**
    * Review-first files grouped by folder, so they are decided a group at a time. Worked out once
-   * per scan, move or restore (the cache is keyed by what can change them).
+   * per scan, move or restore (each makes a new graph) and choice of kept groups.
    */
   reviewGroups({ kept = new Set(), now = Date.now() } = {}) {
     const state = this.activeState;
-    const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}:${[...kept].sort().join('|')}`;
-    if (!this.reviewGroupsCache || this.reviewGroupsCache.stamp !== stamp || this.reviewGroupsCache.artifacts !== state.artifacts) {
-      this.reviewGroupsCache = { stamp, artifacts: state.artifacts, result: buildReviewGroups(state, { kept, now, belongs: this.belongs() }) };
+    const choice = [...kept].sort().join('|');
+    if (!this.reviewGroupsCache || this.reviewGroupsCache.graph !== state.graph || this.reviewGroupsCache.choice !== choice) {
+      this.reviewGroupsCache = { graph: state.graph, choice, result: buildReviewGroups(state, { kept, now, belongs: this.belongs() }) };
     }
     return this.reviewGroupsCache.result;
   }
@@ -1069,10 +1046,7 @@ export class ArtifactAtlasService {
   /** What the files of the scan still belong to (graph/belongs-to.js), worked out once per scan, move or restore. */
   belongs() {
     const state = this.activeState;
-    const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}`;
-    if (this.belongsCache?.stamp !== stamp || this.belongsCache.artifacts !== state.artifacts) {
-      this.belongsCache = { stamp, artifacts: state.artifacts, result: belongings(state) };
-    }
+    if (!this.belongsCache || this.belongsCache.graph !== state.graph) this.belongsCache = { graph: state.graph, result: belongings(state) };
     return this.belongsCache.result;
   }
 

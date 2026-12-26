@@ -165,7 +165,7 @@ function isContinuePrompt(text) {
 
 /** Web addresses, and the paths of pictures dropped into a prompt (they may hold spaces). */
 const PASTED_ADDRESS = /\b(?:https?|file):\/\/\S+/gi;
-const PASTED_PICTURE = /(?:~|\/)[^\n"'`<>]*?\.(?:png|jpe?g|heic|gif|webp|tiff?|mov|mp4)\b/gi;
+const PASTED_PICTURE = /(?:~|\/)[^\n"'`<>]{0,1024}?\.(?:png|jpe?g|heic|gif|webp|tiff?|mov|mp4)\b/gi;
 
 /**
  * The words of a prompt that may say what was wanted: no stopwords, no correction markers,
@@ -175,10 +175,16 @@ export function contentWords(text) {
   const out = new Map();
   let raw = String(text || '').replace(PASTED_ADDRESS, ' ').replace(PASTED_PICTURE, ' ');
   // File names and paths first, whole: a folder's name on the way to a file is not a word
-  raw = raw.replace(/[\w.\-/~]*[\w-]+\.[a-z0-9]{1,6}\b/gi, (m) => {
-    const name = path.basename(m);
+  raw = raw.replace(/[\w.\-/~]+/g, (run) => {
+    // Up to its last ending. Looked for by itself: one pattern for the whole name takes minutes
+    // on a long text without spaces (a pasted key or picture)
+    let end = 0;
+    for (const m of run.matchAll(/(?<=[\w-])\.[a-z0-9]{1,6}(?!\w)/gi)) end = m.index + m[0].length;
+    if (!end) return run;
+    const file = run.slice(0, end);
+    const name = path.basename(file);
     if (/[a-z]/i.test(name) && name.length >= 3) out.set(fold(name), name);
-    return m.includes('/') ? ' ' : m;
+    return (file.includes('/') ? ' ' : file) + run.slice(end);
   });
   raw = raw.replace(/(^|[\s"'`(])~?(?:\/[^\s/"'`)]+){2,}\/?/g, '$1 ');
   for (const m of raw.matchAll(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu)) {

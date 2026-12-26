@@ -799,7 +799,8 @@ const POWERSHELL_ONLY = /[`{}(),]|@['"]|\s-dest|(?:^|[\s;&|])(?:(?:set|push|pop)
  */
 export function plainPowerShell(command) {
   if (POWERSHELL_ONLY.test(command)) return null;
-  return command.replace(/\\/g, '/').replace(/(^|[;&|\n]\s*)(?:get-content|gc|type)(?=\s)/gi, '$1cat');
+  // (?=[gt]) first, so a long run of spaces or empty lines is not looked through at every place
+  return command.replace(/\\/g, '/').replace(/(?=[gt])(?<=(?:^|[;&|\n])[^\S\n]*)(?:get-content|gc|type)(?=\s)/gi, 'cat');
 }
 
 const readable = (command, powershell) => {
