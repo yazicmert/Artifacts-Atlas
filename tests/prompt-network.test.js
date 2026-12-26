@@ -6,7 +6,8 @@ import path from 'node:path';
 import { readTurns, buildWrapped, numbersOnly, analyzeSessionFlow } from '../src/insights/prompt-flow.js';
 import { buildPromptNetwork, pathOfCalls, withoutWorktree } from '../src/insights/prompt-network.js';
 import { shellCommandKinds, shellCommandRuns, shellFileReads, shellMarkdownReads } from '../src/provenance/shell-outputs.js';
-import { networkPage, promptNeighbours, fileNeighbours, agentText, pathPartText, pathReturns, PROMPTS_PER_PAGE } from '../src/ui/public/prompt-network.js';
+import { networkPage, promptNeighbours, fileNeighbours, pathReturns, PROMPTS_PER_PAGE } from '../src/ui/public/network/model.js';
+import { agentText, pathPartText } from '../src/ui/public/network/notes.js';
 import { latestNotes } from '../src/ui/public/network-latest.js';
 import { createAtlasServer } from '../src/ui/server.js';
 

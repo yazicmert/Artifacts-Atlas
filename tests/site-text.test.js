@@ -52,7 +52,7 @@ test('names that stand beside each other on a page are told apart in the text', 
 
 test('a guide quotes the words the app shows', () => {
   const guide = read('guides/reading-a-scan/index.html');
-  const app = [windowCode(), ...['network-continue.js', 'prompt-network.js'].map((f) => fs.readFileSync(path.join(root, 'src/ui/public', f), 'utf8'))].join('\n');
+  const app = [windowCode(), ...['network-continue.js', 'network/latest.js'].map((f) => fs.readFileSync(path.join(root, 'src/ui/public', f), 'utf8'))].join('\n');
   for (const words of ['Its output', 'Created elsewhere', 'Kept by the app for it', 'Left Unfinished', 'ended with an error, and no later run without one is recorded']) {
     assert.ok(guide.includes(words), words);
     assert.ok(app.includes(words), `${words}: the app says it differently now`);

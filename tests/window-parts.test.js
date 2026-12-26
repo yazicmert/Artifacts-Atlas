@@ -29,7 +29,7 @@ test('every part of the window finds what it asks the others for, and starts not
 });
 
 test('no part of the window imports a name it does not use', () => {
-  const files = ['app.js', ...fs.readdirSync(path.join(PUBLIC_DIR, 'window')).map((name) => `window/${name}`)];
+  const files = ['app.js', 'prompt-network.js', ...['window', 'network'].flatMap((folder) => fs.readdirSync(path.join(PUBLIC_DIR, folder)).map((name) => `${folder}/${name}`))];
   for (const file of files) {
     const code = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
     const rest = code.replace(/^import \{[^}]*\} from '[^']+';$/gm, '');

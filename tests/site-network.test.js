@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fileStory, laterText, networkFigures, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
+import { networkFigures } from '../src/ui/public/network/figures.js';
+import { sceneNote, storyNote } from '../src/ui/public/network/notes.js';
+import { fileStory, projectStory } from '../src/ui/public/network/stories.js';
+import { laterText } from '../src/ui/public/network/words.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.join(here, '..', 'site');

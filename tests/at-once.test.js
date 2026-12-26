@@ -10,7 +10,7 @@ import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { readTurns } from '../src/insights/prompt-flow.js';
 import { loadAppDefinitions } from '../src/adapters/app-definitions.js';
 import { readRecordFile } from '../src/adapters/record-formats.js';
-import { atOnceText, unplacedText } from '../src/ui/public/prompt-network.js';
+import { atOnceText, unplacedText } from '../src/ui/public/network/notes.js';
 import { chainEnd, promptChain } from '../src/ui/public/network-chain.js';
 
 /*

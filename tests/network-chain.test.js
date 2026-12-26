@@ -4,7 +4,8 @@ import { lineChain, lineOrigins } from '../src/insights/line-origins.js';
 import { placeNumbers, workNumbers } from '../src/insights/network-numbers.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { afterNote, beforeNote, chainEnd, laterPrompts, promptChain } from '../src/ui/public/network-chain.js';
-import { networkFigures, rangeText } from '../src/ui/public/prompt-network.js';
+import { figuresHtml, networkFigures } from '../src/ui/public/network/figures.js';
+import { rangeText } from '../src/ui/public/network/words.js';
 
 /*
  * The chain of a prompt: whose lines it changed, and who changed its lines since, from line
@@ -148,4 +149,16 @@ test('how many prompts changed one place, and how many a piece of work had', () 
   assert.equal(two.stats.places.two, 3);
   assert.deepEqual(workNumbers([]), { total: 0, one: 0, few: 0, more: 0, longest: [] });
   assert.equal(placeNumbers(new Map(), [], new Map()).total, 0);
+});
+
+test('every number opens with its details', () => {
+  const net = buildPromptNetwork([story()]);
+  const { files, again, reach, work } = net.stats;
+  // As if there were enough of everything for each number to be shown
+  Object.assign(work, { total: 9 });
+  const view = { net, story: null, allTop: false, escapeHtml: (text) => String(text), plural: (n, word) => `${n} ${word}${n === 1 ? '' : 's'}` };
+  const keys = networkFigures(net, null).map((f) => f.key);
+  assert.ok(keys.includes('places') && files.again && again.waits && reach.prompts, keys.join());
+  for (const key of keys) assert.match(figuresHtml({ ...view, figure: key }), /insight-quiet/, key);
+  assert.match(figuresHtml({ ...view, figure: 'places' }), /A place is lines that were replaced by others at the same spot/);
 });

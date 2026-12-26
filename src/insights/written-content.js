@@ -6,6 +6,7 @@
  * The text a tool call carries is looked at in memory only. Numbers and paths may be kept;
  * heading text is display-only and goes to the local window with the Wrapped response.
  */
+import { cutText } from '../provenance/cut-text.js';
 import path from 'node:path';
 
 /** Extension (lower case, with the dot) or file name → language. */
@@ -118,11 +119,7 @@ export function markdownShape(text) {
       counts.headings += 1;
       inParagraph = false;
       if (headings.length < MAX_HEADINGS_PER_WRITE) {
-        const clean = heading[1]
-          .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-          .replace(/[*_`]/g, '')
-          .trim()
-          .slice(0, MAX_HEADING_CHARS);
+        const clean = cutText(heading[1].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '').trim(), MAX_HEADING_CHARS);
         if (clean) headings.push(clean);
       }
       continue;

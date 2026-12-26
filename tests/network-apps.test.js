@@ -11,7 +11,9 @@ import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { stretchesOf, sharedProjects } from '../src/graph/peer-links.js';
 import { peerAppsFor, peerAppOf } from '../src/discovery/peer-apps.js';
 import { appWorktrees } from '../src/discovery/app-worktrees.js';
-import { fileStory, laterText, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
+import { sceneNote, storyNote } from '../src/ui/public/network/notes.js';
+import { fileStory, projectStory } from '../src/ui/public/network/stories.js';
+import { laterText } from '../src/ui/public/network/words.js';
 
 /*
  * Several apps in one network: where they changed the same files, in which order, and what is

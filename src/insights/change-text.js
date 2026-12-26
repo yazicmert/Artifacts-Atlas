@@ -12,6 +12,7 @@
  * when where it was in the file is not recorded. `before` is 'known', 'new' for a file the change
  * made, or 'unknown' when only the new text is recorded.
  */
+import { cutText } from '../provenance/cut-text.js';
 
 /** Lines of one change, and characters of one line, sent to the window at most. */
 export const MAX_PREVIEW_LINES = 2000;
@@ -98,7 +99,7 @@ export function previewOfText(text) {
     const lines = h.lines.slice(0, left);
     cut += h.lines.length - lines.length;
     left -= lines.length;
-    if (lines.length) hunks.push({ ...h, lines: lines.map((l) => (l.length > MAX_PREVIEW_CHARS ? `${l.slice(0, MAX_PREVIEW_CHARS)}…` : l)) });
+    if (lines.length) hunks.push({ ...h, lines: lines.map((l) => (l.length > MAX_PREVIEW_CHARS ? `${cutText(l, MAX_PREVIEW_CHARS)}…` : l)) });
   }
   return { before: text.before, hunks, cut };
 }

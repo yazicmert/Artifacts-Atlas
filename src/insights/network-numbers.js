@@ -3,7 +3,7 @@
  * was changed again, how many files a prompt changes, which places in a file several prompts
  * changed, and how many prompts a piece of work had. Over the whole period, also the
  * prompts too early to be drawn. (Passes between apps are counted from the story the window
- * tells, so the two cannot differ: projectStory in src/ui/public/prompt-network.js.)
+ * tells, so the two cannot differ: projectStory in src/ui/public/network/stories.js.)
  *
  * Pure counts of what the records say, worked out with the network and kept nowhere. They judge
  * nothing: a file changed often can be one that was hard to get right, or simply where the work
