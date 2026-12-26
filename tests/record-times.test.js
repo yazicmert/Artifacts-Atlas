@@ -77,7 +77,8 @@ test('Record times: Cursor messages with an odd time are kept, and those timed b
 });
 
 test('A file address that is not well formed, or a call without arguments, does not end the scan or Wrapped', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-address-'));
+  // By its real name, as the app has it: a Mac's temp folder is a link
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-address-')));
   try {
     const folder = path.join(home, '.claude', 'projects', '-w');
     fs.mkdirSync(folder, { recursive: true });
