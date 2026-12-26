@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { shellMovesVersions, shellOutputs, shellOutputPaths } from '../src/provenance/shell-outputs.js';
 import { ProvenanceEngine, buildShellOutputIndex } from '../src/provenance/provenance-engine.js';
@@ -503,10 +504,19 @@ test('SH7. Codex: shell calls in rollouts link the paths they name as output, IN
 
 /** The parser as it runs on Windows, whatever this system is: the same source with Windows' paths. */
 async function onWindows() {
-  const source = fs.readFileSync(path.resolve('src', 'provenance', 'shell-outputs.js'), 'utf8');
-  const swapped = source.replace("import path from 'node:path';", "import { win32 as path } from 'node:path';");
-  assert.notEqual(swapped, source);
-  return import(`data:text/javascript,${encodeURIComponent(swapped)}`);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-shell-win-'));
+  try {
+    fs.cpSync(path.resolve('src', 'provenance', 'shell'), path.join(root, 'shell'), { recursive: true });
+    fs.copyFileSync(path.resolve('src', 'provenance', 'shell-outputs.js'), path.join(root, 'shell-outputs.js'));
+    fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+    for (const name of fs.readdirSync(path.join(root, 'shell'))) {
+      const file = path.join(root, 'shell', name);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("import path from 'node:path';", "import { win32 as path } from 'node:path';"));
+    }
+    return await import(pathToFileURL(path.join(root, 'shell-outputs.js')).href);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 test('SH8. On Windows: Git Bash names for drives, and PowerShell read only where it is read the same way', async () => {

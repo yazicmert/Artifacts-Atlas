@@ -87,11 +87,13 @@ export function parseCookies(cookieHeader = '') {
 export const isLoopbackHostHeader = (hostHeader) =>
   /^(127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(String(hostHeader || '').trim().toLowerCase());
 
-/** Whether a text is the session's token, compared by digest and in constant time. */
+/** Whether a text is the session's token, compared in constant time. How long a token is is no secret. */
 export function tokenCheck(token) {
-  const digestOf = (text) => crypto.createHash('sha256').update(text).digest();
-  const expected = digestOf(token);
-  return (candidate) => typeof candidate === 'string' && candidate.length > 0 && crypto.timingSafeEqual(digestOf(candidate), expected);
+  const expected = Buffer.from(token);
+  return (candidate) => {
+    const given = Buffer.from(typeof candidate === 'string' ? candidate : '');
+    return given.length > 0 && given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  };
 }
 
 const LOOPBACK_ADDRESSES = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
