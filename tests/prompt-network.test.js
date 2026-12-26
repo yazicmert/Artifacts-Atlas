@@ -422,3 +422,23 @@ test('the path in a Codex record: a completed command and change, with an error 
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('a file only "What It Knew" names is told as fully as the others, though its prompts are not shown', () => {
+  const lib = path.join(path.sep, 'w', 'lib.js');
+  const chat = (sessionId, start) => ({
+    sessionId,
+    project: { name: 'w', path: path.join(path.sep, 'w') },
+    prompts: [{ time: start, text: `Ask ${sessionId}` }, { time: start + 1000, text: `Then ${sessionId}` }],
+    links: [
+      { turn: 0, path: lib, kind: 'read', how: 'tool', time: start },
+      { turn: 1, path: path.join(path.sep, 'w', 'app.js'), kind: 'changed', how: 'tool', time: start + 1000, lines: 1 }
+    ],
+    calls: [],
+    skillUses: []
+  });
+  const net = buildPromptNetwork([chat('one', 1e6), chat('two', 2e6), chat('three', 3e6)], { maxPrompts: 1 });
+  const { file, n } = net.knowledge[0].reopened.find((r) => net.files[r.file].name === 'lib.js');
+  assert.equal(n, 2);
+  assert.ok(!net.prompts.some((p) => p.files.some((f) => f.file === file)), 'none of its prompts is shown');
+  assert.equal(net.files[file].readBy, 3);
+});

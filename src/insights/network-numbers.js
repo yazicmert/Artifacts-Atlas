@@ -25,7 +25,7 @@ const middle = (values) => {
   const at = v.length / 2;
   return v.length % 2 ? v[Math.floor(at)] : (v[at - 1] + v[at]) / 2;
 };
-/** A change that may be none of the prompt's own (`whose` in prompt-flow.js): never counted as one. */
+/** A change that may be none of the prompt's own (`whose` in flow/file-links.js): never counted as one. */
 const maybeNot = (e) => Boolean(e.likely && e.whose);
 const dayOf = (t) => new Date(t).toDateString();
 
