@@ -1,6 +1,7 @@
 import { sharedProjects } from './peer-links.js';
 import { formatArtifactTypeLabel } from '../classification/classification-engine.js';
 import { madeWithTotals } from './graph-engine.js';
+import { isMadeUpTitle } from '../models/entities.js';
 
 /**
  * A report of one scan, as a page and as a CSV, written to the app's data folder when the
@@ -8,7 +9,6 @@ import { madeWithTotals } from './graph-engine.js';
  * (AGENTS.md rule 6): a session whose stored title was made up from its ID is named by that ID.
  */
 
-const MADE_UP_TITLE = /^(Claude|Cursor|Codex) Session [\w-]{1,12}$/;
 const RISK_LABELS = { LOW: 'Safe to remove', REVIEW: 'Review first', HIGH: 'High risk', PROTECTED: 'Protected' };
 
 export function formatBytes(bytes) {
@@ -27,11 +27,11 @@ const csvCell = (v) => {
   const s = String(v ?? '');
   // A leading =, +, - or @ would run as a formula in a spreadsheet
   const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
 export function sessionLabel(session) {
-  if (session.title && !MADE_UP_TITLE.test(session.title)) return session.title;
+  if (session.title && !isMadeUpTitle(session)) return session.title;
   return `Session ${String(session.externalSessionId || session.id).slice(0, 8)}`;
 }
 

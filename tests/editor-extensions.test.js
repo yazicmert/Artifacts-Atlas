@@ -14,7 +14,7 @@ import { suggestionCandidates } from '../src/graph/cleanup-suggestions.js';
 import { buildMapLevel, levelArtifactIds } from '../src/graph/map-levels.js';
 import { findKnownAppProfile } from '../src/discovery/app-footprint.js';
 import { appRecordLayout } from '../src/discovery/diagnostics.js';
-import { definitionsForProfile } from '../src/adapters/app-definitions.js';
+import { definitionsForApplication } from '../src/adapters/app-definitions.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Days ahead of the files just written: a folder's change time cannot be set back. */
@@ -92,9 +92,10 @@ test('Editors: Insiders and VSCodium are told apart from VS Code and read the sa
   assert.equal(findKnownAppProfile({ name: 'Visual Studio Code', bundleId: 'com.microsoft.VSCode' }).id, 'vscode');
   assert.equal(findKnownAppProfile({ name: 'x', bundleId: 'com.microsoft.VSCodeInsiders' }).id, 'vscode-insiders');
   assert.equal(findKnownAppProfile({ name: 'VSCodium' }).id, 'vscodium');
-  const ids = (p) => definitionsForProfile(p).map((d) => d.id);
-  assert.deepEqual(ids('vscode-insiders'), ids('vscode'));
-  assert.deepEqual(ids('vscodium'), ids('vscode'));
+  const ids = (name) => definitionsForApplication({ name }).map((d) => d.id);
+  assert.ok(ids('Visual Studio Code').length > 0);
+  assert.deepEqual(ids('Visual Studio Code - Insiders'), ids('Visual Studio Code'));
+  assert.deepEqual(ids('VSCodium'), ids('Visual Studio Code'));
 });
 
 test('Editors: a version is called replaced only when the editor\'s own lists show it', () => {

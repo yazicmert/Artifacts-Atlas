@@ -20,7 +20,6 @@ import { readRolloutBytes, ROLLOUT_FILE } from '../provenance/codex-rollout.js';
  */
 
 const MAX_DEPTH = 5;
-const MAX_KEYS = 40;
 const FILE_NAME = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|md|mdx|txt|json|jsonl|yml|yaml|toml|xml|html|css|scss|csv|tsv|xlsx|xls|docx|doc|pptx|pdf|png|jpe?g|gif|svg|webp|zip|lock|log|sql|ipynb|env)$/i;
 const ID_KEY = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|\d{6,})$/i;
 
@@ -34,7 +33,7 @@ export function normalizeKey(key) {
   if (FILE_NAME.test(k)) return '<file>';
   // "composerData:3f2a…" keeps its prefix and hides the id
   const named = k.replace(/([:._-])(?:[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9a-f]{16,}|\d{6,})/gi, '$1<id>');
-  if (named.length > 48 || /\s/.test(named)) return '<text>';
+  if (named.length > 48 || /\s/.test(named) || named === '__proto__') return '<text>';
   return named;
 }
 
@@ -54,35 +53,43 @@ export function shapeOf(value, depth = 0) {
       return { '<key>': mergeShapes(keys.slice(0, 10).map((k) => shapeOf(value[k], depth + 1))), '…': `${keys.length} entries` };
     }
     const out = {};
-    for (const key of Object.keys(value).slice(0, MAX_KEYS)) {
+    for (const key of keys) {
       const name = normalizeKey(key);
-      out[name] = out[name] ? mergeShapes([out[name], shapeOf(value[key], depth + 1)]) : shapeOf(value[key], depth + 1);
+      const shape = shapeOf(value[key], depth + 1);
+      out[name] = Object.hasOwn(out, name) ? mergeShapes([out[name], shape]) : shape;
     }
-    if (Object.keys(value).length > MAX_KEYS) out['…'] = `${Object.keys(value).length - MAX_KEYS} more`;
     return out;
   }
   return typeof value;
 }
 
+/** The kinds of value a shape stands for: one, or each of those it was merged from. */
+const kindsOf = (shape) => {
+  if (typeof shape === 'string') return shape.split(' | ');
+  return !Array.isArray(shape) && Object.hasOwn(shape, '<one of>') ? shape['<one of>'].flatMap(kindsOf) : [shape];
+};
+
+/** One shape for several values of a field: what they have in common, and each kind once. */
 export function mergeShapes(shapes) {
-  const objects = shapes.filter((s) => s && typeof s === 'object' && !Array.isArray(s));
-  const others = new Set(shapes.filter((s) => !(s && typeof s === 'object' && !Array.isArray(s))).map((s) => JSON.stringify(s)));
-  if (objects.length > 0) {
+  const kinds = shapes.flatMap(kindsOf);
+  const lists = kinds.filter(Array.isArray);
+  const objects = kinds.filter((s) => typeof s === 'object' && !Array.isArray(s));
+  const plain = [...new Set(kinds.filter((s) => typeof s === 'string' && !(s === '[]' && lists.length)))];
+  if (!lists.length && !objects.length) return plain.join(' | ');
+  const all = [...plain];
+  if (lists.length) all.push([mergeShapes(lists.flat())]);
+  if (objects.length) {
     const merged = {};
     for (const o of objects) {
-      for (const [k, v] of Object.entries(o)) merged[k] = k in merged ? mergeShapes([merged[k], v]) : v;
+      for (const [k, v] of Object.entries(o)) {
+        // Of a map's number of entries, the largest seen
+        if (k === '…') merged[k] = [merged[k], v].sort((a, b) => parseInt(b, 10) - parseInt(a, 10))[0];
+        else merged[k] = Object.hasOwn(merged, k) ? mergeShapes([merged[k], v]) : v;
+      }
     }
-    if (others.size === 0) return merged;
-    return { '<one of>': [...[...others].map((s) => JSON.parse(s)), merged] };
+    all.push(merged);
   }
-  const list = [...others].map((s) => JSON.parse(s));
-  // Lists of different things: one list of what they hold
-  if (list.length > 1 && list.some(Array.isArray)) {
-    const plain = list.filter((s) => !Array.isArray(s) && s !== '[]');
-    const held = [mergeShapes(list.filter(Array.isArray).flat())];
-    return plain.length ? { '<one of>': [...plain, held] } : held;
-  }
-  return list.length === 1 ? list[0] : list.join(' | ');
+  return all.length === 1 ? all[0] : { '<one of>': all };
 }
 
 function newestFiles(dir, test, { depth = 5, limit = 3 } = {}) {
@@ -161,16 +168,7 @@ export function geminiRecordShapes(homeDir) {
     return typeof r.type === 'string' && /^[a-z_]{1,20}$/i.test(r.type) ? `message:${r.type}` : 'message:<untyped>';
   };
   for (const file of files) {
-    let text;
-    try {
-      const fd = fs.openSync(file, 'r');
-      const buffer = Buffer.alloc(512 * 1024);
-      const n = fs.readSync(fd, buffer, 0, buffer.length, 0);
-      fs.closeSync(fd);
-      text = buffer.subarray(0, n).toString('utf8');
-    } catch {
-      continue;
-    }
+    const text = readStart(file);
     if (file.endsWith('.json')) {
       let root;
       try {
@@ -496,21 +494,13 @@ export function cursorTranscriptLayout(homeDir) {
   const jsonl = newestFiles(root, (n) => n.endsWith('.jsonl') || n.endsWith('.json'), { depth: 4, limit: 2 }).filter((f) => f.includes(`${path.sep}agent-transcripts${path.sep}`));
   const shapes = [];
   for (const file of jsonl) {
-    try {
-      const fd = fs.openSync(file, 'r');
-      const buffer = Buffer.alloc(256 * 1024);
-      const n = fs.readSync(fd, buffer, 0, buffer.length, 0);
-      fs.closeSync(fd);
-      for (const line of buffer.subarray(0, n).toString('utf8').split('\n').slice(0, 200)) {
-        if (!/^\s*[[{]/.test(line)) continue;
-        try {
-          shapes.push(shapeOf(JSON.parse(line)));
-        } catch {
-          // Cut off at the end of the sample
-        }
+    for (const line of readStart(file, 256 * 1024).split('\n').slice(0, 200)) {
+      if (!/^\s*[[{]/.test(line)) continue;
+      try {
+        shapes.push(shapeOf(JSON.parse(line)));
+      } catch {
+        // Cut off at the end of the sample
       }
-    } catch {
-      // Unreadable: only counted
     }
   }
   return {

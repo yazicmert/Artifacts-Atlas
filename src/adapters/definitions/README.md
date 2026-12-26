@@ -90,7 +90,7 @@ Give at least one of these:
 | `folder` | A folder inside your home folder, written with `/`. No `..`, no leading `/`, no drive letter. |
 | `folders` | Instead of `folder`: one to six folders, for an app that keeps its records in a different place on each system or version. Those that are not there are skipped. |
 | `base` | Where `folder` starts. `home` (the default) is your home folder. `appData` is each of the app's own data folders, the ones Atlas lists for it, such as `~/Library/Application Support/Code` on a Mac, `%APPDATA%\Code` on Windows or `~/.config/Code` on Linux. Use it for an extension, whose records sit inside the editor it runs in: `"base": "appData", "folder": "User/globalStorage/publisher.extension/tasks"`, with `apps` naming the editors. |
-| `fileName` | A pattern for the file names to read, at most 200 characters. |
+| `fileName` | A pattern for the file names to read, at most 200 characters. A group that repeats something or has alternatives cannot itself be repeated (`(a+)+`), since such a pattern can take very long. |
 | `dirName` | A pattern for the name of the folder directly around the file, when the app keeps other files beside its conversations. Optional. |
 | `maxDepth` | How many folders deep to look below `folder`. From 0 to 8; the default is 3. |
 | `container` | `jsonl`: one record per line. `json`: one file holding a list of messages. `opaque`: a file Atlas never opens (see below). `reader`: a format Atlas reads in its own code, named by `reader` (see below). |

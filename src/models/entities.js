@@ -146,6 +146,15 @@ export function createWorkspaceModel(fields) {
   };
 }
 
+/** What the titles readers make up from a session's ID begin with. */
+const MADE_UP_TITLES = ['Session', 'Claude Session', 'Codex Rollout', 'Cursor Composer', 'Cursor Agent'];
+
+/** Whether a session has no title but the one made up from its ID, which says nothing about it. */
+export function isMadeUpTitle({ title, externalSessionId }) {
+  const start = String(externalSessionId).slice(0, 8);
+  return MADE_UP_TITLES.some((name) => title === `${name} ${start}`);
+}
+
 export function createSessionModel(fields) {
   return {
     schemaVersion: MODEL_SCHEMA_VERSION,

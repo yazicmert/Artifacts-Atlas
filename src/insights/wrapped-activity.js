@@ -6,6 +6,8 @@
  * file names and kinds only; never a prompt.
  */
 
+import { isMadeUpTitle } from '../models/entities.js';
+
 const DAY_MS = 86400000;
 /** At most this many file names and conversations are listed. */
 export const ACTIVITY_MAX_NAMES = 8;
@@ -143,7 +145,7 @@ export function recordlessActivity(sessions, artifacts, { from = null, to = null
 
   const label = (s) => {
     const id = String(s.externalSessionId || s.id || '');
-    return s.title && !/^Session [0-9A-Za-z_-]{1,12}$/.test(s.title) ? s.title : `Conversation ${id.slice(0, 8)}`;
+    return s.title && !isMadeUpTitle(s) ? s.title : `Conversation ${id.slice(0, 8)}`;
   };
   const conversations = picked
     .map(({ s, start, end }) => ({ label: label(s), startedAt: start, spanMs: end - start, ...(perSession.get(s.id) || { files: 0, bytes: 0 }) }))

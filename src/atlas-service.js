@@ -29,7 +29,7 @@ import {
 export const UNUSED_DEFAULT_DAYS = 30;
 export const UNUSED_DAY_CHOICES = [30, 90, 180];
 import { SQLiteStore } from './persistence/sqlite-store.js';
-import { WRITE_OPERATION_TYPES } from './models/entities.js';
+import { isMadeUpTitle, WRITE_OPERATION_TYPES } from './models/entities.js';
 import { normalizeScanScope } from './platform/permissions.js';
 import { readSessionFirstPrompt, promptExcerpt } from './provenance/session-prompt.js';
 import { computePromptCosts } from './graph/prompt-costs.js';
@@ -98,9 +98,6 @@ function projectsByLastSession(sessions, workspaces, withFiles = new Set()) {
 }
 
 const withoutProject = (shown, name) => (name && shown.startsWith(`${name}/`) ? shown.slice(name.length + 1) : shown);
-
-/** Titles the adapters make up from a session ID when the record names none. */
-const GENERATED_SESSION_TITLE = /^(Claude Session|Codex Rollout|Cursor Composer|Cursor Agent|Session) \S+$/;
 
 export class ArtifactAtlasService {
   constructor(options = {}) {
@@ -769,7 +766,7 @@ export class ArtifactAtlasService {
         continue;
       }
       node.metadata = { ...node.metadata, firstPrompt: promptExcerpt(prompt.text, 200) };
-      if (GENERATED_SESSION_TITLE.test(node.label || '')) {
+      if (isMadeUpTitle({ title: node.label, externalSessionId: session.externalSessionId })) {
         // About as long as the made-up title it replaces, so a full ring of sessions stays readable
         node.label = promptExcerpt(prompt.text, 24);
         labels.set(session.id, node.label);
@@ -796,7 +793,7 @@ export class ArtifactAtlasService {
       return {
         sessionId: session.id,
         // A title made up from the session ID says nothing; the window shows "Session" instead
-        title: GENERATED_SESSION_TITLE.test(session.title || '') ? null : session.title,
+        title: isMadeUpTitle(session) ? null : session.title,
         startedAt: session.startedAt,
         ...prompt
       };
@@ -1416,7 +1413,7 @@ export class ArtifactAtlasService {
       // An application without an adapter: its records, read as the scan recognised them
       readRecords: s.fromPromptHistory ? s.readRecords : s.recordSource ? (options = {}) => recordsOfSession(s, { ...options, definitions: this.scanDefinitions || undefined }) : null,
       // A title made up from the session ID says nothing; the window names it by its prompt
-      title: GENERATED_SESSION_TITLE.test(s.title || '') ? null : s.title
+      title: isMadeUpTitle(s) ? null : s.title
     });
     const wrapped = await buildWrapped(
       sessions.map(sourceOf),
