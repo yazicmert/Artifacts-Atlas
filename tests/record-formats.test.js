@@ -232,7 +232,8 @@ test('An application without an adapter: its records are read by definition and 
     assert.deepEqual(state.workspaces, []);
     const ops = state.operations.filter((o) => o.sessionId === gem.id);
     // Written again, rewound and patched lines are applied as Gemini CLI applies them
-    assert.deepEqual(ops.map((o) => o.operationType), ['LIKELY_WRITE', 'LIKELY_EDIT', 'SHELL', 'READ']);
+    // The edit ended with an error, so it is no edit
+    assert.deepEqual(ops.map((o) => o.operationType), ['LIKELY_WRITE', 'TOOL_CALL', 'SHELL', 'READ']);
     assert.ok(!ops.some((o) => (o.targetPath || '').endsWith('rewound.py')));
     assert.ok(state.operations.every((o) => o.confidence === 'INFERRED' && !WRITE_OPERATION_TYPES.has(o.operationType)));
     assert.ok(!state.artifacts.some((a) => a.canonicalPath.startsWith(fs.realpathSync(env.project))));

@@ -149,18 +149,26 @@ function textOf(content) {
     .join('\n');
 }
 
-/** Only what the scan keeps: tool names and the paths and folder they name. */
-function structureOnly(record) {
-  const content = Array.isArray(record.message?.content)
-    ? record.message.content
-        .filter((b) => b && b.type === 'tool_use')
-        .map((b) => ({ type: 'tool_use', name: b.name, ...(b.time ? { time: b.time } : {}), input: { ...(b.input?.file_path ? { file_path: b.input.file_path } : {}), ...(b.input?.file_paths ? { file_paths: b.input.file_paths } : {}), ...(b.name === 'apply_patch' ? { input: (b.input?.input?.match(PATCH_FILE_LINES) || []).join('\n') } : {}), ...(b.input?.workdir ? { workdir: b.input.workdir } : {}) } }))
-    : [];
-  return { sessionId: record.sessionId || null, cwd: record.cwd || null, timestamp: record.timestamp || null, type: record.type, message: { role: record.message?.role, content } };
+/** Of a call only its name and the paths and folder it names. */
+function callOnly({ id, name, time, input }) {
+  const kept = { file_path: input?.file_path, file_paths: input?.file_paths, workdir: input?.workdir };
+  if (name === 'apply_patch') kept.input = (input?.input?.match(PATCH_FILE_LINES) || []).join('\n');
+  return { type: 'tool_use', id, name, ...(time ? { time } : {}), input: Object.fromEntries(Object.entries(kept).filter(([, v]) => v)) };
 }
 
+/** Only what the scan keeps: the calls, and which of them failed (`ids`, besides the results it holds). */
+function structureOnly(record, ids) {
+  const blocks = Array.isArray(record.message?.content) ? record.message.content : [];
+  const failed = [...blocks.filter((b) => b?.type === 'tool_result' && b.is_error === true).map((b) => b.tool_use_id), ...ids].map(failedResult);
+  const calls = blocks.filter((b) => b?.type === 'tool_use').map(callOnly);
+  return { sessionId: record.sessionId || null, cwd: record.cwd || null, timestamp: record.timestamp || null, type: record.type, message: { role: record.message?.role, content: [...calls, ...failed] } };
+}
+
+/** That a call failed, as Claude Code writes it, without its text. */
+const failedResult = (tool_use_id) => ({ type: 'tool_result', tool_use_id, is_error: true });
+
 /** Calls that failed, as the result Claude Code writes, without its text. */
-const failedRecord = (sessionId, timestamp, ids) => ({ sessionId, timestamp, type: 'user', message: { role: 'user', content: ids.map((id) => ({ type: 'tool_result', tool_use_id: id, is_error: true })) } });
+const failedRecord = (sessionId, timestamp, ids) => ({ sessionId, timestamp, type: 'user', message: { role: 'user', content: ids.map(failedResult) } });
 
 /* ---------- shapes ---------- */
 
@@ -528,7 +536,7 @@ function pickMessage(m, spec, withText, withNotes = false) {
   copy(msg.time);
   copy(msg.cwd);
   // Of a result only its call's ID and the field that says it failed
-  if (msg.toolResult && withText) {
+  if (msg.toolResult) {
     const rule = msg.toolResult;
     const found = rule.in ? getPath(m, rule.in) : null;
     if (!rule.in) copy([rule.id, rule.field]);
@@ -661,7 +669,7 @@ export function* readRecordFile(filePath, source, { withText = true, withNotes =
     const failed = record.failedToolIds || [];
     delete record.failedToolIds;
     if (!withText) {
-      yield structureOnly(record);
+      yield structureOnly(record, failed);
       return;
     }
     yield record;
@@ -697,7 +705,7 @@ export function* readRecordFile(filePath, source, { withText = true, withNotes =
     const ids = new Map();
     let place = 0;
     const told = function* (m, sid, sessionTime, folder) {
-      const failed = withText ? failedResults(m, spec, ids) : [];
+      const failed = failedResults(m, spec, ids);
       if (failed.length) yield failedRecord(sid, isoTime(firstPath(m, spec.message.time || [])) || sessionTime, failed);
       yield* emit(fromDefinition(m, spec, sid, sessionTime, { folder, ids, place: (place += 1), withNotes: withText && withNotes }));
     };
