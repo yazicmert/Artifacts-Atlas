@@ -423,12 +423,7 @@ export class ArtifactAtlasService {
       if (!manualWsPath || !fs.existsSync(manualWsPath)) {
         continue;
       }
-      const wsModel = this.applicationDiscovery.identifyWorkspaceTarget
-        ? this.applicationDiscovery.identifyWorkspaceTarget(manualWsPath)
-        : this.applicationDiscovery.identifyWorkspaceDirectory(
-            manualWsPath,
-            application ? [application.id] : []
-          );
+      const wsModel = this.applicationDiscovery.identifyWorkspaceDirectory(manualWsPath, application ? [application.id] : []);
       if (!workspacesByPath.has(wsModel.canonicalPath)) {
         workspacesByPath.set(wsModel.canonicalPath, wsModel);
       }
@@ -1037,13 +1032,13 @@ export class ArtifactAtlasService {
 
   /**
    * Review-first files grouped by folder, so they are decided a group at a time. Worked out once
-   * per scan, move or restore (the cache is keyed by what can change them).
+   * per scan, move or restore (each makes a new graph) and choice of kept groups.
    */
   reviewGroups({ kept = new Set(), now = Date.now() } = {}) {
     const state = this.activeState;
-    const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}:${[...kept].sort().join('|')}`;
-    if (!this.reviewGroupsCache || this.reviewGroupsCache.stamp !== stamp || this.reviewGroupsCache.artifacts !== state.artifacts) {
-      this.reviewGroupsCache = { stamp, artifacts: state.artifacts, result: buildReviewGroups(state, { kept, now, belongs: this.belongs() }) };
+    const choice = [...kept].sort().join('|');
+    if (!this.reviewGroupsCache || this.reviewGroupsCache.graph !== state.graph || this.reviewGroupsCache.choice !== choice) {
+      this.reviewGroupsCache = { graph: state.graph, choice, result: buildReviewGroups(state, { kept, now, belongs: this.belongs() }) };
     }
     return this.reviewGroupsCache.result;
   }
@@ -1051,10 +1046,7 @@ export class ArtifactAtlasService {
   /** What the files of the scan still belong to (graph/belongs-to.js), worked out once per scan, move or restore. */
   belongs() {
     const state = this.activeState;
-    const stamp = `${state.scan?.id || ''}:${(state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0)}`;
-    if (this.belongsCache?.stamp !== stamp || this.belongsCache.artifacts !== state.artifacts) {
-      this.belongsCache = { stamp, artifacts: state.artifacts, result: belongings(state) };
-    }
+    if (!this.belongsCache || this.belongsCache.graph !== state.graph) this.belongsCache = { graph: state.graph, result: belongings(state) };
     return this.belongsCache.result;
   }
 

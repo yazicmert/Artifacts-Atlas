@@ -1203,21 +1203,19 @@ export function createAtlasServer(options = {}) {
     return copiesStatus();
   };
 
-  // Worktrees and build outputs of this scan (see project-leftovers.js), worked out once per scan
-  let leftoversCache = { scanId: null, value: null };
+  // Worktrees and build outputs of this scan (see project-leftovers.js), worked out once per scan,
+  // move or restore: each makes a new graph
+  let leftoversCache = null;
   const projectLeftovers = (state) => {
-    const scanId = state?.scan?.id || null;
-    if (!state || !state.scan) return null;
-    if (leftoversCache.scanId !== scanId || leftoversCache.quarantinedCount !== quarantinedCountOf(state)) {
+    if (!state?.scan) return null;
+    if (!leftoversCache || leftoversCache.graph !== state.graph) {
       leftoversCache = {
-        scanId,
-        quarantinedCount: quarantinedCountOf(state),
+        graph: state.graph,
         value: summarizeProjectLeftovers(state, { readGitMetadata: Boolean(state.scan.scope?.dependencyFolders) })
       };
     }
     return leftoversCache.value;
   };
-  const quarantinedCountOf = (state) => (state.artifacts || []).reduce((n, a) => n + (a.quarantined ? 1 : 0), 0);
 
   // The folder or file behind a mark of the map, a worktree or a project. Only places the scan
   // listed can be shown; the client never names a path here.
@@ -1407,7 +1405,8 @@ export function createAtlasServer(options = {}) {
           return;
         }
         try {
-          resolve(JSON.parse(data));
+          const body = JSON.parse(data);
+          resolve(body && typeof body === 'object' ? body : {});
         } catch (err) {
           reject(err);
         }

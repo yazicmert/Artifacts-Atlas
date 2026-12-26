@@ -179,6 +179,10 @@ test('Local API protection: enforces X-Atlas-Token authentication and blocks cro
     });
     assert.equal(authRes.status, 200);
 
+    // A body that is no object is read as an empty one, not as an error of the app's own
+    const empty = await fetch(`${baseUrl}/api/mode`, { method: 'POST', headers: { 'X-Atlas-Token': secretToken }, body: 'null' });
+    assert.ok(!(await empty.json()).unexpected);
+
     // 3. Cross-origin request with Origin: https://evil.example.com must fail with 403
     const csrfRes = await fetch(`${baseUrl}/api/bootstrap`, {
       headers: {

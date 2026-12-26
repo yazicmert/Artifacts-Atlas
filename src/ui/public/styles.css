@@ -91,8 +91,7 @@ button {
 
 .primary-btn,
 .secondary-btn,
-.danger-btn,
-.danger-outline-btn {
+.danger-btn {
   height: 30px;
   padding: 0 14px;
   border-radius: var(--radius);
@@ -117,13 +116,11 @@ button {
   cursor: not-allowed;
 }
 
-.secondary-btn,
-.danger-outline-btn {
+.secondary-btn {
   background: transparent;
   border-color: var(--line-strong);
 }
-.secondary-btn:hover,
-.danger-outline-btn:hover {
+.secondary-btn:hover {
   background: var(--hover);
 }
 

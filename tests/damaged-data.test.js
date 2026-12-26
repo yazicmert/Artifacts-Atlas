@@ -24,8 +24,8 @@ async function withServer(dataDir, work) {
   try {
     return await work(ask, atlas);
   } finally {
-    await new Promise((resolve) => atlas.server.close(resolve));
-    atlas.service.sqliteStore.close();
+    // Closes both databases, the sample's and the live home's
+    await atlas.shutdown();
   }
 }
 
