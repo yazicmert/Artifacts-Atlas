@@ -27,6 +27,7 @@ import { notesIn, withNoteBlocks } from './ai-notes.js';
 import { findDefinition } from './app-definitions.js';
 import { isoTime } from './reader-helpers.js';
 import { RECORD_READERS } from './record-readers.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const SNIFF_BYTES = 64 * 1024;
 const SNIFF_LINES = 60;
@@ -235,7 +236,7 @@ function messagesOfJson(root, messagesPath = null) {
  * @returns {{shape: 'claude'|'cursor'|'chat', container: 'jsonl'|'json'}|null}
  */
 export function sniffRecordShape(filePath) {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  const st = lstatOrNull(filePath);
   if (!st || !st.isFile() || st.size < 2) return null;
   const ext = path.extname(filePath).toLowerCase();
   if (ext === '.jsonl' || ext === '.ndjson') {
@@ -308,7 +309,7 @@ function* jsonLines(filePath) {
 }
 
 function readJsonFile(filePath) {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  const st = lstatOrNull(filePath);
   if (!st || !st.isFile() || st.size > MAX_JSON_FILE_BYTES) return null;
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -399,7 +400,7 @@ const MAX_FOLDER_FILE_BYTES = 16 * 1024 * 1024;
 function folderBeside(filePath, spec, sessionId) {
   if (!spec) return null;
   const file = path.join(path.dirname(filePath), ...spec.path.replace('$dirName', () => path.basename(path.dirname(filePath))).split('/'));
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  const st = lstatOrNull(file);
   if (!st || !st.isFile() || st.size > (spec.folder.length ? MAX_FOLDER_FILE_BYTES : 4096)) return null;
   let text;
   try {

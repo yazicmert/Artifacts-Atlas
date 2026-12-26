@@ -559,7 +559,7 @@ test('Q1. A quarantined file keeps the session it came from after a new scan (ID
     assert.equal(moved.quarantinedEntries.length, review.eligibleItems.length);
 
     await service.scanAndAnalyze({ bundlePath: env.bundle });
-    const entries = service.quarantineEntriesWithSessions();
+    const entries = service.sqliteStore.listQuarantineEntries();
     assert.ok(entries.length > 0);
     assert.ok(entries.every((e) => e.sessionIds.length === 1 && e.sessionIds[0] === sessionId));
     // The manifest carries the IDs too, and nothing else about the session

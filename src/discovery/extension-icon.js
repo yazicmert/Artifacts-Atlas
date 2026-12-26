@@ -7,13 +7,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseExtensionFolder } from '../classification/editor-paths.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_ICON_BYTES = 2 * 1024 * 1024;
 
 function regularFile(p, maxBytes) {
-  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  const st = lstatOrNull(p);
   return Boolean(st && st.isFile() && st.size > 0 && st.size <= maxBytes);
 }
 

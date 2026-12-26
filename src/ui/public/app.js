@@ -5490,18 +5490,19 @@ async function confirmUnusedCleanup() {
     // What was selected may just have moved
     clearNodeSelection();
     showAfterMove(res);
-    showToast(
-      `Moved ${pluralize(res.movedCount, 'file')} (${formatBytes(res.movedBytes)}). They are deleted on ${formatDate(res.purgeAt)} unless you put them back.${
-        res.blockedCount ? ` ${pluralize(res.blockedCount, 'file')} stayed where ${res.blockedCount === 1 ? 'it was' : 'they were'}.` : ''
-      }`,
-      7000
-    );
+    showToast(scheduledMoveText(res), 7000);
   } catch (err) {
     showToast(`Nothing was moved: ${err.message.replace(/^CLEANUP_CONFIRMATION_EXPIRED: /, '')}`);
     document.getElementById('unused-modal').classList.add('hidden');
   } finally {
     clearInterval(progress);
   }
+}
+
+function scheduledMoveText({ movedCount, movedBytes, purgeAt, blockedCount }) {
+  if (!movedCount) return 'Nothing was moved: the files changed, are gone or are in use. Scan again to see them as they are now.';
+  const stayed = blockedCount ? ` ${pluralize(blockedCount, 'file')} stayed where ${blockedCount === 1 ? 'it was' : 'they were'}.` : '';
+  return `Moved ${pluralize(movedCount, 'file')} (${formatBytes(movedBytes)}). They are deleted on ${formatDate(purgeAt)} unless you put them back.${stayed}`;
 }
 
 function bindUnusedEvents() {

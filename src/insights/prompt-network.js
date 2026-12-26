@@ -19,7 +19,7 @@
  * everything; it is listed apart and joins no two prompts.
  *
  * Several apps can be in one network: the scanned one, an editor's extensions, and other apps the
- * user added (atlas-service.js, peerNetworkFlows). A file more than one of them changed is where
+ * user added (service/peer-flows.js). A file more than one of them changed is where
  * they meet. An order between two apps is told only from times both recorded. An app whose
  * prompts the user did not allow is there as stretches of work without a text (`unread`).
  */

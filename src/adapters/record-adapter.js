@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ProvenanceConfidence, createOperationModel, createSessionModel, createWorkspaceModel } from '../models/entities.js';
 import { pathOfAddress } from '../platform/file-address.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 /** A path a record names, in full; null when it is not known which file is meant. */
 export function fullPathOf(named, folder = null) {
@@ -17,7 +18,7 @@ export function fullPathOf(named, folder = null) {
 }
 
 export function isRealDirectory(p) {
-  return Boolean(fs.lstatSync(p, { throwIfNoEntry: false })?.isDirectory());
+  return Boolean(lstatOrNull(p)?.isDirectory());
 }
 
 /** What a folder holds; nothing when it is not there or may not be read. */

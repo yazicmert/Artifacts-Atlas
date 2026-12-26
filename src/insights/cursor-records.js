@@ -19,13 +19,13 @@
  * agent-transcripts/<id>/<id>.jsonl`): the user's messages and the AI's tool calls, without
  * times or token use. cursorTranscriptRecord reads one line of it the same way.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { notesIn, withNoteBlocks } from '../adapters/ai-notes.js';
 import { isoTime } from '../adapters/reader-helpers.js';
 import { pathOfAddress } from '../platform/file-address.js';
 import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 /** At most this many messages are read per chat. */
 const MAX_BUBBLES = 20000;
@@ -187,7 +187,7 @@ export function cursorTranscriptRecord(entry, { sessionId = null, withNotes = fa
 
 /** The database, opened read-only, if it holds Cursor's chats; null otherwise. */
 export function openCursorStore(dbPath) {
-  const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
+  const st = lstatOrNull(dbPath);
   if (!st || !st.isFile()) return null;
   let db;
   try {

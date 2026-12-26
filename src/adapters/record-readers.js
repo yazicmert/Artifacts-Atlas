@@ -24,6 +24,7 @@ import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
 import { TOOL_READERS } from './record-readers-tools.js';
 import { placeOfRanges } from '../insights/line-origins.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 /* ---------- OpenCode and Kilo Code 7 (opencode.db, kilo.db) ---------- */
 
@@ -686,7 +687,7 @@ function readVscodeChat(file, { withText, withNotes, toolCall }) {
   let root;
   if (file.endsWith('.jsonl')) root = replayChatLog(file, withText, withNotes);
   else {
-    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    const st = lstatOrNull(file);
     if (!st || !st.isFile() || st.size > MAX_LOG_BYTES) return [];
     const raw = parseJson((() => {
       try {

@@ -5,6 +5,7 @@ import { RecordAdapter, RecordCollector, entriesOf, fullPathOf, isRealDirectory,
 import { isoTime } from './reader-helpers.js';
 import { addToolCall, operationTable } from './tool-calls.js';
 import { readTranscriptStructure } from './transcript-structure.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const objectsIn = (list) => (Array.isArray(list) ? list : []).filter((x) => x && typeof x === 'object');
 
@@ -78,7 +79,7 @@ function folderOfTranscript(all, records, project) {
 
 /** An agent transcript has no times: its file's dates stand in for the chat's. */
 function datesOfFile(filePath) {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  const st = lstatOrNull(filePath);
   const iso = (ms) => (ms ? new Date(Math.round(ms)).toISOString() : null);
   return { startedAt: iso(st?.birthtimeMs > 0 ? st.birthtimeMs : st?.mtimeMs), endedAt: iso(st?.mtimeMs) };
 }

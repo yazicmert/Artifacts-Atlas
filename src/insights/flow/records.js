@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { textOfContent } from '../../provenance/session-prompt.js';
+import { lstatOrNull } from '../../platform/lstat-or-null.js';
 
 /** Subagent transcripts read per session, at most. */
 const MAX_SUBAGENT_FILES = 200;
@@ -43,7 +44,7 @@ export function typedCommandOf(record) {
   return { name: name.slice(0, 120), args: (COMMAND_ARGS.exec(text)?.[1] || '').trim() };
 }
 
-const isRealFolder = (p) => Boolean(fs.lstatSync(p, { throwIfNoEntry: false })?.isDirectory());
+const isRealFolder = (p) => Boolean(lstatOrNull(p)?.isDirectory());
 
 /** A transcript's subagent transcripts (`<session>/subagents/*.jsonl`): real files in real folders only. */
 export function subagentFiles(transcriptPath) {
@@ -64,5 +65,5 @@ export function subagentFiles(transcriptPath) {
     .sort()
     .slice(0, MAX_SUBAGENT_FILES)
     .map((n) => path.join(dir, n))
-    .filter((p) => fs.lstatSync(p, { throwIfNoEntry: false })?.isFile());
+    .filter((p) => lstatOrNull(p)?.isFile());
 }

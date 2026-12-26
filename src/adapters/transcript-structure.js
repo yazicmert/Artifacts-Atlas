@@ -2,10 +2,10 @@
  * The structure of a transcript of Claude Code or of Cursor's agent: per line only the session
  * ID, time, folder, stored title and the tool calls with the paths they name. Never message text.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { recordLines } from '../provenance/record-lines.js';
 import { isPowerShellTool, shellOutputs } from '../provenance/shell-outputs.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const MAX_KEPT = 20000;
 /** A line longer than this is parsed only when something in it is read here. */
@@ -19,7 +19,7 @@ export const LARGE_LINE = 65536;
 export function structureReader(readStructure) {
   const kept = new Map();
   return (filePath, { homeDir = null } = {}) => {
-    const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    const st = lstatOrNull(filePath);
     if (!st?.isFile()) return null;
     const before = kept.get(filePath);
     if (before && before.size === st.size && before.mtimeMs === st.mtimeMs && before.homeDir === homeDir) return before;

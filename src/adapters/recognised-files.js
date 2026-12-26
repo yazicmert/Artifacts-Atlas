@@ -2,11 +2,11 @@
  * The session record files of an application without an adapter: those its definitions name, and
  * those recognised by their shape. Only in the application's own data folders.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { RECORD_READERS } from './record-readers.js';
 import { sniffRecordShape } from './record-formats.js';
 import { filesBelow, isRealDirectory } from './record-adapter.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const RECORD_FILE = /\.(jsonl|ndjson|json)$/i;
 const SHAPE_MAX_DEPTH = 6;
@@ -21,10 +21,10 @@ const stemOf = (file) => path.basename(file, path.extname(file));
 function isReplaced(file, ending) {
   if (!ending) return false;
   const newer = path.join(path.dirname(file), stemOf(file) + ending);
-  return newer !== file && Boolean(fs.lstatSync(newer, { throwIfNoEntry: false })?.isFile());
+  return newer !== file && Boolean(lstatOrNull(newer)?.isFile());
 }
 
-const changedAt = (file) => fs.lstatSync(file, { throwIfNoEntry: false })?.mtimeMs || 0;
+const changedAt = (file) => lstatOrNull(file)?.mtimeMs || 0;
 
 /** The files changed last first. */
 function newestFirst(files) {

@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EDITORS, parseExtensionFolder } from '../classification/editor-paths.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 /**
  * The AI extensions, by marketplace ID (lower case). An ID that is wrong or gone matches
@@ -56,16 +57,8 @@ const MAX_LIST_BYTES = 8 * 1024 * 1024;
 /** A window opened before an update may still run the version it replaced. */
 const REPLACED_FOR_MS = 24 * 60 * 60 * 1000;
 
-function lstatSafe(p) {
-  try {
-    return fs.lstatSync(p, { throwIfNoEntry: false }) || null;
-  } catch {
-    return null;
-  }
-}
-
 function realFolder(p) {
-  return lstatSafe(p)?.isDirectory() || false;
+  return lstatOrNull(p)?.isDirectory() || false;
 }
 
 function namesIn(dir) {
@@ -78,7 +71,7 @@ function namesIn(dir) {
 
 /** An extensions.json as `[{ id, folder, installedAt }]`, or null when it is not understood. */
 function readList(file) {
-  const st = lstatSafe(file);
+  const st = lstatOrNull(file);
   if (!st || !st.isFile() || st.size > MAX_LIST_BYTES) return null;
   let raw;
   try {
@@ -129,7 +122,7 @@ export function readInstalledExtensions(dataDirs, { now = Date.now() } = {}) {
     // A profile that has a list of its own; one without uses the default's
     for (const id of profiles && realFolder(profiles) ? namesIn(profiles) : []) {
       const file = path.join(profiles, id, 'extensions.json');
-      if (lstatSafe(file)) lists.push(readList(file));
+      if (lstatOrNull(file)) lists.push(readList(file));
     }
     // Without the data folder its profiles cannot be seen, so nothing is said either
     if (!dataDir || !lists[0]?.length || lists.some((l) => l === null)) continue;
@@ -143,11 +136,11 @@ export function readInstalledExtensions(dataDirs, { now = Date.now() } = {}) {
       const parsed = parseExtensionFolder(name);
       if (!parsed || named.has(name.toLowerCase())) continue;
       // A version just unpacked is not in the list yet
-      const own = lstatSafe(path.join(dir, name));
+      const own = lstatOrNull(path.join(dir, name));
       if (!own || now - Math.max(own.mtimeMs, own.ctimeMs) <= REPLACED_FOR_MS) continue;
       const settled = entries.some((e) => {
         if (e.id !== parsed.id || !present.has(e.folder)) return false;
-        const since = e.installedAt ?? lstatSafe(path.join(dir, present.get(e.folder)))?.mtimeMs;
+        const since = e.installedAt ?? lstatOrNull(path.join(dir, present.get(e.folder)))?.mtimeMs;
         return Number.isFinite(since) && now - since > REPLACED_FOR_MS;
       });
       if (settled) result.replaced.add(path.join(realDir, name));

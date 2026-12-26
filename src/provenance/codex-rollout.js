@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as zlib from 'node:zlib';
 import { IMAGE_ONLY_PROMPT } from './picture-prompt.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 /**
  * What Codex's session files (rollouts) hold beyond plain lines: Codex in the terminal, and the
@@ -33,7 +34,7 @@ export const rolloutStem = (p) => path.basename(String(p)).replace(ROLLOUT_FILE,
 export function readRolloutBytes(file, { head = null } = {}) {
   let fd;
   try {
-    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    const st = lstatOrNull(file);
     if (!st || !st.isFile()) return null;
     let bytes;
     if (head !== null && head < st.size) {

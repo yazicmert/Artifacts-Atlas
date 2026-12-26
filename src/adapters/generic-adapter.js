@@ -12,6 +12,7 @@ import { readRecordFile } from './record-formats.js';
 import { RECORD_READERS } from './record-readers.js';
 import { patchTargets } from './rollout-structure.js';
 import { failedCallIds } from './transcript-structure.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const MAX_ID = 120;
 const isoOf = (ms) => new Date(Math.round(ms)).toISOString();
@@ -77,6 +78,21 @@ function sessionsIn(file, source) {
     sessions.get(key).add(record, line);
   }
   return [...sessions.values()];
+}
+
+function cannotBeOpened(file) {
+  try {
+    fs.closeSync(fs.openSync(file, 'r'));
+    return false;
+  } catch (err) {
+    return err.code !== 'ENOENT';
+  }
+}
+
+/** The scan names it; that it gave no session says nothing about its format. */
+function nameUnreadable(all, { file, health }) {
+  all.unreadableRecords.push(file);
+  if (health) health.files -= 1;
 }
 
 /** The reader in code of a definition's format, or undefined. */
@@ -169,7 +185,7 @@ export class GenericMacOSAppAdapter extends RecordAdapter {
   }
 
   /**
-   * `definitions`: the shipped ones and the user's own (atlas-service passes both). `shapes`:
+   * `definitions`: the shipped ones and the user's own (a scan passes both). `shapes`:
    * false for an application with an adapter of its own, which reads its records itself.
    */
   *parseProvenanceSteps({ application, authorizedRoots = [], platformServices, definitions = null, shapes = true }) {
@@ -183,9 +199,12 @@ export class GenericMacOSAppAdapter extends RecordAdapter {
       if (shapes) files.addByShape();
     }
     for (const record of files.found) {
-      const st = fs.lstatSync(record.file, { throwIfNoEntry: false });
+      const st = lstatOrNull(record.file);
       const sessions = st?.isFile() ? sessionsIn(record.file, record.source) : [];
-      if (!sessions.length) continue;
+      if (!sessions.length) {
+        if (cannotBeOpened(record.file)) nameUnreadable(all, record);
+        continue;
+      }
       if (record.health) record.health.sessions += sessions.length;
       for (const found of sessions) addFoundSession(all, found, record, st, (dir) => files.isInDataDirs(dir));
       all.recordsDone += 1;

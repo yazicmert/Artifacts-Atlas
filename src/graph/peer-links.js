@@ -10,7 +10,7 @@
  * Kept of the other app: its sessions' project, hours and record, and the paths and times of its
  * writes. Never a title, a prompt or a command. For the Network view what a session wrote is also
  * kept by stretch of work (`stretches`), and with the user's yes its prompts are read there when
- * the view opens (networkFlows() in atlas-service.js), never kept.
+ * the view opens (service/peer-flows.js), never kept.
  */
 import fs from 'node:fs';
 import path from 'node:path';
