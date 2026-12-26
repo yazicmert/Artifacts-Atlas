@@ -446,3 +446,40 @@ test('L7. Server data scope: sample data until consent, then the real home folde
     home.cleanup();
   }
 });
+
+test('A typed path that is not there is said before a scan, never as a mistake of the app, and ~ is the home folder', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-typed-')));
+  const home = path.join(root, 'home');
+  fs.mkdirSync(path.join(home, 'dev', 'shop'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'dev', 'shop', 'a.js'), 'x');
+  const atlas = createAtlasServer({ dataDir: path.join(root, 'data'), sandboxRoot: path.join(root, 'sandbox'), liveHomeDir: home, simulateSystemOpen: true });
+  await new Promise((resolve) => atlas.server.listen(0, '127.0.0.1', resolve));
+  const post = async (route, body) => {
+    const res = await fetch(`http://127.0.0.1:${atlas.server.address().port}${route}`, {
+      method: 'POST',
+      headers: { 'X-Atlas-Token': atlas.sessionToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return { status: res.status, ...(await res.json()) };
+  };
+  try {
+    await post('/api/permissions/home-folder-scan', { granted: true });
+    const missingApp = await post('/api/scan/start', { bundlePath: path.join(home, 'Nothing.app'), background: true });
+    assert.equal(missingApp.status, 400);
+    assert.ok(missingApp.error.includes('Nothing.app') && !missingApp.unexpected);
+
+    const missingFolder = await post('/api/scan/start', { workspacePath: '~/dev/shpo', background: true });
+    assert.equal(missingFolder.status, 400, 'not a finished scan of nothing');
+    assert.equal(missingFolder.error, `There is no folder at ${path.join(home, 'dev', 'shpo')}`);
+    // Never read from the folder the app happens to run in
+    assert.equal((await post('/api/scan/start', { workspacePath: 'dev/shop' })).error, 'Not a full path: dev/shop');
+    assert.equal((await post('/api/app/identify', { bundlePath: 'Claude.app' })).error, 'Not a full path: Claude.app');
+
+    const found = await post('/api/scan/start', { workspacePath: '~/dev/shop' });
+    assert.equal(found.status, 200, found.error);
+    assert.equal(found.state.scan.discoveredArtifactCount, 1);
+  } finally {
+    await atlas.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1037,6 +1037,23 @@ export function createAtlasServer(options = {}) {
       ready: follower.hasChanges && now - (follower.lastChangeAt || follower.startedAt) >= FOLLOW_QUIET_MS && now - since >= Math.max(FOLLOW_GAP_MS, took * 20)
     };
   };
+  /** A path from the window's fields, where people type `~` for their home folder. */
+  const typedPath = (value) => {
+    const text = String(value || '').trim();
+    return /^~(?=[\\/]|$)/.test(text) ? path.join(activeService().platformServices.homeDir, text.slice(1)) : text;
+  };
+  const isFolder = (p) => {
+    try {
+      return fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  /** What an app's path names. Part of a path would be looked for where the backend happens to run. */
+  const identifyTyped = (reference) => {
+    if (!path.isAbsolute(reference) && !reference.startsWith(KNOWN_APP_PREFIX)) throw new Error(`Not a full path: ${reference}`);
+    return activeService().applicationDiscovery.identifyApplication(reference);
+  };
   const scanArgsFor = ({ bundlePath, workspacePaths, artificialDelayMs = 0 }) => ({
     bundlePath,
     // A folder scanned by itself does not take the app of the scan before along
@@ -1574,7 +1591,7 @@ export function createAtlasServer(options = {}) {
           return sendJson(res, 400, { ok: false, error: 'bundlePath is required' });
         }
         // Only looked at: the scan that is shown keeps its own application
-        const application = activeService().applicationDiscovery.identifyApplication(body.bundlePath);
+        const application = identifyTyped(typedPath(body.bundlePath));
         // How its sessions are read: traced by an adapter, recognised or only counted by a
         // definition, or looked for by the shape of its records
         const records = application.isSupportedAIApp ? [] : definitionsForApplication(application, activeService().appDefinitions().definitions).flatMap((d) => d.records);
@@ -1584,18 +1601,22 @@ export function createAtlasServer(options = {}) {
 
       if (url.pathname === '/api/scan/start' && req.method === 'POST') {
         const body = await readJsonBody(req);
+        const asked = {
+          bundlePath: typedPath(body.bundlePath) || null,
+          workspacePaths: (Array.isArray(body.workspacePaths) ? body.workspacePaths : [body.workspacePath]).map(typedPath).filter(Boolean)
+        };
         // Sample mode scans the built-in sample apps only. A real application is scanned
         // after the user has allowed the home folder scan.
         // Compared by real path: one bundle can be named by several paths (on macOS the
         // temp folder is a link, /var -> /private/var), and a link must not stand in for it
-        if (currentMode() === 'demo' && body.bundlePath && !isSampleBundle(body.bundlePath)) {
+        if (currentMode() === 'demo' && asked.bundlePath && !isSampleBundle(asked.bundlePath)) {
           return sendJson(res, 409, { ok: false, error: 'HOME_FOLDER_SCAN_NOT_ALLOWED' });
         }
         const service = activeService();
-        const asked = {
-          bundlePath: body.bundlePath || null,
-          workspacePaths: Array.isArray(body.workspacePaths) ? body.workspacePaths : body.workspacePath ? [body.workspacePath] : []
-        };
+        // A slip in a typed path is said at once, before anything is scanned
+        if (asked.bundlePath) identifyTyped(asked.bundlePath);
+        const wrong = asked.workspacePaths.find((p) => !path.isAbsolute(p) || !isFolder(p));
+        if (wrong) return sendJson(res, 400, { ok: false, error: path.isAbsolute(wrong) ? `There is no folder at ${wrong}` : `Not a full path: ${wrong}` });
         const scanArgs = scanArgsFor({ ...asked, artificialDelayMs: Number(body.artificialDelayMs || 0) });
         const scanShown = (state) => {
           shownScan = { scanId: state.scan.id, args: asked };

@@ -1484,7 +1484,11 @@ async function executeScan({ bundlePath, workspacePath }) {
   } catch (err) {
     if (run !== scanRun) return;
     leaveScanningView();
-    if (!/SCAN_CANCELLED/.test(err.message || '')) showToast(`Scan failed: ${err.message}`);
+    if (!/SCAN_CANCELLED/.test(err.message || '')) {
+      // A folder that could not be scanned is not taken along with the next app
+      uiState.pendingWorkspacePath = '';
+      showToast(`Scan failed: ${err.message}`);
+    }
   } finally {
     if (run === scanRun) endScanRun();
   }
@@ -5580,26 +5584,23 @@ function bindInsightsActions(box) {
   box.querySelectorAll('[data-peer-app]').forEach((btn) =>
     btn.addEventListener('click', () => changePeerApps(btn.dataset.add ? { include: [btn.dataset.peerApp] } : { leaveOut: [btn.dataset.peerApp] }))
   );
-  const setKept = async (groupId, keep) => {
-    try {
-      await apiRequest('/api/review-groups/keep', 'POST', { groupId, keep });
-      renderInsightsView();
-    } catch (err) {
-      showToast(`Could not save that: ${err.message}`);
-    }
-  };
-  box.querySelectorAll('[data-review-keep]').forEach((btn) => btn.addEventListener('click', () => setKept(btn.dataset.reviewKeep, true)));
-  box.querySelectorAll('[data-review-unkeep]').forEach((btn) => btn.addEventListener('click', () => setKept(btn.dataset.reviewUnkeep, false)));
-  box.querySelectorAll('[data-suggest-again]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        await apiRequest('/api/cleanup/suggest-again', 'POST', { id: btn.dataset.suggestAgain });
-        renderInsightsView();
-      } catch (err) {
-        showToast(`Could not save that: ${err.message}`);
-      }
-    })
-  );
+  // One choice about what to suggest, then the view anew; until then the button takes no second click
+  const choose = (selector, route, body) =>
+    box.querySelectorAll(selector).forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await apiRequest(route, 'POST', body(btn.dataset));
+          renderInsightsView();
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`Could not save that: ${err.message}`);
+        }
+      })
+    );
+  choose('[data-review-keep]', '/api/review-groups/keep', (d) => ({ groupId: d.reviewKeep, keep: true }));
+  choose('[data-review-unkeep]', '/api/review-groups/keep', (d) => ({ groupId: d.reviewUnkeep, keep: false }));
+  choose('[data-suggest-again]', '/api/cleanup/suggest-again', (d) => ({ id: d.suggestAgain }));
   box.querySelector('#shared-measure-btn')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     e.target.textContent = 'Measuring…';
