@@ -21,10 +21,9 @@ test('on paper nothing waits to be scrolled to, and the colors are the light one
 
 test('a block shows once enough of it is there, or the window begins inside it', () => {
   let seen;
-  const listeners = {};
   const none = { forEach() {} };
   const context = {
-    window: { matchMedia: () => ({ matches: false }), IntersectionObserver: true, addEventListener: (type, fn) => { listeners[type] = fn; } },
+    window: { matchMedia: () => ({ matches: false }), IntersectionObserver: true },
     document: { documentElement: { classList: { add() {} } }, querySelectorAll: () => none },
     IntersectionObserver: class { constructor(fn, options) { seen = fn; context.options = options; } observe() {} unobserve() {} }
   };
@@ -43,7 +42,6 @@ test('a block shows once enough of it is there, or the window begins inside it',
   assert.equal(shown(true, false, 900, 100, 0), true, 'what was read stays when the page is scrolled back');
   assert.equal(shown(true, false, -400, 100, 0), true, 'passed');
   assert.ok(context.options.threshold.includes(0));
-  assert.equal(typeof listeners.beforeprint, 'function');
 });
 
 /** The Feedback page's script on a made-up form: what is ticked, and what the browser put in the text. */

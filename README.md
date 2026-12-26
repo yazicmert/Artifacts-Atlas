@@ -26,7 +26,7 @@
   <img src=".github/assets/demo.webp" width="860" alt="A 26-second tour on sample data: six prompts leave 203 files and 16 GB behind, the files gather into a map, one file leads back to its prompt, a cleanup that can be undone for 7 days, and the story of files Claude Code, Codex and Antigravity changed in one project." />
 </p>
 
-AI coding tools leave far more on disk than the code you asked for: caches, logs, screenshots, old versions, worktrees and a record of every session. Nothing tells you which conversation made what, or what you can delete. Artifact Atlas does.
+AI coding tools leave far more on disk than the code you asked for: caches, logs, screenshots, old versions, worktrees and a record of every session. Nothing tells you which conversation made what, or what you can delete. Artifact Atlas does: these tools keep a record of what they did, and it reads that record on your computer. Where there is none, it says so.
 
 - **Map.** Everything an app left, by kind and size, with a risk for every file.
 - **Prompts.** Each session by the prompt that started it, and what it left behind.

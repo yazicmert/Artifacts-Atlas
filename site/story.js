@@ -11,16 +11,19 @@
   var beyond = root.querySelector('.story-beyond');
   var again = root.querySelector('.story-again');
 
+  // A file: its group, path, how many files, bytes, whether it is code the AI wrote, and what stands
+  // in place of the numbers. npm's packages are npm's, so they are named and not counted.
   var STEPS = [
     { who: 'you', text: 'Add a checkout page with tests.' },
     { who: 'ai', text: 'I’ll create the page, install the payment library and add tests.' },
     { who: 'tool', text: 'Write src/checkout/page.tsx', files: [['project', 'src/checkout/page.tsx', 1, 6200, true]] },
-    { who: 'tool', text: 'Run npm install', files: [['project', 'node_modules/', 1204, 38900000]] },
+    { who: 'tool', text: 'Run npm install', files: [['project', 'node_modules/', 0, 0, false, 'npm’s packages']] },
     { who: 'tool', text: 'Write tests/checkout.test.ts', files: [['project', 'tests/checkout.test.ts', 1, 3100, true]] },
-    { who: 'tool', text: 'Run npm test', files: [['outside', '~/.cache/jest/', 312, 4400000], ['outside', '/tmp/checkout-preview.png', 1, 812000]] },
-    { who: 'ai', text: 'Done. The page and its tests pass.', files: [['kept', '~/.claude/projects/shop/session.jsonl', 1, 2300000], ['kept', '~/.claude/tasks/', 3, 9000], ['kept', '~/.claude/shell-snapshots/', 6, 48000]] }
+    { who: 'tool', text: 'Run npm test' },
+    { who: 'tool', text: 'Take screenshots of the page', files: [['outside', '/tmp/checkout-screens/', 14, 9600000]] },
+    { who: 'ai', text: 'Done. The page and its tests pass.', files: [['kept', '~/.claude/projects/shop/session.jsonl', 1, 2300000], ['kept', '~/.claude/file-history/', 3, 12000], ['kept', '~/.claude/shell-snapshots/', 6, 48000]] }
   ];
-  var GROUPS = [['project', 'In your project'], ['outside', 'Outside your projects'], ['kept', 'Kept by the app for this session']];
+  var GROUPS = [['project', 'In your project'], ['outside', 'Outside your projects'], ['kept', 'Kept by the assistant']];
 
   function fmt(b) {
     if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB';
@@ -53,7 +56,7 @@
     (s.files || []).forEach(function (f) {
       var row = el('div', 'story-file');
       row.appendChild(el('span', 'story-path', f[1]));
-      row.appendChild(el('span', 'story-size', (f[2] > 1 ? f[2].toLocaleString('en-US') + ' files · ' : '') + fmt(f[3])));
+      row.appendChild(el('span', 'story-size', f[5] || (f[2] > 1 ? f[2].toLocaleString('en-US') + ' files · ' : '') + fmt(f[3])));
       groupEls[f[0]].appendChild(row);
       beats.push({ node: row, file: f, wait: 340 });
     });
@@ -85,7 +88,8 @@
     total.textContent = '1 prompt' + (files ? ' · ' + files.toLocaleString('en-US') + (files === 1 ? ' file · ' : ' files · ') + fmt(bytes) : '');
     var done = count >= beats.length;
     root.classList.toggle('done', done);
-    beyond.textContent = done ? 'The code it wrote: ' + code + ' files, ' + fmt(codeBytes) + '. Everything else came with it.' : '';
+    // Written once, by the first render, and only hidden while it plays: so its lines keep their place
+    if (done) beyond.textContent = 'The code it wrote: ' + code + ' files, ' + fmt(codeBytes) + '. Everything else came with it.';
   }
 
   // Its place is taken from the start, whatever is shown of it
