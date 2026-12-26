@@ -7,6 +7,7 @@ import {
   RiskCategory
 } from '../models/entities.js';
 import { summarizeRisk } from './graph-engine.js';
+import { currentTotals } from './scan-totals.js';
 import { foldText } from '../ui/public/network-search.js';
 import { extensionBuckets, extensionKeyOf } from './editor-extensions.js';
 
@@ -532,7 +533,13 @@ export function buildMapLevel(state, levelId = 'root') {
   if (parsed.kind === 'root') {
     // The root carries what was measured as a whole too, so it reads like the header:
     // listed files and their size, plus the size of measured folders
-    const rootSummary = { ...summarize(ix.live), ...measuredTotals(state) };
+    const totals = currentTotals(state);
+    const rootSummary = {
+      ...summarize(ix.live),
+      bytes: totals.listedBytes,
+      measuredFileCount: totals.measuredFileCount,
+      measuredBytes: totals.measuredBytes
+    };
     const center = app
       ? {
           id: app.id,
@@ -802,15 +809,6 @@ export function buildMapLevel(state, levelId = 'root') {
     note: notes.join(' ') || null,
     path: fromPathKey(level.prefix)
   });
-}
-
-/** Files measured but not listed (dependency and Git folders, files past the file limit). */
-function measuredTotals(state) {
-  const scan = state.scan || {};
-  return {
-    measuredFileCount: scan.measuredFileCount || 0,
-    measuredBytes: scan.measuredPhysicalBytes || 0
-  };
 }
 
 /* Dependency and Git folders measured as a whole. They are marks with a size and a file

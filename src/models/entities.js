@@ -209,6 +209,8 @@ export function createArtifactModel(fields) {
     onlineOnly: Boolean(fields.onlineOnly),
     onlineBytes: Number(fields.onlineBytes || 0),
     physicalInodeKey: fields.physicalInodeKey || null,
+    // Its bytes are in the measured total, through a hardlink in a measured folder. In memory only.
+    countedInMeasured: Boolean(fields.countedInMeasured),
     hardlinkCount: Number(fields.hardlinkCount || 1),
     isHardlinked: Number(fields.hardlinkCount || 1) > 1,
     mode: Number(fields.mode || 0),
