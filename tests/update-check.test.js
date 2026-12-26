@@ -765,7 +765,7 @@ test('A Mac update is installed only when the developer of every release signed 
   assert.match(selfUpdate.RELEASE_REQUIREMENT, /^anchor apple generic and identifier "com\.artifactatlas\.desktop" and /);
   assert.match(selfUpdate.RELEASE_REQUIREMENT, /certificate leaf\[subject\.OU\] = "[A-Z0-9]{10}"$/);
   // The app itself never asks for less
-  const server = fs.readFileSync(new URL('../src/ui/server/updates.js', import.meta.url), 'utf8');
+  const server = fs.readFileSync(new URL('../src/ui/server.js', import.meta.url), 'utf8');
   assert.match(server, /stageVerifiedBundle\(\{ zipPath, stagingDir, expectedVersion: status\.latestVersion \}\)/);
 });
 
