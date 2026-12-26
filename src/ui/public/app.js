@@ -3495,9 +3495,6 @@ const GROWTH_REASONS = {
   OTHER_APPLICATION: 'The last scan was of another app.'
 };
 
-// A title made up from the session's ID says nothing; the map names those by their prompt
-const MADE_UP_TITLE = /^(Claude|Cursor|Codex) Session [\w-]{1,12}$/;
-
 function signedBytes(bytes) {
   if (!bytes) return 'No change';
   return `${bytes > 0 ? '+' : '−'}${formatBytes(Math.abs(bytes))}`;
@@ -3582,9 +3579,9 @@ function worktreesCardHtml(data) {
   const sessionsLine = (sessions) => {
     const list = sessions || [];
     if (list.length === 0) return '';
-    const titles = list.map((s) => s.title).filter((t) => t && !MADE_UP_TITLE.test(t));
+    const titles = list.map((s) => s.title).filter(Boolean).slice(0, 2);
     if (titles.length === 0) return `${pluralize(list.length, 'session')} worked here.`;
-    return `Sessions: ${titles.slice(0, 2).map((t) => `“${t}”`).join(', ')}${list.length > 2 ? ` and ${list.length - 2} more` : ''}.`;
+    return `Sessions: ${titles.map((t) => `“${t}”`).join(', ')}${list.length > titles.length ? ` and ${list.length - titles.length} more` : ''}.`;
   };
   const gitLine = (w) => {
     if (!w.isGitWorktree) return 'No longer a Git worktree.';

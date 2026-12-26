@@ -17,11 +17,10 @@
  * change nothing about what cleanup offers.
  */
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
+import { isoTime, jsonLinesOf } from '../adapters/reader-helpers.js';
 
 export const PROMPT_HISTORY_FILE = 'history.jsonl';
-const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 20000;
 
 /** A project folder's key in Wrapped, made from its path (the window never sends a path). */
@@ -31,30 +30,14 @@ export const recordProjectKey = (folder) => historyProjectKey(folder).replace(/^
 export const HISTORY_PROJECT_KEY = /^(?:history|record):[0-9a-f]{12}$/;
 
 function* historyLines(file) {
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!st || !st.isFile() || st.size === 0 || st.size > MAX_HISTORY_BYTES) return;
-  let body;
-  try {
-    body = fs.readFileSync(file, 'utf8');
-  } catch {
-    return;
-  }
-  for (const line of body.split('\n')) {
-    if (!line.trim()) continue;
-    let v;
-    try {
-      v = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
-    const t = typeof v.timestamp === 'number' ? v.timestamp : Date.parse(String(v.timestamp || ''));
-    if (!Number.isFinite(t) || t <= 0) continue;
+  for (const v of jsonLinesOf(file)) {
+    const time = isoTime(v.timestamp);
+    if (!time) continue;
     const display = typeof v.display === 'string' ? v.display.trim() : '';
     // A command or a shell line is not a prompt, and its text is never kept
     if (!display || display.startsWith('/') || display.startsWith('!')) continue;
     yield {
-      time: t < 1e12 ? t * 1000 : t,
+      time: Date.parse(time),
       text: display.slice(0, MAX_PROMPT_CHARS),
       project: typeof v.project === 'string' && path.isAbsolute(v.project) ? v.project : null,
       sessionId: typeof v.sessionId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(v.sessionId) ? v.sessionId : null

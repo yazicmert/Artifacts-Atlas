@@ -6,6 +6,7 @@ import { shellOutputs, codexShellCommand, codexShellPatch, isPowerShellTool, COD
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { sniffRecordShape, readRecordFile } from './record-formats.js';
+import { isoTime } from './reader-helpers.js';
 import { RECORD_READERS } from './record-readers.js';
 import { loadAppDefinitions, definitionsForApplication } from './app-definitions.js';
 import { linuxPathMapper } from '../platform/wsl.js';
@@ -665,8 +666,8 @@ export class CursorAdapter extends RecordAdapter {
                 applicationId: application.id,
                 workspaceId: workspaceModel ? workspaceModel.id : null,
                 title: comp.name || `Cursor Composer ${composerId.slice(0, 8)}`,
-                startedAt: comp.createdAt || null,
-                endedAt: comp.updatedAt || comp.createdAt || null,
+                startedAt: isoTime(comp.createdAt),
+                endedAt: isoTime(comp.updatedAt, comp.createdAt),
                 sourcePath: platformServices.resolveRealPathSafe(composerPath),
                 adapterId: this.id,
                 operationCount: 0
@@ -1448,18 +1449,6 @@ export class AdapterRegistry {
   }
 }
 
-function epochMsToIso(value) {
-  const ms = Number(value);
-  if (!Number.isFinite(ms) || ms <= 0) {
-    return null;
-  }
-  try {
-    return new Date(ms).toISOString();
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Reads the composer (chat session) index from a Cursor workspace `state.vscdb` SQLite file.
  * The database is opened strictly read-only and only the `composer.composerData` key is read.
@@ -1483,8 +1472,8 @@ export function readCursorComposerIndex(stateDbPath, malformedRecords = []) {
       .filter((c) => c && typeof c.composerId === 'string' && c.composerId)
       .map((c) => ({
         composerId: c.composerId,
-        createdAt: epochMsToIso(c.createdAt),
-        updatedAt: epochMsToIso(c.lastUpdatedAt)
+        createdAt: isoTime(c.createdAt),
+        updatedAt: isoTime(c.lastUpdatedAt)
       }));
   } catch (err) {
     malformedRecords.push({

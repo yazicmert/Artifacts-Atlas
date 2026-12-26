@@ -83,11 +83,42 @@ function skipRules(v, where) {
   });
 }
 
+/**
+ * Whether a pattern repeats a group that itself repeats something or has alternatives, such as
+ * `(a+)+` or `(a|aa)+`: matching one can take longer than anyone waits, on one long name.
+ */
+function repeatsRepeats(pattern) {
+  const open = [{ repeats: false, choices: false }];
+  let closed = null;
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    const group = open.at(-1);
+    const before = closed;
+    closed = null;
+    if (c === '\\') i += 1;
+    else if (c === '[') {
+      // A set of characters: nothing in it is a group
+      for (i += 1; i < pattern.length && pattern[i] !== ']'; i++) if (pattern[i] === '\\') i += 1;
+    } else if (c === '(') open.push({ repeats: false, choices: false });
+    else if (c === '|') group.choices = true;
+    else if (c === ')' && open.length > 1) {
+      closed = open.pop();
+      const around = open.at(-1);
+      around.repeats ||= closed.repeats;
+      around.choices ||= closed.choices;
+    } else if (/[*+{]/.test(c)) {
+      const exact = /^\{\d+\}/.test(pattern.slice(i));
+      if (before && (before.repeats || (before.choices && !exact))) return true;
+      if (!exact) group.repeats = true;
+    }
+  }
+  return false;
+}
+
 /** A pattern for a file's or folder's name. */
 function namePattern(v, where) {
   if (typeof v !== 'string' || !v || v.length > 200) fail(where, 'must be a pattern of at most 200 characters');
-  // A pattern that looks for repeated groups inside groups can take very long on a long name
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(v)) fail(where, 'must not repeat a repeated group');
+  if (repeatsRepeats(v)) fail(where, 'must not repeat a group that repeats something or has alternatives');
   try {
     return new RegExp(v);
   } catch {
@@ -132,11 +163,13 @@ function recordSpec(r, where) {
   const maxDepth = r.maxDepth === undefined ? 3 : r.maxDepth;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 8) fail(`${where}.maxDepth`, 'must be a whole number from 0 to 8');
   if (!['jsonl', 'json', 'opaque', 'reader'].includes(r.container)) fail(`${where}.container`, 'must be "jsonl", "json", "opaque" or "reader"');
+  const place = { folder, folders: allFolders, base, fileName, dirName, companions, maxDepth, container: r.container, messages: null, replacedBy: replacedByOf(r, where), log: null };
+  const notDescribed = { message: null, tools: null, args: null };
   // A format Atlas reads in code (record-readers.js), named here; the definition says only where
   if (r.container === 'reader') {
     for (const k of ['messages', 'log', 'session', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not used with a "reader": it reads its format itself');
     if (!READERS.includes(r.reader)) fail(`${where}.reader`, `must be one of ${READERS.join(', ')}`);
-    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, companions, maxDepth, container: 'reader', reader: r.reader, messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [], time: [] }, message: null, tools: null, args: null });
+    return Object.freeze({ ...place, ...notDescribed, reader: r.reader, session: { id: [], time: [] } });
   }
   if (r.reader !== undefined) fail(`${where}.reader`, 'is only for the "reader" container');
   // A file whose contents are never read: one file is one session, named by the file
@@ -144,10 +177,9 @@ function recordSpec(r, where) {
     for (const k of ['messages', 'log', 'message', 'tools', 'args']) if (r[k] !== undefined) fail(`${where}.${k}`, 'is not read from an "opaque" file');
     onlyKeys(r.session, ['id'], `${where}.session`);
     if (!Array.isArray(r.session.id) || r.session.id.length !== 1 || !PLACE_IDS.includes(r.session.id[0])) fail(`${where}.session.id`, 'of an "opaque" file must be ["$fileStem"] or ["$dirName"]');
-    return Object.freeze({ folder, folders: allFolders, base, fileName, dirName, companions, maxDepth, container: 'opaque', messages: null, replacedBy: replacedByOf(r, where), log: null, session: { id: [r.session.id[0]], time: [] }, message: null, tools: null, args: null });
+    return Object.freeze({ ...place, ...notDescribed, session: { id: [r.session.id[0]], time: [] } });
   }
   if (r.container === 'jsonl' && r.messages !== undefined) fail(`${where}.messages`, 'is only for "json" files');
-  replacedByOf(r, where);
   // A log: each line adds or replaces a message by its ID, or rewinds, patches or sets
   let log = null;
   if (r.log !== undefined) {
@@ -235,16 +267,8 @@ function recordSpec(r, where) {
     }
   }
   return Object.freeze({
-    folder,
-    folders: allFolders,
-    base,
-    fileName,
-    dirName,
-    companions,
-    maxDepth,
-    container: r.container,
+    ...place,
     messages: field(r.messages, `${where}.messages`) || null,
-    replacedBy: replacedByOf(r, where),
     log,
     session: {
       id: sessionIdFields,
@@ -312,7 +336,8 @@ function readDefinitionFiles(dir, { user = false } = {}) {
       if (user && st.size > MAX_USER_FILE_BYTES) throw new Error(`Definition ${name}: larger than ${MAX_USER_FILE_BYTES / 1024} KB`);
       let raw;
       try {
-        raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        // Windows editors can put a byte order mark first
+        raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
       } catch (err) {
         throw new Error(`Definition ${name}: not valid JSON (${err.message})`);
       }
@@ -365,11 +390,6 @@ export function definitionsForApplication(application, definitions = loadAppDefi
       (name && d.names.includes(name)) ||
       (bundleId && d.bundleIds.some((prefix) => bundleId === prefix || bundleId.startsWith(prefix.endsWith('.') ? prefix : `${prefix}.`)))
   );
-}
-
-/** The definitions that describe an application, by the id of its known profile. */
-export function definitionsForProfile(profileId, definitions = loadAppDefinitions().definitions) {
-  return profileId ? definitions.filter((d) => d.apps.includes(profileId)) : [];
 }
 
 export function findDefinition(id, definitions = loadAppDefinitions().definitions) {

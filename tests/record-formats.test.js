@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sniffRecordShape, readRecordFile, genericToolCall } from '../src/adapters/record-formats.js';
-import { validateDefinition, loadAppDefinitions, definitionsForProfile } from '../src/adapters/app-definitions.js';
+import { validateDefinition, loadAppDefinitions, definitionsForApplication } from '../src/adapters/app-definitions.js';
 import { listKnownApplicationsWithData } from '../src/discovery/app-footprint.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { WRITE_OPERATION_TYPES } from '../src/models/entities.js';
@@ -95,8 +95,8 @@ test('Definitions: the shipped ones validate; a bad one is refused with the reas
   assert.ok(gemini);
   assert.equal(gemini.checked, false);
   // Antigravity's editor runs the VS Code extensions too
-  assert.deepEqual(definitionsForProfile('gemini').map((d) => d.id), ['antigravity', 'cline', 'gemini-cli', 'kilo-code', 'roo-code']);
-  assert.deepEqual(definitionsForProfile('nothing'), []);
+  assert.deepEqual(definitionsForApplication({ name: 'Antigravity' }).map((d) => d.id), ['antigravity', 'cline', 'gemini-cli', 'kilo-code', 'roo-code']);
+  assert.deepEqual(definitionsForApplication({ name: 'Nothing' }), []);
 
   const good = JSON.parse(fs.readFileSync(new URL('../src/adapters/definitions/gemini-cli.json', import.meta.url), 'utf8'));
   const bad = (change) => {

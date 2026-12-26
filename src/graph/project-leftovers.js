@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ArtifactType, RiskCategory } from '../models/entities.js';
+import { ArtifactType, isMadeUpTitle, RiskCategory } from '../models/entities.js';
 
 /**
  * Two kinds of project leftovers that sessions often leave: Git worktrees (a full second
@@ -168,7 +168,7 @@ export function summarizeProjectLeftovers(state, { readGitMetadata = false } = {
       newestChange: newest,
       sessionIds: Array.from(sessionIds),
       // Their stored titles only; the prompt text is read for display elsewhere (rule 6)
-      sessions: (state.sessions || []).filter((s) => sessionIds.has(s.id)).map((s) => ({ id: s.id, title: s.title || null })),
+      sessions: (state.sessions || []).filter((s) => sessionIds.has(s.id)).map((s) => ({ id: s.id, title: isMadeUpTitle(s) ? null : s.title || null })),
       buildOutputs: { count: build.length, bytes: sizeOf(build) },
       removeCommand: facts && facts.registered && facts.repoRoot ? `git -C "${facts.repoRoot}" worktree remove "${root}"` : null
     });

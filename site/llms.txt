@@ -5,6 +5,7 @@
 Facts that are often asked for:
 
 - Systems: macOS 14 or later on Apple silicon, Windows 10 or 11 (64-bit). MIT license. No price.
+- The AI tools keep a record of each conversation on the computer. The app reads those records there; that is how it knows which prompt made a file. Claude Code deletes its records after 30 days unless another time is set.
 - A link between a file and a session is Recorded (a tool call wrote that exact path), Likely (indirect evidence) or Unknown. A matching time alone never makes a link.
 - Each file has a label: Safe to remove, Review first, High risk or Protected. It is decided by where the file is and how it is used, never by its extension alone.
 - Nothing is deleted directly. Files move to the Quarantine and can be put back; permanent deletion needs a list the user confirmed and a wait of at least 7 days.
@@ -13,7 +14,7 @@ Facts that are often asked for:
 
 ## Start here
 
-- [Home page](https://artifactatlas.muzaffermertyazici.engineer/): what the app shows, supported apps, guarantees, download and install
+- [Home page](https://artifactatlas.muzaffermertyazici.engineer/): one prompt and what it leaves, how the app knows, cleaning up with undo, supported apps, guarantees, download and install
 - [Install](https://artifactatlas.muzaffermertyazici.engineer/install/): the steps for the disk image, the installer and the ZIPs
 - [What a scan can tell you](https://artifactatlas.muzaffermertyazici.engineer/guides/reading-a-scan/): seven questions the files can answer, and what each answer does not say
 - [The whole site as text](https://artifactatlas.muzaffermertyazici.engineer/llms-full.txt): every page in one file

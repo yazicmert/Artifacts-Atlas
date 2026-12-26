@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { notesIn, withNoteBlocks } from '../adapters/ai-notes.js';
+import { isoTime } from '../adapters/reader-helpers.js';
 import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
 
 /** At most this many messages are read per chat. */
@@ -69,14 +70,6 @@ function argsOf(raw) {
   } catch {
     return null;
   }
-}
-
-function timeOf(...values) {
-  for (const v of values) {
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return new Date(v).toISOString();
-    if (typeof v === 'string' && Number.isFinite(Date.parse(v))) return new Date(Date.parse(v)).toISOString();
-  }
-  return null;
 }
 
 const str = (v) => (typeof v === 'string' && v ? v : null);
@@ -245,7 +238,7 @@ function bubblesOf({ one, range }, composerId, composer) {
   return rows
     .map((r) => parseJson(r.value))
     .filter(Boolean)
-    .map((b, i) => ({ b, i, t: Date.parse(b.createdAt || '') || 0 }))
+    .map((b, i) => ({ b, i, t: Date.parse(isoTime(b.createdAt)) || 0 }))
     .sort((x, y) => x.t - y.t || x.i - y.i)
     .map((x) => x.b);
 }
@@ -259,13 +252,13 @@ function* composerRecords(statements, composerId, { cwd = null, withNotes = fals
   if (typeof composerId !== 'string' || !composerId) return;
   const composer = parseJson(statements.one.get(`composerData:${composerId}`)?.value);
   if (!composer) return;
-  const fallbackTime = timeOf(composer.createdAt);
+  const fallbackTime = isoTime(composer.createdAt);
   const model = str(composer.modelConfig?.modelName);
   let lastTime = fallbackTime;
   let n = 0;
   for (const b of bubblesOf(statements, composerId, composer)) {
     n += 1;
-    const time = timeOf(b.createdAt, b.timingInfo?.clientStartTime, b.timingInfo?.clientRpcSendTime) || lastTime;
+    const time = isoTime(b.createdAt, b.timingInfo?.clientStartTime, b.timingInfo?.clientRpcSendTime) || lastTime;
     lastTime = time;
     const base = { sessionId: composerId, timestamp: time, ...(cwd ? { cwd } : {}) };
     if (b.type === 1) {

@@ -25,6 +25,7 @@ import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.
 import { recordLines } from '../provenance/record-lines.js';
 import { notesIn, withNoteBlocks } from './ai-notes.js';
 import { findDefinition } from './app-definitions.js';
+import { isoTime } from './reader-helpers.js';
 import { RECORD_READERS } from './record-readers.js';
 
 const SNIFF_BYTES = 64 * 1024;
@@ -146,14 +147,6 @@ function textOf(content) {
     .filter((p) => p && typeof p === 'object' && typeof p.text === 'string' && (!p.type || p.type === 'text' || p.type === 'input_text'))
     .map((p) => p.text)
     .join('\n');
-}
-
-function isoTime(...values) {
-  for (const v of values) {
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return new Date(v < 1e12 ? v * 1000 : v).toISOString();
-    if (typeof v === 'string' && Number.isFinite(Date.parse(v))) return new Date(Date.parse(v)).toISOString();
-  }
-  return null;
 }
 
 /** Only what the scan keeps: tool names and the paths and folder they name. */
