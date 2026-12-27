@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ArtifactType, isMadeUpTitle, RiskCategory } from '../models/entities.js';
+import { isInside } from '../platform/is-inside.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
+import { readSmallFile } from '../platform/small-file.js';
 import { listedFiles, physicalBytes } from './files.js';
 
 /**
@@ -32,50 +35,32 @@ const BUILD_MANIFESTS = [
   ['pyproject.toml', 'python -m build']
 ];
 
-const lstatSafe = (p) => {
-  try {
-    return fs.lstatSync(p);
-  } catch {
-    return null;
-  }
-};
-
-/** A small regular file's text, or null. Never follows a symlink. */
-function readSmallFile(p) {
-  const st = lstatSafe(p);
-  if (!st || !st.isFile() || st.size > MAX_GIT_FILE_BYTES) return null;
-  try {
-    return fs.readFileSync(p, 'utf8').trim();
-  } catch {
-    return null;
-  }
-}
-
-const within = (p, root) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+/** What one of Git's own small files says, or null. */
+const gitFile = (p) => readSmallFile(p, MAX_GIT_FILE_BYTES)?.trim() ?? null;
 
 /** Facts Git keeps about a worktree, read from its metadata files. */
 export function readWorktreeGitFacts(root) {
   const facts = { gitDir: null, registered: null, branch: null, detached: false, branchExists: null, repoRoot: null };
-  const pointer = readSmallFile(path.join(root, '.git'));
+  const pointer = gitFile(path.join(root, '.git'));
   const match = /^gitdir:\s*(.+)$/m.exec(pointer || '');
   if (!match) return facts;
   const gitDir = path.resolve(root, match[1].trim());
   facts.gitDir = gitDir;
-  const gitDirStat = lstatSafe(gitDir);
+  const gitDirStat = lstatOrNull(gitDir);
   if (!gitDirStat || !gitDirStat.isDirectory()) {
     facts.registered = false; // Git no longer knows this worktree (it can be pruned)
     return facts;
   }
-  const back = readSmallFile(path.join(gitDir, 'gitdir'));
+  const back = gitFile(path.join(gitDir, 'gitdir'));
   facts.registered = Boolean(back) && path.resolve(gitDir, back) === path.join(root, '.git');
-  const head = readSmallFile(path.join(gitDir, 'HEAD')) || '';
+  const head = gitFile(path.join(gitDir, 'HEAD')) || '';
   const ref = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
   if (ref) facts.branch = ref[1].trim();
   else facts.detached = /^[0-9a-f]{40,64}$/.test(head);
-  const common = path.resolve(gitDir, readSmallFile(path.join(gitDir, 'commondir')) || path.join('..', '..'));
+  const common = path.resolve(gitDir, gitFile(path.join(gitDir, 'commondir')) || path.join('..', '..'));
   if (path.basename(common) === '.git') facts.repoRoot = path.dirname(common);
   if (facts.branch && !/(^|\/)\.\.(\/|$)/.test(facts.branch)) {
-    const loose = lstatSafe(path.join(common, 'refs', 'heads', ...facts.branch.split('/')));
+    const loose = lstatOrNull(path.join(common, 'refs', 'heads', ...facts.branch.split('/')));
     const packed = readPackedRefs(path.join(common, 'packed-refs'));
     facts.branchExists = Boolean(loose && loose.isFile()) || packed.has(`refs/heads/${facts.branch}`);
   }
@@ -84,7 +69,7 @@ export function readWorktreeGitFacts(root) {
 
 function readPackedRefs(p) {
   const refs = new Set();
-  const st = lstatSafe(p);
+  const st = lstatOrNull(p);
   if (!st || !st.isFile() || st.size > 16 * 1024 * 1024) return refs;
   try {
     for (const line of fs.readFileSync(p, 'utf8').split('\n')) {
@@ -129,17 +114,17 @@ export function summarizeProjectLeftovers(state, { readGitMetadata = false } = {
   }
   const worktrees = [];
   for (const [root, isClaude] of roots) {
-    const gitEntry = lstatSafe(path.join(root, '.git'));
+    const gitEntry = lstatOrNull(path.join(root, '.git'));
     const hasGitFile = Boolean(gitEntry && gitEntry.isFile());
     if (!hasGitFile && !isClaude) continue;
-    const files = live.filter((a) => within(a.canonicalPath, root));
+    const files = live.filter((a) => isInside(a.canonicalPath, root));
     if (files.length === 0) continue;
-    const measured = bulk.filter((f) => within(f.path, root));
+    const measured = bulk.filter((f) => isInside(f.path, root));
     const facts = hasGitFile && readGitMetadata ? readWorktreeGitFacts(root) : null;
     const sessionIds = new Set();
     for (const a of files) for (const sid of a.sessionIds || []) sessionIds.add(sid);
     // Sessions whose recorded working folder is inside this worktree ran in it
-    const wsInside = new Set((state.workspaces || []).filter((w) => within(w.canonicalPath, root)).map((w) => w.id));
+    const wsInside = new Set((state.workspaces || []).filter((w) => isInside(w.canonicalPath, root)).map((w) => w.id));
     for (const s of state.sessions || []) if (s.workspaceId && wsInside.has(s.workspaceId)) sessionIds.add(s.id);
     const build = files.filter(isBuildLeftover);
     let newest = null;
@@ -178,7 +163,7 @@ export function summarizeProjectLeftovers(state, { readGitMetadata = false } = {
   for (const root of worktreePaths) byProject.delete(root);
   const buildProjects = Array.from(byProject, ([root, arts]) => {
     const manifest = BUILD_MANIFESTS.find(([file]) => {
-      const st = lstatSafe(path.join(root, file));
+      const st = lstatOrNull(path.join(root, file));
       return st && st.isFile();
     });
     return {
@@ -205,6 +190,6 @@ export function summarizeProjectLeftovers(state, { readGitMetadata = false } = {
 /** Ids of the build outputs of one listed worktree or project, for the cleanup review. */
 export function projectBuildOutputIds(state, root) {
   return (state.artifacts || [])
-    .filter((a) => !a.quarantined && isBuildLeftover(a) && (a.gitRepositoryRoot ? a.gitRepositoryRoot === root : within(a.canonicalPath, root)))
+    .filter((a) => !a.quarantined && isBuildLeftover(a) && (a.gitRepositoryRoot ? a.gitRepositoryRoot === root : isInside(a.canonicalPath, root)))
     .map((a) => a.id);
 }

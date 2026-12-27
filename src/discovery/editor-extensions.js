@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EDITORS, parseExtensionFolder } from '../classification/editor-paths.js';
 import { lstatOrNull } from '../platform/lstat-or-null.js';
+import { readSmallJson } from '../platform/small-file.js';
 
 /**
  * The AI extensions, by marketplace ID (lower case). An ID that is wrong or gone matches
@@ -71,14 +72,7 @@ function namesIn(dir) {
 
 /** An extensions.json as `[{ id, folder, installedAt }]`, or null when it is not understood. */
 function readList(file) {
-  const st = lstatOrNull(file);
-  if (!st || !st.isFile() || st.size > MAX_LIST_BYTES) return null;
-  let raw;
-  try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
+  const raw = readSmallJson(file, MAX_LIST_BYTES);
   if (!Array.isArray(raw)) return null;
   const out = [];
   for (const e of raw) {

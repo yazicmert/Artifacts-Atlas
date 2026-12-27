@@ -8,7 +8,8 @@ import { findDefinition } from '../adapters/app-definitions.js';
 import { findKnownAppProfile } from '../discovery/app-footprint.js';
 import { extensionOfSession } from '../graph/editor-extensions.js';
 import { buildWrapped, filesOver } from '../insights/prompt-flow.js';
-import { readSkillSources, skillHomesOfProfile, skillUseBySource } from '../insights/skill-sources.js';
+import { readSkillSources, skillHomesOfProfile } from '../insights/skill-sources.js';
+import { skillUseBySource } from '../insights/skill-use.js';
 import { workResults } from '../insights/work-results.js';
 import { recordlessActivity } from '../insights/wrapped-activity.js';
 import { sessionTimeline } from '../insights/wrapped-timeline.js';
@@ -141,22 +142,24 @@ function encodedActivity(work, sessions, period) {
 
 function skillSourcesOf(work, skills) {
   const projects = [...work.folders, ...work.recordProjects].map((w) => ({ name: w.name, path: w.canonicalPath }));
-  return skillUseBySource(skills, readSkillSources(skillHomes(work), { projectSkillFolders: projectSkillFolders(work, projects) }), { projects });
+  const homes = skillHomes(work);
+  // Only those this scan was allowed to read
+  const read = homes.filter((home) => work.isRead(home) || work.isRead(path.join(home, 'skills')));
+  return skillUseBySource(skills, readSkillSources(read, { projectSkillFolders: projectSkillFolders(work, projects) }), { projects, homes });
 }
 
-/** The config folders that hold skills: only those this scan was allowed to read. */
+/** The config folders that hold skills. */
 function skillHomes(work) {
   const { platformServices } = work;
   const { name, bundleId } = work.state.application || {};
   const profiles = work.addedHomes.map((home) => home.profileId);
   if (work.adapterId === 'codex-cli') profiles.unshift('codex');
   if (work.adapterId === 'generic-macos-app') profiles.unshift(findKnownAppProfile({ name, bundleId })?.id);
-  const homes = [
+  return [
     ...platformServices.claudeConfigHomes(),
     ...platformServices.codexHomes(),
     ...profiles.flatMap((id) => skillHomesOfProfile(id, platformServices.homeDir))
   ];
-  return homes.filter((home) => work.isRead(home) || work.isRead(path.join(home, 'skills')));
 }
 
 /**
