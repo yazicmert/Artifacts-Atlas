@@ -221,6 +221,9 @@ test('what the record leaves open is not filled in', () => {
   assert.equal(known([{ calls: [create(one)] }, { calls: [edit] }, { calls: [], extra: [{ kind: 'textEditGroup', isExternalEdit: true, uri: { path: F }, edits: [[edit.edits[0]]] }] }]), 2);
   // Kept (1) changes nothing; undone (2) or changed by hand (3), what was known is given up
   for (const [eventKind, n] of [[1, 2], [2, 0], [3, 0]]) assert.equal(known([{ calls: [create(one)] }, { calls: [edit] }, { calls: [], events: [{ uri: { path: F }, eventKind }] }]), n, `event ${eventKind}`);
+  // Said with the last change before it, and with no earlier one
+  const undone = linesAfter([{ calls: [create(one)] }, { calls: [edit] }, { calls: [], events: [{ uri: { path: F }, eventKind: 2 }] }]);
+  assert.deepEqual(undone.places.map((p) => Boolean(p.after)), [false, true]);
 });
 
 test('a replacement that changed nothing is no change, and one that failed in part is one of the files it changed', () => {

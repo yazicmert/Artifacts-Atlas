@@ -185,7 +185,7 @@ export function wrappedForWindow(wrapped, { maxSessions = 25, maxSteps = 8, maxW
       .slice(0, 12)
       .map((s) => ({
         id: s.id, kind: s.kind, label: s.label, skills: s.skills, plugins: s.plugins, calls: s.calls,
-        skillNames: s.skillNames.slice(0, 8), moreSkills: Math.max(0, s.skillNames.length - 8),
+        skillNames: s.skillNames.slice(0, 8), moreSkills: Math.max(0, Math.max(s.skills, s.skillNames.length) - 8),
         unused: s.unused || 0, unusedNames: (s.unusedNames || []).slice(0, 12), moreUnused: Math.max(0, (s.unused || 0) - 12)
       })),
     // Installed skills that no use in this period names, over every source

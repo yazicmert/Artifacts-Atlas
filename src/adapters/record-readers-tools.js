@@ -19,29 +19,11 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { noteOf, notesIn } from './ai-notes.js';
 import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
-import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
-import { lstatOrNull } from '../platform/lstat-or-null.js';
+import { absolute, assistantRecord, isObject, isoTime, json, jsonFileOf, jsonLinesOf, list, num, parseJson, resolveArgs, stemOf, tablesOf, textColumn, userRecord, withDatabase } from './reader-helpers.js';
 
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'target_file', 'cwd', 'workdir'];
 const MAX_EVENT_FILES = 20000;
 const MAX_UNPACKED_BYTES = 128 * 1024 * 1024;
-
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-const list = (v) => (Array.isArray(v) ? v : []);
-const absolute = (v) => (typeof v === 'string' && v && path.isAbsolute(v) ? v : null);
-const stemOf = (file) => path.basename(file, path.extname(file));
-
-/** A small JSON file beside a record (its session's details), or null. */
-function readBeside(file, maxBytes = MAX_LOG_BYTES) {
-  const st = lstatOrNull(file);
-  if (!st || !st.isFile() || st.size > maxBytes) return null;
-  try {
-    const v = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return isObject(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Text an app puts into a user message itself, in a block of its own that starts with its tag. */
 const APP_BLOCK = /^\s*<(system-reminder|system_reminder|environment_context|environment_details|identity|user_info|system_info|project_layout|additional_data|context)\b/i;
@@ -188,7 +170,7 @@ function readWarpDb(file, { withText, withNotes, sessionId: only, toolCall }) {
     const tables = tablesOf(db);
     if (!tables.has('ai_queries')) return [];
     const param = only ? [only] : [];
-    const text = withText ? "json_extract(j.value, '$.Query.text')" : "CASE WHEN length(json_extract(j.value, '$.Query.text')) > 0 THEN '-' END";
+    const text = textColumn("json_extract(j.value, '$.Query.text')", withText);
     const items = [];
     const folders = new Map();
     for (const q of db.prepare(
@@ -243,7 +225,7 @@ function kiroCall(name, input, cwd) {
  * 'Clear', data }`) with the session's folder and dates in `<id>.json` beside it.
  */
 function readKiroCli(file, { withText, withNotes, toolCall }) {
-  const about = readBeside(path.join(path.dirname(file), `${stemOf(file)}.json`)) || {};
+  const about = jsonFileOf(path.join(path.dirname(file), `${stemOf(file)}.json`)) || {};
   const sid = typeof about.session_id === 'string' && about.session_id ? about.session_id : stemOf(file);
   const cwd = absolute(about.cwd);
   const model = about.session_state?.rts_model_state?.model_info?.model_id;
@@ -266,7 +248,7 @@ function readKiroCli(file, { withText, withNotes, toolCall }) {
 
 /** Kiro's editor from its second session format on: `messages.jsonl` beside `session.json`. */
 function readKiroEditor(file, { withText, withNotes, toolCall }) {
-  const about = readBeside(path.join(path.dirname(file), 'session.json')) || {};
+  const about = jsonFileOf(path.join(path.dirname(file), 'session.json')) || {};
   const sid = typeof about.id === 'string' && about.id ? about.id : path.basename(path.dirname(file));
   const cwd = absolute(list(about.workspacePaths)[0]);
   const out = [];
@@ -341,7 +323,7 @@ function headerId(lines, file) {
 function readDroid(file, { withText, withNotes, toolCall }) {
   const lines = [...jsonLinesOf(file)].map((line) => ({ line, at: null }));
   const sid = headerId(lines, file);
-  const about = readBeside(path.join(path.dirname(file), `${stemOf(file)}.settings.json`)) || {};
+  const about = jsonFileOf(path.join(path.dirname(file), `${stemOf(file)}.settings.json`)) || {};
   const out = messageLines(lines, sid, { withText, withNotes, toolCall, tools: DROID_TOOLS });
   // Counted for the session as a whole: they go with its last reply
   const u = isObject(about.tokenUsage) ? about.tokenUsage : null;
@@ -406,7 +388,7 @@ function kimiArgs(raw, cwd) {
 
 /** The folder a Kimi CLI session ran in: its folder's name is the hash of a path in `kimi.json`. */
 function kimiFolder(sessionDir) {
-  const about = readBeside(path.join(sessionDir, '..', '..', '..', 'kimi.json'), 4 * 1024 * 1024);
+  const about = jsonFileOf(path.join(sessionDir, '..', '..', '..', 'kimi.json'), 4 * 1024 * 1024);
   const hash = path.basename(path.dirname(sessionDir));
   const hit = list(about?.work_dirs).find((d) => isObject(d) && typeof d.path === 'string' && createHash('md5').update(d.path).digest('hex') === hash);
   return absolute(hit?.path);
@@ -458,7 +440,7 @@ function readKimiWire(file, { withText, withNotes, toolCall }) {
 /** Kimi Code's events of a session's main agent, in `<session>/agents/main/wire.jsonl`. */
 function readKimiCode(file, { withText, withNotes, toolCall }) {
   const session = path.dirname(path.dirname(path.dirname(file)));
-  const about = readBeside(path.join(session, 'state.json')) || {};
+  const about = jsonFileOf(path.join(session, 'state.json')) || {};
   const sid = path.basename(session);
   const cwd = absolute(about.cwd) || absolute(about.workDir);
   let model = null;
@@ -486,7 +468,7 @@ const VIBE_TOOLS = {
 
 /** Vibe's messages have no times: the first takes the session's start, the last its end. */
 function readVibe(file, { withText, withNotes, toolCall }) {
-  const about = readBeside(path.join(path.dirname(file), 'meta.json')) || {};
+  const about = jsonFileOf(path.join(path.dirname(file), 'meta.json')) || {};
   const sid = typeof about.session_id === 'string' && about.session_id ? about.session_id : path.basename(path.dirname(file));
   const cwd = absolute(about.environment?.working_directory);
   const out = [];
@@ -526,7 +508,7 @@ const acpName = (u) => {
 
 /** A line an update of the Agent Client Protocol: the person's message in parts, tool calls by name. */
 function readGrok(file, { withText, withNotes, toolCall }) {
-  const about = readBeside(path.join(path.dirname(file), 'summary.json')) || {};
+  const about = jsonFileOf(path.join(path.dirname(file), 'summary.json')) || {};
   const info = isObject(about.info) ? about.info : {};
   const sid = typeof info.id === 'string' && info.id ? info.id : path.basename(path.dirname(file));
   const cwd = absolute(info.cwd);
@@ -591,7 +573,7 @@ const OPENHANDS_TOOLS = {
 /** An OpenHands conversation: a file an event, in the `events` folder beside its state. */
 function readOpenhands(file, { withText, withNotes, toolCall }) {
   const dir = path.dirname(file);
-  const about = readBeside(file) || {};
+  const about = jsonFileOf(file) || {};
   const sid = path.basename(dir);
   const cwd = absolute(about.workspace?.working_dir);
   let names = [];
@@ -603,7 +585,7 @@ function readOpenhands(file, { withText, withNotes, toolCall }) {
   const kept = [];
   const failed = new Set();
   for (const name of names) {
-    const e = readBeside(path.join(dir, 'events', name));
+    const e = jsonFileOf(path.join(dir, 'events', name));
     if (!e) continue;
     const at = isoTime(e.timestamp);
     if (e.source === 'user' && isObject(e.llm_message)) kept.push({ at, text: said(personText(e.llm_message.content), withText) });
@@ -642,7 +624,7 @@ function auggieNotes(x) {
 
 /** `chatHistory`: an exchange holds what was asked and the reply's parts, its tool calls among them. */
 function readAuggie(file, { withText, withNotes, toolCall }) {
-  const root = readBeside(file);
+  const root = jsonFileOf(file);
   if (!root) return [];
   const sid = typeof root.sessionId === 'string' && root.sessionId ? root.sessionId : stemOf(file);
   const turns = list(root.chatHistory).filter(isObject).map((h) => ({ x: isObject(h.exchange) ? h.exchange : h, at: isoTime(h.finishedAt) }));
@@ -708,7 +690,7 @@ function readHermesDb(file, { withText, withNotes, sessionId: only, toolCall }) 
     const sessions = new Map(
       db.prepare(`SELECT id, ${['cwd', 'model', 'started_at', 'ended_at', 'input_tokens', 'output_tokens', 'cache_read_tokens'].map((c) => col(sc, c)).join(', ')} FROM sessions${where}`).all(...param).map((s) => [s.id, s])
     );
-    const text = withText ? 'content' : "CASE WHEN length(content) > 0 THEN '-' END";
+    const text = textColumn('content', withText);
     const out = [];
     const last = new Map();
     for (const m of db.prepare(
@@ -753,7 +735,7 @@ function readOllamaDb(file, { withText, withNotes, sessionId: only, toolCall }) 
         calls.get(c.message_id).push({ name: c.name });
       }
     }
-    const text = withText ? 'content' : "CASE WHEN length(content) > 0 THEN '-' END";
+    const text = textColumn('content', withText);
     return db
       .prepare(
         `SELECT id, chat_id, role, created_at, ${mc.has('model_name') ? 'model_name' : 'NULL'} AS model, CASE WHEN role = 'user' THEN ${text} END AS text${withNotes ? `, CASE WHEN role = 'assistant' THEN content END AS reply, ${mc.has('thinking') ? 'thinking' : 'NULL AS thinking'}` : ''}

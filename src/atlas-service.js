@@ -42,7 +42,6 @@ const nothingScanned = (isDemoEnvironment) => ({
   artifactGroups: [],
   provenanceEdges: [],
   evidence: [],
-  recommendations: [],
   malformedRecords: [],
   graph: null,
   authorizedRoots: [],

@@ -275,25 +275,6 @@ export function createProvenanceEdgeModel(fields) {
   };
 }
 
-export function createCleanupRecommendationModel(fields) {
-  return {
-    schemaVersion: MODEL_SCHEMA_VERSION,
-    id: fields.id || stableId('rec', fields.artifactId),
-    artifactId: fields.artifactId,
-    riskCategory: fields.riskCategory,
-    artifactType: fields.artifactType,
-    eligibleForQuarantine: fields.riskCategory !== RiskCategory.PROTECTED,
-    eligibleForBulkCleanup: fields.riskCategory === RiskCategory.LOW,
-    requiresExplicitHighRiskOverride:
-      fields.riskCategory === RiskCategory.HIGH || fields.provenanceConfidence === ProvenanceConfidence.UNKNOWN,
-    reason: fields.reason,
-    consequences: fields.consequences,
-    sharedDependencyIndicators: Array.isArray(fields.sharedDependencyIndicators)
-      ? fields.sharedDependencyIndicators
-      : []
-  };
-}
-
 export function createQuarantineEntryModel(fields) {
   return {
     schemaVersion: MODEL_SCHEMA_VERSION,

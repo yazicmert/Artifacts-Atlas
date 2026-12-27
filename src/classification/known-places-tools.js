@@ -145,7 +145,7 @@ export const TOOL_HOME_PLACES = [
   {
     root: '/.hermes/',
     rules: [
-      session('hermes', '^(?:profiles/[^/]+/)?(?:state\\.db(?:-wal|-shm)?$|sessions/)', 'Hermes Agent', { what: 'The conversations you had with Hermes Agent.' }),
+      session('hermes', '^(?:profiles/[^/]+/)?(?:state\\.db(?:-wal|-shm|-journal)?$|sessions/)', 'Hermes Agent', { what: 'The conversations you had with Hermes Agent.' }),
       setup('hermes-memory', '^(?:profiles/[^/]+/)?(?:memories|skills)/', 'What Hermes Agent remembers, or a skill it learned or you added.'),
       logs('hermes-logs', '^(?:profiles/[^/]+/)?logs/', 'Hermes Agent')
     ]
@@ -202,11 +202,11 @@ export const TOOL_HOME_PLACES = [
   { root: '/.letta/', rules: [work('letta-data', '^(?!logs/|cache/)', 'What Letta keeps: agents, their memory and conversations.', 'You lose what your agents remember.')] },
   {
     root: '/.local/state/warp-terminal/',
-    rules: [{ id: 'warp-database', rx: '^warp\\.sqlite(?:-wal|-shm)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'Warp\'s database: the history of your terminal and your conversations with its agent.', lose: 'You lose your terminal history and those conversations.' }]
+    rules: [{ id: 'warp-database', rx: '^warp\\.sqlite(?:-wal|-shm|-journal)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'Warp\'s database: the history of your terminal and your conversations with its agent.', lose: 'You lose your terminal history and those conversations.' }]
   },
   {
     root: '/library/group containers/2bby89mbsn.dev.warp/',
-    rules: [{ id: 'warp-database', rx: '/warp\\.sqlite(?:-wal|-shm)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'Warp\'s database: the history of your terminal and your conversations with its agent.', lose: 'You lose your terminal history and those conversations.' }]
+    rules: [{ id: 'warp-database', rx: '/warp\\.sqlite(?:-wal|-shm|-journal)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'Warp\'s database: the history of your terminal and your conversations with its agent.', lose: 'You lose your terminal history and those conversations.' }]
   },
   { root: '/.aider/', rules: [again('aider-caches', '^caches/', 'Lists of models and their prices Aider downloaded.')] }
 ];
@@ -226,14 +226,14 @@ export const TOOL_APP_DATA_PLACES = [
   },
   {
     root: 'warp/',
-    rules: [{ id: 'warp-database', rx: '/warp\\.sqlite(?:-wal|-shm)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'Warp\'s database: the history of your terminal and your conversations with its agent.', lose: 'You lose your terminal history and those conversations.' }]
+    rules: [{ id: 'warp-database', rx: '/warp\\.sqlite(?:-wal|-shm|-journal)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'Warp\'s database: the history of your terminal and your conversations with its agent.', lose: 'You lose your terminal history and those conversations.' }]
   },
   {
     root: 'kiro/',
     rules: [session('kiro-editor', '^user/globalstorage/kiro\\.kiroagent/', 'Kiro', { what: 'What Kiro\'s agent keeps of its sessions: conversations, steps and copies of files.' })]
   },
-  { root: 'kiro-cli/', rules: [secret('kiro-cli-database', '^data\\.sqlite3(?:-wal|-shm)?$', 'Kiro\'s command line')] },
-  { root: 'amazon-q/', rules: [secret('amazonq-database', '^data\\.sqlite3(?:-wal|-shm)?$', 'Amazon Q')] },
+  { root: 'kiro-cli/', rules: [secret('kiro-cli-database', '^data\\.sqlite3(?:-wal|-shm|-journal)?$', 'Kiro\'s command line')] },
+  { root: 'amazon-q/', rules: [secret('amazonq-database', '^data\\.sqlite3(?:-wal|-shm|-journal)?$', 'Amazon Q')] },
   {
     root: 'amp/',
     rules: [
@@ -245,7 +245,7 @@ export const TOOL_APP_DATA_PLACES = [
   },
   {
     root: 'hermes/',
-    rules: [session('hermes', '^(?:profiles/[^/]+/)?(?:state\\.db(?:-wal|-shm)?$|sessions/)', 'Hermes Agent', { what: 'The conversations you had with Hermes Agent.' })]
+    rules: [session('hermes', '^(?:profiles/[^/]+/)?(?:state\\.db(?:-wal|-shm|-journal)?$|sessions/)', 'Hermes Agent', { what: 'The conversations you had with Hermes Agent.' })]
   },
   {
     root: 'crush/',
@@ -283,7 +283,7 @@ export const TOOL_APP_DATA_PLACES = [
 
 /** What these tools keep inside a project's own folder. */
 export const TOOL_ANYWHERE = [
-  session('crush', '/\\.crush/crush\\.db(?:-wal|-shm)?$', 'Crush', { what: 'Crush\'s database of your sessions in this project.', lose: 'You lose those sessions.' }),
+  session('crush', '/\\.crush/crush\\.db(?:-wal|-shm|-journal)?$', 'Crush', { what: 'Crush\'s database of your sessions in this project.', lose: 'You lose those sessions.' }),
   session('aider', '/\\.aider\\.(?:chat|input|llm)\\.history(?:\\.md)?$', 'Aider', { what: 'Your conversations with Aider in this project, or what you typed there.', lose: 'You lose that history; it is not made again.' }),
   again('aider-tags', '/\\.aider\\.tags\\.cache\\.v\\d+/', 'Aider\'s index of this project.')
 ];

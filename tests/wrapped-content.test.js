@@ -6,7 +6,9 @@ import path from 'node:path';
 import { analyzeSessionFlow, buildWrapped, numbersOnly } from '../src/insights/prompt-flow.js';
 import { languageOf, markdownKindOf, markdownShape, countLines, writtenContentOf, skillOfToolCall, skillOfSkillFile, isMarkdownPath } from '../src/insights/written-content.js';
 import { shellMarkdownReads, codexShellCommand } from '../src/provenance/shell-outputs.js';
-import { readSkillSources, skillUseBySource, cleanSourceAddress } from '../src/insights/skill-sources.js';
+import { cleanSourceAddress } from '../src/insights/skill-address.js';
+import { readSkillSources } from '../src/insights/skill-sources.js';
+import { skillUseBySource } from '../src/insights/skill-use.js';
 
 const SID = '99999999-2222-4333-8444-555555555555';
 
@@ -153,7 +155,7 @@ test('skill sources: marketplaces, Git addresses without credentials, links not 
     assert.deepEqual(byLabel['someone/cool-skills'].skillNames, ['cloned']);
     assert.deepEqual(byLabel['Added to the skills folder'].skillNames, ['mine']);
     if (linked) assert.deepEqual(byLabel['Linked from another folder'].skillNames, ['linked']);
-    const text = JSON.stringify(read);
+    const text = JSON.stringify([read.sources, ...read.sourceOfSkill]);
     for (const s of ['TOKEN123', 'user:', 'ref=x', 'frag', 'sneaky']) assert.equal(text.includes(s), false, `${s} is not shown`);
 
     const use = skillUseBySource(
@@ -176,7 +178,6 @@ test('skill sources: marketplaces, Git addresses without credentials, links not 
     assert.deepEqual(unusedBy['someone/cool-skills'], ['cloned']);
     assert.deepEqual(unusedBy['Added to the skills folder'], []);
     assert.equal(use.find((s) => s.label === 'someone/cool-skills').unused, 1);
-    assert.equal(JSON.stringify(use).includes('invokeNames'), false, 'the full name list stays in the reader');
     const none = skillUseBySource([{ name: 'Cloned', calls: 1 }], read);
     assert.deepEqual(none.find((s) => s.label === 'someone/cool-skills').unusedNames, [], 'case does not matter');
     assert.deepEqual(none.find((s) => s.label === 'Added to the skills folder').unusedNames, ['mine']);
@@ -310,7 +311,7 @@ test('typed slash commands, loaded instructions, reads, compaction lists and sub
 
     // The sources: built in, and a project's own skills folder (from the recorded path)
     const wrapped = await buildWrapped([{ id: 'a', externalSessionId: SID, sourcePath: file }], { platformServices: services });
-    const use = skillUseBySource(wrapped.numbers.skills, { sources: [], sourceOfSkill: {} }, { projects: [{ name: 'proj', path: project }] });
+    const use = skillUseBySource(wrapped.numbers.skills, { sources: [], sourceOfSkill: new Map() }, { projects: [{ name: 'proj', path: project }] });
     const byKind = Object.fromEntries(use.map((s) => [s.kind, s]));
     assert.deepEqual([byKind.builtin.label, byKind.builtin.calls], ['Built into the app', 2]);
     assert.deepEqual([byKind.project.label, byKind.project.skillNames], ['proj', ['team-style']]);

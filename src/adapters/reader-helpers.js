@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { withNoteBlocks } from './ai-notes.js';
 import { lstatOrNull } from '../platform/lstat-or-null.js';
 
-export const MAX_LOG_BYTES = 64 * 1024 * 1024;
+const MAX_LOG_BYTES = 64 * 1024 * 1024;
 
 /** The end of the year 9999: a larger number is no time in milliseconds. */
 const LAST_TIME = 253402300799999;
@@ -39,11 +39,17 @@ export function parseJson(raw) {
   }
 }
 
+export const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+export const list = (v) => (Array.isArray(v) ? v : []);
+/** A path that says where it starts, or null. */
+export const absolute = (v) => (typeof v === 'string' && path.isAbsolute(v) ? v : null);
+export const stemOf = (file) => path.basename(file, path.extname(file));
+
 /** A path a tool call names, made absolute against the session's folder when it is relative. */
 export function resolveArgs(args, dir, keys) {
   const a = parseJson(args);
-  if (!a || typeof a !== 'object' || Array.isArray(a)) return a;
-  if (!dir || !path.isAbsolute(dir)) return a;
+  if (!isObject(a)) return a;
+  if (!absolute(dir)) return a;
   const out = { ...a };
   for (const k of keys) if (typeof out[k] === 'string' && out[k] && !path.isAbsolute(out[k]) && !/^[a-z][a-z0-9+.-]*:/i.test(out[k])) out[k] = path.join(dir, out[k]);
   return out;
@@ -68,6 +74,11 @@ export function withDatabase(file, fn) {
 export const tablesOf = (db) => new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
 /** A JSON column that is not valid JSON is read as empty, so one bad row does not stop the query. */
 export const json = (col, empty = '{}') => `(CASE WHEN json_valid(${col}) THEN ${col} ELSE '${empty}' END)`;
+
+/** A field inside such a column. */
+export const jsonField = (col, field) => `json_extract(${col}, '$.${field}')`;
+/** A column with the person's text: for the scan, which keeps no text, a mark that there is some. */
+export const textColumn = (col, withText) => (withText ? col : `CASE WHEN length(trim(${col}, char(9, 10, 13, 32))) > 0 THEN '-' ELSE '' END`);
 
 export function userRecord(sessionId, timestamp, cwd, text) {
   const t = typeof text === 'string' ? text.trim() : '';
@@ -103,22 +114,27 @@ export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage =
 
 export const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
-export function* jsonLinesOf(file) {
+/** A file's text, or null when it is not a file, too large or cannot be read. */
+function textOfFile(file, maxBytes = MAX_LOG_BYTES) {
   const st = lstatOrNull(file);
-  if (!st || !st.isFile() || st.size > MAX_LOG_BYTES) return;
-  let body;
+  if (!st || !st.isFile() || st.size > maxBytes) return null;
   try {
-    body = fs.readFileSync(file, 'utf8');
+    return fs.readFileSync(file, 'utf8');
   } catch {
-    return;
+    return null;
   }
-  for (const line of body.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const v = JSON.parse(line);
-      if (v && typeof v === 'object' && !Array.isArray(v)) yield v;
-    } catch {
-      /* a line cut short */
-    }
+}
+
+/** The object a JSON file holds, or null. */
+export function jsonFileOf(file, maxBytes) {
+  const v = parseJson(textOfFile(file, maxBytes));
+  return isObject(v) ? v : null;
+}
+
+/** The objects of a log, a line each; a line cut short or of anything else gives none. */
+export function* jsonLinesOf(file) {
+  for (const line of (textOfFile(file) ?? '').split('\n')) {
+    const v = parseJson(line);
+    if (isObject(v)) yield v;
   }
 }

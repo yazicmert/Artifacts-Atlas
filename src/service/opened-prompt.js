@@ -5,7 +5,7 @@
  * prompts (`peerPrompts`).
  */
 import path from 'node:path';
-import { holdsSecrets } from '../classification/classification-engine.js';
+import { holdsSecrets } from '../classification/secret-names.js';
 import { previewOfText } from '../insights/change-text.js';
 import { buildWrapped } from '../insights/prompt-flow.js';
 import { promptReasoning as reasoningOf } from '../insights/prompt-reasoning.js';
