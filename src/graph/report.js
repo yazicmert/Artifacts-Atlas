@@ -1,5 +1,5 @@
 import { sharedProjects } from './peer-links.js';
-import { formatArtifactTypeLabel } from '../classification/classification-engine.js';
+import { formatArtifactTypeLabel } from '../classification/labels.js';
 import { madeWithTotals } from './scan-stats.js';
 import { isMadeUpTitle } from '../models/entities.js';
 import { listedFiles } from './files.js';

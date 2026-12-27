@@ -276,7 +276,7 @@ export class ScanRun {
     await this.enterPhase('classifying');
     // An editor's own list of its extensions says which versions it replaced
     const editorExtensions = readInstalledExtensions(this.dataFolders);
-    const { artifacts, artifactGroups, recommendations } = this.service.classify(origins.artifacts, application, editorExtensions);
+    const { artifacts, artifactGroups } = this.service.classify(origins.artifacts, application, editorExtensions);
     await this.enterPhase('mapping');
     const state = {
       application,
@@ -288,7 +288,6 @@ export class ScanRun {
       artifactGroups,
       provenanceEdges: origins.provenanceEdges,
       evidence: origins.evidence,
-      recommendations,
       malformedRecords: records.malformedRecords,
       unknownOriginNodeId: origins.unknownOriginNodeId,
       authorizedRoots: this.authorizedRoots,

@@ -106,7 +106,7 @@ export function editorFileKind(lowerPath) {
   if (parts[0] === 'logs' && parts.length > 1) return 'log';
   if (parts[0] !== 'user') return null;
   if (parts[1] === 'history') return 'history';
-  if (/^state\.vscdb(\.backup)?(-wal|-shm)?$/.test(name)) return 'state';
+  if (/^state\.vscdb(\.backup)?(-wal|-shm|-journal)?$/.test(name)) return 'state';
   if (parts.length === 2 || parts[1] === 'snippets' || parts[1] === 'prompts' || parts[1] === 'profiles') return 'settings';
   const at = parts[1] === 'globalstorage' ? 2 : parts[1] === 'workspacestorage' ? 3 : -1;
   if (at < 0 || parts.length <= at + 1) return null;

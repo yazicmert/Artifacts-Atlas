@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildFolderRollups } from '../src/graph/folder-rollups.js';
 import { statsOf } from '../src/graph/scan-stats.js';
-import { isAppContainerCachePath } from '../src/classification/classification-engine.js';
+import { isAppContainerCachePath } from '../src/classification/rules/made-by-tools.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
 function fakeArtifact(i, overrides = {}) {

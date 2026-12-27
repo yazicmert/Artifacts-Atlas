@@ -97,7 +97,7 @@ const codex = [
   { id: 'codex-shell-snapshots', rx: `^shell_snapshots/${ID}`, session: true, what: 'Your shell\'s aliases and functions, kept for the commands Codex runs in a session.', lose: 'Codex makes a new one for a new session.' },
   { id: 'codex-program', rx: '^packages/standalone/', basis: 'documented', source: CODEX_DOCS, ...program('Codex') },
   { id: 'codex-curated-skills', rx: '^vendor_imports/skills/', what: 'The list of skills Codex offers to install, fetched from the internet.', lose: 'You lose the list, until Codex fetches it again.' },
-  { id: 'codex-logs-db', rx: '^(?:sqlite/)?logs(?:_\\d+)?\\.(?:db|sqlite)(?:-wal|-shm)?$', what: 'A database Codex writes its own log to.', lose: 'You lose that log.' },
+  { id: 'codex-logs-db', rx: '^(?:sqlite/)?logs(?:_\\d+)?\\.(?:db|sqlite)(?:-wal|-shm|-journal)?$', what: 'A database Codex writes its own log to.', lose: 'You lose that log.' },
   { id: 'codex-temp', rx: '^(?:\\.tmp|tmp)/', what: 'Codex\'s own temporary folder.', lose: 'A running session may still use it.' }
 ];
 
@@ -184,7 +184,7 @@ const APP_DATA_PLACES = [
     ]
   },
   { root: 'com.openai.chat/', rules: [{ id: 'chatgpt-recordings', rx: '^recordings/', type: 'USER_CONTENT', raise: 'HIGH', what: 'Audio you recorded in ChatGPT.', lose: 'You lose the recording. This may be its only copy.' }] },
-  { root: 'ollama/', rules: [{ id: 'ollama-app-db', rx: '^db\\.sqlite(?:-wal|-shm)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'The database of the Ollama app, with your chats and settings.', lose: 'You lose those chats.' }] },
+  { root: 'ollama/', rules: [{ id: 'ollama-app-db', rx: '^db\\.sqlite(?:-wal|-shm|-journal)?$', type: 'SESSION_HISTORY', raise: 'HIGH', what: 'The database of the Ollama app, with your chats and settings.', lose: 'You lose those chats.' }] },
   {
     root: 'jan/data/',
     rules: [

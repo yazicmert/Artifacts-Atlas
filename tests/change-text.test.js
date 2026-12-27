@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MAX_PREVIEW_CHARS, MAX_PREVIEW_LINES, previewOfText, textOfCall, textOfHunks } from '../src/insights/change-text.js';
-import { holdsSecrets } from '../src/classification/classification-engine.js';
+import { holdsSecrets } from '../src/classification/secret-names.js';
 import { changeNote, numberedLines } from '../src/ui/public/change-view.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
