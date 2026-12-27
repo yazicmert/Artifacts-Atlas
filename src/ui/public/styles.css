@@ -4058,8 +4058,18 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
   z-index: 180;
   transition: opacity 0.2s ease;
 }
+/* While it downloads it comes over the app; at the first start it is there from the beginning */
+.update-view.is-coming {
+  animation: update-coming 0.3s ease;
+}
+@keyframes update-coming {
+  from {
+    opacity: 0;
+  }
+}
 .update-view.is-gone {
   opacity: 0;
+  pointer-events: none;
 }
 .update-view canvas {
   position: absolute;
@@ -4067,6 +4077,7 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
   width: 100%;
   height: 100%;
 }
+/* Its height is counted with where the files lie (update/layout.js), in the version before too */
 .update-foot {
   position: absolute;
   inset: auto 0 0;
@@ -4081,6 +4092,10 @@ ins.net-word { background: color-mix(in srgb, var(--ink) 22%, transparent); font
   min-height: 1.5em;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
+  transition: opacity 0.35s ease;
+}
+.update-status:empty {
+  opacity: 0;
 }
 .update-hide {
   position: absolute;
