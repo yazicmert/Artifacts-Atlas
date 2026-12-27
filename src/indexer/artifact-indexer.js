@@ -53,6 +53,7 @@ export class ArtifactIndexer {
         onlineOnly: entry.onlineOnly,
         onlineBytes: entry.onlineBytes,
         physicalInodeKey: entry.physicalInodeKey,
+        countedInMeasured: entry.countedInMeasured,
         hardlinkCount: Math.max(entry.hardlinkCount, siblingPaths.length),
         mode: entry.mode,
         createdAt: entry.createdAt,

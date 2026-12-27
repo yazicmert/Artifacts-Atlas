@@ -1,4 +1,5 @@
 import { hasAiExtensions, summarizeEditorExtensions } from '../../graph/editor-extensions.js';
+import { currentTotals } from '../../graph/scan-totals.js';
 import { extensionHomesFor } from '../../discovery/extension-homes.js';
 import { PEER_APPS, isEditorApplication, peerAppsFor } from '../../discovery/peer-apps.js';
 import { AI_EXTENSIONS } from '../../discovery/editor-extensions.js';
@@ -135,6 +136,8 @@ export function createClientState(atlas) {
       application,
       workspaces: state.workspaces,
       scan: scanForClient(state.scan),
+      // What is still in place, for the header and the summary; `scan` stays what the scan found
+      totals: state.scan ? currentTotals(state) : null,
       graph: graphForClient(state.graph),
       isDemoEnvironment: state.isDemoEnvironment,
       promptCosts: state.promptCosts || null,

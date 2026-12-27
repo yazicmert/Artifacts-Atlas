@@ -72,6 +72,8 @@ export class FileTally {
       onlineBytes: sizeOnline,
       physicalInodeKey: inode,
       hardlinkCount: Math.max(hardlinkCount, isCounted ? 2 : 1),
+      // Its bytes are in the measured total already, through a link in a measured folder
+      countedInMeasured: this.measuredInodes.has(inode),
       mode: lstat.mode,
       createdAt: isoOf(Number.isFinite(lstat.birthtimeMs) ? lstat.birthtimeMs : lstat.ctimeMs),
       modifiedAt: isoOf(lstat.mtimeMs),

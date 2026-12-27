@@ -1,6 +1,7 @@
 /** The top of the map: the app with its kinds of files, the same files grouped another way, and every session. */
 import { NodeType } from '../../models/entities.js';
 import { fileTypeOf, groupBy, summarize } from '../files.js';
+import { currentTotals } from '../scan-totals.js';
 import { MAX_TYPES, groupingOf } from './groupings.js';
 import { appNode, firstOf, largestFirst, levelOf, summaryNode } from './marks.js';
 import { measuredMarks } from './measured.js';
@@ -22,12 +23,12 @@ export function rootLevel(scan) {
     });
   // What was measured as a whole is told with the top, so it reads like the header:
   // listed files and their size, plus the size of measured folders
-  const measured = { measuredFileCount: state.scan?.measuredFileCount || 0, measuredBytes: state.scan?.measuredPhysicalBytes || 0 };
+  const { listedBytes: bytes, measuredFileCount, measuredBytes } = currentTotals(state);
   return levelOf({
     id: 'root',
     breadcrumb: [{ id: 'root', title }],
     parentId: null,
-    center: appNode(state.application, { ...summarize(files), ...measured }),
+    center: appNode(state.application, { ...summarize(files), bytes, measuredFileCount, measuredBytes }),
     children: [...largestFirst(kinds), ...(sessions.length ? [sessionsMark(scan, 'sessions')] : []), ...measuredMarks(state)]
   });
 }
