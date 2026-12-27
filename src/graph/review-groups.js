@@ -13,6 +13,7 @@ import path from 'node:path';
 import { computePromptCosts } from './prompt-costs.js';
 import { isRemadeFolder } from '../classification/app-folders.js';
 import { placeById } from '../classification/known-places.js';
+import { countedOnce } from './files.js';
 
 export const MAX_REVIEW_GROUPS = 40;
 const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,}|(?=[a-f]*\d)[0-9a-f]{8,11}|\d{6,}|[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*[0-9a-f]{8,}[A-Za-z0-9_-]*)$/i;
@@ -64,7 +65,7 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now(), b
   const sessionIds = new Set(sessions.map((s) => s.externalSessionId).filter(Boolean));
   const costs = computePromptCosts(state, { now });
   const groups = new Map();
-  const seen = new Set();
+  const sizeOf = countedOnce();
   for (const a of state.artifacts || []) {
     if (a.quarantined || a.cleanupClassification !== 'REVIEW') continue;
     // A log the app keeps as a single file (Claude Code's diag logs) is grouped with its kind
@@ -95,9 +96,7 @@ export function buildReviewGroups(state, { kept = new Set(), now = Date.now(), b
       };
       groups.set(key, g);
     }
-    const inode = a.physicalInodeKey || a.canonicalPath;
-    g.bytes += seen.has(inode) ? 0 : a.sizeBytes || 0;
-    seen.add(inode);
+    g.bytes += sizeOf(a);
     g.count += 1;
     g.kinds.add(a.artifactType);
     g.places.set(a.knownPlace?.id || null, (g.places.get(a.knownPlace?.id || null) || 0) + 1);

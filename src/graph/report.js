@@ -1,8 +1,9 @@
 import { sharedProjects } from './peer-links.js';
 import { formatArtifactTypeLabel } from '../classification/classification-engine.js';
-import { madeWithTotals } from './graph-engine.js';
+import { madeWithTotals } from './scan-stats.js';
 import { currentTotals } from './scan-totals.js';
 import { isMadeUpTitle } from '../models/entities.js';
+import { listedFiles } from './files.js';
 
 /**
  * A report of one scan, as a page and as a CSV, written to the app's data folder when the
@@ -38,7 +39,7 @@ export function sessionLabel(session) {
 
 /** The rows of the report, shared by the page and the CSV. */
 export function reportData(state, { leftovers = null, copies = null } = {}) {
-  const live = (state.artifacts || []).filter((a) => !a.quarantined);
+  const live = listedFiles(state);
   const scan = state.scan || {};
   const totals = currentTotals(state);
   const kinds = new Map();

@@ -10,7 +10,8 @@
 import path from 'node:path';
 import { computePromptCosts } from '../graph/prompt-costs.js';
 import { formatBytes, sessionLabel } from '../graph/report.js';
-import { madeWithTotals } from '../graph/graph-engine.js';
+import { madeWithTotals } from '../graph/scan-stats.js';
+import { countedOnce } from '../graph/files.js';
 
 export const LEFTOVER_APPS = ['claude', 'codex', 'cursor'];
 const RISKS = ['LOW', 'REVIEW', 'HIGH', 'PROTECTED'];
@@ -91,7 +92,7 @@ export function summarizeLeftovers(state, { sessionId = null, projectDir = null,
   );
 
   // Each physical file counts once, however many links or sessions it has
-  const seen = new Set();
+  const sizeOf = countedOnce();
   const total = { count: 0, bytes: 0 };
   const byRisk = new Map();
   const byKind = new Map();
@@ -100,9 +101,7 @@ export function summarizeLeftovers(state, { sessionId = null, projectDir = null,
   const unused = { count: 0, bytes: 0 };
   const cutoff = now - unusedDays * DAY_MS;
   for (const a of live) {
-    const key = a.physicalInodeKey || a.canonicalPath;
-    const bytes = seen.has(key) ? 0 : a.sizeBytes || 0;
-    seen.add(key);
+    const bytes = sizeOf(a);
     total.count += 1;
     total.bytes += bytes;
     add(byRisk, a.cleanupClassification || 'REVIEW', a, bytes);

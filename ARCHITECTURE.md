@@ -39,7 +39,7 @@ flowchart TD
     IDX["ArtifactIndexer (Inode Deduplication & Metadata)"]
     PROV["ProvenanceEngine (Verified / Inferred / Unknown Graph Links)"]
     CLASS["ClassificationEngine (10 Artifact Types & 4 Risk Levels)"]
-    GRAPH["GraphEngine (7 Node Types, 8 Edge Types, Treemap Aggregation)"]
+    GRAPH["src/graph (Map Levels, Origin Trace, Sizes)"]
     CLEAN["CleanupEngine (10-Step Pre-Flight, Quarantine Vault, Restore)"]
     DB["Persistence (SQLite3 + Versioned Migrations)"]
     PLAT["PlatformServices (POSIX lstat/realpath, Finder Reveal, Boundaries)"]
@@ -106,12 +106,12 @@ flowchart TD
   - Filename extension alone never grants `LOW` risk (e.g., `foo.tmp` or `debug.log` inside a project's `src/` folder or modified by an AI coding session is classified as `REVIEW` or `HIGH`, never auto-disposable `LOW`).
   - Session transcripts (`.jsonl`), `.git` metadata, source code, configuration files, credentials (`.env`, `.pem`, keys), model weights (`.gguf`, `.safetensors`, `.onnx`), checkpoints, and multi-session shared files are strictly classified `HIGH` or `PROTECTED`.
 
-### 3.8 `GraphEngine` (`src/graph/` & `Sources/ArtifactAtlasCore/GraphEngine/`)
-- Builds the interactive Knowledge Graph (`nodes`, `edges`, `clusters`, `summary`) and the hierarchical Space Treemap (`treemap`).
+### 3.8 The map, a file's origin and Sizes (`src/graph/`; `GraphEngine` in `Sources/ArtifactAtlasCore/GraphEngine/`)
+- The map is built one level at a time when it is opened (`map-levels.js`, `map/`), never as one graph of a whole scan. The rows of Sizes come from `sizes.js`, the totals from `scan-stats.js`.
 - **7 Node Types**: `AI_APPLICATION`, `WORKSPACE`, `SESSION`, `OPERATION`, `ARTIFACT`, `ARTIFACT_GROUP`, `UNKNOWN_ORIGIN`.
 - **8 Edge Types**: `BELONGS_TO`, `CONTAINS`, `CREATED_BY`, `MODIFIED_BY`, `GENERATED_DURING`, `DERIVED_FROM`, `POSSIBLY_RELATED_TO`, `SHARED_WITH`.
-- Computes upstream/downstream provenance subgraphs for any selected node (`traceProvenancePaths(graph, nodeId)`), distinguishing verified vs. inferred vs. unknown hops.
-- Computes physical-inode-deduplicated space breakdowns for the Treemap view.
+- Follows a chosen file's links step by step (`traceFile(state, fileId)`), distinguishing verified vs. inferred vs. unknown hops.
+- Counts each physical file once (`countedOnce` in `files.js`).
 
 ### 3.9 `CleanupEngine` (`src/cleanup/` & `Sources/ArtifactAtlasCore/CleanupEngine/`)
 - Executes the **10-step pre-removal verification and quarantine pipeline**:

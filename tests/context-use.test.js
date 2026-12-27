@@ -14,7 +14,8 @@ import { wrappedForWindow } from '../src/insights/wrapped-view.js';
 import { wrappedStory } from '../src/insights/wrapped-story.js';
 import { readRolloutStructure, readTranscriptStructure } from '../src/adapters/adapter-registry.js';
 import { RECORD_READERS } from '../src/adapters/record-readers.js';
-import { contextText, networkPage } from '../src/ui/public/prompt-network.js';
+import { networkPage } from '../src/ui/public/network/model.js';
+import { contextText } from '../src/ui/public/network/notes.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 
 const temp = (t) => {

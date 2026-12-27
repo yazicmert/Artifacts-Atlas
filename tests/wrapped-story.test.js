@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { wrappedStory, WRAPPED_GLOSSARY } from '../src/insights/wrapped-story.js';
+import { findingText, wrappedStory, WRAPPED_GLOSSARY } from '../src/insights/wrapped-story.js';
+import { promptExcerpt } from '../src/provenance/session-prompt.js';
 
 const base = (numbers, extra = {}) => ({ application: { name: 'Claude Code' }, numbers: { sessionCount: 3, promptCount: 12, activeMs: 95 * 60000, ...numbers }, ...extra });
 const byId = (story) => Object.fromEntries(story.map((s) => [s.id, s.text]));
@@ -109,4 +110,21 @@ test('wrapped view: request sizes and at most two hardest requests per project',
   };
   assert.deepEqual(hardestAcrossProjects(wrapped, 8).map((h) => h.step.index), [0, 1, 3, 5]);
   assert.equal(hardestAcrossProjects(wrapped, 3).length, 3);
+});
+
+test('a share is never told as nothing or everything, and a thousand of a unit is one of the next', () => {
+  const t = byId(wrappedStory(base({ stepCount: 400, stepsWithCorrections: 1, toolCalls: 5000, toolErrors: 1200, tokens: { input: 999_970_000 }, context: { prompts: 3, compactions: 0, typicalShare: 0.5, typical: 999_700, peak: 1_000_000 } }, { requestSizes: [{ label: '1', requests: 399 }, { label: '2', requests: 1 }] })));
+  assert.equal(t.requests, 'Most requests took a single prompt (more than 99%). In 1 of 400 requests (less than 1%) you seem to have had to correct it, going by your wording.');
+  assert.match(t.errors, /^1,200 of its 5,000 tool calls \(24%\) failed/);
+  assert.match(t.tokens, /^The model read and wrote about 1\.0 billion tokens/);
+  assert.match(t.context, /typically had 1\.0 million tokens/);
+});
+
+test('a finding is a sentence, also when it begins with a time', () => {
+  const f = { outcome: 'time', with: { label: 'With a file named', value: 20_000 }, without: { value: 300_000 } };
+  assert.equal(findingText(f).text, 'Less than a minute was the typical working time, against about 5 minutes otherwise.');
+});
+
+test('a prompt is never cut inside a character', () => {
+  for (const max of [5, 6, 7]) assert.ok(promptExcerpt('abc😀😀😀😀', max).isWellFormed(), String(max));
 });

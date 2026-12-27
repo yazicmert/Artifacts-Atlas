@@ -12,21 +12,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { linuxPathMapper } from '../platform/wsl.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_GIT_CONFIG_BYTES = 64 * 1024;
 const MAX_SKILLS_PER_FOLDER = 500;
 
-function lstat(p) {
-  try {
-    return fs.lstatSync(p, { throwIfNoEntry: false }) || null;
-  } catch {
-    return null;
-  }
-}
-
 function readSmallFile(p, limit) {
-  const st = lstat(p);
+  const st = lstatOrNull(p);
   if (!st || !st.isFile() || st.size > limit) return null;
   try {
     return fs.readFileSync(p, 'utf8');
@@ -53,7 +46,7 @@ function isInside(child, parent) {
 
 /** A real folder inside `home` (no link anywhere on the way, checked with realpath). */
 function realFolderInside(dir, home) {
-  const st = lstat(dir);
+  const st = lstatOrNull(dir);
   if (!st || !st.isDirectory()) return false;
   try {
     return isInside(fs.realpathSync(dir), fs.realpathSync(home));
@@ -123,9 +116,9 @@ function skillNamesIn(dir, home) {
   for (const name of names) {
     if (out.length >= MAX_SKILLS_PER_FOLDER) break;
     if (name.startsWith('.')) continue;
-    const st = lstat(path.join(dir, name));
+    const st = lstatOrNull(path.join(dir, name));
     if (!st || !st.isDirectory()) continue;
-    const skill = lstat(path.join(dir, name, 'SKILL.md'));
+    const skill = lstatOrNull(path.join(dir, name, 'SKILL.md'));
     if (skill && skill.isFile()) out.push(name);
   }
   return out;
@@ -227,7 +220,7 @@ export function readSkillSources(configHomes, { projectSkillFolders = [] } = {})
       for (const name of names) {
         if (name.startsWith('.')) continue;
         const dir = path.join(skillsDir, name);
-        const st = lstat(dir);
+        const st = lstatOrNull(dir);
         if (!st) continue;
         if (st.isSymbolicLink()) {
           // Installed by a tool that links skills in; the link is not followed
@@ -235,7 +228,7 @@ export function readSkillSources(configHomes, { projectSkillFolders = [] } = {})
           continue;
         }
         if (!st.isDirectory()) continue;
-        const skillFile = lstat(path.join(dir, 'SKILL.md'));
+        const skillFile = lstatOrNull(path.join(dir, 'SKILL.md'));
         if (!skillFile || !skillFile.isFile()) continue;
         const origin = gitOrigin(dir);
         if (origin) addSkill(sourceFor(`${origin.host === 'github.com' ? 'github' : 'git'}:${origin.label}`, origin.host === 'github.com' ? 'github' : 'git', origin.label), name);
@@ -256,7 +249,7 @@ export function readSkillSources(configHomes, { projectSkillFolders = [] } = {})
     }
     for (const skill of names) {
       if (skill.startsWith('.')) continue;
-      const st = lstat(path.join(dir, skill));
+      const st = lstatOrNull(path.join(dir, skill));
       if (!st) continue;
       // A linked skill is listed by its name; the link is not followed
       if (st.isSymbolicLink()) {
@@ -264,7 +257,7 @@ export function readSkillSources(configHomes, { projectSkillFolders = [] } = {})
         continue;
       }
       if (!st.isDirectory()) continue;
-      const skillFile = lstat(path.join(dir, skill, 'SKILL.md'));
+      const skillFile = lstatOrNull(path.join(dir, skill, 'SKILL.md'));
       if (skillFile && skillFile.isFile()) addSkill(source, skill);
     }
   }

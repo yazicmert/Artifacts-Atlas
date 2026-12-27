@@ -5,12 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createAtlasServer } from '../src/ui/server.js';
+import { fileKeys } from '../src/service/project-files.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { stretchesOf, sharedProjects } from '../src/graph/peer-links.js';
 import { peerAppsFor, peerAppOf } from '../src/discovery/peer-apps.js';
 import { appWorktrees } from '../src/discovery/app-worktrees.js';
-import { fileStory, laterText, projectStory, sceneNote, storyNote } from '../src/ui/public/prompt-network.js';
+import { sceneNote, storyNote } from '../src/ui/public/network/notes.js';
+import { fileStory, projectStory } from '../src/ui/public/network/stories.js';
+import { laterText } from '../src/ui/public/network/words.js';
 
 /*
  * Several apps in one network: where they changed the same files, in which order, and what is
@@ -310,7 +313,7 @@ test('one file written two ways is one file: accents, case, a link to the folder
   fs.symlinkSync(path.join(home, 'Projects'), link, 'junction');
   const service = new ArtifactAtlasService({ homeDir: home, platform: 'darwin', dbPath: path.join(root, 'i.sqlite'), quarantineRoot: path.join(root, 'vault') });
   try {
-    const keyOf = service.fileKeys();
+    const keyOf = fileKeys(service.platformServices);
     const key = keyOf(path.join(project, 'cart.js'));
     for (const other of [path.join(link, 'shop', 'cart.js'), path.join(project, 'CART.js'), path.join(project, '.claude', 'worktrees', 'try', 'cart.js')]) assert.equal(keyOf(other), key, other);
     assert.equal(keyOf(path.join(link, 'shop', 'gone', 'x.js')), keyOf(path.join(project, 'gone', 'x.js')), 'also where nothing is any more');

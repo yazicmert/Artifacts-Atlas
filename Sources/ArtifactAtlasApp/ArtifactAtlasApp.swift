@@ -434,8 +434,8 @@ enum PackagedAppSelfVerifier {
             }
             print("   -> Identified \(appObj["name"] ?? "") (\(appObj["bundleId"] ?? ""))")
 
-            // 3. Scan & Build Knowledge Graph
-            print("[Verify 3/6] Running permission-aware scan & building Knowledge Graph...")
+            // 3. Scan & Open the Map
+            print("[Verify 3/6] Running permission-aware scan & opening the map...")
             let (scanData, _) = try performRequest(
                 url: baseURL.appendingPathComponent("api/scan/start"),
                 method: "POST",
@@ -446,13 +446,25 @@ enum PackagedAppSelfVerifier {
                   let stateObj = scanJson["state"] as? [String: Any],
                   let graphObj = stateObj["graph"] as? [String: Any],
                   let statsObj = graphObj["stats"] as? [String: Any],
-                  let artifactCount = statsObj["artifactCount"] as? Int,
-                  let nodes = graphObj["nodes"] as? [[String: Any]] else {
-                print("ERROR: Scan or graph construction failed")
+                  let artifactCount = statsObj["artifactCount"] as? Int, artifactCount > 0 else {
+                print("ERROR: Scan failed")
                 manager.stop()
                 return 1
             }
-            print("   -> Indexed \(artifactCount) artifacts and constructed \(nodes.count) graph nodes")
+            let (mapData, _) = try performRequest(
+                url: baseURL.appendingPathComponent("api/map/level"),
+                method: "POST",
+                token: token,
+                body: ["levelId": "root"]
+            )
+            guard let mapJson = try JSONSerialization.jsonObject(with: mapData) as? [String: Any],
+                  let levelObj = mapJson["level"] as? [String: Any],
+                  let marks = levelObj["nodes"] as? [[String: Any]], marks.count > 1 else {
+                print("ERROR: The map has no marks")
+                manager.stop()
+                return 1
+            }
+            print("   -> Indexed \(artifactCount) artifacts, \(marks.count) marks on the map")
 
             // 4. Inspect Provenance
             print("[Verify 4/6] Tracing provenance paths for low-risk artifact...")

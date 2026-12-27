@@ -13,6 +13,7 @@ import {
   RestoreConflictStrategy
 } from '../src/models/entities.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
+import { buildMapLevel } from '../src/graph/map-levels.js';
 import { createDeterministicDemoEnvironment } from '../src/fixtures/demo-environment.js';
 
 function createTempSandbox(prefix = 'artifact-atlas-test-') {
@@ -202,15 +203,9 @@ test('6 & 7 & 8 & 9 & 10. Session parsing, Graph construction, Multi-parent prov
       'Unknown provenance artifact must trace to UNKNOWN_ORIGIN node'
     );
 
-    // Verify all 7 node types exist in the Knowledge Graph
-    const graphNodeTypes = new Set(state.graph.nodes.map((n) => n.nodeType));
-    assert.ok(graphNodeTypes.has(NodeType.AI_APPLICATION));
-    assert.ok(graphNodeTypes.has(NodeType.WORKSPACE));
-    assert.ok(graphNodeTypes.has(NodeType.SESSION));
-    assert.ok(graphNodeTypes.has(NodeType.OPERATION));
-    assert.ok(graphNodeTypes.has(NodeType.ARTIFACT));
-    assert.ok(graphNodeTypes.has(NodeType.ARTIFACT_GROUP));
-    assert.ok(graphNodeTypes.has(NodeType.UNKNOWN_ORIGIN));
+    // The map shows the app, its kinds of files and its sessions
+    const marks = new Set(buildMapLevel(state, 'root').nodes.map((n) => n.nodeType));
+    assert.deepEqual(marks, new Set([NodeType.AI_APPLICATION, NodeType.ARTIFACT_GROUP, NodeType.SESSION]));
   } finally {
     sandbox.cleanup();
   }

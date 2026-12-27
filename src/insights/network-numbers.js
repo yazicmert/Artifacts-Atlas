@@ -3,7 +3,7 @@
  * was changed again, how many files a prompt changes, which places in a file several prompts
  * changed, and how many prompts a piece of work had. Over the whole period, also the
  * prompts too early to be drawn. (Passes between apps are counted from the story the window
- * tells, so the two cannot differ: projectStory in src/ui/public/prompt-network.js.)
+ * tells, so the two cannot differ: projectStory in src/ui/public/network/stories.js.)
  *
  * Pure counts of what the records say, worked out with the network and kept nowhere. They judge
  * nothing: a file changed often can be one that was hard to get right, or simply where the work
@@ -25,7 +25,7 @@ const middle = (values) => {
   const at = v.length / 2;
   return v.length % 2 ? v[Math.floor(at)] : (v[at - 1] + v[at]) / 2;
 };
-/** A change that may be none of the prompt's own (`whose` in prompt-flow.js): never counted as one. */
+/** A change that may be none of the prompt's own (`whose` in flow/file-links.js): never counted as one. */
 const maybeNot = (e) => Boolean(e.likely && e.whose);
 const dayOf = (t) => new Date(t).toDateString();
 

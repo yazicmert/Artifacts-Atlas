@@ -1,7 +1,7 @@
 import Foundation
 
 /// Something chosen in the Dock menu or the menu bar summary, as the window's page gets it
-/// (`handleShellAction` in src/ui/public/app.js). The page does it like its own button, with
+/// (`handleShellAction` in src/ui/public/window/shell-menus.js). The page does it like its own button, with
 /// every question that button asks.
 public struct ShellRequest: Codable, Equatable, Sendable {
     public let action: String

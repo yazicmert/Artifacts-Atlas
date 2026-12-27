@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto';
 import { noteOf, notesIn } from './ai-notes.js';
 import { IMAGE_ONLY_PROMPT, isPictureAlone } from '../provenance/picture-prompt.js';
 import { MAX_LOG_BYTES, assistantRecord, isoTime, json, jsonLinesOf, num, parseJson, resolveArgs, tablesOf, userRecord, withDatabase } from './reader-helpers.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'target_file', 'cwd', 'workdir'];
 const MAX_EVENT_FILES = 20000;
@@ -32,7 +33,7 @@ const stemOf = (file) => path.basename(file, path.extname(file));
 
 /** A small JSON file beside a record (its session's details), or null. */
 function readBeside(file, maxBytes = MAX_LOG_BYTES) {
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  const st = lstatOrNull(file);
   if (!st || !st.isFile() || st.size > maxBytes) return null;
   try {
     const v = JSON.parse(fs.readFileSync(file, 'utf8'));

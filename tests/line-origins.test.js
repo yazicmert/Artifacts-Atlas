@@ -6,7 +6,10 @@ import path from 'node:path';
 import { hunkPlace, lineMoments, lineOrigins, placeOfDiff, placeOfHunks } from '../src/insights/line-origins.js';
 import { buildWrapped } from '../src/insights/prompt-flow.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
-import { lineRanges, linesSummary, rangeText, storyNote, fileStory } from '../src/ui/public/prompt-network.js';
+import { lineRanges } from '../src/ui/public/network/model.js';
+import { linesSummary, storyNote } from '../src/ui/public/network/notes.js';
+import { fileStory } from '../src/ui/public/network/stories.js';
+import { rangeText } from '../src/ui/public/network/words.js';
 
 /*
  * Which prompt changed which lines last, from line numbers and marks only. A line may be left
