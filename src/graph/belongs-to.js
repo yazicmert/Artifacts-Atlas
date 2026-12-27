@@ -10,19 +10,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isInside } from '../platform/is-inside.js';
 
 const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const RECORD_FOLDERS = new Set(['projects', 'sessions', 'archived_sessions', 'antigravity', 'antigravity-ide', 'antigravity-cli', 'conversations']);
 const MAX_WORKSPACE_JSON = 64 * 1024;
-
-const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 
 /** Whether the scan read every folder the app may keep session records in. */
 export function readCompletely(state) {
   const scan = state.scan;
   if (!scan || scan.status !== 'COMPLETED' || scan.truncated || scan.overflow?.fileCount) return false;
   const roots = (state.application?.knownDataDirectories || []).map((d) => d.path).filter(Boolean);
-  const within = (p) => typeof p === 'string' && roots.some((r) => inside(p, r) || inside(r, p));
+  const within = (p) => typeof p === 'string' && roots.some((r) => isInside(p, r) || isInside(r, p));
   if ((state.application?.unreadableContainers || []).length) return false;
   if ((scan.permissionLimitations || []).some((l) => within(l.path))) return false;
   if ((scan.slowFolders || []).some(within)) return false;
@@ -30,7 +29,7 @@ export function readCompletely(state) {
   // A record folder that is a link was not followed
   return !(scan.skippedSymlinks || []).some((l) => {
     const p = typeof l === 'string' ? l : l?.path || l?.symlinkPath;
-    const root = roots.find((r) => p && inside(p, r));
+    const root = roots.find((r) => p && isInside(p, r));
     if (!root) return false;
     const parts = path.relative(root, p).split(path.sep);
     return parts.length <= 2 && parts.some((x) => RECORD_FOLDERS.has(x.toLowerCase()));

@@ -4,11 +4,12 @@
  * nothing (it stays on the disk), so every figure is for after it is deleted from there.
  */
 import { suggestionContext, whyNotSuggested } from './cleanup-suggestions.js';
+import { countedOnce } from './files.js';
 
 /** Files that can go now: marked safe or suggested, not kept, put back, or of a running session. Each inode once. */
 export function reclaimableNow(state, { history = null, now = Date.now() } = {}) {
   const context = suggestionContext(state, { history, now });
-  const seen = new Set();
+  const sizeOf = countedOnce();
   let count = 0;
   let bytes = 0;
   for (const a of state.artifacts || []) {
@@ -19,9 +20,7 @@ export function reclaimableNow(state, { history = null, now = Date.now() } = {})
       if ((a.sessionIds || []).some((sid) => context.costs.sessions[sid]?.possiblyRunning)) continue;
     }
     count += 1;
-    const inode = a.physicalInodeKey || a.canonicalPath;
-    if (!seen.has(inode)) bytes += a.sizeBytes || 0;
-    seen.add(inode);
+    bytes += sizeOf(a);
   }
   return { count, bytes };
 }

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildMapLevel, levelMatches, searchFiles, searchWords } from '../src/graph/map-levels.js';
+import { searchFiles, searchWords } from '../src/graph/file-search.js';
+import { buildMapLevel, levelMatches } from '../src/graph/map-levels.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
 const file = (canonicalPath, more = {}) => ({

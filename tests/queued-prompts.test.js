@@ -6,7 +6,7 @@ import path from 'node:path';
 import { buildWrapped, readTurns } from '../src/insights/prompt-flow.js';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
 import { queuedTextOfRecord } from '../src/provenance/session-prompt.js';
-import { duringText } from '../src/ui/public/prompt-network.js';
+import { duringText } from '../src/ui/public/network/notes.js';
 
 /*
  * What the person writes while the AI is still at work is a prompt of its own in the Network

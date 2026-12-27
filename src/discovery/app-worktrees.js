@@ -7,9 +7,9 @@
  * on the project, as it does with a worktree Claude Code made inside the project; the files of a
  * scan and their labels stay as they are.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { readWorktreeGitFacts } from '../graph/project-leftovers.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 const inside = (p, dir) => p.startsWith(dir + path.sep);
 
@@ -27,7 +27,7 @@ export function appWorktrees(folders, platformServices) {
     // A session can run in a folder of the worktree
     for (let dir = path.resolve(folder); place && inside(dir, place) && !seen.has(dir); dir = path.dirname(dir)) {
       seen.add(dir);
-      if (!fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isFile()) continue;
+      if (!lstatOrNull(path.join(dir, '.git'))?.isFile()) continue;
       const { registered, repoRoot } = readWorktreeGitFacts(dir);
       if (registered && repoRoot && !platformServices.isProtectedSystemPath(repoRoot)) found.set(dir, repoRoot);
       break;

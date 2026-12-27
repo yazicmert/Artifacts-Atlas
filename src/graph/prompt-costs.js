@@ -1,4 +1,5 @@
 import { ArtifactType, RiskCategory } from '../models/entities.js';
+import { countedOnce, listedFiles } from './files.js';
 
 /**
  * What each session left behind, and how much of the scan can be traced to a session at all.
@@ -59,7 +60,7 @@ const emptyPart = () => ({ count: 0, bytes: 0 });
  * }}
  */
 export function computePromptCosts(state, { now = Date.now() } = {}) {
-  const live = (state.artifacts || []).filter((a) => !a.quarantined);
+  const live = listedFiles(state);
   const sessions = state.sessions || [];
   const known = new Set(sessions.map((s) => s.id));
   const opTypeById = operationTypes(state);
@@ -86,13 +87,12 @@ export function computePromptCosts(state, { now = Date.now() } = {}) {
     projects: emptyPart(),
     all: emptyPart()
   };
-  const seen = new Set();
+  const sizeOf = countedOnce();
+  // And each session's own numbers count it once too
+  const sizeIn = Object.fromEntries(sessions.map((s) => [s.id, countedOnce()]));
   for (const art of live) {
     const sids = (art.sessionIds || []).filter((sid) => known.has(sid));
-    const key = art.physicalInodeKey || art.canonicalPath;
-    const first = !seen.has(key);
-    seen.add(key);
-    const bytes = first ? art.sizeBytes || 0 : 0;
+    const bytes = sizeOf(art);
 
     const bucket =
       sids.length > 0
@@ -110,12 +110,13 @@ export function computePromptCosts(state, { now = Date.now() } = {}) {
     const part = partOf(art, opTypeById);
     for (const sid of sids) {
       const entry = perSession[sid];
+      const own = sizeIn[sid](art);
       entry.parts[part].count += 1;
-      entry.parts[part].bytes += art.sizeBytes || 0;
+      entry.parts[part].bytes += own;
       if (sids.length > 1) entry.shared += 1;
       if (!NOT_COST.has(part)) {
         entry.costCount += 1;
-        entry.costBytes += art.sizeBytes || 0;
+        entry.costBytes += own;
       }
       // The newest change to anything the application keeps for the session
       if (part === 'record' || part === 'kept') {

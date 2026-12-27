@@ -3,12 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  GraphEngine,
-  selectArtifactsForMap,
-  buildFolderRollups,
-  MAP_MAX_ARTIFACT_NODES
-} from '../src/graph/graph-engine.js';
+import { buildFolderRollups } from '../src/graph/folder-rollups.js';
+import { statsOf } from '../src/graph/scan-stats.js';
 import { isAppContainerCachePath } from '../src/classification/classification-engine.js';
 import { createAtlasServer } from '../src/ui/server.js';
 
@@ -27,47 +23,17 @@ function fakeArtifact(i, overrides = {}) {
   };
 }
 
-test('a large scan draws a bounded selection of files while totals cover every file', () => {
-  const artifacts = [];
-  for (let i = 0; i < 5000; i++) {
-    artifacts.push(fakeArtifact(i));
-  }
-  // Small files that a session recorded must still be drawn
-  const recorded = [3, 17, 42].map((i) => artifacts[i]);
-  recorded.forEach((a) => { a.provenanceConfidence = 'VERIFIED'; });
+test('the totals of a large scan cover every file', () => {
+  const artifacts = Array.from({ length: 5000 }, (_, i) => fakeArtifact(i));
+  [3, 17, 42].forEach((i) => { artifacts[i].provenanceConfidence = 'VERIFIED'; });
   artifacts[7].cleanupClassification = 'LOW';
-
-  const groups = [
-    { id: 'grp_a', name: 'Group A', artifactType: 'UNKNOWN', artifactIds: artifacts.slice(0, 2500).map((a) => a.id), deduplicatedBytes: 1, riskSummary: 'REVIEW' },
-    { id: 'grp_b', name: 'Group B', artifactType: 'LOG', artifactIds: artifacts.slice(2500).map((a) => a.id), deduplicatedBytes: 1, riskSummary: 'REVIEW' }
-  ];
-
-  const shown = selectArtifactsForMap(artifacts, groups);
-  assert.equal(shown.length, MAP_MAX_ARTIFACT_NODES);
-  for (const a of recorded) {
-    assert.ok(shown.includes(a), `${a.id} was recorded by a session and must be on the map`);
-  }
-  assert.ok(shown.includes(artifacts[4999]), 'the largest file is on the map');
-  assert.ok(shown.some((a) => groups[0].artifactIds.includes(a.id)), 'every group is represented');
-
-  const graph = new GraphEngine().buildKnowledgeGraph({
-    application: { id: 'app_big', name: 'Big', adapterId: 'generic-macos-app' },
-    artifacts,
-    artifactGroups: groups
-  });
-  const fileNodes = graph.nodes.filter((n) => n.nodeType === 'ARTIFACT');
-  assert.equal(fileNodes.length, MAP_MAX_ARTIFACT_NODES);
-  assert.equal(graph.stats.artifactCount, 5000);
-  assert.equal(graph.stats.shownArtifactCount, MAP_MAX_ARTIFACT_NODES);
-  assert.equal(graph.stats.hiddenArtifactCount, 5000 - MAP_MAX_ARTIFACT_NODES);
-  assert.deepEqual(graph.stats.riskCounts, { REVIEW: 4999, LOW: 1 });
-  assert.equal(graph.stats.largestArtifact.id, 'art_4999');
-  // Every edge still connects two nodes that exist
-  const ids = new Set(graph.nodes.map((n) => n.id));
-  assert.ok(graph.edges.every((e) => ids.has(e.sourceId) && ids.has(e.targetId)));
-
-  // A small scan is drawn in full
-  assert.equal(selectArtifactsForMap(artifacts.slice(0, 50), groups).length, 50);
+  artifacts[8].quarantined = true;
+  const stats = statsOf({ artifacts, sessions: [{ id: 's' }], operations: Array(9000).fill({}) });
+  assert.equal(stats.artifactCount, 4999);
+  assert.equal(stats.operationCount, 9000);
+  assert.deepEqual(stats.riskCounts, { REVIEW: 4998, LOW: 1 });
+  assert.equal(stats.largestArtifact.id, 'art_4999');
+  assert.deepEqual([stats.verifiedArtifactCount, stats.inferredArtifactCount, stats.unknownArtifactCount], [3, 4996, 0]);
 });
 
 test('Chromium cache folders count as caches only inside an application data container', () => {
@@ -224,30 +190,6 @@ test('folder rollups cover every file once and split the fullest folders', () =>
   assert.deepEqual(buildFolderRollups([]), []);
 });
 
-test('a scan with thousands of tool calls draws only the ones that touched a drawn file', () => {
-  const artifacts = [];
-  const operations = [];
-  for (let i = 0; i < 2000; i++) {
-    artifacts.push(fakeArtifact(i, { operationIds: [`op_${i}`], provenanceConfidence: i < 50 ? 'VERIFIED' : 'INFERRED' }));
-  }
-  for (let i = 0; i < 9000; i++) {
-    operations.push({ id: `op_${i}`, toolName: 'Write', sequence: i, operationType: 'WRITE', confidence: 'VERIFIED', sessionId: 'sess_1' });
-  }
-  const groups = [{ id: 'grp', name: 'Group', artifactType: 'UNKNOWN', artifactIds: artifacts.map((a) => a.id), deduplicatedBytes: 1, riskSummary: 'REVIEW' }];
-  const graph = new GraphEngine().buildKnowledgeGraph({
-    application: { id: 'app', name: 'Big', adapterId: 'claude-code' },
-    artifacts,
-    artifactGroups: groups,
-    operations
-  });
-  const opNodes = graph.nodes.filter((n) => n.nodeType === 'OPERATION');
-  const shownFiles = new Set(graph.nodes.filter((n) => n.nodeType === 'ARTIFACT').map((n) => n.id));
-  assert.ok(opNodes.length > 0 && opNodes.length <= 160, `drew ${opNodes.length} tool calls`);
-  assert.ok(opNodes.every((op) => shownFiles.has(`art_${op.id.slice(3)}`)), 'each drawn tool call touched a drawn file');
-  assert.equal(graph.stats.operationCount, 9000);
-  assert.ok(graph.nodes.length < 700, `map has ${graph.nodes.length} nodes`);
-});
-
 test('map levels: few marks per level, folders open into their contents, and every file is reachable', async () => {
   const { buildMapLevel, levelArtifactIds } = await import('../src/graph/map-levels.js');
   const base = '/home/u/Library/Application Support/Big';
@@ -352,7 +294,7 @@ test('session project folders: only files a tool call named are read', async () 
     const totals = state.graph.stats.scopeTotals;
     assert.equal(totals.projects.count, inProject.length);
     assert.equal(totals.appData.count + totals.projects.count, state.graph.stats.artifactCount);
-    // Recorded files can still be traced although they have no mark on the overview map
+    // Where a recorded file came from can be told
     const trace = service.inspectNodeProvenance(inProject[0].id);
     assert.ok(trace && trace.highlightedNodeIds.includes(inProject[0].id));
   } finally {
@@ -362,7 +304,8 @@ test('session project folders: only files a tool call named are read', async () 
 });
 
 test('map groupings: risk, origin, age and file type split the same files and open by folder', async () => {
-  const { buildMapLevel, levelArtifactIds, GROUPINGS } = await import('../src/graph/map-levels.js');
+  const { buildMapLevel, levelArtifactIds } = await import('../src/graph/map-levels.js');
+  const { GROUPINGS } = await import('../src/graph/map/groupings.js');
   const base = '/home/u/Library/Application Support/Big';
   const now = Date.parse('2026-11-01T00:00:00Z');
   const artifacts = [];

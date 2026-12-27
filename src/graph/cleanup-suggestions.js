@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { computePromptCosts } from './prompt-costs.js';
 import { addUpHistory, groupLeftOut } from './cleanup-history.js';
 import { KEPT_FOLDERS, isRemadeFolder } from '../classification/app-folders.js';
+import { countedOnce } from './files.js';
 
 export const SUGGESTION_DAY_CHOICES = [7, 30, 90];
 export const SUGGESTION_DEFAULT_DAYS = 7;
@@ -115,7 +116,7 @@ export function groupId(folder, topLevel = false) {
 export function groupSuggestions(state, candidates) {
   const roots = (state.application?.knownDataDirectories || []).map((d) => d.path).filter(Boolean);
   const groups = new Map();
-  const seen = new Set();
+  const sizeOf = countedOnce();
   for (const a of candidates) {
     const { folder, topLevel } = suggestionFolder(a.canonicalPath, roots);
     if (!folder) continue;
@@ -123,9 +124,7 @@ export function groupSuggestions(state, candidates) {
     const g =
       groups.get(id) ||
       { id, folder, topLevel, count: 0, bytes: 0, safeCount: 0, reviewCount: 0, newestChange: null, kinds: new Map(), artifactIds: [] };
-    const key = a.physicalInodeKey || a.canonicalPath;
-    const bytes = seen.has(key) ? 0 : a.sizeBytes || 0;
-    seen.add(key);
+    const bytes = sizeOf(a);
     g.count += 1;
     g.bytes += bytes;
     if (a.cleanupClassification === 'LOW') g.safeCount += 1;

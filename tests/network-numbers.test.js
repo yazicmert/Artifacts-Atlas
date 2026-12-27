@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPromptNetwork } from '../src/insights/prompt-network.js';
-import { networkFigures, projectStory, spanText } from '../src/ui/public/prompt-network.js';
+import { networkFigures } from '../src/ui/public/network/figures.js';
+import { projectStory } from '../src/ui/public/network/stories.js';
+import { spanText } from '../src/ui/public/network/words.js';
 
 /* The Network view's numbers: counts of what the records say, and nothing they do not. */
 const HOUR = 3600000;

@@ -8,6 +8,7 @@ import { newIssueUrl, reportFacts, NEW_ISSUE_URL, URL_MAX, SIGN_IN_URL_MAX, WIND
 import { openInBrowser } from '../src/platform/open-url.js';
 import { resolveOpenTarget } from '../src/platform/permissions.js';
 import { helpPanelHtml, namesHomeFolder, reportText, reportTitle } from '../src/ui/public/help.js';
+import { windowCode } from './window-code.js';
 
 const ISSUE = 'https://github.com/yazicmert/Artifacts-Atlas/issues/new';
 const FACTS = { version: '1.2.3', system: 'macOS 15.1, arm64', data: 'the sample data' };
@@ -225,7 +226,7 @@ test('Help and Permissions have one place each: a section of Settings', () => {
   const html = read('index.html');
   const top = html.slice(html.indexOf('class="window-actions"'), html.indexOf('</header>'));
   assert.deepEqual([...top.matchAll(/<button id="([\w-]+)"/g)].map((m) => m[1]), ['update-available-btn', 'back-to-dropzone-btn', 'settings-btn']);
-  const tabs = read('app.js').match(/const SETTINGS_TABS = \[([\s\S]*?)\];/)[1];
+  const tabs = windowCode().match(/const SETTINGS_TABS = \[([\s\S]*?)\];/)[1];
   assert.deepEqual([...tabs.matchAll(/id: '(\w+)'/g)].map((m) => m[1]), ['general', 'permissions', 'cleanup', 'apps', 'help']);
   // The questions before a scan are the same content, not a copy that could say something else
   assert.equal(html.match(/id="permissions-content"/g).length, 1);

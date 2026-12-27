@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { RiskCategory } from '../models/entities.js';
 import { isOnlineOnly } from '../platform/platform-services.js';
+import { groupBy, inodeOf, listedFiles } from './files.js';
 
 /**
  * Files with identical content, found only when the user asks. Candidates are listed files
@@ -57,18 +58,14 @@ export function keeperOf(files) {
 }
 
 export async function findIdenticalFiles(state, { signal, onProgress = () => {}, minBytes = MIN_COPY_BYTES } = {}) {
-  const live = (state.artifacts || []).filter((a) => !a.quarantined && (a.sizeBytes || 0) >= minBytes);
-  const bySize = new Map();
-  for (const a of live) {
-    if (!bySize.has(a.sizeBytes)) bySize.set(a.sizeBytes, []);
-    bySize.get(a.sizeBytes).push(a);
-  }
+  const live = listedFiles(state).filter((a) => (a.sizeBytes || 0) >= minBytes);
+  const bySize = groupBy(live, (a) => a.sizeBytes);
   // Same size, and more than one physical file
   const candidates = [];
   for (const group of bySize.values()) {
     const byInode = new Map();
     for (const a of group) {
-      const key = a.physicalInodeKey || a.canonicalPath;
+      const key = inodeOf(a);
       if (!byInode.has(key)) byInode.set(key, a);
     }
     if (byInode.size > 1) candidates.push(Array.from(byInode.values()));
@@ -146,7 +143,7 @@ export async function findIdenticalFiles(state, { signal, onProgress = () => {},
 
 /** Ids "select all but one" picks in a group: never the keeper, never a protected copy. */
 export function copiesToSelect(group, state) {
-  const live = new Map((state.artifacts || []).filter((a) => !a.quarantined).map((a) => [a.id, a]));
+  const live = new Map(listedFiles(state).map((a) => [a.id, a]));
   return group.files
     .filter((f) => f.id !== group.keeperId && live.has(f.id) && live.get(f.id).cleanupClassification !== RiskCategory.PROTECTED)
     .map((f) => f.id);

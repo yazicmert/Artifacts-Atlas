@@ -373,7 +373,7 @@ test('S7. Project files no session recorded are your own work: protected, and sh
     assert.equal(stats.unknownInProjectsCount, state.artifacts.filter((a) => a.workspaceId && a.provenanceConfidence === 'UNKNOWN').length);
     assert.ok(stats.unknownInProjectsCount >= 2);
 
-    const { typeBreakdown } = await import('../src/graph/map-levels.js');
+    const { typeBreakdown } = await import('../src/graph/map/scopes.js');
     const breakdown = typeBreakdown([byName['photo.png'], byName['data.parquet'], byName['untouched.js']], 2);
     assert.deepEqual(breakdown.types.map((t) => t.type), ['.js', '.png'], 'largest first: untouched.js is 5,000 bytes');
     assert.equal(breakdown.otherTypes, 1);
@@ -490,7 +490,7 @@ test('F1. Search looks through every listed file, with the risk and origin filte
   const service = new ArtifactAtlasService({ homeDir: env.home, platform: 'darwin' });
   try {
     const state = await service.scanAndAnalyze({ bundlePath: env.bundle, scanScope: { projectFolders: true } });
-    const { searchFiles } = await import('../src/graph/map-levels.js');
+    const { searchFiles } = await import('../src/graph/file-search.js');
     const byName = searchFiles(state, { query: 'IMPORTER.JS' });
     assert.deepEqual(byName.results.map((n) => n.label), ['importer.js']);
     assert.equal(byName.results[0].nodeType, 'ARTIFACT');
@@ -559,7 +559,7 @@ test('Q1. A quarantined file keeps the session it came from after a new scan (ID
     assert.equal(moved.quarantinedEntries.length, review.eligibleItems.length);
 
     await service.scanAndAnalyze({ bundlePath: env.bundle });
-    const entries = service.quarantineEntriesWithSessions();
+    const entries = service.sqliteStore.listQuarantineEntries();
     assert.ok(entries.length > 0);
     assert.ok(entries.every((e) => e.sessionIds.length === 1 && e.sessionIds[0] === sessionId));
     // The manifest carries the IDs too, and nothing else about the session

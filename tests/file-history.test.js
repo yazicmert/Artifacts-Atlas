@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changesWithin, createFileHistory, createStepReader, historyFiles, historySteps, placeOfStep } from '../src/ui/public/file-history.js';
-import { fileStory } from '../src/ui/public/prompt-network.js';
+import { fileStory } from '../src/ui/public/network/stories.js';
 
 /* The Network view's File History: a file change by change, one change read at a time. */
 const prompt = (app, time, files, more = {}) => ({ sessionId: `s${app}`, turn: 0, app, time, timed: time !== null, unread: false, text: 'Ask', files, tried: [], path: { parts: [] }, ...more });

@@ -6,6 +6,7 @@
  * path. Pure; nothing is read for it.
  */
 import { sizePartOf, sizeParts } from '../graph/scan-history.js';
+import { inodeOf } from '../graph/files.js';
 
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1350;
@@ -25,7 +26,7 @@ export function shareCard(state, { sample = false } = {}) {
   let quarantined = false;
   for (const a of state.artifacts || []) {
     if (a.quarantined) quarantined = true;
-    else if (COUNTED.has(sizePartOf(a))) files.add(a.physicalInodeKey || a.canonicalPath);
+    else if (COUNTED.has(sizePartOf(a))) files.add(inodeOf(a));
   }
   return {
     app: state.application.name,

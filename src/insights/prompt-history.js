@@ -19,6 +19,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { isoTime, jsonLinesOf } from '../adapters/reader-helpers.js';
+import { cutText } from '../provenance/cut-text.js';
 
 export const PROMPT_HISTORY_FILE = 'history.jsonl';
 const MAX_PROMPT_CHARS = 20000;
@@ -38,7 +39,7 @@ function* historyLines(file) {
     if (!display || display.startsWith('/') || display.startsWith('!')) continue;
     yield {
       time: Date.parse(time),
-      text: display.slice(0, MAX_PROMPT_CHARS),
+      text: cutText(display, MAX_PROMPT_CHARS),
       project: typeof v.project === 'string' && path.isAbsolute(v.project) ? v.project : null,
       sessionId: typeof v.sessionId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(v.sessionId) ? v.sessionId : null
     };

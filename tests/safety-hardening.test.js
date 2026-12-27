@@ -556,7 +556,7 @@ test('S9. Emptying the Quarantine: only after 30 days, only the confirmed list, 
   try {
     const { service, lowRiskCache } = await createScannedDemoService(sandbox.dir);
     const result = quarantineArtifact(service, lowRiskCache);
-    const entry = result.quarantinedEntries ? result.quarantinedEntries[0] : service.quarantineEntriesWithSessions()[0];
+    const entry = result.quarantinedEntries ? result.quarantinedEntries[0] : service.sqliteStore.listQuarantineEntries()[0];
     const day = 24 * 60 * 60 * 1000;
     const heldAt = Date.parse(entry.quarantinedAt);
 
@@ -602,7 +602,7 @@ test('S9. Emptying the Quarantine: only after 30 days, only the confirmed list, 
     assert.equal(fs.existsSync(entry.quarantinePath), false);
     assert.equal(fs.readFileSync(outside, 'utf8'), 'keep me');
     // The record stays, marked as emptied; it cannot be put back or emptied twice
-    const after = service.quarantineEntriesWithSessions().find((e) => e.id === entry.id);
+    const after = service.sqliteStore.listQuarantineEntries().find((e) => e.id === entry.id);
     assert.equal(after.status, 'PURGED');
     assert.ok(after.purgedAt);
     assert.equal(JSON.parse(fs.readFileSync(entry.manifestPath, 'utf8')).status, 'PURGED');

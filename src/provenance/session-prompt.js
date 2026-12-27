@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { cursorUserQuery } from '../insights/cursor-records.js';
 import { codexUserText, isCompressedRollout, readRolloutBytes, ROLLOUT_FILE } from './codex-rollout.js';
 import { IMAGE_ONLY_PROMPT, isPictureAlone } from './picture-prompt.js';
+import { cutText } from './cut-text.js';
 
 /**
  * Reads the first prompt of a session straight from its transcript, for display only.
@@ -115,7 +116,7 @@ export function readSessionFirstPrompt(session, { maxChars = MAX_PROMPT_CHARS, r
     try {
       for (const record of records) {
         const text = userTextOfRecord(record);
-        const found = text ? { available: true, text: text.slice(0, maxChars), truncated: text.length > maxChars } : null;
+        const found = text ? { available: true, text: cutText(text, maxChars), truncated: text.length > maxChars } : null;
         // The words after a picture say more of what the session is about
         if (text && text !== IMAGE_ONLY_PROMPT) return found;
         picture ||= found;
@@ -206,11 +207,11 @@ function promptOfLine(rawLine, wantedId, maxChars) {
     return null;
   }
   const text = userTextOfRecord(record);
-  return text ? { available: true, text: text.slice(0, maxChars), truncated: text.length > maxChars } : null;
+  return text ? { available: true, text: cutText(text, maxChars), truncated: text.length > maxChars } : null;
 }
 
 /** A short form of a prompt for a label: one line, at most `max` characters. */
 export function promptExcerpt(text, max = 60) {
   const oneLine = String(text || '').replace(/\s+/g, ' ').trim();
-  return oneLine.length > max ? `${oneLine.slice(0, max - 1).trimEnd()}…` : oneLine;
+  return oneLine.length > max ? `${cutText(oneLine, max - 1).trimEnd()}…` : oneLine;
 }

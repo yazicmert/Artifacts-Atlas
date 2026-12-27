@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { shellMovesVersions, shellOutputs, shellOutputPaths } from '../src/provenance/shell-outputs.js';
-import { ProvenanceEngine, buildShellOutputIndex } from '../src/provenance/provenance-engine.js';
+import { ProvenanceEngine } from '../src/provenance/provenance-engine.js';
+import { buildShellOutputIndex } from '../src/provenance/shell-output-index.js';
 import { ArtifactAtlasService } from '../src/atlas-service.js';
 import { readTranscriptStructure, readRolloutStructure } from '../src/adapters/adapter-registry.js';
 import { createArtifactModel, createOperationModel, WRITE_OPERATION_TYPES } from '../src/models/entities.js';
@@ -503,10 +505,19 @@ test('SH7. Codex: shell calls in rollouts link the paths they name as output, IN
 
 /** The parser as it runs on Windows, whatever this system is: the same source with Windows' paths. */
 async function onWindows() {
-  const source = fs.readFileSync(path.resolve('src', 'provenance', 'shell-outputs.js'), 'utf8');
-  const swapped = source.replace("import path from 'node:path';", "import { win32 as path } from 'node:path';");
-  assert.notEqual(swapped, source);
-  return import(`data:text/javascript,${encodeURIComponent(swapped)}`);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-shell-win-'));
+  try {
+    fs.cpSync(path.resolve('src', 'provenance', 'shell'), path.join(root, 'shell'), { recursive: true });
+    fs.copyFileSync(path.resolve('src', 'provenance', 'shell-outputs.js'), path.join(root, 'shell-outputs.js'));
+    fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+    for (const name of fs.readdirSync(path.join(root, 'shell'))) {
+      const file = path.join(root, 'shell', name);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("import path from 'node:path';", "import { win32 as path } from 'node:path';"));
+    }
+    return await import(pathToFileURL(path.join(root, 'shell-outputs.js')).href);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 test('SH8. On Windows: Git Bash names for drives, and PowerShell read only where it is read the same way', async () => {
@@ -564,4 +575,15 @@ test('SH9. A PowerShell tool call of Claude Code counts as a command, and keeps 
 test('a command in which Git put other versions of files in place, by yes or no only', () => {
   for (const c of ['git merge main', 'git -C /w/x pull --rebase', 'cd a && git checkout -b y main', 'x=$(git merge a)', 'git stash pop', 'git reset --hard']) assert.equal(shellMovesVersions(c), true, c);
   for (const c of ['npm test', 'git status', 'git checkout -b y', 'git commit -m "merge it"', 'git add -A && git push', "sed -i s/a/b/ x.js", "cat > a.sh <<'E'\ngit merge main\nE", '']) assert.equal(shellMovesVersions(c), false, c);
+});
+
+test('A build output is linked, as inferred, to the file a session wrote under its name, and only inside a build folder', () => {
+  const artifact = (id, p) => createArtifactModel({ id, name: path.basename(p), extension: path.extname(p), canonicalPath: p, workspaceId: 'w' });
+  const src = artifact('src', '/w/src/app.js');
+  const built = artifact('built', '/w/dist/app.min.js');
+  const beside = artifact('beside', '/w/lib/app.min.js');
+  const op = createOperationModel({ id: 'o', sessionId: 's', operationType: 'WRITE', toolName: 'Write', targetPath: src.canonicalPath, sequence: 1 });
+  new ProvenanceEngine().analyzeProvenance({ artifacts: [src, built, beside], sessions: [{ id: 's', title: 'S' }], operations: [op] });
+  assert.deepEqual([src, built, beside].map((a) => a.provenanceConfidence), ['VERIFIED', 'INFERRED', 'UNKNOWN']);
+  assert.deepEqual(built.sessionIds, ['s']);
 });

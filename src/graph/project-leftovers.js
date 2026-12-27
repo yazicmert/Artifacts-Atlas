@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ArtifactType, isMadeUpTitle, RiskCategory } from '../models/entities.js';
+import { listedFiles, physicalBytes } from './files.js';
 
 /**
  * Two kinds of project leftovers that sessions often leave: Git worktrees (a full second
@@ -107,26 +108,13 @@ export function claudeWorktreeRoot(filePath) {
   return null;
 }
 
-/** Physical size of a set of artifacts, each inode once. */
-function sizeOf(arts) {
-  const seen = new Set();
-  let bytes = 0;
-  for (const a of arts) {
-    const key = a.physicalInodeKey || a.canonicalPath;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    bytes += a.sizeBytes || 0;
-  }
-  return bytes;
-}
-
 const isBuildLeftover = (a) => BUILD_TYPES.has(a.artifactType) && a.cleanupClassification !== RiskCategory.PROTECTED;
 
 /**
  * @returns {{ worktrees: object[], buildProjects: object[], lowerBound: boolean, gitMetadataRead: boolean }}
  */
 export function summarizeProjectLeftovers(state, { readGitMetadata = false } = {}) {
-  const live = (state.artifacts || []).filter((a) => !a.quarantined);
+  const live = listedFiles(state);
   const scan = state.scan || {};
   const lowerBound = Boolean(scan.truncated || (scan.overflow && scan.overflow.fileCount > 0));
   const bulk = scan.bulkFolders || [];
@@ -164,12 +152,12 @@ export function summarizeProjectLeftovers(state, { readGitMetadata = false } = {
       isGitWorktree: hasGitFile,
       git: facts,
       fileCount: files.length + measured.reduce((s, f) => s + f.fileCount, 0),
-      bytes: sizeOf(files) + measured.reduce((s, f) => s + f.physicalBytes, 0),
+      bytes: physicalBytes(files) + measured.reduce((s, f) => s + f.physicalBytes, 0),
       newestChange: newest,
       sessionIds: Array.from(sessionIds),
       // Their stored titles only; the prompt text is read for display elsewhere (rule 6)
       sessions: (state.sessions || []).filter((s) => sessionIds.has(s.id)).map((s) => ({ id: s.id, title: isMadeUpTitle(s) ? null : s.title || null })),
-      buildOutputs: { count: build.length, bytes: sizeOf(build) },
+      buildOutputs: { count: build.length, bytes: physicalBytes(build) },
       removeCommand: facts && facts.registered && facts.repoRoot ? `git -C "${facts.repoRoot}" worktree remove "${root}"` : null
     });
   }
@@ -198,7 +186,7 @@ export function summarizeProjectLeftovers(state, { readGitMetadata = false } = {
       path: root,
       name: path.basename(root),
       count: arts.length,
-      bytes: sizeOf(arts),
+      bytes: physicalBytes(arts),
       manifest: manifest ? manifest[0] : null,
       rebuild: manifest ? manifest[1] : null
     };

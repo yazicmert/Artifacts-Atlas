@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { withNoteBlocks } from './ai-notes.js';
+import { lstatOrNull } from '../platform/lstat-or-null.js';
 
 export const MAX_LOG_BYTES = 64 * 1024 * 1024;
 
@@ -103,7 +104,7 @@ export function assistantRecord(sessionId, timestamp, cwd, { calls = [], usage =
 export const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 export function* jsonLinesOf(file) {
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  const st = lstatOrNull(file);
   if (!st || !st.isFile() || st.size > MAX_LOG_BYTES) return;
   let body;
   try {

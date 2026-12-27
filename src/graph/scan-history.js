@@ -12,6 +12,7 @@
  */
 
 import { summarizeFolders } from './folder-history.js';
+import { countedOnce, listedFiles } from './files.js';
 
 export const MAX_SESSIONS_KEPT = 200;
 
@@ -37,14 +38,12 @@ export function sizeParts(state) {
   const scan = state.scan || {};
   if (scan.truncated) return null;
   const parts = { sessions: 0, projects: 0, temp: 0, models: 0, other: 0 };
-  const seen = new Set();
+  const sizeOf = countedOnce();
   let listed = 0;
-  for (const a of state.artifacts || []) {
-    const inode = a.physicalInodeKey || a.canonicalPath;
-    if (a.quarantined || seen.has(inode)) continue;
-    seen.add(inode);
-    parts[sizePartOf(a)] += a.sizeBytes || 0;
-    listed += a.sizeBytes || 0;
+  for (const a of listedFiles(state)) {
+    const bytes = sizeOf(a);
+    parts[sizePartOf(a)] += bytes;
+    listed += bytes;
   }
   // Without a file limit only dependency and Git folders in project folders are measured
   parts.projects += scan.measuredPhysicalBytes || 0;
@@ -55,7 +54,7 @@ export function sizeParts(state) {
 
 export function summarizeScanForHistory(state) {
   const scan = state.scan || {};
-  const live = (state.artifacts || []).filter((a) => !a.quarantined);
+  const live = listedFiles(state);
   const kinds = {};
   for (const a of live) {
     const k = (kinds[a.artifactType] ||= { bytes: 0, count: 0 });

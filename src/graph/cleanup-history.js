@@ -9,6 +9,7 @@
  */
 import crypto from 'node:crypto';
 import { containingRoot, reviewGroupKey } from './review-groups.js';
+import { countedOnce, listedFiles } from './files.js';
 
 const DAY_MS = 86400000;
 /** How long after a move a file nothing asked for counts as not needed. */
@@ -59,7 +60,7 @@ export function addUpHistory(records) {
  */
 export function buildCleanupHistory(state, entries, { kept = new Set(), suggestAgain = {} } = {}) {
   const keyOf = folderKeyer(state);
-  const there = new Set((state.artifacts || []).filter((a) => !a.quarantined).map((a) => a.canonicalPath));
+  const there = new Set(listedFiles(state).map((a) => a.canonicalPath));
   const scannedAt = Date.parse(state.scan?.completedAt || state.scan?.startedAt || '');
   const folders = new Map();
   const touched = new Map();
@@ -101,15 +102,13 @@ export const leftOutId = (key) => `lo_${crypto.createHash('sha256').update(key).
 /** Files left out of a proposal, by folder, largest first. Each is counted once by its inode. */
 export function groupLeftOut(files, history) {
   const groups = new Map();
-  const seen = new Set();
+  const sizeOf = countedOnce();
   for (const a of files) {
     const key = history.keyOf(a.canonicalPath);
     const reason = history.leftOut(a.canonicalPath);
     if (!key || !reason) continue;
     const g = groups.get(key) || { id: leftOutId(key), key, reason, count: 0, bytes: 0, putBack: history.folder(key)?.putBack || 0, putBackAt: history.folder(key)?.putBackAt || null };
-    const inode = a.physicalInodeKey || a.canonicalPath;
-    g.bytes += seen.has(inode) ? 0 : a.sizeBytes || 0;
-    seen.add(inode);
+    g.bytes += sizeOf(a);
     g.count += 1;
     groups.set(key, g);
   }
