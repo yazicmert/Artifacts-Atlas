@@ -44,7 +44,7 @@ export function createApplications(atlas) {
     return demoBundles().some((b) => ps.resolveRealPathSafe(b.bundlePath) === real);
   };
 
-  const demoBundles = () => SAMPLE_APPS.map(([key, description]) => ({ ...demoEnv.appBundles[key], description, isDemoFixture: true }));
+  const demoBundles = () => SAMPLE_APPS.map(([key, description]) => ({ ...demoEnv().appBundles[key], description, isDemoFixture: true }));
 
   const editorAiExtensions = (profile) => {
     const ps = activeService().platformServices;
@@ -142,7 +142,14 @@ export function createApplications(atlas) {
     return [...bundles.values()].sort((a, b) => Number(b.isKnownAIApp) - Number(a.isKnownAIApp) || a.name.localeCompare(b.name));
   };
 
-  const discoverAvailableBundles = () => (currentMode() === 'live' ? installedBundles() : demoBundles());
+  // The icons of a list are asked for right after it, so what was listed is kept for a while
+  let listed = { at: 0, mode: null, paths: new Set() };
+  const discoverAvailableBundles = () => {
+    const mode = currentMode();
+    const bundles = mode === 'live' ? installedBundles() : demoBundles();
+    listed = { at: Date.now(), mode, paths: new Set(bundles.map((b) => b.bundlePath)) };
+    return bundles;
+  };
 
   // The apps scanned before that can be scanned again, newest first; never the samples. Where one
   // is now: in the list, else where it was chosen from (an app outside the Applications folders,
@@ -151,6 +158,8 @@ export function createApplications(atlas) {
   const scannedApps = () => {
     if (currentMode() !== 'live') return [];
     const service = activeService();
+    const scanned = service.sqliteStore.listScannedApplications();
+    if (!scanned.length) return [];
     const listed = installedBundles();
     const withData = new Set(listKnownApplicationsWithData({ platformServices: service.platformServices }).map((k) => `${KNOWN_APP_PREFIX}${k.profileId}`));
     const isThere = (reference) => {
@@ -168,8 +177,7 @@ export function createApplications(atlas) {
       }
       return (bundleId && listed.find((b) => b.bundleId === bundleId)?.bundlePath) || null;
     };
-    return service.sqliteStore
-      .listScannedApplications()
+    return scanned
       .map((a) => ({ name: a.name, bundleId: a.bundleId || null, twin: a.twin, bundlePath: placeOf(a), adapterId: a.adapterId, dataDirectories: a.dataDirectories }))
       .filter((a) => a.bundlePath);
   };
@@ -185,8 +193,7 @@ export function createApplications(atlas) {
     return app ? { name: app.name, bundlePath: app.bundlePath } : null;
   };
 
-  // Application icons are requested once per row of the app list. Reading them is cached,
-  // and so is the list of bundles that may be asked for.
+  // Application icons are requested once per row of the app list; reading them is cached
   const iconCache = new Map();
   const cachedAppIcon = (bundlePath) => {
     if (!iconCache.has(bundlePath)) {
@@ -195,13 +202,9 @@ export function createApplications(atlas) {
     }
     return iconCache.get(bundlePath);
   };
-  let listedCache = { at: 0, mode: null, paths: new Set() };
   const listedBundlePaths = () => {
-    const mode = currentMode();
-    if (listedCache.mode !== mode || Date.now() - listedCache.at > LISTED_FOR_MS) {
-      listedCache = { at: Date.now(), mode, paths: new Set(discoverAvailableBundles().map((b) => b.bundlePath)) };
-    }
-    return listedCache.paths;
+    if (listed.mode !== currentMode() || Date.now() - listed.at > LISTED_FOR_MS) discoverAvailableBundles();
+    return listed.paths;
   };
 
   return { isSampleBundle, discoverAvailableBundles, scannedApps, recentApps, scannedAppNamed, cachedAppIcon, listedBundlePaths };

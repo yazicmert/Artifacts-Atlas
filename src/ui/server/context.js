@@ -33,7 +33,9 @@ export function createContext(options, serverPath) {
   // The check without a window (`check` in cli.js) answers no request, reads the settings only
   // and leaves everything a window is for alone
   const isBackgroundCheck = options.backgroundCheck === true;
-  const demoEnv = isBackgroundCheck ? { homeDir: sandboxRoot, workspaceDir: sandboxRoot } : createDeterministicDemoEnvironment(sandboxRoot);
+  // The sample is written when it is first needed: with the user's own files shown it is not
+  let sample = isBackgroundCheck ? { homeDir: sandboxRoot, workspaceDir: sandboxRoot } : null;
+  const demoEnv = () => (sample ??= createDeterministicDemoEnvironment(sandboxRoot));
 
   // The data shown is the "demo" (isolated sandbox fixtures) or "live" (the user's real home
   // folder). Live scanning needs the user's explicit, persisted consent; until then every
@@ -69,7 +71,7 @@ export function createContext(options, serverPath) {
     return mode === 'live'
       ? new ArtifactAtlasService({ ...kept, homeDir: liveHomeDir, platform, maxFiles: options.maxFiles, isDemoEnvironment: false, wslHomes: settings.wslHomes })
       : // The sample home folder is laid out like a Mac's on every system
-        new ArtifactAtlasService({ ...kept, homeDir: demoEnv.homeDir, platform: 'darwin', isDemoEnvironment: true });
+        new ArtifactAtlasService({ ...kept, homeDir: demoEnv().homeDir, platform: 'darwin', isDemoEnvironment: true });
   };
   // Records of a move that was cut off (the app was killed mid-move) are taken back from the
   // manifests on disk, so every file in the vault is listed and can be put back. After the

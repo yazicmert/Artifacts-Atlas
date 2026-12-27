@@ -223,7 +223,7 @@ test('The page gives the key only to a window that was opened with it', async ()
       const text = await res.text();
       assert.ok([401, 404].includes(res.status), `${address}: ${res.status}`);
       assert.equal(res.headers.get('set-cookie'), null, address);
-      assert.ok(!text.includes(sessionToken) && !text.includes('atlas-api-token'), address);
+      assert.ok(!text.includes(sessionToken) && !text.includes('atlas-api-token') && !text.includes('atlas-start'), address);
     }
     const locked = await fetch(`${baseUrl}/`);
     assert.equal(locked.status, 401);

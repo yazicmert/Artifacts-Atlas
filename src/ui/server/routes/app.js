@@ -6,9 +6,9 @@ import { createDeterministicDemoEnvironment } from '../../../fixtures/demo-envir
 /** The window's start, the list of applications, the menus outside the window and updates. */
 export function appRoutes(atlas) {
   const { activeService, currentMode, settings, saveSettings, permissionsPayload } = atlas;
-  const { nativePicker, shell, demoEnv, sandboxRoot, explicitHomeDir } = atlas;
+  const { shell, sandboxRoot, explicitHomeDir } = atlas;
   const { discoverAvailableBundles, listedBundlePaths, cachedAppIcon, extensionIcon, identifyTyped, typedPath, recentApps, scannedAppNamed } = atlas;
-  const { stateForClient, takeScheduledDeletionNotice, liveLeft, publishShell } = atlas;
+  const { publishShell, windowStart } = atlas;
   const { newerVersion, updateStatus, setUpdateCheck, installUpdate } = atlas;
 
   // How an app's sessions are read: traced by an adapter, recognised or only counted by a
@@ -30,25 +30,7 @@ export function appRoutes(atlas) {
     }),
 
     // Everything the window needs to start
-    'GET /api/bootstrap': () => ({
-      ...permissionsPayload(),
-      arch: process.arch,
-      systemPicker: nativePicker,
-      // Started by ArtifactAtlas.exe, which has the jump list and the notification area
-      windowsShell: shell.enabled,
-      menuBar: settings.menuBar,
-      checkEveryMinutes: settings.checkEveryMinutes,
-      live: settings.live,
-      liveLeft: liveLeft(),
-      lastScheduledDeletion: takeScheduledDeletionNotice(),
-      isDemoEnvironment: activeService().activeState.isDemoEnvironment,
-      homeDir: activeService().platformServices.homeDir,
-      quarantineVaultLocation: activeService().cleanupEngine.quarantineRoot,
-      availableBundles: discoverAvailableBundles(),
-      defaultWorkspacePath: currentMode() === 'demo' ? demoEnv.workspaceDir : '',
-      activeState: stateForClient(activeService().activeState),
-      quarantine: activeService().quarantineView()
-    }),
+    'GET /api/bootstrap': () => windowStart(),
 
     // The icon an installed AI extension of the scanned editor carries (static read), by its key
     'GET /api/extension-icon': ({ res, url }) => {

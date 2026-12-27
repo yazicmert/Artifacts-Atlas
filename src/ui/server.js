@@ -16,13 +16,14 @@ import { systemRoutes } from './server/routes/system.js';
 import { workRoutes } from './server/routes/work.js';
 import { createScans } from './server/scans.js';
 import { createSelections } from './server/selections.js';
+import { createWindowStart } from './server/window-start.js';
 import { createUpdates } from './server/updates.js';
 
 export { isLoopbackHostHeader } from './server/http.js';
 
 // Each part gets what is there already (`atlas`) and adds its functions; one part calls
 // another's as `atlas.name()`, so their order does not matter
-const PARTS = [createUpdates, createApplications, createClientState, createCleanupChoices, createSelections, createScans, createPanel];
+const PARTS = [createUpdates, createApplications, createClientState, createCleanupChoices, createSelections, createScans, createPanel, createWindowStart];
 const ROUTES = [appRoutes, systemRoutes, settingsRoutes, scanRoutes, workRoutes, mapRoutes, cleanupRoutes];
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -76,7 +77,7 @@ export function createAtlasServer(options = {}) {
     if (busy) return busy;
     const route = routes.get(`${req.method} ${url.pathname}`);
     if (route) return route({ req, res, url, readBody: () => readJsonBody(req) });
-    return serveFile(req, res, url, { sessionToken, isValidToken, takeJustUpdated: atlas.takeJustUpdated });
+    return serveFile(req, res, url, { sessionToken, isValidToken, takeJustUpdated: atlas.takeJustUpdated, windowStart: atlas.windowStart });
   };
   const server = http.createServer(async (req, res) => {
     try {
@@ -126,7 +127,10 @@ export function createAtlasServer(options = {}) {
     get service() {
       return atlas.activeService();
     },
-    demoEnv: atlas.demoEnv,
+    readAhead: atlas.readAhead,
+    get demoEnv() {
+      return atlas.demoEnv();
+    },
     checkScannedApps: atlas.checkScannedApps,
     /** For the `live` command: null when the user does not want it, or the home folder is not to be read. */
     startLive: () => (atlas.wantsLive() ? atlas.startLive() : null),

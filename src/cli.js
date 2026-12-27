@@ -158,7 +158,7 @@ async function runServe() {
   delete process.env.ATLAS_API_TOKEN;
 
   const windowsShell = process.env.ATLAS_WINDOWS_SHELL === '1';
-  const { server, demoEnv, sessionToken, shutdown, shell, publishShell } = createAtlasServer({
+  const { server, readAhead, sessionToken, shutdown, shell, publishShell } = createAtlasServer({
     homeDir,
     dataDir,
     apiToken,
@@ -195,13 +195,13 @@ async function runServe() {
 
     // Machine-readable readiness line for the native macOS Swift app launcher
     console.log(`ATLAS_SERVER_READY:${JSON.stringify(readyPayload)}`);
+    setImmediate(readAhead);
     publishShell();
     console.log('===================================================================');
     console.log('  Artifact Atlas — AI Artifact Provenance & Cleanup Explorer');
     console.log('===================================================================');
     // Whoever gave the key has it; one made here is part of the address the user opens
     console.log(`  Local Desktop UI:   http://127.0.0.1:${actualPort}/${apiToken ? '' : `?token=${sessionToken}`}`);
-    console.log(`  Sandbox Workspace:  ${demoEnv.workspaceDir}`);
     console.log(`  Loopback Auth:      Active (Token Protected)`);
     console.log(`  Available .apps:    Claude.app, Cursor.app, Codex.app, NebulaSketch.app`);
     console.log('===================================================================');

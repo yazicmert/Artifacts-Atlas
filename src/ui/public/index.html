@@ -8,6 +8,12 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
   <link rel="stylesheet" href="/styles.css" />
+  <!-- What start.js needs, asked for at once so the list of apps is there with the first picture -->
+  <link rel="modulepreload" href="/start.js" />
+  <link rel="modulepreload" href="/window/start-list.js" />
+  <link rel="modulepreload" href="/window/marks.js" />
+  <link rel="modulepreload" href="/window/words.js" />
+  <link rel="modulepreload" href="/window/state.js" />
 </head>
 <body>
   <header class="window-titlebar" id="window-titlebar">
@@ -418,6 +424,7 @@
 
   <script src="/icons.js"></script>
   <script src="/brand-logos.js"></script>
+  <script type="module" src="/start.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

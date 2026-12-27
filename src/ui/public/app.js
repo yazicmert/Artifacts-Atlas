@@ -1,7 +1,7 @@
 /** The window from its start: what the backend has to show, and every part's controls. */
 import { finishUpdateView } from '/update-animation.js';
 import { apiRequest } from '/window/api.js';
-import { bindDropzoneEvents, handleDroppedOrSelectedBundle, openAppPickerModal, previewIdentifiedBundleInModal, renderDraggableBundles } from '/window/choose-app.js';
+import { bindDropzoneEvents, handleDroppedOrSelectedBundle, openAppPickerModal, previewIdentifiedBundleInModal } from '/window/choose-app.js';
 import { showFilesLeftSinceReview } from '/window/cleanup-review.js';
 import { clearNodeSelection } from '/window/details.js';
 import { bindExplorerControls, showAfterMove } from '/window/explorer.js';
@@ -14,10 +14,11 @@ import { bindContextualToolbarEvents } from '/window/selection.js';
 import { syncMenuBar } from '/window/settings-parts.js';
 import { openSettingsModal } from '/window/settings.js';
 import { handleShellAction, listenForShellActions, syncShellMenu } from '/window/shell-menus.js';
+import { drawStartList, onStartPick } from '/window/start-list.js';
 import { uiState } from '/window/state.js';
 import { showToast } from '/window/toast.js';
 import { checkForAppUpdate, installOrOpenUpdate } from '/window/updates.js';
-import { deviceName, escapeHtml, fileManagerName, formatBytes, isWindows, pluralize } from '/window/words.js';
+import { escapeHtml, fileManagerName, formatBytes, isWindows, pluralize } from '/window/words.js';
 
 async function initApp() {
   // Expose hooks for the native macOS SwiftUI + WKWebView host application
@@ -49,23 +50,20 @@ async function initApp() {
   bindPurgeEvents();
   bindUnusedEvents();
 
-  // Inside the macOS app (WKWebView) the real window controls overlap the top-left corner
-  if (/AppleWebKit/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent)) {
-    document.documentElement.classList.add('native-shell');
-  }
-
   // Permissions are asked when a scan of a real application starts (see requestScan), and
   // can be changed afterwards under Settings → Permissions.
-  uiState.ready = loadBootstrap().then(syncShellMenu);
+  uiState.ready = loadBootstrap(uiState.bootstrap);
   await uiState.ready;
+  onStartPick(handleDroppedOrSelectedBundle);
 }
 
 /**
- * (Re)loads server state. Called at startup and whenever the data scope changes.
+ * (Re)loads server state. Called at startup, with what came with the page when it did (start.js),
+ * and whenever the data scope changes.
  */
-export async function loadBootstrap() {
+export async function loadBootstrap(came = null) {
   try {
-    const boot = await apiRequest('/api/bootstrap');
+    const boot = came || (await apiRequest('/api/bootstrap'));
     uiState.bootstrap = boot;
     // What the scheduled deletion did while the app was closed or in the background, told once
     const sd = boot.lastScheduledDeletion;
@@ -77,24 +75,18 @@ export async function loadBootstrap() {
           sd.unscheduled ? ` ${pluralize(sd.unscheduled, 'file')} in Quarantine will not be deleted by schedule any more: ${sd.unscheduled === 1 ? 'it may be something its app does' : 'they may be something their apps do'} not make again. See the Quarantine tab.` : ''
         }`.trim(), sd.unscheduled ? 14000 : 8000), 800);
     }
-    syncMenuBar().catch(() => {});
-    syncShellMenu();
-    listenForShellActions();
     uiState.quarantine = boot.quarantine || null;
     uiState.pendingWorkspacePath = boot.defaultWorkspacePath || '';
     uiState.pendingBundlePath = null;
 
-    const isLive = boot.mode === 'live';
-    document.getElementById('demo-env-badge').classList.toggle('hidden', isLive);
-    document.getElementById('live-env-badge').classList.toggle('hidden', !isLive);
-    document.getElementById('bundle-dock-caption').textContent = isLive
-      ? `AI apps on ${deviceName()}`
-      : 'Sample apps';
     applyPlatformWording();
     document.getElementById('custom-bundle-path-input').value = '';
 
-    renderDraggableBundles(boot.availableBundles || []);
+    if (!came) drawStartList(boot);
     updateQuarantineCountPill();
+    syncMenuBar().catch(() => {});
+    syncShellMenu();
+    listenForShellActions();
     return boot;
   } catch (err) {
     // Without the list there is nothing to start from: say so in its place, with a way on
@@ -240,7 +232,8 @@ function bindModalEvents() {
   document.getElementById('reset-demo-sandbox-btn').addEventListener('click', async () => {
     try {
       const res = await apiRequest('/api/demo/reset', 'POST');
-      renderDraggableBundles(res.availableBundles || []);
+      uiState.bootstrap.availableBundles = res.availableBundles;
+      drawStartList(uiState.bootstrap);
       closeSettings();
       document.getElementById('back-to-dropzone-btn').click();
       showToast('Sample data reset.');
