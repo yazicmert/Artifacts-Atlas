@@ -4,7 +4,7 @@ import { fillAppIcon } from '/window/marks.js';
 import { requestScan } from '/window/scanning.js';
 import { uiState } from '/window/state.js';
 import { showToast } from '/window/toast.js';
-import { baseName, escapeHtml, pluralize, shortPath } from '/window/words.js';
+import { baseName, escapeHtml, shortPath } from '/window/words.js';
 
 export function resetToEmptyWorkspace() {
   uiState.activeState = null;
@@ -29,82 +29,19 @@ function bundleMeta(b) {
   return b.bundlePath;
 }
 
-// The start screen keeps rows quiet: the name, and a tag only where it says something
-function dockTag(b) {
-  if (b.isDemoFixture) return '<span class="bundle-pill-meta">Sample</span>';
-  if (b.aiExtensions?.length && b.profileId !== 'cursor') return `<span class="bundle-pill-tag">${pluralize(b.aiExtensions.length, 'AI extension')}</span>`;
-  if (b.readsPrompts) return '<span class="bundle-pill-tag">Sessions and prompts</span>';
-  return '';
-}
-
-/**
- * The line below the start screen's list: command-line tools and apps that are gone have
- * nothing to list there, but what they left can be scanned from Choose App.
- */
-function dataOnlyLine(bundles) {
-  const names = bundles.filter((b) => b.dataOnly && b.isKnownAIApp).map((b) => b.name);
-  if (!names.length) return null;
-  const more = names.length - 3;
-  const said = more > 0 ? `${names.slice(0, 3).join(', ')} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-  return `Also found: data of ${said}.`;
-}
-
 // A known app that left data but is not installed: its logo when it has one (there is no
 // bundle to read an icon from), else a folder.
 function dataOnlyApp(b) {
   return { name: b.name, bundleId: b.bundleId, dataOnly: true };
 }
 
-export function renderDraggableBundles(bundles) {
-  const dockList = document.getElementById('draggable-bundles-list');
-  const modalList = document.getElementById('modal-bundles-list');
-  dockList.innerHTML = '';
-  modalList.innerHTML = '';
-
-  // With real applications the dock shows installed AI apps first and stays short; known
-  // apps that are not installed but left data follow under their own caption. The full
-  // list remains available in the picker.
-  // The start screen lists only AI apps installed on this computer. Known apps that are not
-  // installed but left data stay in the Choose App list, marked as such.
-  const realScan = bundles.some((b) => !b.isDemoFixture);
-  const dockBundles = realScan ? bundles.filter((b) => b.isKnownAIApp && !b.dataOnly).slice(0, 12) : bundles;
-  if (bundles.length > 0 && dockBundles.length === 0) {
-    dockList.innerHTML =
-      '<div class="empty-note">No known AI apps are installed. Drop any app here, or use Choose App.</div>';
-  }
-  const also = document.getElementById('bundle-dock-also');
-  const line = dataOnlyLine(bundles);
-  also.classList.toggle('hidden', !line);
-  also.querySelector('span').textContent = line || '';
-
-  bundles.forEach((b) => {
-    // Dock draggable pill
-    const pill = document.createElement('div');
-    pill.className = 'bundle-pill';
-    pill.draggable = true;
-    pill.setAttribute('role', 'listitem');
-    pill.dataset.bundlePath = b.bundlePath;
-    pill.innerHTML = `
-      <span class="app-icon" aria-hidden="true"></span>
-      <span class="bundle-pill-name">${escapeHtml(b.name)}</span>
-      ${dockTag(b)}
-    `;
-    fillAppIcon(pill.querySelector('.app-icon'), b.dataOnly ? dataOnlyApp(b) : b);
-
-    pill.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('text/plain', b.bundlePath);
-      e.dataTransfer.setData('application/x-artifact-atlas-bundle', b.bundlePath);
-    });
-
-    pill.addEventListener('click', () => {
-      handleDroppedOrSelectedBundle(b.bundlePath);
-    });
-
-    if (dockBundles.includes(b)) {
-      dockList.appendChild(pill);
-    }
-
-    // Modal picker item
+/* The whole list, drawn when Choose App is opened: hundreds of rows nobody sees at the start */
+let picker = null;
+function drawPicker() {
+  const bundles = uiState.bootstrap?.availableBundles || [];
+  if (picker === bundles) return;
+  picker = bundles;
+  document.getElementById('modal-bundles-list').replaceChildren(...bundles.map((b) => {
     const item = document.createElement('div');
     item.className = 'modal-bundle-item';
     item.dataset.bundlePath = b.bundlePath;
@@ -118,8 +55,8 @@ export function renderDraggableBundles(bundles) {
       document.getElementById('custom-bundle-path-input').value = b.bundlePath;
       await previewIdentifiedBundleInModal(b.bundlePath);
     });
-    modalList.appendChild(item);
-  });
+    return item;
+  }));
 }
 
 export function bindDropzoneEvents() {
@@ -204,6 +141,7 @@ export async function handleDroppedOrSelectedBundle(bundlePath) {
 
 export async function openAppPickerModal(focusWorkspace = false) {
   const modal = document.getElementById('app-picker-modal');
+  drawPicker();
   modal.classList.remove('hidden');
 
   const bundleInput = document.getElementById('custom-bundle-path-input');

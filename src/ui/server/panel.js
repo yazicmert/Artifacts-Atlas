@@ -15,7 +15,8 @@ export function createPanel(atlas) {
   let shellNow = {};
   const publishShell = (changes = {}) => {
     shellNow = { ...shellNow, ...changes };
-    shell.publish({ ...shellNow, update: atlas.newerVersion(), recent: atlas.recentApps().map((a) => a.name), menuBar: settings.menuBar });
+    // Nobody reads it unless ArtifactAtlas.exe started this backend
+    if (shell.enabled) shell.publish({ ...shellNow, update: atlas.newerVersion(), recent: atlas.recentApps().map((a) => a.name), menuBar: settings.menuBar });
   };
 
   // The numbers of the Mac app's menu bar summary, written after anything that changes them

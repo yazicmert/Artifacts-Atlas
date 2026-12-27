@@ -44,9 +44,19 @@ const LOCKED_PAGE = `<!DOCTYPE html>
 
 const headersFor = (type) => ({ 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
 
-/** The page, with the token as a cookie and in a meta tag. */
-function sendPage(res, { sessionToken, justUpdated }) {
-  let html = fs.readFileSync(INDEX_PATH, 'utf8').replace('</head>', `  <meta name="atlas-api-token" content="${sessionToken}" />\n</head>`);
+/** What the window starts with, for the page itself; '' when it cannot be told now, so the window asks. */
+function startData(windowStart) {
+  try {
+    return `<script type="application/json" id="atlas-start">${JSON.stringify(windowStart()).replaceAll('<', '\\u003c')}</script>`;
+  } catch {
+    return '';
+  }
+}
+
+/** The page, with the token as a cookie and in a meta tag, and the list of apps, so it can be drawn before the rest is loaded (start.js). */
+function sendPage(res, { sessionToken, justUpdated, windowStart }) {
+  const head = `  <meta name="atlas-api-token" content="${sessionToken}" />\n  ${startData(windowStart)}\n</head>`;
+  let html = fs.readFileSync(INDEX_PATH, 'utf8').replace('</head>', () => head);
   if (justUpdated && isPlainVersion(justUpdated.version)) {
     // Marked in the page itself, so the app does not show for a moment before the files
     html = html.replace('<html lang="en">', `<html lang="en" class="is-opening" data-updated-to="${justUpdated.version}" data-updated-from="${justUpdated.from || ''}">`);
@@ -60,7 +70,7 @@ function sendPage(res, { sessionToken, justUpdated }) {
 }
 
 /** Serves a file of the window; the page itself only to who has the token. */
-export function serveFile(req, res, url, { sessionToken, isValidToken, takeJustUpdated }) {
+export function serveFile(req, res, url, { sessionToken, isValidToken, takeJustUpdated, windowStart }) {
   const asked = path.normalize(url.pathname === '/' ? '/index.html' : url.pathname).replace(/^(\.\.(\/|\\|$))+/, '');
   const filePath = path.join(PUBLIC_DIR, asked);
   // Found by the file it is, however the address spells it (a Mac's disk ignores case)
@@ -72,7 +82,7 @@ export function serveFile(req, res, url, { sessionToken, isValidToken, takeJustU
       return;
     }
     if (fs.existsSync(filePath)) {
-      sendPage(res, { sessionToken, justUpdated: takeJustUpdated() });
+      sendPage(res, { sessionToken, justUpdated: takeJustUpdated(), windowStart });
       return;
     }
   }
